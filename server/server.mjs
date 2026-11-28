@@ -489,6 +489,12 @@ function relayEvent(ev, out, st) {
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b && b.type === 'text' ? b.text : '')).join('') : '');
 
 // ---- provider: Claude Code CLI (your subscription) ----
+// When a turn's last response has no text, the CLI tells the model so and lets it go on. It looks only at that last
+// response, not the turn, so a model that answered, called a tool (suggest_card, say) and then had nothing to add is
+// told it wrote nothing, and writes its answer again, which the page shows twice. Once the reply has text, this line
+// ends it instead. (A reply with no text yet lets it through: there the nudge is right.)
+const NO_OUTPUT_NUDGE = /^\[Your previous response had no visible output\b/;
+const ccWindow = new Map(); // model → context window, from the last result that said: a reply ended at a nudge gets no result
 async function chatViaClaudeCode(payload, res) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-'));
   const sysFile = path.join(work, 'system.txt');
@@ -539,12 +545,16 @@ async function chatViaClaudeCode(payload, res) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       if (!line) continue;
       let m; try { m = JSON.parse(line); } catch { continue; }
+      if (st.nudged) continue;
       if (m.type === 'stream_event' && m.event) relayEvent(m.event, out, st);
       else if (m.type === 'assistant' && !st.any && m.message) {
         // no partial chunks arrived (older CLI): send the whole reply at once
         const t = textOf(m.message.content); if (t) { st.any = true; out({ d: t }); }
         st.model = st.model || m.message.model;
       } else if (m.type === 'user' && m.message && Array.isArray(m.message.content)) {
+        if (st.any && m.message.content.some((b) => b && b.type === 'text' && NO_OUTPUT_NUDGE.test(b.text || ''))) {
+          st.nudged = true; child.kill('SIGTERM'); continue;   // the answer is written: end here (see NO_OUTPUT_NUDGE)
+        }
         // WebSearch results come back as a tool result: "Web search results for query: ...\n\nLinks: [{title,url},...]\n..."
         for (const b of m.message.content) {
           const txt = b && b.type === 'tool_result' ? textOf(b.content) : '';
@@ -559,14 +569,15 @@ async function chatViaClaudeCode(payload, res) {
         // the context window of the model that answered (the CLI reports it per model it used)
         const mu = m.modelUsage && typeof m.modelUsage === 'object' ? m.modelUsage : {};
         const e = mu[st.model] || Object.values(mu).find((x) => x && x.contextWindow);
-        if (e && Number.isFinite(e.contextWindow)) st.window = e.contextWindow;
+        if (e && Number.isFinite(e.contextWindow)) { st.window = e.contextWindow; if (st.model) ccWindow.set(st.model, st.window); }
       }
     }
   });
   await new Promise((resolve) => child.on('close', resolve).on('error', (e) => { stderr += e.message; resolve(); }));
   cleanup();
   if (res.destroyed) return;
-  if (resultErr || (child.exitCode !== 0 && !st.failed)) {
+  if (st.nudged) out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, ccWindow.get(st.model)) });
+  else if (resultErr || (child.exitCode !== 0 && !st.failed)) {
     let msg = resultErr || stderr.trim().split('\n').pop() || 'Claude Code exited with code ' + child.exitCode;
     if (/log ?in|auth|credential|api key/i.test(msg)) msg += ' — run `claude` on the server once and sign in with your Claude account.';
     out({ error: msg });
