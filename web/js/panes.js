@@ -24,7 +24,6 @@ export function createPanes() {
   const docPaneEl = (...a) => app.docPaneEl(...a);
   const docReads = (...a) => app.docReads(...a);
   const docSpotNow = (...a) => app.docSpotNow(...a);
-  const docView = (...a) => app.docView(...a);
   const docViewReady = (...a) => app.docViewReady(...a);
   const editKeep = (...a) => app.editKeep(...a);
   const isFocused = (...a) => app.isFocused(...a);
@@ -44,7 +43,6 @@ export function createPanes() {
   const replyMenuItems = (...a) => app.replyMenuItems(...a);
   const retryBlock = (...a) => app.retryBlock(...a);
   const save = (...a) => app.save(...a);
-  const scrollDocToPage = (...a) => app.scrollDocToPage(...a);
   const send = (...a) => app.send(...a);
   const setConvSystem = (...a) => app.setConvSystem(...a);
   const stopReply = (...a) => app.stopReply(...a);
@@ -534,9 +532,9 @@ function stepPaneZoom(tid,dir){
   const next=dir>0?PZ.find(z=>z>cur+1e-3):[...PZ].reverse().find(z=>z<cur-1e-3);
   if(next!=null)setPaneZoom(tid,next);
 }
-async function rebuildPdf(){
+function rebuildPdf(){   // at the new zoom; buildPdfPages keeps the reading spot
   const el=paneEls.get('doc');if(!el||!state.docState||!state.docState.pdf)return;
-  const cur=docView.current;await buildPdfPages(el,el.querySelector('.docwrap'));scrollDocToPage(cur,false);
+  return buildPdfPages(el,el.querySelector('.docwrap'));
 }
 function renderPane(tid,toBottom){
   resetThreadIdx();

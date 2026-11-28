@@ -817,6 +817,7 @@ function placeModels(){
   modelMenu.style.left=Math.max(8,Math.min(innerWidth-modelMenu.offsetWidth-8,r.left))+'px';
 }
 const modelsOpen=()=>modelMenu.classList.contains('open');
+const modelMenuAnchor=()=>menuFor&&menuFor.anchor;   // which button the open model menu belongs to
 function closeModels(){if(!modelsOpen())return;modelMenu.classList.remove('open');const a=menuFor&&menuFor.anchor;if(a)a.setAttribute('aria-expanded','false')}
 function openModelMenu(m){
   menuFor=m;closeThemes();fillModelMenu();modelMenu.classList.toggle('mfind',!!m.find);modelMenu.classList.add('open');m.anchor.setAttribute('aria-expanded','true');modelMenu.scrollTop=0;placeModels();
@@ -863,6 +864,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, menuFor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }

@@ -35,7 +35,6 @@ export function createSidebar() {
   const setConv = (...a) => app.setConv(...a);
   const setConvSystem = (...a) => app.setConvSystem(...a);
   const setStatus = (...a) => app.setStatus(...a);
-  const sideFold = (...a) => app.sideFold(...a);
   const statusDot = (...a) => app.statusDot(...a);
   const stopReply = (...a) => app.stopReply(...a);
   const syncCardsUI = (...a) => app.syncCardsUI(...a);
@@ -368,7 +367,7 @@ function newFolderDialog(pre=[]){
   nm.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!ok.disabled)ok.click()}};
   state.modalOk=async()=>{const f=sameFolder(cleanFolder(nm.value)),ids=picked();if(!f||!ids.length)return;
     for(const cid of ids)await setConvFlag(cid,{folder:f});
-    if(folderFolded.has(f))toggleFolder(f);if(sideFold.folders){sideFold.folders=false;$('#foldWrap').classList.remove('folded');try{localStorage.setItem('sq:fold',JSON.stringify(sideFold))}catch(e){}}
+    if(folderFolded.has(f))toggleFolder(f);const sf=app.sideFold;if(sf.folders){sf.folders=false;$('#foldWrap').classList.remove('folded');try{localStorage.setItem('sq:fold',JSON.stringify(sf))}catch(e){}}
     setStatus(`${ids.length===1?'Moved':ids.length+' conversations moved'} to “${f}”`);setTimeout(()=>offerFolderPrompt(f,ids),0)};   // after this dialog has closed
   setTimeout(()=>nm.focus(),30);
 }

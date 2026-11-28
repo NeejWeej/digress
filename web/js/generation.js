@@ -23,7 +23,6 @@ export function createGeneration() {
   const cvState = (...a) => app.cvState(...a);
   const discardBlank = (...a) => app.discardBlank(...a);
   const docReady = (...a) => app.docReady(...a);
-  const docView = (...a) => app.docView(...a);
   const flushNow = (...a) => app.flushNow(...a);
   const focusCard = (...a) => app.focusCard(...a);
   const isBlank = (...a) => app.isBlank(...a);
@@ -50,7 +49,7 @@ export function createGeneration() {
   const updateComposer = (...a) => app.updateComposer(...a);
   const updateHeader = (...a) => app.updateHeader(...a);
 /* ---------- context for the model (pure logic lives in ./context.js) ---------- */
-const ctxEnv=()=>({conv:state.conv,docState:state.docState,docView,custom:CUSTOM,prompts:PROMPTS,threadOps:ThreadOps,settings,io});
+const ctxEnv=()=>({conv:state.conv,docState:state.docState,docView:app.docView,custom:CUSTOM,prompts:PROMPTS,threadOps:ThreadOps,settings,io});
 function buildContext(tid,excludeMid,opts){
   const res=buildContextPure(ctxEnv(),tid,excludeMid,{captureSources:true,...opts});
   app.DOC_MOD.lastDocSeen=res.docSeen;
@@ -97,7 +96,7 @@ async function send(tid,text,imgs){
   if(tid==='main'&&!state.conv.titleKept&&!state.conv.order.main.some(id=>state.conv.msgs[id].role==='user')){state.conv.title=trunc(text||'Question about an image',120);delete state.conv.autoTitle;invalidate('title')}
   if(t.autoTitle&&!state.conv.order[tid].length){t.title=trunc(text||'About an image',48);delete t.autoTitle;refreshAnchorsFor(tid)}
   // asked in main with the PDF open beside it: the question keeps the page it was asked on (PROMPTS.lookingAt)
-  if(tid==='main'&&state.docState&&state.docState.kind==='pdf'&&state.conv.ui.open.includes('doc')&&!isCollapsed('doc')&&docView.current)extra={...extra,lookAt:docView.current};
+  if(tid==='main'&&state.docState&&state.docState.kind==='pdf'&&state.conv.ui.open.includes('doc')&&!isCollapsed('doc')&&app.docView.current)extra={...extra,lookAt:app.docView.current};
   addMsg(tid,'user',text,extra);
   const am=addMsg(tid,'assistant','');am.pending=true;
   renderPane(tid,true);invalidate('map');save();
