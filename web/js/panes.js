@@ -902,10 +902,35 @@ function startDrag(e,g){
 /* ---------- connector wires (pane view) ---------- */
 let wireRAF=0;
 function wiresSoon(){if(!wireRAF)wireRAF=requestAnimationFrame(()=>{wireRAF=0;wires()})}
+/* The lines from a branch's pane to where it came from (Columns and Rows). They're redrawn on every frame of a scroll,
+   so each line's elements are kept (wireEls: tid → its <g>) and only their attributes change; a line is added or
+   removed only when its pane opens, closes or is scrolled wholly past. Rebuilding the whole <svg> from text each frame made the browser set up
+   and draw every line afresh, an overlay the size of the panes area, while they scrolled under it. */
+const SVGNS='http://www.w3.org/2000/svg',wireEls=new Map();
+const svgEl=(tag,attrs)=>{const e=document.createElementNS(SVGNS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);return e};
+function setAttrs(e,attrs){for(const k in attrs){let v=attrs[k];if(v==null){if(e.hasAttribute(k))e.removeAttribute(k)}else{v=String(v);if(e.getAttribute(k)!==v)e.setAttribute(k,v)}}}
+function wireEl(svg,tid){
+  let w=wireEls.get(tid);if(w&&w.g.parentNode===svg)return w;
+  const g=svgEl('g',{'data-w':tid}),path=svgEl('path',{fill:'none','stroke-width':'1.7','data-wire':tid}),a=svgEl('circle',{r:'3.2'}),b=svgEl('circle',{r:'3.2'});
+  g.append(path,a,b);w={g,path,a,b,mask:null};wireEls.set(tid,w);return w;
+}
+// faint over the panes it crosses: a mask that is white over the line's own bounds and dark over those panes. Its
+// region is only as big as the line (and what can show of it), not the 30000px it once was.
+function wireMask(w,tid,box,over){
+  if(!over.length){if(w.mask){w.mask.remove();w.mask=null}return null}
+  const id='wm'+tid.replace(/\W/g,'');
+  if(!w.mask){w.mask=svgEl('mask',{id,maskUnits:'userSpaceOnUse'});w.mask.appendChild(svgEl('rect',{fill:'#fff'}));w.g.prepend(w.mask)}
+  const m=w.mask,R={x:box.x,y:box.y,width:box.w,height:box.h};setAttrs(m,{id,...R});setAttrs(m.firstChild,R);
+  while(m.children.length>over.length+1)m.lastChild.remove();
+  while(m.children.length<over.length+1)m.appendChild(svgEl('rect',{fill:'#262626'}));
+  over.forEach((r,i)=>setAttrs(m.children[i+1],{x:r.x,y:r.y,width:r.width,height:r.height}));
+  return `url(#${id})`;
+}
 function wires(){
-  const svg=$('#wires');if(!state.conv||state.conv.ui.view==='canvas'){svg.innerHTML='';return}
+  const svg=$('#wires');
+  if(!state.conv||state.conv.ui.view==='canvas'){wireEls.clear();if(svg.firstChild)svg.replaceChildren();return}
   const st=$('#stage').getBoundingClientRect(),pr=$('#panes').getBoundingClientRect();
-  const cols=state.conv.ui.layout==='cols';let out='',defs='';
+  const cols=state.conv.ui.layout==='cols',drawn=[];
   for(const tid of state.conv.ui.open){
     const t=T(tid);if(!t||!t.parent)continue;
     const pid=isDocBranch(t)?'doc':t.parent;
@@ -918,30 +943,36 @@ function wires(){
     let ay=ar.top+ar.height/2,off=false;
     if(ay<body.top+4){ay=body.top+4;off=true}if(ay>body.bottom-4){ay=body.bottom-4;off=true}
     const gap=state.conv.ui.open.indexOf(tid)-state.conv.ui.open.indexOf(pid);
-    let d,ax,bx,by;
+    let d,ax,bx,by,xs;
     if(cols){
       ax=body.right;bx=hdr.left;by=hdr.top+hdr.height/2;
       if(bx<pr.left-2||ax>pr.right+2)continue;
-      const dx=Math.max(18,(bx-ax)/2);
+      const dx=Math.max(18,(bx-ax)/2);xs=[ax,ax+dx,bx-dx,bx];
       d=`M${ax-st.left} ${ay-st.top} C${ax+dx-st.left} ${ay-st.top},${bx-dx-st.left} ${by-st.top},${bx-st.left} ${by-st.top}`;
     }else{
       ax=body.left;bx=hdr.left;by=hdr.top+hdr.height/2;
       const gx=Math.min(ax,bx)-12-(Math.max(0,gap-1)%3)*3;
       d=`M${ax-st.left} ${ay-st.top} C${gx-st.left} ${ay-st.top},${gx-st.left} ${ay-st.top},${gx-st.left} ${Math.min(ay+18,by)-st.top} L${gx-st.left} ${Math.max(by-18,ay)-st.top} C${gx-st.left} ${by-st.top},${gx-st.left} ${by-st.top},${bx-st.left} ${by-st.top}`;
     }
-    const op=off?0.4:0.9;
+    const op=off?0.4:0.9,w=wireEl(svg,tid);
     // a line that has to cross other panes (its branch isn't next to where it came from) goes faint over
     // them, so it doesn't strike through their text; it's full strength in the gaps and at both ends
-    let mask='';
-    if(cols){const lo=Math.min(ax,bx),hi=Math.max(ax,bx),over=[];
-      for(const [id,el] of paneEls){if(id===tid||id===pid||!el.isConnected)continue;const r=el.getBoundingClientRect();if(r.right>lo+1&&r.left<hi-1)over.push(r)}
-      if(over.length){const mid='wm'+tid.replace(/\W/g,'');
-        defs+=`<mask id="${mid}" maskUnits="userSpaceOnUse" x="-10000" y="-10000" width="30000" height="30000"><rect x="-10000" y="-10000" width="30000" height="30000" fill="#fff"/>${over.map(r=>`<rect x="${r.left-st.left}" y="${r.top-st.top}" width="${r.width}" height="${r.height}" fill="#262626"/>`).join('')}</mask>`;
-        mask=` mask="url(#${mid})" data-crossing="${over.length}"`}}
-    out+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.7" opacity="${op}"${off?' stroke-dasharray="4 4"':''}${mask} data-wire="${esc(tid)}"/>`;
-    out+=`<circle cx="${ax-st.left}" cy="${ay-st.top}" r="3.2" fill="${c}" opacity="${op}"/><circle cx="${bx-st.left}" cy="${by-st.top}" r="3.2" fill="${c}"/>`;
+    let mask=null,over=[];
+    if(cols){const lo=Math.min(ax,bx),hi=Math.max(ax,bx);
+      for(const [id,el] of paneEls){if(id===tid||id===pid||!el.isConnected)continue;const r=el.getBoundingClientRect();if(r.right>lo+1&&r.left<hi-1)over.push({x:r.left-st.left,y:r.top-st.top,width:r.width,height:r.height})}
+      // the mask covers the line (a cubic stays inside its control points; a margin for the stroke), cut to the window:
+      // nothing outside the window shows anyway
+      const M=8,x0=Math.max(Math.min(...xs)-M,-M),x1=Math.min(Math.max(...xs)+M,innerWidth+M),y0=Math.max(Math.min(ay,by)-M,-M),y1=Math.min(Math.max(ay,by)+M,innerHeight+M);
+      mask=wireMask(w,tid,{x:x0-st.left,y:y0-st.top,w:Math.max(0,x1-x0),h:Math.max(0,y1-y0)},over)}
+    else wireMask(w,tid,null,[]);
+    setAttrs(w.path,{d,stroke:c,opacity:op,'stroke-dasharray':off?'4 4':null,mask,'data-crossing':mask?over.length:null});
+    setAttrs(w.a,{cx:ax-st.left,cy:ay-st.top,fill:c,opacity:op});setAttrs(w.b,{cx:bx-st.left,cy:by-st.top,fill:c});
+    drawn.push(w.g);
   }
-  svg.innerHTML=(defs?`<defs>${defs}</defs>`:'')+out;
+  // drop the lines no longer drawn, then put the rest in pane order (a move only when it changed)
+  for(const [tid,w] of wireEls)if(!drawn.includes(w.g)){w.g.remove();wireEls.delete(tid)}
+  for(const n of [...svg.childNodes])if(!drawn.includes(n))n.remove();
+  drawn.forEach((g,i)=>{if(svg.childNodes[i]!==g)svg.insertBefore(g,svg.childNodes[i]||null)});
 }
 
 
