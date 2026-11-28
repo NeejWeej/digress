@@ -447,15 +447,25 @@ def main():
         srcs = [s for l in lines if 'sources' in l for s in l['sources']]
         check(srcs == [{'title': 'Example source', 'url': 'https://example.com/a'}], f'Claude Code: sources relayed, non-web links dropped {srcs}')
         check(text == 'Let me look.\n\nFound it: [Example](https://example.com/a).', f'Claude Code: text before and after a search kept apart {text!r}')
+        # the CLI's "no visible output" nudge after a turn that already wrote its answer: the reply ends there
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'NUDGE'}]})
+        u = lines[-1].get('usage') or {}
+        check(text == 'The answer.' and lines[-1].get('done') and u.get('rounds') == 2 and u.get('out') == 7 and u.get('window') == 1000000,
+              f'Claude Code: a nudge after the answer was written ends the reply, so it isn’t written twice {text!r} {lines[-1]}')
+        wait_until(lambda: open(log).read().count('KILLED') >= 1)
+        check(open(log).read().count('KILLED') == 1, 'Claude Code: the CLI is stopped at the nudge rather than left writing the answer again')
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'NUDGEEMPTY'}]})
+        check(text == 'The answer, again.' and lines[-1].get('done'), f'Claude Code: a nudge when nothing was written yet is let through {text!r}')
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'FAILAUTH'}]})
         check('error' in lines[-1] and 'sign in' in lines[-1]['error'], f'Claude Code: sign-in problems explained: {lines[-1]}')
 
         # Stop kills the CLI; a dropped connection doesn't (the reply carries on: test_runs.py)
+        k0 = open(log).read().count('KILLED')
         c = http.client.HTTPConnection(base.split('//')[1]); c.request('POST', '/api/chat', json.dumps({'chat': 'a' * 32, 'messages': [{'role': 'user', 'content': 'SLOW'}]}), {'content-type': 'application/json'})
         r = c.getresponse(); r.readline(); c.close(); time.sleep(1)   # deliberate: a second for it to (wrongly) stop
-        check(open(log).read().count('KILLED') == 0, 'closing the request leaves the Claude Code process running')
-        req(base, 'POST', '/api/chat/stop', {'chat': 'a' * 32}); wait_until(lambda: open(log).read().count('KILLED') >= 1)
-        check(open(log).read().count('KILLED') == 1, 'Stop ends the Claude Code process')
+        check(open(log).read().count('KILLED') == k0, 'closing the request leaves the Claude Code process running')
+        req(base, 'POST', '/api/chat/stop', {'chat': 'a' * 32}); wait_until(lambda: open(log).read().count('KILLED') >= k0 + 1)
+        check(open(log).read().count('KILLED') == k0 + 1, 'Stop ends the Claude Code process')
 
         # storage
         check(req(base, 'PUT', '/api/store/convs/c1', {'title': 'A', 'n': 1})[0] == 200, 'store: put')

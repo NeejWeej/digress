@@ -91,6 +91,31 @@ process.stdin.on('end', async () => {
     }
     return;
   }
+  if (prompt.includes('NUDGE')) {
+    // what the real CLI does when a turn's last response has no text: the model answered, called a tool, then ended
+    // the turn with nothing more to say, and the CLI sends it "no visible output", so it writes the answer again.
+    // NUDGEEMPTY: the model wrote nothing before the call either, so the nudge is right and its reply is the answer.
+    const ev = (event) => emit({ type: 'stream_event', event }), empty = prompt.includes('NUDGEEMPTY');
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    if (!empty) {
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'The answer.' } });
+    }
+    ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'mcp__digress__suggest_card', input: {} } });
+    ev({ type: 'content_block_stop', index: 1 });
+    ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } });
+    emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'Added.' }] }] } });
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } });
+    emit({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Your previous response had no visible output. Please continue and produce a user-visible response.]' }] } });
+    if (!empty) await new Promise((r) => setTimeout(r, 5000));   // the next request takes a while: the server stops it before then (SIGTERM logs KILLED)
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'The answer, again.' } });
+    ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 7 } });
+    emit({ type: 'result', subtype: 'success', is_error: false, modelUsage, result: 'The answer, again.' });
+    return;
+  }
   if (prompt.includes('FAILAUTH')) {
     emit({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login' });
     process.exit(1);
