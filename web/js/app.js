@@ -99,7 +99,7 @@ const {
   openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
   isDigressFile, convMarkdown, openExport, importDigress, importShareHash,
-  connModal, closeConnections, syncPick, menuFor, modelsOpen, closeModels, openModelMenu,
+  connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
@@ -1415,7 +1415,7 @@ Object.assign(app, {
   tkcutEl, updateDocHeader, versionAfter, versionWhere, versionsOf, webSources,
   CANVAS_MOD, CARDS, DOC_MOD, MODEL_FAM, applyCam, applyConvLlm, cacheDocBlob,
   cam, cardsAfterReply, cardsOn, closeModels, confirmDeleteBranch, discardBlank,
-  docBlobCache, isBlank, keyClose, menuFor, metaOf, modelsOpen, openCards,
+  docBlobCache, isBlank, keyClose, modelMenuAnchor, metaOf, modelsOpen, openCards,
   openModelMenu, putCard, queueStream, refreshAll, refreshAnchorsFor, setZen,
   stickLlm, suggestCard, tabName, titleModel, toggleCollapse, trailText,
   BACK, KS, LOCAL_MSG, SIDEBAR_MOD, cardsChoice, closeThemes, contentOf, convInfo,

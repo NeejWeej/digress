@@ -89,6 +89,19 @@ test("every invalidate('key') has a redraw registered with onRedraw('key', fn), 
   assert.deepEqual(bad, [], bad.join('\n'));
 });
 
+test('a delegate stub only stands in for a function, never a value', () => {
+  // `const docView = (...a) => app.docView(...a)` made docView a function in panes.js: docView.current was
+  // undefined, so zooming the PDF never scrolled back to the page. A value is read as app.X where it's needed.
+  const bad = [];
+  for (const f of files) for (const m of strip(src[f]).matchAll(new RegExp(`\\bconst\\s+(${ID})\\s*=\\s*\\(\\.\\.\\.a\\)\\s*=>\\s*app\\.\\1\\(\\.\\.\\.a\\)`, 'g'))) {
+    const n = m[1], o = owner.get(n);
+    if (!o) continue;
+    const def = strip(src[o]).match(new RegExp(`(?:^|[^.\\w$])(?:const|let|var)\\s+${reEsc(n)}\\s*=\\s*(?!\\(\\.\\.\\.a\\)\\s*=>)([^;\\n]{0,60})`, 'm'));
+    if (def && !/^(?:async\b|function\b|\(|[\w$]+\s*=>)/.test(def[1].trim())) bad.push(`${f}: ${n} is a value in ${o} (${def[1].trim().slice(0, 40)}…): read it as app.${n} where it's needed (through a function if it's reassigned), not with a stub`);
+  }
+  assert.deepEqual(bad, [], bad.join('\n'));
+});
+
 const unused = [...registered].filter((n) => !files.some((f) => uses[f].has(n))).sort();
 const edges = new Map();   // "user -> owner" -> Set(names)
 for (const f of files) for (const [n] of uses[f]) {

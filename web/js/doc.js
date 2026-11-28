@@ -356,6 +356,9 @@ function renderDocPane(force){
 }
 function buildPdfPages(el,wrap){
   const st=docState;
+  // pages already shown (a zoom, a new width): the same pixel offset is somewhere else once they're resized, so note
+  // where the reading line is now, page and how far down it, and put it back on the new pages
+  const pb0=el.querySelector('.pb'),keep=wrap.querySelector('.dpage')&&pb0&&pb0.clientHeight?readingSpot():null;
   const p=(async()=>{
     const pdf=st&&st.pdf,pb=el.querySelector('.pb');if(!pdf)return;
     // never at the width of a pane that's hidden or being moved (0: the pages came out at the 260px minimum and, with
@@ -379,6 +382,7 @@ function buildPdfPages(el,wrap){
       pg.style.width=Math.round(v1.width*docView.scale)+'px';pg.style.height=Math.round(v1.height*docView.scale)+'px';
       pg.innerHTML=`<div class="pnum">${i}</div><button class="pask" data-pask="${i}" title="Open a side branch about this whole page; the AI gets an image of it">Ask about p. ${i}</button>`;wrap.appendChild(pg);docView.obs.observe(pg);
     }
+    if(keep)putDocSpot(keep);
     placeMark();resumeDoc();setTimeout(offerMark,300);
   })();
   docView.built=p;return p;

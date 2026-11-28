@@ -21,7 +21,7 @@ export function createSearch() {
   const keyClose = (...a) => app.keyClose(...a);
   const loadScript = (...a) => app.loadScript(...a);
   const markCur = (...a) => app.markCur(...a);
-  const menuFor = (...a) => app.menuFor(...a);
+  const modelMenuAnchor = (...a) => app.modelMenuAnchor(...a);
   const metaOf = (...a) => app.metaOf(...a);
   const modelsOpen = (...a) => app.modelsOpen(...a);
   const openConv = (...a) => app.openConv(...a);
@@ -279,7 +279,7 @@ function aiRows(box,rows){for(const r of rows){const i=PAL.results.length;PAL.re
 function findModelButton(){
   const b=document.createElement('button');b.type='button';b.className='paimodel';b.setAttribute('aria-haspopup','true');
   const id=findModel(),l=(io.llm.models().find(x=>x[0]===id)||[0,id])[1];b.textContent='Asks: '+l;b.title='The model Describe it instead asks (what you typed and titles; snippets only if you let it pick)';
-  b.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();if(modelsOpen()&&menuFor&&menuFor.anchor===b)return closeModels();
+  b.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();if(modelsOpen()&&modelMenuAnchor()===b)return closeModels();
     openModelMenu({anchor:b,find:true,cur:()=>findModel(),pick:(v)=>{settings.findModel=v||null;saveSettings();for(const x of document.querySelectorAll('.paimodel'))x.textContent='Asks: '+(io.llm.models().find(m=>m[0]===findModel())||[0,findModel()])[1]}})});
   b.addEventListener('mousedown',e=>e.stopPropagation());
   return b;
