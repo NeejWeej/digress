@@ -47,7 +47,7 @@ NOTED = """async tid=>{const s=(__digress.conv.ui.pspot||{})[tid];if(!s||s.at==n
   const pe=document.querySelector(`.pane[data-tid="${tid}"]`),pb=pe.querySelector('.pb'),r=pb.getBoundingClientRect();
   const c=document.caretRangeFromPoint?document.caretRangeFromPoint(r.left+pb.clientWidth/2,r.top+pb.clientHeight*0.15):null;if(!c)return true;
   const m=c.startContainer.parentElement&&c.startContainer.parentElement.closest('.msg');return !!m&&m.dataset.mid===s.mid&&charPos(m,c.startContainer,c.startOffset)===s.at}"""
-MATH = "document.querySelectorAll('.pane[data-tid=main] mjx-container').length>=2"
+MATH = "document.querySelectorAll('.pane[data-tid=main] .math .katex, .pane[data-tid=main] mjx-container').length>=2"
 
 def same(a, b):   # the same text at the reading line (a character either way), at the same height
     return bool(a and b and (a['text'][15:35] in b['text'] or b['text'][15:35] in a['text']) and abs(a['y'] - b['y']) <= 4)

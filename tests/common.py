@@ -40,14 +40,16 @@ def launch_args():
 
 
 def cached_math_page():
-    """A copy of the app that loads MathJax synchronously, the way a warm browser cache behaves."""
+    """A copy of the app that loads KaTeX synchronously, the way a warm browser cache behaves."""
     html = open(PAGE, encoding='utf-8').read()
-    marker = 'window.MathJax='
+    marker = '<script type="module" src="js/app.js"></script>'
     i = html.index(marker)
-    end = html.index('</script>', i) + len('</script>')
-    tag = '\n<script src="lib/mathjax@3.2.2/es5/tex-svg-full.js" integrity="sha384-4kE/rQ11E8xT9QgrCBTyvenkuPfQo8rXYQvJZuMgxyPOoUfpatjQPlgdv6V5yhUK" crossorigin="anonymous"></script>'
-    fast = html[:end] + tag + html[end:]
-    assert fast != html, 'MathJax config block not found'
+    css = re.search(r"'https://cdn\.jsdelivr\.net/npm/katex@[^']+katex\.min\.css':\['([^']+)','([^']+)'\]", html)
+    js = re.search(r"'https://cdn\.jsdelivr\.net/npm/katex@[^']+katex\.min\.js':\['([^']+)','([^']+)'\]", html)
+    assert css and js, 'KaTeX entries not found in LIBS'
+    tag = (f'<link rel="stylesheet" href="{css.group(1)}" integrity="{css.group(2)}" crossorigin="anonymous">\n'
+           f'<script src="{js.group(1)}" integrity="{js.group(2)}" crossorigin="anonymous"></script>\n')
+    fast = html[:i] + tag + html[i:]
     path = os.path.join(OUT, f'cached_math.{os.getpid()}.html')   # per process: tests run in parallel
     open(path, 'w', encoding='utf-8').write(fast)
     return path
@@ -68,7 +70,7 @@ def _lib_paths():
         pkg, _, file = re.match(LIB_RE, l).groups()
         try: css = open(ROOT + pkg + '/' + file, encoding='utf-8').read()
         except OSError: continue
-        out |= {l[:l.rindex('/') + 1] + f for f in re.findall(r'url\(\./(files/[\w.-]+\.woff2)\)', css)}
+        out |= {l[:l.rindex('/') + 1] + f for f in re.findall(r'url\((?:\./)?((?:files|fonts)/[\w.-]+\.woff2)\)', css)}
     return out
 LIB_PATHS = _lib_paths()
 
@@ -272,8 +274,8 @@ async def changed(pg, expr, action, timeout=10000):
     await pg.wait_for_function(f"b => JSON.stringify({expr}) !== b", arg=before, timeout=timeout)
 
 
-# MathJax has started (when math is present, window.__mathReady added its stylesheet and redrew) and every diagram is drawn
-DRAWN_JS = ("(!document.querySelector('span.math') || !!document.getElementById('MJX-SVG-styles')) && "
+# Math has loaded and rendered (KaTeX + any MathJax fallback) and every diagram is drawn
+DRAWN_JS = ("(!document.querySelector('span.math') || (!!window.katex && !document.querySelector('span.math.raw'))) && "
             "[...document.querySelectorAll('.mermaid-box')].every(b => b.dataset.done && b.querySelector('svg, pre'))")
 
 
@@ -328,6 +330,14 @@ CDN = {   # every library the page loads from a CDN, from node_modules
     'Readability.js': '@mozilla/readability/Readability.js', 'turndown@7.2.0/dist/turndown.js': 'turndown/dist/turndown.js',
     'turndown-plugin-gfm.js': 'turndown-plugin-gfm/dist/turndown-plugin-gfm.js',
     'html-to-image.js': 'html-to-image/dist/html-to-image.js',
+    'katex@0.19.1/dist/katex.min.js': 'katex/dist/katex.min.js',
+    'katex@0.19.1/dist/katex.min.css': 'katex/dist/katex.min.css',
+    'mathjax@3.2.2/es5/startup.js': 'mathjax/es5/startup.js',
+    'mathjax@3.2.2/es5/core.js': 'mathjax/es5/core.js',
+    'mathjax@3.2.2/es5/adaptors/liteDOM.js': 'mathjax/es5/adaptors/liteDOM.js',
+    'mathjax@3.2.2/es5/input/tex-full.js': 'mathjax/es5/input/tex-full.js',
+    'mathjax@3.2.2/es5/output/svg.js': 'mathjax/es5/output/svg.js',
+    'mathjax@3.2.2/es5/output/svg/fonts/tex.js': 'mathjax/es5/output/svg/fonts/tex.js',
     '@jitl/quickjs-ffi-types@0.32.0/dist/index.js': '@jitl/quickjs-ffi-types/dist/index.js',
     'quickjs-emscripten-core@0.32.0/dist/index.js': 'quickjs-emscripten-core/dist/index.js',
     '@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js': '@jitl/quickjs-singlefile-cjs-release-sync/dist/index.js',
@@ -357,7 +367,7 @@ async def goto_site(pg, site, path=''):
             ct = 'text/javascript; charset=utf-8' if f.endswith('.js') else (mimetypes.guess_type(f)[0] or 'application/octet-stream')
             return await r.fulfill(path=f, content_type=ct)
         for k, v in CDN.items():
-            if u.endswith(k): return await r.fulfill(path=ROOT + v, content_type='application/javascript', headers=CORS)
+            if u.endswith(k): return await r.fulfill(path=ROOT + v, content_type=lib_type(ROOT + v), headers=CORS)
         f = cdn_font(u)
         if f: return await r.fulfill(path=f, content_type=lib_type(f), headers=CORS)
         await r.abort()   # the demo makes no other requests

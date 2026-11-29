@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- The interactive diagrams' engine room (web/js/widget.js). The page opens this in an <iframe sandbox="allow-scripts">
+<!-- The sandbox (web/js/sandbox.js): where code handling what a model wrote runs, the interactive diagrams' engine
+     (web/js/widget.js) and MathJax's fallback (web/js/render.js). The page opens this in an <iframe sandbox="allow-scripts">
      (no allow-same-origin), so it runs in an opaque origin: no cookies, storage or API of Digress's. Its policy below
      (also sent as a header by the server and the demo) allows no connections at all, and the worker it starts, which
      runs QuickJS and the widgets' code, inherits it. So even code that broke out of QuickJS would find no network and
@@ -7,38 +8,48 @@
      allowed by its exact hash (no second request for an extension to block, no reliance on 'self' in an opaque origin):
      change it and the hash must change too (tests/test_widget_frame.py checks they match). -->
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZA4BIsyPiDZ4h/xTr1QECsKnpR76Xfy6ZDa9uJsW7Dk=' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-B1jTCf/E8zspucQOFgCAxSnc6recoRFHRFev0jBuNiY=' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Digress widgets</title>
 <script>
-// Runs in this page, a sandboxed frame with an opaque origin and no network (see its comment). Classic
-// script, not a module: a module worker doesn't start in an opaque origin, nor can one import blob: modules there.
-// The page sends the engine's files (CommonJS, already checked against their hashes) and the worker's code, with
-// a MessagePort; this joins them into one classic script behind a small require(), starts it as a worker, and hands
-// the worker the port, so the page and the worker talk directly. It never sees what the widgets do.
-/* global parent */
+// Runs in this page, a sandboxed frame with an opaque origin and no network (see its comment). It starts the workers
+// the page asks for (web/js/sandbox.js) and stops them; it never sees what they do. Each gets its files (already checked
+// against their hashes by the page) and its code, as one classic script: CommonJS files joined behind a small require()
+// ('cjs'), or each file a blob: URL it can importScripts from __urls ('scripts'). Classic, not module: a module worker
+// doesn't start in an opaque origin, nor can one import blob: modules here. The worker gets the page's port first.
 (function () {
   'use strict';
-  var started = false;
+  var ws = new Map();
+  var shim = 'var __m = {}, __f = {}; function __def(k, fn) { __f[k] = fn; }\n' +
+    'var __names = { "@jitl/quickjs-ffi-types": "ffit" };\n' +
+    // fs/path/url are only reached when a library thinks it's in Node, which it never is here
+    'function __req(k) { k = __names[k] || k; if (k === "fs" || k === "path" || k === "url") return {};' +
+    ' if (!__f[k]) throw new Error("Cannot find module " + k); if (__m[k]) return __m[k].exports;' +
+    ' var mod = { exports: {} }; __m[k] = mod; __f[k](mod, mod.exports, __req); return mod.exports; }\n';
+  var blob = function (t) { return URL.createObjectURL(new Blob([t], { type: 'text/javascript' })); };
   addEventListener('message', function (e) {
-    if (e.source !== parent || started || !e.data || !e.data.files || !e.ports || !e.ports[0]) return;
-    started = true;
-    var files = e.data.files, port = e.ports[0];
-    var defs = Object.keys(files).map(function (k) {
-      return '__def(' + JSON.stringify(k) + ', function (module, exports, require) {\n' + files[k] + '\n});';
-    }).join('\n');
-    var shim = 'var __m = {}, __f = {}; function __def(k, fn) { __f[k] = fn; }\n' +
-      'var __names = { "@jitl/quickjs-ffi-types": "ffit" };\n' +
-      // fs/path/url are only reached when the engine thinks it's in Node, which it never is here
-      'function __req(k) { k = __names[k] || k; if (k === "fs" || k === "path" || k === "url") return {};' +
-      ' if (!__f[k]) throw new Error("Cannot find module " + k); if (__m[k]) return __m[k].exports;' +
-      ' var mod = { exports: {} }; __m[k] = mod; __f[k](mod, mod.exports, __req); return mod.exports; }\n';
-    var url = URL.createObjectURL(new Blob([shim, defs, '\n', e.data.runtime], { type: 'text/javascript' }));
-    var w = new Worker(url, { name: 'digress-widgets' });
-    w.onmessage = function () { URL.revokeObjectURL(url); };   // it says it's up: its script isn't needed any more
-    w.onerror = function (ev) { parent.postMessage({ wgFrameError: 'its worker failed' + (ev && ev.message ? ': ' + ev.message : ' to start') + (ev && ev.lineno ? ' (line ' + ev.lineno + ')' : '') }, '*'); };
-    w.postMessage({ port: port }, [port]);
+    var d = e.data;
+    if (e.source !== parent || !d) return;
+    if (d.stop) { var old = ws.get(d.stop); if (old) { old.w.terminate(); old.urls.forEach(URL.revokeObjectURL); ws.delete(d.stop); } return; }
+    if (!d.start || ws.has(d.start) || !d.files || typeof d.runtime !== 'string' || !e.ports || !e.ports[0]) return;
+    var id = d.start, files = d.files, urls = [], src;
+    if (d.mode === 'scripts') {
+      var map = Object.create(null);
+      Object.keys(files).forEach(function (k) { map[k] = blob(files[k]); urls.push(map[k]); });
+      src = 'var __urls = ' + JSON.stringify(map) + ';\n' + d.runtime;
+    } else {
+      src = shim + Object.keys(files).map(function (k) {
+        return '__def(' + JSON.stringify(k) + ', function (module, exports, require) {\n' + files[k] + '\n});';
+      }).join('\n') + '\n' + d.runtime;
+    }
+    var url = blob(src);
+    var w = new Worker(url, { name: String(d.name || 'digress-sandbox') });
+    ws.set(id, { w: w, urls: urls.concat(url) });
+    // it says it's up once it has loaded what it needs: its blob: URLs can go
+    w.onmessage = function () { var x = ws.get(id); if (x) { x.urls.forEach(URL.revokeObjectURL); x.urls = []; } };
+    w.onerror = function (ev) { parent.postMessage({ id: id, wgFrameError: 'its worker failed' + (ev && ev.message ? ': ' + ev.message : ' to start') + (ev && ev.lineno ? ' (line ' + ev.lineno + ')' : '') }, '*'); };
+    w.postMessage({ port: e.ports[0] }, [e.ports[0]]);
   });
-  // anything its policy blocks is reported to the page, so a widget that can't start says why
+  // anything its policy blocks is reported to the page, so what can't start says why
   addEventListener('securitypolicyviolation', function (e) {
     parent.postMessage({ wgFrameError: 'blocked by its policy (' + e.effectiveDirective + (e.blockedURI ? ': ' + String(e.blockedURI).slice(0, 80) : '') + ')' }, '*');
   });

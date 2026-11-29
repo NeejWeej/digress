@@ -113,7 +113,7 @@ async def browser_checks(base, data_dir):
         await pg.select_option('#mSel', 'claude-opus-5-5')
         ta = pg.locator('.pane[data-tid="main"] textarea')
         await ta.fill('What is the gradient of x squared?'); await ta.press('Enter')
-        await pg.wait_for_selector('.pane[data-tid="main"] .msg.assistant mjx-container', timeout=15000)
+        await pg.wait_for_selector('.pane[data-tid="main"] .msg.assistant .math .katex, .pane[data-tid="main"] .msg.assistant mjx-container', timeout=15000)
         body = await pg.locator('.pane[data-tid="main"] .msg.assistant .body').first.text_content()
         check('model=claude-opus-5-5' in body, 'reply streamed into the app with the chosen model')
         await settled(pg, 1)

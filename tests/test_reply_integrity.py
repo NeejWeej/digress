@@ -56,13 +56,9 @@ async def main():
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('Explain it'); await answered(pg, ta.press('Enter'))
-        await pg.wait_for_function("() => !!(window.MathJax && window.MathJax.tex2svg)", timeout=30000)
-        # drawn again once MathJax has everything it may fetch for itself (its extensions load in the background: a formula
-        # that needs one fails at first, and draws on the next redraw, which is when \style and \href used to get through)
-        await pg.wait_for_function("() => !window.MathJax.loader || Object.values(MathJax.loader.versions || {}).length >= 0", timeout=30000)
-        await soon(pg, "() => !document.querySelector('script[src*=\"mathjax\"][src*=\"/input/tex/extensions/\"]:not([data-done])')")
+        await pg.wait_for_function("() => !!window.katex && [...document.querySelectorAll('.pane[data-tid=main] .msg.assistant .math')].every(m => !m.classList.contains('raw'))", timeout=30000)
         await pg.evaluate("try { __digress.refresh() } catch (e) { window.__refreshErr = String(e) }"); await frames(pg, 10)
-        print("math:", await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .msg.assistant .math')].map(m=>m.classList.contains('raw')?'raw:'+m.textContent:(m.querySelector('svg')?'svg':'?'))"))
+        print("math:", await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .msg.assistant .math')].map(m=>m.classList.contains('raw')?'raw:'+m.textContent:(m.querySelector('.katex')?'katex':m.querySelector('svg')?'svg':'?'))"))
         await frames(pg, 3)
         body = pg.locator('.pane[data-tid=main] .msg.assistant .body')
 

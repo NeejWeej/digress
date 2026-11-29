@@ -2,10 +2,44 @@
 import { esc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
+import { sandboxWorker, libText } from './sandbox.js';
+import { cacheGet, cacheSet } from './rcache.js';
 import { createWidgets } from './widget.js';
 
-const MATHJAX_CDN = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js';
-const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js';
+// Math: KaTeX draws it, synchronously, as it streams. A formula KaTeX can't parse (\begin{align} in $$…$$, \label,
+// MathJax-only commands) is drawn by MathJax instead, in a worker in the sandbox (sandbox.js), and kept (rcache.js).
+const KATEX_CDN = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';
+const KATEX_CSS = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';
+const MJ = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/', MJ_V = '3.2.2';
+const MJ_FILES = ['startup.js', 'core.js', 'adaptors/liteDOM.js', 'input/tex-full.js', 'output/svg.js', 'output/svg/fonts/tex.js'];
+// MathJax in a worker: no page there, so its lite adaptor; its own loader brings in its parts from the blob: URLs the
+// sandbox made of them (__urls). html (\style, \href, \class, \cssId) and require (\require) are off: what it draws
+// is inserted into the page, and is cleaned there too (cleanMath).
+const MJ_RUNTIME = `
+let PORT = null;
+self.MathJax = {
+  loader: { load: ['adaptors/liteDOM', 'input/tex-full', 'output/svg'], paths: { mathjax: 'MJ' },
+    require: (f) => { const u = __urls[String(f).replace(/^MJ\\//, '')]; if (!u) throw new Error('MathJax asked for ' + f); importScripts(u); return {}; } },
+  startup: { typeset: false, adaptor: 'liteAdaptor', document: '', pageReady: () => Promise.resolve() },
+  tex: { packages: { '[-]': ['html', 'require'] }, autoload: { html: [], require: [] } },
+  svg: { fontCache: 'local' },
+};
+self.onmessage = (e) => {
+  if (PORT || !e.data || !e.data.port) return;
+  PORT = e.data.port;
+  try { importScripts(__urls['startup.js']); } catch (err) { PORT.postMessage({ failed: String(err && err.message || err) }); return; }
+  MathJax.startup.promise.then(() => {
+    self.postMessage('up');
+    PORT.onmessage = async (ev) => {
+      const { id, t, d } = ev.data || {};
+      try { const n = await MathJax.tex2svgPromise(String(t), { display: !!d }); PORT.postMessage({ id, svg: MathJax.startup.adaptor.outerHTML(n) }); }
+      catch (err) { PORT.postMessage({ id, error: String(err && err.message || err).slice(0, 300) }); }
+    };
+    PORT.postMessage({ ready: true });
+  }, (err) => PORT.postMessage({ failed: String(err && err.message || err) }));
+};
+`;
+const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js', MERMAID_V = '11.17.2';
 
 export function protectMath(md, maths) {
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
@@ -43,23 +77,35 @@ export function copyText(text) {
 export function createRenderer() {
   marked.setOptions({ gfm: true, breaks: false });
 
+  // a stylesheet (by its CDN address, a key of LIBS): this server's copy, else the CDN's, both checked against its hash
+  function loadCss(cdn) {
+    const l = (window.LIBS || {})[cdn];
+    return new Promise((ok, no) => {
+      const add = (href) => {
+        const e = document.createElement('link');
+        e.rel = 'stylesheet'; e.href = href;
+        if (l) { e.integrity = l[1]; e.crossOrigin = 'anonymous'; }
+        e.onload = () => ok();
+        e.onerror = () => { e.remove(); if (l && href !== cdn) add(cdn); else no(new Error('Could not load ' + cdn)); };
+        document.head.appendChild(e);
+      };
+      add(l ? new URL(l[0], document.baseURI).href : cdn);
+    });
+  }
   let mathLoadP = null;
   function loadMath() {
     if (state.mathReady) return Promise.resolve();
-    if (window.MathJax && MathJax.tex2svg) {
-      window.__mathReady && window.__mathReady();
-      return Promise.resolve();
-    }
+    if (window.katex && window.__mathReady && document.querySelector('link[href*="katex"]')) { window.__mathReady(); return Promise.resolve(); }
     if (!mathLoadP) {
-      mathLoadP = app.loadScript(MATHJAX_CDN)
-        .then(() => { if (window.MathJax && MathJax.tex2svg && window.__mathReady) window.__mathReady(); })
+      mathLoadP = Promise.all([loadCss(KATEX_CSS), window.katex ? null : app.loadScript(KATEX_CDN)])
+        .then(() => { if (window.katex && window.__mathReady) window.__mathReady(); })
         .catch(() => { mathLoadP = null; });
     }
     return mathLoadP;
   }
 
   /* MathJax's output is inserted after the reply was sanitized, so it's cleaned itself: the html and require packages
-     are off (index.html), and in case anything like them gets through, only MathJax's own ids, references (#MJX-…,
+     are off (MJ_RUNTIME), and in case anything like them gets through, only MathJax's own ids, references (#MJX-…,
      its font cache) and mjx- classes survive, styles only if inert, and links are unwrapped. */
   function cleanMath(root) {
     for (const e of [root, ...root.querySelectorAll('*')]) {
@@ -75,16 +121,91 @@ export function createRenderer() {
     }
     return root;
   }
+  // KaTeX: trust off (no \href, \url, \htmlClass…), so its output is its own markup; a parse error → null (MathJax's turn)
+  const KOPTS = (d) => ({ displayMode: d, throwOnError: true, trust: false, strict: 'ignore', output: 'html', maxSize: 50, maxExpand: 1000 });
   const TEXC = new Map();
-  function texSvg(t, d) {
+  function texHtml(t, d) {
     const k = (d ? 'D' : 'I') + t;
-    let n = TEXC.get(k);
-    if (!n) {
-      n = cleanMath(MathJax.tex2svg(t, { display: d }));
-      if (TEXC.size > 300) TEXC.delete(TEXC.keys().next().value);
-      TEXC.set(k, n);
-    }
-    return n.cloneNode(true);
+    if (TEXC.has(k)) return TEXC.get(k);
+    let h = null;
+    try { h = katex.renderToString(t, KOPTS(d)); } catch (e) { h = null; }
+    memoSet(TEXC, k, h, 400);
+    return h;
+  }
+
+  // MathJax, for what KaTeX can't parse: in the sandbox, started when first needed and ended after a minute unused
+  const MJC = new Map(), MJP = new Map(), mjPend = new Map();
+  let mjP = null, mjW = null, mjIdle = 0, mjSeq = 1;
+  function mjStop(why) {
+    if (mjW) mjW.terminate();
+    mjW = null; mjP = null;
+    for (const p of mjPend.values()) p.no(new Error(why));
+    mjPend.clear();
+  }
+  function mjWorker() {
+    if (mjP) return mjP;
+    mjP = (async () => {
+      const files = {};
+      for (const f of MJ_FILES) files[f] = await libText(MJ + f);
+      const w = await sandboxWorker({ files, runtime: MJ_RUNTIME, mode: 'scripts', name: 'digress-mathjax' });
+      await new Promise((ok, no) => {
+        const t = setTimeout(() => { w.terminate(); no(new Error('MathJax didn’t start.')); }, 30000);
+        w.onerror = (m) => { clearTimeout(t); w.terminate(); no(new Error(m)); };
+        w.onmessage = (e) => {
+          if (e.data && e.data.ready) { clearTimeout(t); ok(); }
+          else if (e.data && e.data.failed) { clearTimeout(t); w.terminate(); no(new Error(e.data.failed)); }
+        };
+      });
+      w.onerror = (m) => mjStop(m);
+      w.onmessage = (e) => {
+        const m = e.data || {}, p = mjPend.get(m.id);
+        if (!p) return;
+        mjPend.delete(m.id);
+        clearTimeout(p.t);
+        m.error != null ? p.no(new Error(m.error)) : p.ok(String(m.svg || ''));
+        mjRest();
+      };
+      mjW = w;
+      return w;
+    })().catch((e) => { mjP = null; throw e; });
+    return mjP;
+  }
+  function mjRest() {
+    clearTimeout(mjIdle);
+    mjIdle = setTimeout(() => { if (!mjPend.size) mjStop('idle'); }, 60000);
+  }
+  // a formula drawn by MathJax, as cleaned markup: from memory, else this device's cache, else the worker
+  function mjSvg(t, d) {
+    const k = (d ? 'D' : 'I') + t;
+    if (MJP.has(k)) return MJP.get(k);
+    const p = (async () => {
+      const ck = `mj|${MJ_V}|${k}`;
+      let svg = await cacheGet(ck);
+      if (typeof svg !== 'string') {
+        const w = await mjWorker();
+        svg = await new Promise((ok, no) => {
+          const id = mjSeq++;
+          // a formula that never finishes (pathological macros) ends the worker; the next one starts it again
+          const t2 = setTimeout(() => { mjPend.delete(id); no(new Error('MathJax took too long.')); mjStop('too long'); }, 10000);
+          mjPend.set(id, { ok, no, t: t2 });
+          w.postMessage({ id, t, d });
+        });
+        svg = cleanMathString(svg);
+        if (svg) cacheSet(ck, svg);
+      } else svg = cleanMathString(svg);
+      if (!svg) throw new Error('MathJax drew nothing.');
+      memoSet(MJC, k, svg, 300);
+      return svg;
+    })();
+    p.catch(() => MJP.delete(k));
+    memoSet(MJP, k, p, 300);
+    return p;
+  }
+  function cleanMathString(svg) {
+    const tp = document.createElement('template');
+    tp.innerHTML = String(svg || '');
+    const root = tp.content.firstElementChild;
+    return root ? cleanMath(root).outerHTML : '';
   }
 
   /* What a model writes never makes the browser fetch anything by itself. A document being read can tell the model to
@@ -298,7 +419,14 @@ export function createRenderer() {
     el.querySelectorAll('span.math').forEach((s) => {
       const m = maths[+s.dataset.i];
       if (!m) return;
-      if (mReady) { try { s.appendChild(texSvg(m.t, m.d)); return; } catch (e) {} }
+      if (mReady) {
+        const h = texHtml(m.t, m.d);
+        if (h != null) { s.innerHTML = h; return; }
+        const k = (m.d ? 'D' : 'I') + m.t, done = MJC.get(k);
+        if (done) { s.innerHTML = done; return; }
+        // KaTeX can't: shown as written until MathJax (in the sandbox) has drawn it
+        mjSvg(m.t, m.d).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
+      }
       s.classList.add('raw');
       s.textContent = m.raw;
     });
@@ -382,35 +510,73 @@ export function createRenderer() {
     if (err) { box.querySelector('.mm-msg').textContent = err; box.dataset.err = err; }
   }
 
+  const MMC = new Map();
+  const mmThemeKey = () => `${document.documentElement.dataset.theme || ''}|${document.documentElement.dataset.mode || ''}`;
+
+  function showMermaidSvg(box, svg) {
+    box.classList.remove('mm-bad', 'mmz-on');
+    delete box.dataset.k;
+    const v = document.createElement('div');
+    v.className = 'mm-view';
+    v.append(purifyNoRemote(svg, {
+      USE_PROFILES: { svg: true, svgFilters: true, html: true },
+      ADD_TAGS: ['foreignObject', 'style'],
+      HTML_INTEGRATION_POINTS: { foreignobject: true },
+      RETURN_DOM_FRAGMENT: true,
+    }));
+    box.replaceChildren(v);
+    box.insertAdjacentHTML('beforeend', MM_BAR);
+  }
+
   async function renderMermaid(root) {
     widgets.renderWidgets(root);
     const boxes = [...root.querySelectorAll('.mermaid-box:not([data-done])')];
     if (!boxes.length) return;
-    await loadMermaid();
+    const theme = mmThemeKey();
+    const miss = [];
     for (const box of boxes) {
       if (box.dataset.done) continue;
-      box.dataset.done = '1';
-      if (!mermaidOk) { showMermaidSrc(box, 'The diagram library couldn’t load, so this is its source.'); continue; }
-      const id = 'mm' + rid();
-      try {
-        const { svg } = await mermaid.render(id, mermaidSrc.get(box) || '');
-        box.classList.remove('mm-bad', 'mmz-on');
-        delete box.dataset.k;
-        const v = document.createElement('div');
-        v.className = 'mm-view';
-        v.append(purifyNoRemote(svg, {
-          USE_PROFILES: { svg: true, svgFilters: true, html: true },
-          ADD_TAGS: ['foreignObject', 'style'],
-          HTML_INTEGRATION_POINTS: { foreignobject: true },
-          RETURN_DOM_FRAGMENT: true,
-        }));
-        box.replaceChildren(v);
-        box.insertAdjacentHTML('beforeend', MM_BAR);
-      } catch (e) {
-        showMermaidSrc(box, 'This diagram has a syntax error, so it can’t be drawn. Its source is below.', ((e && e.message) || String(e)).split('\n').slice(0, 3).join('\n'));
-        for (const x of [id, 'd' + id, 'i' + id]) {
-          const n = document.getElementById(x);
-          if (n && n.parentElement === document.body) n.remove();
+      const src = mermaidSrc.get(box) || '';
+      const k = `${theme}|${src}`;
+      let hit = MMC.get(k);
+      if (!hit) {
+        const stored = await cacheGet(`mm|${MERMAID_V}|${k}`);
+        if (mmThemeKey() !== theme) return;
+        if (stored && typeof stored.id === 'string' && typeof stored.svg === 'string') {
+          hit = stored;
+          memoSet(MMC, k, hit, 200);
+        }
+      }
+      if (hit) {
+        if (box.dataset.done) continue;
+        box.dataset.done = '1';
+        const newId = 'mm' + rid();
+        showMermaidSvg(box, hit.svg.split(hit.id).join(newId));
+      } else {
+        miss.push({ box, src, k });
+      }
+    }
+    if (miss.length) {
+      await loadMermaid();
+      if (mmThemeKey() !== theme) return;
+      for (const { box, src, k } of miss) {
+        if (box.dataset.done) continue;
+        box.dataset.done = '1';
+        if (!mermaidOk) { showMermaidSrc(box, 'The diagram library couldn’t load, so this is its source.'); continue; }
+        const id = 'mm' + rid();
+        try {
+          const { svg } = await mermaid.render(id, src);
+          if (mmThemeKey() !== theme) { delete box.dataset.done; return; }
+          showMermaidSvg(box, svg);
+          const entry = { id, svg };
+          memoSet(MMC, k, entry, 200);
+          cacheSet(`mm|${MERMAID_V}|${k}`, entry);
+        } catch (e) {
+          showMermaidSrc(box, 'This diagram has a syntax error, so it can’t be drawn. Its source is below.', ((e && e.message) || String(e)).split('\n').slice(0, 3).join('\n'));
+          for (const x of [id, 'd' + id, 'i' + id]) {
+            const n = document.getElementById(x);
+            if (n && n.parentElement === document.body) n.remove();
+          }
         }
       }
     }

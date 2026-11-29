@@ -367,7 +367,7 @@ function passageAt(low,near){
 }
 function showHit(root,scroller,terms,scale,before,near){
   if(!root||!scroller||!terms.length)return false;
-  const {nodes,text}=linedText(root,el=>el.closest('.acts,button,mjx-container,svg'));   // a PDF's lines read with a space between
+  const {nodes,text}=linedText(root,el=>el.closest('.acts,button,.math,mjx-container,svg'));   // a PDF's lines read with a space between
   // search within the result's passage when it can be found (so a word that's also earlier in the message
   // doesn't win); else the whole text
   const low=foldKeep(text),reg=near&&passageAt(low,foldKeep(near)),a=reg?Math.floor(reg[0]):0;   // folded, offsets kept: café = cafe

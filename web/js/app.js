@@ -1351,7 +1351,7 @@ function setTheme(id,keep){
   const was=document.documentElement.dataset.theme;id=applyTheme(id);
   if(keep){settings.theme=id;saveSettings();themeMenu.querySelectorAll('button[data-theme]').forEach(b=>b.setAttribute('aria-checked',b.dataset.theme===settings.theme?'true':'false'));themeHeads()}
   if(document.documentElement.dataset.theme!==was&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
-  if(document.documentElement.dataset.theme!==was&&isMermaidOk()){mermaidTheme();document.querySelectorAll('.mermaid-box[data-done]').forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}
+  if(document.documentElement.dataset.theme!==was){if(isMermaidOk())mermaidTheme();const ms=document.querySelectorAll('.mermaid-box[data-done]');if(ms.length){ms.forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}}
 }
 setTheme(settings.theme,true);
 function closeThemes(){if(!themeMenu.classList.contains('open'))return;themeMenu.classList.remove('open');themeB.setAttribute('aria-expanded','false');setTheme(settings.theme);setPdfLook(settings.pdf);setFont(settings.font)}
@@ -1524,7 +1524,6 @@ syncPick();
 /* ---------- boot ---------- */
 window.__mathReady=()=>{
   if(mathReady)return;mathReady=true;
-  try{document.head.appendChild(MathJax.svgStylesheet())}catch(e){}
   if(conv)for(const tid of conv.ui.open){try{renderPane(tid)}catch(e){console.warn(e)}}
   if(conv&&conv.doc&&state.docState&&state.docState.loaded&&state.docState.kind!=='pdf')renderDocPane(true);
   if(conv&&conv.ui.view==='canvas')renderCanvas();
@@ -1532,7 +1531,7 @@ window.__mathReady=()=>{
 };
 try{if(sessionStorage.getItem('digress:zen')==='1')setZen(true)}catch(e){}
 setConv(newConv());
-if(window.MathJax&&MathJax.tex2svg)window.__mathReady();
+if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathReady();
 {const ta=paneEls.get('main')&&paneEls.get('main').querySelector('textarea');ta&&ta.focus()}
 
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(e=>console.warn('offline support unavailable',e));

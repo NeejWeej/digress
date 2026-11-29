@@ -22,7 +22,7 @@ function installed(pkg) {
 }
 
 const LIB = /^((?:@[^/@]+\/)?[^/@]+)@([^/]+)\/(.+)$/;
-const FONT_FILE = /url\(\.\/(files\/[\w.-]+\.woff2)\)/g;
+const FONT_FILE = /url\((?:\.\/)?((?:files|fonts)\/[\w.-]+\.woff2)\)/g;
 
 // every /lib/ path that may be served: libs.json's, plus the font files its stylesheets name (read once, from the
 // installed copies)

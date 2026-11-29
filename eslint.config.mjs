@@ -36,7 +36,7 @@ export default [
         applyTheme: 'readonly', applyPdfLook: 'readonly', applyFont: 'readonly',
         PROMPTS: 'readonly', ThreadOps: 'readonly',
         marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly',
-        MathJax: 'readonly', mermaid: 'readonly', pdfjsLib: 'readonly',
+        MathJax: 'readonly', katex: 'readonly', mermaid: 'readonly', pdfjsLib: 'readonly',
         MiniSearch: 'readonly', Readability: 'readonly', TurndownService: 'readonly',
         turndownPluginGfm: 'readonly', htmlToImage: 'readonly',
       },
