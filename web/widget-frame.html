@@ -8,7 +8,7 @@
      allowed by its exact hash (no second request for an extension to block, no reliance on 'self' in an opaque origin):
      change it and the hash must change too (tests/test_widget_frame.py checks they match). -->
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jgVftlcMJHsgomuIp8peC6UNJshNsiROEE6t807vwdM=' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-B1jTCf/E8zspucQOFgCAxSnc6recoRFHRFev0jBuNiY=' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Digress widgets</title>
 <script>
 // Runs in this page, a sandboxed frame with an opaque origin and no network (see its comment). It starts the workers
@@ -18,7 +18,7 @@
 // doesn't start in an opaque origin, nor can one import blob: modules here. The worker gets the page's port first.
 (function () {
   'use strict';
-  var ws = {};
+  var ws = new Map();
   var shim = 'var __m = {}, __f = {}; function __def(k, fn) { __f[k] = fn; }\n' +
     'var __names = { "@jitl/quickjs-ffi-types": "ffit" };\n' +
     // fs/path/url are only reached when a library thinks it's in Node, which it never is here
@@ -29,11 +29,11 @@
   addEventListener('message', function (e) {
     var d = e.data;
     if (e.source !== parent || !d) return;
-    if (d.stop) { var old = ws[d.stop]; if (old) { old.w.terminate(); old.urls.forEach(URL.revokeObjectURL); delete ws[d.stop]; } return; }
-    if (!d.start || ws[d.start] || !d.files || typeof d.runtime !== 'string' || !e.ports || !e.ports[0]) return;
+    if (d.stop) { var old = ws.get(d.stop); if (old) { old.w.terminate(); old.urls.forEach(URL.revokeObjectURL); ws.delete(d.stop); } return; }
+    if (!d.start || ws.has(d.start) || !d.files || typeof d.runtime !== 'string' || !e.ports || !e.ports[0]) return;
     var id = d.start, files = d.files, urls = [], src;
     if (d.mode === 'scripts') {
-      var map = {};
+      var map = Object.create(null);
       Object.keys(files).forEach(function (k) { map[k] = blob(files[k]); urls.push(map[k]); });
       src = 'var __urls = ' + JSON.stringify(map) + ';\n' + d.runtime;
     } else {
@@ -43,9 +43,9 @@
     }
     var url = blob(src);
     var w = new Worker(url, { name: String(d.name || 'digress-sandbox') });
-    ws[id] = { w: w, urls: urls.concat(url) };
+    ws.set(id, { w: w, urls: urls.concat(url) });
     // it says it's up once it has loaded what it needs: its blob: URLs can go
-    w.onmessage = function () { var x = ws[id]; if (x) { x.urls.forEach(URL.revokeObjectURL); x.urls = []; } };
+    w.onmessage = function () { var x = ws.get(id); if (x) { x.urls.forEach(URL.revokeObjectURL); x.urls = []; } };
     w.onerror = function (ev) { parent.postMessage({ id: id, wgFrameError: 'its worker failed' + (ev && ev.message ? ': ' + ev.message : ' to start') + (ev && ev.lineno ? ' (line ' + ev.lineno + ')' : '') }, '*'); };
     w.postMessage({ port: e.ports[0] }, [e.ports[0]]);
   });
