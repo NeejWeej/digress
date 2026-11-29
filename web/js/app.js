@@ -228,6 +228,7 @@ const KEYS=[
     [["Mod+'"],'Canvas, or back to the panes',['Mod+Quote']],
     [["Mod+Shift+'"],'Switch Columns and Rows',['Mod+Shift+Quote']],
     [['Mod+\\'],'Collapse the pane you’re in, or expand it again',['Mod+Backslash']],
+    [['Mod+Alt+\\'],'Collapse the other panes, or restore them',['Mod+Alt+Backslash']],
     [['Mod+Shift+\\'],'Close the pane you’re in (the toast can undo it)',['Mod+Shift+Backslash']],
     [['?'],'Show or hide this list',['Shift+Slash']],
   ]],

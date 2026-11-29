@@ -443,11 +443,13 @@ async function goBack(){
   document.addEventListener('keydown',e=>{if(!state.conv||!(e.metaKey||e.ctrlKey)||e.altKey||(e.code!=='Quote'&&e.key!=="'"))return;e.preventDefault();
     if(e.shiftKey)setView(state.conv.ui.layout==='rows'?'cols':'rows');else setView(state.conv.ui.view==='canvas'?state.conv.ui.layout:'canvas')},true);
   // ⌘\ / Ctrl+\: collapse the current pane to a strip, or expand it (on the canvas: shrink or expand the selected
-  // card); with Shift: close it. See curPane.
-  document.addEventListener('keydown',e=>{if(!state.conv||!(e.metaKey||e.ctrlKey)||e.altKey||(e.code!=='Backslash'&&e.key!=='\\'))return;e.preventDefault();
+  // card); with Shift: close it. With Alt in panes: toggle Collapse others.
+  document.addEventListener('keydown',e=>{if(!state.conv||!(e.metaKey||e.ctrlKey)||(e.code!=='Backslash'&&e.key!=='\\'))return;
+    if(e.altKey&&(e.shiftKey||e.getModifierState('AltGraph')||state.conv.ui.view==='canvas'||state.conv.ui.open.length<2))return;
+    e.preventDefault();
     if(state.conv.ui.view==='canvas'){const sel=cvState().sel,b=!e.shiftKey&&sel&&$(`#cv .cnode[data-ctid="${sel}"] [data-cact=exp]`);if(b)b.click();return}
     const tid=curPane();if(!tid)return;
-    if(e.shiftKey)keyClose(tid);else{toggleCollapse(tid);markCur()}},true);
+    if(e.altKey)app.toggleFocus(tid);else if(e.shiftKey)keyClose(tid);else{toggleCollapse(tid);markCur()}},true);
   const mac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
   document.querySelectorAll('.kmod').forEach(k=>k.textContent=mac?'⌘':'Ctrl+');
   document.querySelectorAll('.kshift').forEach(k=>k.textContent=mac?'⇧':'Shift+');
