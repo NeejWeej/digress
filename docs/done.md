@@ -76,3 +76,12 @@ no dependencies) instead of a JSON file per conversation, card and layout; older
 first start and moved to `data/_legacy_json/`. Search runs on the server with FTS5 (BM25 ranking, with a
 typo-tolerant fallback through `fts5vocab`), advertised by `search:true` in `/api/health`; the demo, which has no
 server, keeps using `MiniSearch` in the browser.
+
+## Interactive diagrams, full screen and beside the conversation
+
+A reply can carry an interactive diagram (a ```` ```widget ```` block): a small program the model writes, run
+sealed in QuickJS (a JavaScript engine compiled to WebAssembly) in a worker, with no network and no access to the
+page, the conversations or any key; all it can return is markup, sanitized more strictly than a reply. The page
+draws its Play/Step/speed controls (for a program that unfolds in steps), zoom, start over and its code. Any
+diagram, image or widget can open full screen (wheel and pinch zoom, drag to move) or stay beside the
+conversation in a resizable panel on the right while you read and ask.

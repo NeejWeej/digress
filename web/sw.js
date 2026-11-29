@@ -39,6 +39,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (LIBS.test(req.url)) return e.respondWith(cacheFirst(req));
   if (url.origin !== self.location.origin) return;
+  // the app's own page only: the widgets' sandboxed frame is a navigation too, and keeping it under the page's key
+  // replaced the app's offline copy with that frame
+  if (req.mode === 'navigate' && /\/widget-frame\.html$/.test(url.pathname)) return;
   if (req.mode === 'navigate') return e.respondWith(networkFirst(req, new URL('./', self.registration.scope).href));
   if (/\/(prompts|threads)\.js$|\/js\/[^/]+\.js$|\/styles\.css$/.test(url.pathname)) return e.respondWith(networkFirst(req, url.origin + url.pathname));
   if (/\/api\/files\/[a-f0-9]{32}$/.test(url.pathname)) return e.respondWith(cacheFirst(req));

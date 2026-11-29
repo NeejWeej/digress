@@ -2,6 +2,7 @@
 import { esc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
+import { createWidgets } from './widget.js';
 
 const MATHJAX_CDN = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js';
 const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js';
@@ -57,12 +58,29 @@ export function createRenderer() {
     return mathLoadP;
   }
 
+  /* MathJax's output is inserted after the reply was sanitized, so it's cleaned itself: the html and require packages
+     are off (index.html), and in case anything like them gets through, only MathJax's own ids, references (#MJX-…,
+     its font cache) and mjx- classes survive, styles only if inert, and links are unwrapped. */
+  function cleanMath(root) {
+    for (const e of [root, ...root.querySelectorAll('*')]) {
+      if (e.localName === 'a' && e !== root) { e.replaceWith(...e.childNodes); continue; }
+      for (const at of [...e.attributes]) {
+        const k = at.name.toLowerCase(), v = at.value;
+        if (k === 'id' ? !/^MJX-/.test(v)
+          : (k === 'href' || k === 'xlink:href') ? !/^#MJX-/.test(v)
+          : k === 'class' ? !/^mjx-[\w-]+(?:\s+mjx-[\w-]+)*$/.test(v.trim())
+          : k === 'style' ? /url|expression|\\|@|position|z-index|inset|top|left|right|bottom|transform/i.test(v)
+          : /^on/i.test(k)) e.removeAttribute(at.name);
+      }
+    }
+    return root;
+  }
   const TEXC = new Map();
   function texSvg(t, d) {
     const k = (d ? 'D' : 'I') + t;
     let n = TEXC.get(k);
     if (!n) {
-      n = MathJax.tex2svg(t, { display: d });
+      n = cleanMath(MathJax.tex2svg(t, { display: d }));
       if (TEXC.size > 300) TEXC.delete(TEXC.keys().next().value);
       TEXC.set(k, n);
     }
@@ -82,19 +100,40 @@ export function createRenderer() {
     if (!v || v[0] === '#' || /^(data|blob):/i.test(v)) return true;
     try { return new URL(v, location.href).origin === location.origin; } catch (e) { return false; }
   };
-  const cssRemote = (css) => /\\|@import|image-set|src\s*:/i.test(css) || [...css.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi)].some((x) => !nearUrl(x[2]));
+  // CSS loads a url( even without its closing parenthesis (up to the end of the declaration or sheet), so every
+  // url( must be a complete one pointing here: one that isn't, or is left over, counts as remote.
+  const URL_RE = /url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
+  const cssRemote = (css) => /\\|@import|image-set|src\s*:/i.test(css) || [...css.matchAll(URL_RE)].some((x) => !nearUrl(x[2])) || /url\s*\(/i.test(css.replace(URL_RE, ''));
 
   DOMPurify.addHook('uponSanitizeElement', (n, d) => {
     if (noRemote && d.tagName === 'style' && cssRemote(n.textContent || '')) n.textContent = '';
+  });
+  DOMPurify.addHook('uponSanitizeElement', (n, d) => {
+    // a reply's input: only Markdown's task-list checkbox (a text field could pose as the app asking for a key)
+    if (noRemote === 'reply' && d.tagName === 'input' && (n.getAttribute && (n.getAttribute('type') || '').toLowerCase()) !== 'checkbox' && n.parentNode) n.parentNode.removeChild(n);
   });
   DOMPurify.addHook('afterSanitizeAttributes', (n) => {
     if (!noRemote || !n.attributes) return;
     const tag = n.nodeName.toLowerCase();
     for (const a of [...n.attributes]) {
       const k = a.name.toLowerCase(), v = a.value;
-      if (k === 'style' || /url\s*\(/i.test(v)) {
-        if (cssRemote(v)) n.removeAttribute(a.name);
-      } else if (['srcset', 'poster', 'background', 'ping', 'lowsrc', 'dynsrc'].includes(k)) {
+      // a reply's own markup: no class but Markdown's language-* on code (the app's handlers and styles key on classes),
+      // and inline style only from a short list of harmless properties (nothing that positions, layers or moves it)
+      if (noRemote === 'reply' && k === 'class') {
+        const keep = v.split(/\s+/).filter((c) => /^language-[\w+#.-]+$/.test(c)).join(' ');
+        keep ? n.setAttribute('class', keep) : n.removeAttribute('class');
+        continue;
+      }
+      if (noRemote === 'reply' && k === 'style') {
+        const keep = replyStyle(v);
+        if (!keep) { n.removeAttribute(a.name); continue; }
+        if (keep !== v) n.setAttribute('style', keep);
+      }
+      const val = n.getAttribute(a.name);
+      if (val == null) continue;
+      if ((k === 'style' || /url\s*\(/i.test(val)) && cssRemote(val)) { n.removeAttribute(a.name); if (tag === 'img' && k === 'src' && !nearUrl(val)) n.setAttribute('data-rsrc', val); continue; }
+      // (a src or href is judged by where it points, even when it also looks like CSS: "…?u=url(#x)" once slipped past)
+      if (['srcset', 'poster', 'background', 'ping', 'lowsrc', 'dynsrc'].includes(k)) {
         if (k === 'srcset' && tag === 'img' && !n.getAttribute('src')) {
           const u = v.trim().split(/\s+/)[0];
           if (u && !nearUrl(u)) n.setAttribute('data-rsrc', u);
@@ -108,9 +147,21 @@ export function createRenderer() {
     }
   });
 
+  // inline styles a reply may keep: nothing that can position, layer, move or size it over the app
+  const REPLY_CSS = new Set(['color', 'background-color', 'text-align', 'font-weight', 'font-style', 'text-decoration', 'vertical-align', 'white-space', 'padding', 'border', 'border-radius', 'font-variant', 'letter-spacing', 'list-style-type']);
+  function replyStyle(css) {
+    return css.split(';').map((d) => d.trim()).filter((d) => {
+      const i = d.indexOf(':');
+      return i > 0 && REPLY_CSS.has(d.slice(0, i).trim().toLowerCase()) && !/url\s*\(|expression|\\|@/i.test(d);
+    }).join('; ');
+  }
+  // what a reply's own markup may contain (Markdown plus a little HTML): none of the app's hooks, no stylesheets, forms or
+  // ids, since the app's click handlers act on data- attributes and classes, and getElementById finds the first id
+  const REPLY_CFG = { FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'option', 'button', 'dialog', 'template', 'slot', 'iframe', 'frame', 'object', 'embed', 'base', 'meta', 'link'], FORBID_ATTR: ['id', 'name', 'formaction', 'form', 'popover', 'popovertarget', 'popovertargetaction', 'autofocus', 'contenteditable', 'tabindex', 'accesskey'], ALLOW_DATA_ATTR: false };
+  // a reply (cfg left out) gets REPLY_CFG; Mermaid's own svg passes its config and keeps its styles and ids
   const purifyNoRemote = (html, cfg) => {
-    noRemote = true;
-    try { return DOMPurify.sanitize(html, cfg); } finally { noRemote = false; }
+    noRemote = cfg ? true : 'reply';
+    try { return DOMPurify.sanitize(html, cfg || REPLY_CFG); } finally { noRemote = false; }
   };
 
   const RIMG_OK = new Set();
@@ -151,7 +202,7 @@ export function createRenderer() {
 
   const MM_BAR = `<div class="mm-bar"><span class="mm-ctl"><button type="button" data-mmz="out" title="Zoom out">${ic('minus')}</button><button type="button" data-mmz="in" title="Zoom in">${ic('plus')}</button><button type="button" data-mmz="fit" title="Fit the whole diagram">${ic('fit')}</button><span class="mm-sep"></span>` +
     [['l', 'left'], ['u', 'up'], ['d', 'down'], ['r', 'right']].map(([d, w]) => `<button type="button" data-mmz="${d}" title="Move ${w} (hold to keep going)">${ic('a' + d)}</button>`).join('') +
-    `</span><button type="button" class="mm-tog" data-mmz="tog" title="Zoom into this diagram" aria-expanded="false">${ic('zoom')}</button></div>`;
+    `</span><button type="button" class="mm-tog" data-mmz="tog" title="Zoom into this diagram" aria-expanded="false">${ic('zoom')}</button><button type="button" class="mm-tog mm-full mm-side" data-mmz="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="mm-tog mm-full" data-mmz="full" title="Full screen (Esc to close)">${ic('expand')}</button></div>`;
 
   function rimgBox(url, alt) {
     const box = document.createElement('span');
@@ -229,6 +280,7 @@ export function createRenderer() {
 
   let mermaidReady = null, mermaidOk = false;
   const mermaidSrc = new WeakMap();
+  const widgets = createWidgets({ openSide: (o) => openSide(o), closeSide: () => closeSide() });
 
   function renderRich(el, md, final, o = {}) {
     if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; }
@@ -254,7 +306,9 @@ export function createRenderer() {
     const openCode = !final && ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? codes[codes.length - 1] : null;
     codes.forEach((code) => {
       const lang = ((code.className || '').match(/language-(\S+)/) || [])[1];
-      if (lang === 'mermaid') {
+      if (lang === 'widget' && !o.doc) {
+        code.parentElement.replaceWith(widgets.makeBox(code.textContent, final));
+      } else if (lang === 'mermaid') {
         const box = document.createElement('div');
         box.className = 'mermaid-box';
         mermaidSrc.set(box, code.textContent);
@@ -277,7 +331,7 @@ export function createRenderer() {
         if (cpyPress && cpyPress.b === prev) cpyPress.moved = true;
       }
     });
-    el.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+    el.querySelectorAll('a').forEach((a) => { if (a.namespaceURI === 'http://www.w3.org/1999/xhtml') { a.target = '_blank'; a.rel = 'noopener'; } });   // an svg <a> has no settable target: setting it threw and stopped the whole pane drawing
     if (!o.doc && !el.classList.contains('docbody')) app.linkPages(el, { doc: state.conv && state.conv.doc });
   }
 
@@ -329,6 +383,7 @@ export function createRenderer() {
   }
 
   async function renderMermaid(root) {
+    widgets.renderWidgets(root);
     const boxes = [...root.querySelectorAll('.mermaid-box:not([data-done])')];
     if (!boxes.length) return;
     await loadMermaid();
@@ -406,6 +461,231 @@ export function createRenderer() {
     b('d').disabled = !D;
   }
 
+  /* Pan and zoom a copy of a diagram or image inside `stage` (full screen, and the side panel): there's no chat
+     behind it there, so the wheel, a trackpad pinch (ctrl+wheel) and a two-finger pinch zoom around the pointer and
+     dragging pans (a CSS transform from the top left). It fits itself again when the stage changes size, unless the
+     reader has zoomed or moved it. `onTap` is a press that didn't move, outside the drawing. */
+  function panZoom(stage, src, o = {}) {
+    const node = src.cloneNode(true);
+    node.removeAttribute('style');   // keeps its id: Mermaid's styles inside it are scoped to that id
+    node.classList.add('dg-node');
+    stage.appendChild(node);
+    const v = { k: 1, x: 0, y: 0, touched: false };
+    const put = () => { node.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`; if (o.onZoom) o.onZoom(v.k); };
+    function fit() {
+      const r = stage.getBoundingClientRect(), vb = node.viewBox && node.viewBox.baseVal, pad = o.pad ?? 24;
+      if (!r.width || !r.height) return;
+      const sr = src.getBoundingClientRect();
+      const nw = (vb && vb.width) || node.naturalWidth || sr.width || 400;
+      const nh = (vb && vb.height) || node.naturalHeight || sr.height || 300;
+      let sc = Math.min((r.width - 2 * pad) / nw, (r.height - 2 * pad) / nh);
+      if (o.maxScale) sc = Math.min(sc, o.maxScale * (sr.width ? sr.width / nw : 1));
+      const w = nw * sc, h = nh * sc;
+      node.style.width = w + 'px'; node.style.height = h + 'px';
+      v.k = 1; v.x = (r.width - w) / 2; v.y = o.top ? pad : (r.height - h) / 2; v.touched = false;
+      put();
+    }
+    function zoom(f, cx, cy) {
+      const r = stage.getBoundingClientRect();
+      if (cx == null) { cx = r.width / 2; cy = r.height / 2; }
+      const k = Math.max(0.25, Math.min(12, v.k * f));
+      f = k / v.k;
+      v.x = cx - (cx - v.x) * f; v.y = cy - (cy - v.y) * f; v.k = k; v.touched = true;
+      put();
+    }
+    function pan(dx, dy) { v.x += dx; v.y += dy; v.touched = true; put(); }
+    if (node.tagName === 'IMG' && !node.complete) node.addEventListener('load', fit, { once: true });
+    const ro = new ResizeObserver(() => { if (!v.touched) fit(); });
+    ro.observe(stage);
+    stage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = stage.getBoundingClientRect();
+      zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    const pts = new Map();
+    let moved = 0, pinch = 0, onNode = false;
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      e.stopPropagation();
+      if (!pts.size) onNode = node.contains(e.target);   // where the press began: once captured, the release's target is the stage
+      stage.setPointerCapture(e.pointerId);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      moved = 0;
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+      stage.classList.add('dg-drag');
+    });
+    stage.addEventListener('pointermove', (e) => {
+      const p = pts.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (pts.size === 1) { pan(dx, dy); return; }
+      const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), r = stage.getBoundingClientRect();
+      if (pinch) zoom(d / pinch, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+      pinch = d;
+    });
+    const up = (e) => {
+      if (!pts.delete(e.pointerId)) return;
+      if (pts.size < 2) pinch = 0;
+      if (!pts.size) {
+        stage.classList.remove('dg-drag');
+        if (moved < 4 && e.type === 'pointerup' && !onNode && o.onTap) o.onTap();
+      }
+    };
+    stage.addEventListener('pointerup', up);
+    stage.addEventListener('pointercancel', up);
+    stage.addEventListener('dblclick', (e) => { const r = stage.getBoundingClientRect(); v.k > 1.01 ? fit() : zoom(2.5, e.clientX - r.left, e.clientY - r.top); });
+    requestAnimationFrame(fit);
+    fit();
+    return { node, fit, zoom, pan, k: () => v.k, destroy: () => ro.disconnect() };
+  }
+
+  const ZOOM_BAR = (x) => `<button type="button" data-dg="out" title="Zoom out (−)">${ic('minus')}</button><span class="dg-pct"></span><button type="button" data-dg="in" title="Zoom in (+)">${ic('plus')}</button><button type="button" data-dg="fit" title="Fit (0)">${ic('fit')}</button>${x}`;
+  function zoomKeys(pz, e) {
+    const k = e.key;
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;   // the app's own shortcuts still work here
+    if (k === '+' || k === '=') pz.zoom(1.5);
+    else if (k === '-' || k === '_') pz.zoom(1 / 1.5);
+    else if (k === '0') pz.fit();
+    else if (k.startsWith('Arrow')) pz.pan(-({ ArrowLeft: -60, ArrowRight: 60 }[k] || 0), -({ ArrowUp: -60, ArrowDown: 60 }[k] || 0));
+    else return false;
+    return true;
+  }
+  function zoomBarClick(pz, e, onX) {
+    const b = e.target.closest('[data-dg]');
+    if (!b) return;
+    const a = b.dataset.dg;
+    if (a === 'x') onX(); else if (a === 'fit') pz.fit(); else if (a === 'in' || a === 'out') pz.zoom(a === 'in' ? 1.5 : 1 / 1.5);
+  }
+
+  /* Full screen: a copy of the diagram (or image) over the whole window. Esc, ✕ or a click on the backdrop closes
+     it (closeTopmost too, through the overlay's __close). */
+  function fullView(src, what) {
+    const ov = document.createElement('div');
+    ov.className = 'dg-over';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-label', 'The ' + what + ', full screen');
+    ov.innerHTML = `<div class="dg-stage"></div><div class="dg-bar">${ZOOM_BAR(`<span class="mm-sep"></span><button type="button" data-dg="x" title="Close (Esc)">${ic('x')}</button>`)}</div>`;
+    document.body.appendChild(ov);
+    const pct = ov.querySelector('.dg-pct');
+    const pz = panZoom(ov.firstChild, src, { pad: 24, onTap: () => close(), onZoom: (k) => { pct.textContent = Math.round(k * 100) + '%'; } });
+    ov.querySelector('.dg-bar').addEventListener('click', (e) => zoomBarClick(pz, e, close));
+    pct.title = 'Zoom level: click to type one';
+    pct.addEventListener('click', () => app.editZoom(pct, pz.k(), (z) => pz.zoom(z / pz.k()), 25, 1200));
+    const key = (e) => {
+      if (e.key === 'Escape') close();
+      else if (!zoomKeys(pz, e)) return;
+      e.preventDefault(); e.stopPropagation();
+    };
+    addEventListener('keydown', key, true);
+    function close() { pz.destroy(); removeEventListener('keydown', key, true); ov.remove(); }
+    ov.__close = close;
+    ov.querySelector('[data-dg="x"]').focus({ preventScroll: true });
+  }
+
+  /* Beside the conversation: a panel docked to the right of the window, the panes (or canvas) narrower beside it.
+     One at a time, for this page only: nothing is saved, and switching conversations closes it. It holds a copy of a
+     diagram or image (pan and zoom it there, or open it full screen), or a widget itself (moved, still running,
+     and put back in its reply when the panel closes). Its width is this device's (localStorage dg:sidew). */
+  let side = null;
+  const SIDE_W = 'dg:sidew', SIDE_MIN = 280;
+  const sideMax = () => Math.max(SIDE_MIN, innerWidth - 420);
+  const appEl = () => document.getElementById('app');
+  function relayout() {
+    invalidate('wires');
+    setTimeout(() => { invalidate('wires'); if (state.conv && state.conv.ui && state.conv.ui.view === 'canvas' && app.applyCam) app.applyCam(); }, 60);
+  }
+  function setSideW(w) {
+    w = Math.round(Math.max(SIDE_MIN, Math.min(sideMax(), w)));
+    appEl().style.setProperty('--dgw', w + 'px');
+    return w;
+  }
+  // where a diagram came from: its thread and reply (a pane's or a canvas card's)
+  function whereFrom(n) {
+    const t = n.closest('[data-tid]') || n.closest('[data-ctid]'), m = n.closest('[data-mid]') || n.closest('[data-cmid]');
+    const tid = t && (t.dataset.tid || t.dataset.ctid), th = tid && state.conv && state.conv.threads[tid];
+    return th ? { tid, mid: m && (m.dataset.mid || m.dataset.cmid), name: tid === 'main' ? 'Main thread' : th.title || 'Branch' } : null;
+  }
+  // back to the reply it came from: its pane (opened if it isn't) scrolled to it, which flashes; on the canvas, its card
+  function backTo(f) {
+    if (!f || !state.conv || !state.conv.threads[f.tid]) return;
+    if (state.conv.ui && state.conv.ui.view === 'canvas') { if (app.focusCard) app.focusCard(f.tid); return; }
+    if (app.revealPane) app.revealPane(f.tid);
+    if (f.mid && app.revealMsg) app.revealMsg(f.tid, f.mid);
+  }
+  function openSide({ el, title, kind, src, onClose }) {
+    const from = whereFrom(el || src);
+    closeSide();
+    const p = document.createElement('aside');
+    p.className = 'dg-side';
+    p.setAttribute('aria-label', title + ', beside the conversation');
+    p.innerHTML = `<div class="dg-sgrip" title="Drag to resize · double-click for the default width"></div><div class="dg-shead">${from ? `<button type="button" class="dg-from" data-dg="back" title="Back to the reply it came from">${ic('back')}<span></span></button>` : ''}<span class="dg-stitle"></span>${kind === 'copy' ? ZOOM_BAR('') + `<button type="button" data-dg="full" title="Full screen">${ic('expand')}</button>` : ''}<button type="button" data-dg="x" title="Close: put it back in the reply (Esc)">${ic('x')}</button></div><div class="dg-sbody"></div>`;
+    p.querySelector('.dg-stitle').textContent = title;
+    if (from) p.querySelector('.dg-from span').textContent = from.name;
+    const body = p.querySelector('.dg-sbody');
+    let w = 440;
+    try { w = +localStorage.getItem(SIDE_W) || 440; } catch (e) {}
+    setSideW(w);
+    appEl().appendChild(p);
+    appEl().classList.add('dgside');
+    let pz = null;
+    if (kind === 'copy') {
+      body.classList.add('dg-stage');
+      const pct = p.querySelector('.dg-pct');
+      pz = panZoom(body, src, { pad: 16, top: true, maxScale: 1.6, onZoom: (k) => { pct.textContent = Math.round(k * 100) + '%'; } });
+      pct.title = 'Zoom level: click to type one';
+      pct.addEventListener('click', () => app.editZoom(pct, pz.k(), (z) => pz.zoom(z / pz.k()), 25, 1200));
+    } else body.appendChild(el);
+    side = { p, pz, onClose, conv: state.conv && state.conv.id, src, from };
+    p.querySelector('.dg-shead').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dg]');
+      if (!b) return;
+      if (b.dataset.dg === 'full') { fullView(src, title.toLowerCase()); return; }
+      if (b.dataset.dg === 'back') { backTo(side.from); return; }
+      zoomBarClick(pz, e, closeSide);
+    });
+    const grip = p.querySelector('.dg-sgrip');
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      p.classList.add('dg-resizing');
+      const x0 = e.clientX, w0 = p.getBoundingClientRect().width;
+      const mv = (ev) => { setSideW(w0 + (x0 - ev.clientX)); invalidate('wires'); };
+      const end = () => {
+        p.classList.remove('dg-resizing');
+        grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end);
+        try { localStorage.setItem(SIDE_W, String(Math.round(p.getBoundingClientRect().width))); } catch (er) {}
+        relayout();
+      };
+      grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+    });
+    grip.addEventListener('dblclick', () => { setSideW(440); try { localStorage.removeItem(SIDE_W); } catch (e) {} relayout(); });
+    p.__close = closeSide;
+    relayout();
+    return p;
+  }
+  function closeSide() {
+    if (!side) return false;
+    const s = side;
+    side = null;
+    if (s.pz) s.pz.destroy();
+    s.p.remove();
+    appEl().classList.remove('dgside');
+    if (s.onClose) s.onClose();
+    relayout();
+    return true;
+  }
+  // it belongs to one conversation, and needs room beside the panes
+  setInterval(() => { if (side && (!state.conv || state.conv.id !== side.conv)) closeSide(); }, 500);
+  addEventListener('resize', () => { if (side && innerWidth < 760) closeSide(); else if (side) setSideW(side.p.getBoundingClientRect().width); });
+  addEventListener('keydown', (e) => {
+    if (!side || document.querySelector('.dg-over,.wg-over,.lightbox')) return;
+    if (!e.target.closest || !e.target.closest('.dg-side')) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSide(); return; }
+    if (side.pz && zoomKeys(side.pz, e)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
   const MM_DIR = { l: [-1, 0], r: [1, 0], u: [0, -1], d: [0, 1] };
   function mmMove(box, d, frac, smooth) {
     const v = box.querySelector('.mm-view');
@@ -420,6 +700,13 @@ export function createRenderer() {
   function mmAct(btn) {
     const box = btn.closest('.mermaid-box,.rimgbox'), a = btn.dataset.mmz;
     if (!box) return;
+    if (a === 'full' || a === 'side') {
+      const n = box.querySelector('.mm-view > svg, .mm-view > img'), img = box.classList.contains('rimgbox');
+      if (!n) return;
+      if (a === 'full') fullView(n, img ? 'image' : 'diagram');
+      else openSide({ kind: 'copy', src: n, title: img ? 'Image' : 'Diagram' });
+      return;
+    }
     if (a === 'tog') {
       const on = box.classList.toggle('mmz-on'), what = box.classList.contains('rimgbox') ? 'image' : 'diagram';
       btn.setAttribute('aria-expanded', on);
@@ -476,5 +763,6 @@ export function createRenderer() {
     mermaidSrc,
     isMermaidOk: () => mermaidOk,
     mmAct,
+    closeSide,
   };
 }

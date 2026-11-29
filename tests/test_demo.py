@@ -214,6 +214,13 @@ async def main():
             check('_headers CSP removes unsafe-inline from script-src and uses sha256 hashes',
                   "'unsafe-inline'" not in script_src and "'sha256-" in script_src, script_src)
 
+            blocks = {b.split('\n', 1)[0].strip(): b for b in headers_txt.split('\n\n') if b.strip()}
+            fb = blocks.get('/widget-frame.html', '')
+            frame_csp = next((ln.split('Content-Security-Policy:', 1)[1].strip() for ln in fb.splitlines() if ln.strip().startswith('Content-Security-Policy:')), '')
+            check('the main page’s policy allows no blob: scripts and no WebAssembly (the widgets’ engine only runs in its frame)', "blob:" not in script_src and 'wasm' not in script_src, script_src)
+            check('…and the frame’s rule comes after /*, detaches the site’s policy and framing ban, and allows no connections',
+                  headers_txt.index('/widget-frame.html') > headers_txt.index('/*') and '! Content-Security-Policy' in fb and '! X-Frame-Options' in fb
+                  and "connect-src 'none'" in frame_csp and "frame-ancestors 'self'" in frame_csp, fb)
             # Verify the built demo actually opens and renders its sample PDF with the generated _headers CSP enforced
             csp_ctx = await b.new_context(viewport={'width': 1280, 'height': 860}, ignore_https_errors=True, service_workers='block')
             csp_pg = await csp_ctx.new_page()
@@ -230,13 +237,23 @@ async def main():
                     if os.path.isdir(f): f = os.path.join(f, 'index.html')
                     if not os.path.isfile(f): return await r.fulfill(status=404, body='not found')
                     ct = 'text/javascript; charset=utf-8' if f.endswith(('.js', '.mjs')) else (mimetypes.guess_type(f)[0] or 'application/octet-stream')
-                    return await r.fulfill(path=f, content_type=ct, headers={'Content-Security-Policy': csp_line})
+                    # the frame gets its own rule (after /*, detaching the site's policy), as Cloudflare serves it
+                    return await r.fulfill(path=f, content_type=ct, headers={'Content-Security-Policy': frame_csp if f.endswith('widget-frame.html') else csp_line})
                 return await r.abort()
             await csp_pg.route('**/*', csp_route)
             await csp_pg.goto(csp_url)
             await csp_pg.locator('.dpage canvas').first.wait_for(state='visible', timeout=15000)
             await csp_pg.locator('.dpage .textLayer span').first.wait_for(timeout=15000)
             check('built demo renders its sample PDF under the generated _headers CSP', not csp_errs, csp_errs[:3])
+            # the sample's interactive diagram: its engine runs in its frame, under the frame's own rule, and steps (a policy
+            # that blocks it shows the widget's error, not a page error)
+            await csp_pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=30000)
+            wb = csp_pg.locator('.pane[data-tid=main] .wg-box')
+            check('…and its interactive diagram starts under that CSP', not await wb.evaluate("b=>b.classList.contains('wg-bad')") and await wb.locator('.wg-stage svg rect').count() >= 1000, await wb.evaluate("b=>b.dataset.err||''"))
+            await wb.scroll_into_view_if_needed(); await wb.locator('[data-wga=next]').click()
+            await csp_pg.wait_for_function("()=>/Some are ill/.test(document.querySelector('.pane[data-tid=main] .wg-box .w-note').textContent)", timeout=10000)
+            check('…and steps', True)
+            check('…without a CSP error', not csp_errs, csp_errs[:3])
             await csp_ctx.close()
 
             # Lock/Forget during an in-flight Gemini tool-call run aborts it and sends zero further Gemini requests;

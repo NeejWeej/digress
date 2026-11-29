@@ -171,6 +171,11 @@ async def build(b, takeaways, recording):
             # flashcards stay off, as they are unless you turn them on (the prepared cards are there for anyone who does)
             # leave the document, the main thread and the first branch open; the second is a click away (its chip)
             await pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last.locator('.ph [data-act=close]').click(); await frames(pg)
+            # an interactive diagram (a widget): the reading's numbers to play with, and a word on why it's safe
+            mta = pg.locator('.pane[data-tid=main] textarea')
+            await mta.fill('Can I play with these numbers myself?'); await answered(pg, mta.press('Enter'))
+            await pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=30000)
+            must(not await pg.locator('.pane[data-tid=main] .wg-box.wg-bad').count() and await pg.locator('.pane[data-tid=main] .wg-box .wg-play').is_visible(), 'the widget in the sample did not start, or has no Play')
             await pg.locator('.pane[data-tid=main] .pb').evaluate('e=>e.scrollTop=0'); await frames(pg)
             await soon(pg, "()=>__digress.sync.sent&&!document.querySelector('#status').textContent.includes('Saving')")
             await pg.wait_for_timeout(800)   # (deliberate: let the last saves and the layout land)

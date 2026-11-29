@@ -49,6 +49,8 @@ fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 // Cloudflare Workers static-asset headers: strict CSP without 'unsafe-inline' for scripts
 // (exact SHA-256 hashes of the fixed inline boot scripts in web/index.html are computed at build time),
 // connect-src allows only self + Gemini for browser BYOK, no-cache on app files, immutable on /lib/*.
+const FRAME_CSP = (fs.readFileSync(path.join(OUT, 'widget-frame.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
+if (!FRAME_CSP) throw new Error('web/widget-frame.html has no Content-Security-Policy meta tag');
 const scriptHashes = [];
 for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
   const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
@@ -64,6 +66,14 @@ fs.writeFileSync(path.join(OUT, '_headers'), [
   '',
   '/lib/*',
   '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  // the interactive diagrams' engine room (web/widget-frame.html): its own policy, from its meta tag (no connections;
+  // WebAssembly and a blob: worker allowed only there), framed only by this site. After /*, so its detaches (!) apply.
+  '/widget-frame.html',
+  '  ! Content-Security-Policy',
+  '  ! X-Frame-Options',
+  `  Content-Security-Policy: ${FRAME_CSP}; frame-ancestors 'self'`,
+  '  X-Frame-Options: SAMEORIGIN',
   '',
 ].join('\n'));
 console.log('demo site built in', OUT);

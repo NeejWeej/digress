@@ -24,16 +24,7 @@ Ideas that aren't built yet, written down so they aren't lost. What's already bu
   and of Start over use it), but a side question would need a way to keep its prefix (what the passage was) in the text.
 - **Live updates between devices:** a tab catches up when it comes back to the foreground, not while two
   screens are both in view. A server-sent event per conversation would do it, if that ever matters.
-- **Bigger diagrams:** a diagram is drawn no wider than its message and at most 60% of the window's height; the
-  zoom strip only magnifies it inside that box. Two ways to make it really bigger:
-  - **Full screen:** a button beside the 🔍 opens it over the whole window, where the wheel, a trackpad pinch or
-    a finger pinch zoom it and dragging moves it (no chat behind it to scroll); Esc, a click outside or back
-    closes it (`closeTopmost`). Also covers phones, where the canvas takes the pinch and a diagram in a card
-    can't be zoomed now.
-  - **Beside the rest:** pop the diagram out into its own pane (Columns/Rows) or card (canvas), resizable like
-    any other, so it stays large next to the conversation that discusses it. It would follow the message
-    (redrawn from its source, not copied), and close without changing anything.
-  On the canvas, the 60% cap could also follow the card's height, so resizing a card enlarges its diagrams.
+- **Bigger diagrams on the canvas:** the 60% height cap could follow a card's height, so resizing a card enlarges its diagrams (Full screen and Beside the conversation cover the rest).
 
 ## Long conversations and big documents
 

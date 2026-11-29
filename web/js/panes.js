@@ -275,7 +275,7 @@ function paneEl(tid){
    went, the window resized): text re-wraps at once, and the same scroll offset would point somewhere else. As you
    scroll, a pane notes what's at its reading line (the message, the paragraph in it, how far into that) or that it's
    at the bottom; a width change puts that back. Safari has no scroll anchoring of its own, and Chrome's misses this. */
-const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,mjx-container[display],img,hr';
+const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,.wg-box,mjx-container[display],img,hr';
 function paneSpotNow(pb){
   if(pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
   const top=pb.getBoundingClientRect().top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
@@ -628,14 +628,14 @@ function applyPaneZoom(tid){
 }
 // Click a zoom percentage to type one instead of stepping with − / +: Enter or clicking away applies it
 // (kept within 50–300%), Esc cancels.
-function editZoom(label,current,apply){
+function editZoom(label,current,apply,lo=50,hi=300){   // lo/hi in percent (a pane's 50–300; diagrams go further)
   if(label.nextElementSibling&&label.nextElementSibling.classList.contains('zin'))return;
   const inp=document.createElement('input');inp.className='zin';inp.type='text';inp.inputMode='numeric';inp.autocomplete='off';
   inp.value=Math.round(current*100);inp.setAttribute('aria-label','Zoom level, in percent');
   label.style.display='none';label.after(inp);inp.focus();inp.select();
   let done=false;
   const finish=(ok)=>{if(done)return;done=true;const n=parseFloat(inp.value.replace(/[^\d.]/g,''));inp.remove();label.style.display='';
-    if(ok&&n>0&&Math.round(n)!==Math.round(current*100))apply(Math.min(300,Math.max(50,n))/100)};
+    if(ok&&n>0&&Math.round(n)!==Math.round(current*100))apply(Math.min(hi,Math.max(lo,n))/100)};
   inp.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();finish(true)}else if(e.key==='Escape'){e.preventDefault();finish(false)}});
   inp.addEventListener('blur',()=>finish(true));
   ['click','pointerdown','mousedown','dblclick'].forEach(t=>inp.addEventListener(t,e=>e.stopPropagation()));

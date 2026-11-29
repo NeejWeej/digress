@@ -42,6 +42,10 @@ window.LIBS={
   'https://cdn.jsdelivr.net/npm/turndown@7.2.0/dist/turndown.js':['lib/turndown@7.2.0/dist/turndown.js','sha384-OGauEFaI5hnS8jXK4qdSGShAUAObMBKoLXgcL1ORhRh7ulx5jPZH35qVpacIEA4Z'],
   'https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js':['lib/html-to-image@1.11.13/dist/html-to-image.js','sha384-Tha/42qsYmpYmQ07pX+nJzkKumO0BzKJxK/uzVc7xyBQxVCUgQBhQIG8L7vXK+9C'],
   'https://cdn.jsdelivr.net/npm/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js':['lib/turndown-plugin-gfm@1.0.2/dist/turndown-plugin-gfm.js','sha384-2TroN1N6OfLQ+K4qttptnIfMREzUlMa3hW/nZqDZXv7Sm9BkESfGEupDEqCbzyRl'],
+  'https://cdn.jsdelivr.net/npm/@jitl/quickjs-ffi-types@0.32.0/dist/index.js':['lib/@jitl/quickjs-ffi-types@0.32.0/dist/index.js','sha384-Y8EWEsjBW8kPz9A+JC8AGDveEdymhKWkZOcpVMkFQ6ySSGvCCMUS8nkbYcoRsOoB'],
+  'https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@0.32.0/dist/index.js':['lib/quickjs-emscripten-core@0.32.0/dist/index.js','sha384-6ICrA1DXMaLahZjYzIHTvJKEpjwXmuig8QKUStXzV5vvsMDoWSf+Jgnk212EBdXb'],
+  'https://cdn.jsdelivr.net/npm/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js':['lib/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js','sha384-S5GFzKuSVKnQfSb9lGORRT83DmPOfRXa/J1Kc5qWqVkjKrFviKQIM6wfb4e3lKMh'],
+  'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.js':['lib/@dagrejs/dagre@3.1.4/dist/dagre.min.js','sha384-9S64SA+FeRWrlHinPqBXeMUJZHBwwSce4iOoGlSTD92vhopLo3y2N5jIBj0xF5o3'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/index.css':['lib/@fontsource-variable/inter@5.3.0/index.css','sha384-ZTIcl2CmY0wyM9ANOhomBco7rEUIlWztf6lGcLKCocKUrIgGCsfisuZyE+hadW8K'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.1/opsz.css':['lib/@fontsource-variable/source-serif-4@5.3.1/opsz.css','sha384-Ktdk96S1doSfVUF+A/SL6weKFW02MkWdMs7nF4jF8911fTOBtkpfEG/j5dNTdfCu'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.1/opsz-italic.css':['lib/@fontsource-variable/source-serif-4@5.3.1/opsz-italic.css','sha384-E4O6zmht8FYvPd86XLa0A/YqSVbj8hkmkNQ6AgFev+P4t+I8amS3Myp9vk0z0N6Z'],
@@ -204,7 +208,7 @@ window.libElsewhere=function(el){for(var k in LIBS)if(LIBS[k][0]===el.getAttribu
 <script src="prompts.js"></script>
 <script src="threads.js"></script>
 <script>
-window.MathJax={svg:{fontCache:'local'},startup:{typeset:false,ready(){MathJax.startup.defaultReady();MathJax.startup.promise.then(()=>{window.__mathReady&&window.__mathReady()})}}};
+window.MathJax={tex:{packages:{'[-]':['html','require']},autoload:{html:[],require:[]}},svg:{fontCache:'local'},startup:{typeset:false,ready(){MathJax.startup.defaultReady();MathJax.startup.promise.then(()=>{window.__mathReady&&window.__mathReady()})}}};
 </script>
 <script type="module" src="js/app.js"></script>
 </body>

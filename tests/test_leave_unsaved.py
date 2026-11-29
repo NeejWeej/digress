@@ -102,7 +102,7 @@ async def main():
                 st, body = req(base, 'GET', f'/api/store/convs/{cid}')
                 return json.loads(body).get('title') if st == 200 else None
             check(await poll(lambda: stored() == 'Real left'), 'real server: leaving anyway, the rename is saved', stored())
-            check(dialogs == ['beforeunload'], 'real server: reloading right after a rename asks first', dialogs)
+            check(await poll(lambda: dialogs == ['beforeunload']), 'real server: reloading right after a rename asks first', dialogs)
             check(await soon(pg, "id => (document.querySelector(`#side [data-conv='${id}'] .t`) || {}).innerText === 'Real left'", cid, timeout=15000), 'real server: …and the page shows it after the reload')
             await ctx.close()
 

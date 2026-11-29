@@ -2,7 +2,7 @@
    diagrams and markers), so they survive re-rendering and don't depend on how the browser
    turns a selection into text. */
 export const textWalker = (root) => document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-  acceptNode: n => n.parentElement && n.parentElement.closest('svg,.math,.mermaid-box,mjx-container,sup.fn') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  acceptNode: n => n.parentElement && n.parentElement.closest('svg,.math,.mermaid-box,.wg-box,.wg-away,mjx-container,sup.fn') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
 });
 export const nonWs = (s) => s.replace(/\s+/g, '').length;
 export const flatLen = (root) => { const w = textWalker(root); let n, c = 0; while ((n = w.nextNode())) c += nonWs(n.nodeValue); return c; };

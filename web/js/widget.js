@@ -1,0 +1,745 @@
+// Interactive diagrams ("widgets") in replies: a ```widget block is a small program the model wrote, run sealed.
+//
+// Why it's safe (agents/rendering.md, Widgets): the model's code runs in QuickJS, a JavaScript interpreter compiled to
+// WebAssembly, inside a worker. Inside QuickJS there is nothing but the language itself: no fetch, no DOM, no
+// location, no timers, no WebRTC, no access to the page, its storage or Digress's connectors (and so no API key).
+// Nothing is passed in but the widget's own source and the reader's clicks, drags and slider values. The only thing
+// that comes out is markup, which this page sanitizes much more strictly than a reply (no links, images, styles,
+// remote url()s, data- attributes the app acts on, or classes the app styles) before drawing it. So even a widget a
+// prompt-injected model wrote to leak the conversation has no way to send anything anywhere.
+// And in depth: the worker itself is started inside widget-frame.html, a sandboxed frame with an opaque origin whose
+// policy allows no connections, so even code that broke out of QuickJS would find no network and nothing of Digress's.
+//
+// The contract the model writes to (PROMPTS.howDigress): init() → state, view(state) → svg/html string,
+// update(state, event) → state, optionally tick(state, dt) for animation. The page keeps the state as JSON, so a
+// widget killed for running too long, or redrawn with its reply, picks up where it was.
+import { app, ic, state } from './state.js';
+
+// The engine as CommonJS (a classic worker in an opaque origin can't load ES modules): fetched here, each from this
+// server or else the CDN, checked against LIBS' hash, and joined into one script in the frame (web/widget-frame.html).
+const FILES = {
+  ffit: 'https://cdn.jsdelivr.net/npm/@jitl/quickjs-ffi-types@0.32.0/dist/index.js',
+  core: 'https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@0.32.0/dist/index.js',
+  variant: 'https://cdn.jsdelivr.net/npm/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js',   // the WebAssembly inlined: nothing to fetch later
+};
+
+// layout(): dagre (the layered graph layout Mermaid uses too), loaded into a widget's sandbox only if it calls layout(
+const DAGRE = 'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.js';
+const usesLayout = (src) => /\blayout\s*\(/.test(src);
+
+const LIMIT = { open: 4000, event: 1500, tick: 1000 };   // the page's watchdog: no answer in time ends the worker
+const MAX_OUT = 300000, MAX_NODES = 6000, MAX_STATE = 200000, MAX_SAVED = 100;
+
+async function libText(cdn) {
+  const l = (window.LIBS || {})[cdn];
+  const get = async (u) => { const r = await fetch(u, l ? { integrity: l[1] } : {}); if (!r.ok) throw new Error('Could not load ' + u); return r.text(); };
+  if (!l) return get(cdn);
+  try { return await get(new URL(l[0], document.baseURI).href); } catch (_) { return get(cdn); }
+}
+
+// The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here. A
+// classic script (after the frame's require()); it talks to the page over the port the frame hands it.
+const WORKER = () => `
+let Q = null, PORT = null;
+const postMessage = (m) => PORT.postMessage(m);
+self.onmessage = (e) => {
+  if (PORT || !e.data || !e.data.port) return;
+  PORT = e.data.port;
+  self.postMessage('up');   // to the frame: its blob URL can go
+  const { newQuickJSWASMModuleFromVariant } = __req('core'), v = __req('variant');
+  newQuickJSWASMModuleFromVariant(v.default || v).then((q) => { Q = q; PORT.onmessage = handle; PORT.postMessage({ ready: true }); },
+    (err) => PORT.postMessage({ failed: String(err && err.message || err) }));
+};
+const PRELUDE = ${JSON.stringify(PRELUDE)};
+const W = new Map(), LIB = {};
+// dagre wants structuredClone, a browser API QuickJS doesn't have: it gets a plain deep copy, for its own use only
+const LIBWRAP = { dagre: (t) => 'globalThis.__dagre=(function(structuredClone){' + t + '\\n;return dagre})(function sc(v){if(v===null||typeof v!=="object")return v;if(Array.isArray(v))return v.map(sc);if(v instanceof Map)return new Map([...v].map(function(e){return [e[0],sc(e[1])]}));if(v instanceof Set)return new Set([...v].map(sc));var o={};for(var k in v)if(Object.prototype.hasOwnProperty.call(v,k))o[k]=sc(v[k]);return o});""' };
+function close(id){ const w = W.get(id); if (!w) return; W.delete(id); try { w.ctx.dispose() } catch (e) {} try { w.rt.dispose() } catch (e) {} }
+function run(w, code, ms){
+  const end = Date.now() + ms;
+  w.rt.setInterruptHandler(() => Date.now() > end);
+  const r = w.ctx.evalCode(code, 'widget.js');
+  if (r.error) {
+    const e = w.ctx.dump(r.error); r.error.dispose();
+    const msg = e && typeof e === 'object' ? ((e.name ? e.name + ': ' : '') + (e.message || '') + (e.stack ? '\\n' + String(e.stack).split('\\n').slice(0, 3).join('\\n') : '')) : String(e);
+    throw new Error(/interrupted/i.test(msg) ? 'It ran longer than ' + ms + ' ms, so it was stopped.' : msg);
+  }
+  const v = w.ctx.dump(r.value); r.value.dispose(); return typeof v === 'string' ? v : '';
+}
+// What a step returned, checked here, outside QuickJS: a widget can redefine anything in its own sandbox (the prelude's
+// __step included), so its limits are kept by this code, before anything is sent to the page.
+function checked(out) {
+  if (!out) return '';
+  if (out.length > ${MAX_OUT + MAX_STATE + 4096}) throw new Error('What it returned is too big.');
+  let r;
+  try { r = JSON.parse(out); } catch (e) { throw new Error('What it returned isn’t valid.'); }
+  if (!r || typeof r !== 'object') throw new Error('What it returned isn’t valid.');
+  if (r.end) return '{"end":true}';
+  const v = typeof r.v === 'string' ? r.v : '';
+  if (v.length > ${MAX_OUT}) throw new Error('Its drawing is too big (' + v.length + ' characters; at most ${MAX_OUT}).');
+  const s = typeof r.s === 'string' && r.s.length <= ${MAX_STATE} ? r.s : null;
+  return JSON.stringify({ v, s, t: r.t === true, p: r.p === true });
+}
+function handle(e) {
+  const m = e.data;
+  if (m.op === 'close') return close(m.id);
+  if (m.op === 'lib') { LIB[m.name] = m.src; postMessage({ id: m.id, seq: m.seq, out: '' }); return; }
+  try {
+    let w = W.get(m.id), out;
+    if (m.op === 'open') {
+      close(m.id);
+      const rt = Q.newRuntime(); rt.setMemoryLimit(64 * 1024 * 1024); rt.setMaxStackSize(512 * 1024);
+      w = { rt, ctx: rt.newContext() }; W.set(m.id, w);
+      run(w, PRELUDE, 200);
+      for (const n of m.libs || []) { if (!LIB[n]) throw new Error('The ' + n + ' library is missing.'); run(w, LIBWRAP[n](LIB[n]), 1500); }
+      run(w, m.src + '\\n;""', 1500);
+      out = m.state != null ? run(w, '__step("restore",' + JSON.stringify(m.state) + ')', 1500) : run(w, '__step("init","")', 1500);
+    } else if (!w) throw new Error('This widget was closed.');
+    else out = run(w, '__step(' + JSON.stringify(m.op) + ',' + JSON.stringify(String(m.arg)) + ')', m.op === 'tick' ? 100 : 500);
+    postMessage({ id: m.id, seq: m.seq, out: checked(out) });
+  } catch (err) {
+    close(m.id);
+    postMessage({ id: m.id, seq: m.seq, error: String(err && err.message || err).slice(0, 600) });
+  }
+}
+`;
+
+// Runs inside QuickJS, before the widget's own code.
+const PRELUDE = `
+var __s;
+function esc(x){ return String(x).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+var __lay = {}, __layN = [];
+function __r(x){ return Math.round(x * 10) / 10; }
+function edgePath(p){
+  if (!p || !p.length) return '';
+  var d = 'M' + __r(p[0].x) + ' ' + __r(p[0].y), i;
+  if (p.length === 2) return d + ' L' + __r(p[1].x) + ' ' + __r(p[1].y);
+  for (i = 1; i < p.length - 1; i++) {
+    var last = i === p.length - 2, ex = last ? p[i + 1].x : (p[i].x + p[i + 1].x) / 2, ey = last ? p[i + 1].y : (p[i].y + p[i + 1].y) / 2;
+    d += ' Q' + __r(p[i].x) + ' ' + __r(p[i].y) + ' ' + __r(ex) + ' ' + __r(ey);
+  }
+  return d;
+}
+function layout(g){
+  if (typeof __dagre === 'undefined') throw new Error('layout() is not available here.');
+  g = g || {};
+  var key = JSON.stringify(g);
+  if (!__lay[key]) {
+    var G = new __dagre.graphlib.Graph({ multigraph: true });
+    G.setGraph({ rankdir: g.dir || 'TB', nodesep: g.gap || 24, ranksep: g.rankGap || 44, edgesep: 12, marginx: 6, marginy: 6 });
+    G.setDefaultEdgeLabel(function(){ return {}; });
+    (g.nodes || []).forEach(function(n){
+      var label = String(n.label != null ? n.label : n.id), lines = label.split('\\n');
+      var w = n.w || Math.max(44, Math.max.apply(null, lines.map(function(l){ return l.length; })) * 7.2 + 26), h = n.h || lines.length * 16 + 18;
+      G.setNode(String(n.id), { width: w, height: h });
+    });
+    (g.edges || []).forEach(function(e, i){
+      var o = {};
+      if (e.label != null && e.label !== '') { o.label = String(e.label); o.width = o.label.length * 6.6 + 10; o.height = 16; o.labelpos = 'c'; }
+      G.setEdge(String(e.from), String(e.to), o, 'e' + i);
+    });
+    __dagre.layout(G);
+    var out = { width: __r(G.graph().width), height: __r(G.graph().height), nodes: {}, edges: [] };
+    G.nodes().forEach(function(id){ var n = G.node(id); out.nodes[id] = { x: __r(n.x - n.width / 2), y: __r(n.y - n.height / 2), w: __r(n.width), h: __r(n.height), cx: __r(n.x), cy: __r(n.y) }; });
+    G.edges().forEach(function(ed){ var e = G.edge(ed); out.edges.push({ from: ed.v, to: ed.w, d: edgePath(e.points), points: e.points.map(function(p){ return { x: __r(p.x), y: __r(p.y) }; }), label: e.label, lx: e.x == null ? null : __r(e.x), ly: e.y == null ? null : __r(e.y) }); });
+    __lay[key] = JSON.stringify(out);
+    __layN.push(key);
+    if (__layN.length > 16) delete __lay[__layN.shift()];
+  }
+  return JSON.parse(__lay[key]);   // a copy: changing it can't change the next call's
+}
+function __step(kind, a){
+  if (typeof view !== 'function') throw new Error('The widget has no view(state) function.');
+  var n;
+  if (kind === 'init') __s = typeof init === 'function' ? init() : {};
+  else if (kind === 'restore') __s = JSON.parse(a);
+  else if (kind === 'event') { if (typeof update === 'function') { n = update(__s, JSON.parse(a)); if (n !== undefined) __s = n; } }
+  else if (kind === 'next') { if (typeof step !== 'function') return '{"end":true}'; n = step(__s); if (n === false) return '{"end":true}'; if (n !== undefined && n !== true) __s = n; }
+  else if (kind === 'tick') { if (typeof tick !== 'function') return ''; n = tick(__s, +a); if (n === false) return ''; if (n !== undefined && n !== true) __s = n; }
+  var v = view(__s), s = null;
+  v = v == null ? '' : String(v);
+  if (v.length > ${MAX_OUT}) throw new Error('Its drawing is too big (' + v.length + ' characters; at most ${MAX_OUT}).');
+  try { s = JSON.stringify(__s); } catch (e) {}
+  if (s && s.length > ${MAX_STATE}) s = null;   // too big to keep: it starts over if it's redrawn
+  return JSON.stringify({ v: v, s: s === undefined ? null : s, t: typeof tick === 'function', p: typeof step === 'function' });
+}
+"";`;
+
+export function createWidgets(host = {}) {
+  const live = new Map();          // id → widget
+  // the last state (JSON) of each widget, by where it is (conversation, message, which widget in it, and its source),
+  // so a reply drawn again keeps its widgets where they were; never shared between two widgets
+  const SAVED = new Map();
+  const save = (k, v) => { SAVED.delete(k); SAVED.set(k, v); if (SAVED.size > MAX_SAVED) SAVED.delete(SAVED.keys().next().value); };
+  function keyOfBox(box) {
+    const m = box.closest('[data-mid]'), all = m ? [...m.querySelectorAll('.wg-box')] : [box];
+    return [(state.conv && state.conv.id) || '', m ? m.dataset.mid : '', all.indexOf(box), srcOf.get(box) || ''].join('\u0001');
+  }
+  const srcOf = new WeakMap();     // .wg-box → its source
+  let nextId = 1, seq = 1, worker = null, workerP = null;
+  const pending = new Map();       // seq → {w, ok, no, op}, in the order the worker runs them
+  let dog = 0;
+  const limit = (op) => ({ ...LIMIT, ...(window.__digressWgLimits || {}) })[op] || LIMIT.event;   // (tests shorten them)
+  // The worker runs requests one at a time, in order, so the watchdog times only the first one waiting: the one it's
+  // running. Timing each from when it was sent blamed a widget for the time it spent waiting behind slow ones.
+  function arm() {
+    clearTimeout(dog);
+    dog = 0;
+    const first = pending.values().next().value;
+    if (first) dog = setTimeout(() => kill(first.w), limit(first.op));
+  }
+
+  let dagreP = null;
+  const dagreText = () => dagreP || (dagreP = libText(DAGRE).catch((e) => { dagreP = null; throw e; }));
+
+  function getWorker() {
+    if (workerP) return workerP;
+    workerP = (async () => {
+      const files = {};
+      for (const k of Object.keys(FILES)) files[k] = await libText(FILES[k]);
+      // the frame: sandboxed without allow-same-origin, so an opaque origin; widget-frame.html's policy: no connections
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.className = 'wg-frame';
+      frame.src = new URL('widget-frame.html', document.baseURI).href;
+      const ch = new MessageChannel(), port = ch.port1;
+      const wk = { postMessage: (m) => port.postMessage(m), terminate: () => { port.close(); frame.remove(); }, set onmessage(f) { port.onmessage = f; } };
+      // each step has its own deadline and says which one stuck, so a failure in someone's browser can be told apart
+      await new Promise((ok, no) => {
+        let t = 0;
+        const fail = (msg) => { done(); wk.terminate(); no(Object.assign(new Error('The widget engine didn’t start: ' + msg), { engine: true })); };
+        const wait = (ms, msg) => { clearTimeout(t); t = setTimeout(() => fail(msg), ms); };
+        wait(15000, 'its frame (widget-frame.html) didn’t load.');
+        frame.addEventListener('load', () => wait(6000, 'its frame loaded, but its script never answered (blocked by an extension, or the frame got an error page).'), { once: true });
+        const onMsg = (e) => {
+          if (e.source !== frame.contentWindow || !e.data) return;
+          if (e.data.wgFrameReady) {
+            wait(20000, 'its frame answered, but the engine in it never did.');
+            frame.contentWindow.postMessage({ files, runtime: WORKER() }, '*', [ch.port2]);   // what it gets is the engine's public code
+          } else if (e.data.wgFrameError) fail('its frame reported that ' + e.data.wgFrameError + '.');
+        };
+        const done = () => { clearTimeout(t); removeEventListener('message', onMsg); };
+        addEventListener('message', onMsg);
+        port.onmessage = (e) => {
+          if (e.data && e.data.ready) { done(); ok(); }
+          else if (e.data && e.data.failed) fail('the engine failed: ' + e.data.failed);
+        };
+        document.body.appendChild(frame);
+      });
+      wk.onmessage = (e) => {
+        const m = e.data, p = pending.get(m.seq);
+        if (!p) return;
+        pending.delete(m.seq);
+        arm();
+        m.error != null ? p.no(new Error(m.error)) : p.ok(m.out);
+      };
+      worker = wk;
+      return wk;
+    })().catch((e) => { workerP = null; throw e; });
+    return workerP;
+  }
+
+  // A call that doesn't come back in time ends the whole worker (the only sure way to stop a runaway loop): that
+  // widget fails, every other one is reopened from its saved state on its next step.
+  function kill(culprit) {
+    if (worker) worker.terminate();
+    worker = null; workerP = null;
+    clearTimeout(dog);
+    const all = [...pending.values()];
+    pending.clear();
+    for (const p of all) {
+      p.no(p.w === culprit ? new Error('It stopped answering, so it was stopped.') : Object.assign(new Error('restart'), { restart: true }));
+    }
+    for (const w of live.values()) w.open = false;
+  }
+
+  function req(wk, w, msg) {
+    return new Promise((ok, no) => {
+      const s = seq++;
+      pending.set(s, { w, ok, no, op: msg.op });
+      if (pending.size === 1) arm();
+      wk.postMessage({ ...msg, seq: s });
+    });
+  }
+
+  async function step(w, op, arg) {
+    for (let tries = 0; ; tries++) {
+      try {
+        const wk = await getWorker();
+        if (!w.open) {
+          const libs = usesLayout(w.src) ? ['dagre'] : [];
+          if (libs.length && !wk.__dagre) { await req(wk, w, { op: 'lib', name: 'dagre', src: await dagreText() }); wk.__dagre = true; }
+          const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state, libs });
+          w.open = true;
+          apply(w, out);
+          if (op === 'open') return;
+        }
+        if (op === 'open') return;
+        apply(w, await req(wk, w, { op, id: w.id, arg }));
+        return;
+      } catch (e) {
+        if (e && e.restart && tries < 2) continue;
+        throw e;
+      }
+    }
+  }
+
+  function send(w, op, arg, key) {
+    if (w.dead) return;
+    if (key && w.q && w.q.key === key) { w.q.arg = arg; return; }
+    const job = { op, arg, key };
+    if (key) w.q = job;
+    w.chain = w.chain.then(() => {
+      if (w.q === job) w.q = null;
+      if (w.dead) return;
+      return step(w, job.op, job.arg);
+    }).catch((e) => fail(w, e));
+  }
+
+  function apply(w, out) {
+    if (!out) return;
+    if (typeof out !== 'string' || out.length > MAX_OUT + MAX_STATE + 4096) throw new Error('What it returned is too big.');
+    const r = JSON.parse(out);
+    if (r.end) { w.ended = true; w.playing = false; syncPlay(w); return; }
+    w.ended = false;
+    w.canStep = !!r.p;
+    // a state too big (or impossible) to keep: it starts over if it's redrawn, rather than going back to an older one
+    if (typeof r.s === 'string' && r.s.length <= MAX_STATE) { w.state = r.s; save(w.key, r.s); } else { w.state = null; SAVED.delete(w.key); }
+    w.wantsTick = !!r.t;
+    draw(w, r.v);
+    syncPlay(w);
+    if (w.wantsTick) loop();
+  }
+
+  /* ---------- Play: the page's own controls for a widget that steps (step()) or animates (tick()) ---------- */
+  const SPEEDS = [[1, '1×'], [2, '2×'], [4, '4×'], [0.5, '½×']], STEP_MS = 900;
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function syncPlay(w) {
+    const g = w.box.querySelector('.wg-play');
+    if (!g) return;
+    g.hidden = !(w.canStep || w.wantsTick);
+    g.querySelector('[data-wga=next]').hidden = g.querySelector('[data-wga=speed]').hidden = !w.canStep;
+    const b = g.querySelector('[data-wga=play]'), on = w.canStep ? w.playing : w.wantsTick && !w.paused;
+    const again = w.canStep && w.ended && !on;
+    b.innerHTML = ic(on ? 'pause' : again ? 'retry' : 'play') + `<span>${on ? 'Pause' : again ? 'Play again' : 'Play'}</span>`;
+    b.title = on ? 'Pause' : again ? 'Start over and play it through' : w.canStep ? 'Play it through, one step at a time' : 'Play the animation';
+    b.classList.toggle('on', on);
+    g.querySelector('[data-wga=speed]').textContent = SPEEDS[w.speedI][1];
+  }
+  function schedule(w) {
+    clearTimeout(w.timer);
+    if (!w.playing || w.dead) return;
+    w.timer = setTimeout(() => {
+      if (!w.playing || w.dead) return;
+      if (!w.visible || document.hidden) { schedule(w); return; }
+      send(w, 'next');
+      w.chain.then(() => schedule(w));
+    }, STEP_MS / SPEEDS[w.speedI][0]);
+  }
+  function play(w) {
+    if (!w.canStep) { w.paused = !w.paused; syncPlay(w); loop(); return; }
+    if (w.playing) { w.playing = false; clearTimeout(w.timer); syncPlay(w); return; }
+    w.playing = true;
+    syncPlay(w);
+    loop();
+    if (w.ended) { send(w, 'init'); w.chain.then(() => schedule(w)); return; }   // show the start for a beat
+    send(w, 'next');
+    w.chain.then(() => schedule(w));
+  }
+
+  /* ---------- what a widget may draw ---------- */
+  let wgMode = null;   // the widget being sanitized: its hooks run only then
+  const PRES = ['fill', 'stroke', 'stop-color', 'color', 'flood-color', 'lighting-color'];
+  const pre = (v) => v.split(/\s+/).filter(Boolean).map((x) => wgMode.ns + x).join(' ');
+  DOMPurify.addHook('uponSanitizeElement', (n, d) => {
+    if (!wgMode || d.tagName !== 'input') return;
+    const t = (n.getAttribute && n.getAttribute('type') || '').toLowerCase();
+    if (t !== 'range' && t !== 'checkbox' && n.parentNode) n.parentNode.removeChild(n);
+  });
+  DOMPurify.addHook('afterSanitizeAttributes', (n) => {
+    if (!wgMode || !n.attributes) return;
+    const tag = n.nodeName.toLowerCase();
+    for (const a of [...n.attributes]) {
+      const k = a.name.toLowerCase();
+      let v = a.value;
+      if (/url\s*\(|\\|@import|image-set|expression\s*\(/i.test(v)) {
+        let bad = /\\|@import|image-set|expression\s*\(/i.test(v);
+        v = v.replace(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (m, q, u) => {
+          if (!/^#[\w-]+$/.test(u.trim())) { bad = true; return m; }
+          return `url(#${wgMode.ns}${u.trim().slice(1)})`;
+        });
+        // CSS loads a url( even without its ")" (to the end of the declaration): any url( left over is refused
+        if (bad || /url\s*\(/i.test(v.replace(/url\(#[\w-]+\)/g, ''))) { n.removeAttribute(a.name); continue; }
+        n.setAttribute(a.name, v);
+      }
+      if (k === 'id' || k === 'for') n.setAttribute(a.name, wgMode.ns + v.trim());
+      else if (k === 'aria-labelledby' || k === 'aria-describedby' || k === 'aria-controls') n.setAttribute(a.name, pre(v));
+      else if (k === 'class') {
+        const keep = v.split(/\s+/).filter((c) => /^w-[\w-]+$/.test(c)).join(' ');
+        keep ? n.setAttribute('class', keep) : n.removeAttribute('class');
+      } else if (k === 'tabindex') n.setAttribute('tabindex', +v < 0 ? '-1' : '0');
+      else if (PRES.includes(k) && /var\s*\(/i.test(v)) {
+        n.removeAttribute(a.name);
+        n.setAttribute('style', `${k}:${v};` + (n.getAttribute('style') || ''));
+      }
+    }
+    if (tag === 'button') n.setAttribute('type', 'button');
+    if (tag === 'input' && n.getAttribute('type') === 'range' && !n.hasAttribute('step')) n.setAttribute('step', 'any');
+    if ((n.hasAttribute('data-click') || n.hasAttribute('data-drag')) && !n.hasAttribute('tabindex') && !/^(button|input|select)$/.test(tag)) {
+      n.setAttribute('tabindex', '0');
+      if (n.hasAttribute('data-click') && !n.hasAttribute('role')) n.setAttribute('role', 'button');
+    }
+  });
+  const CFG = {
+    USE_PROFILES: { svg: true, svgFilters: true, html: true },
+    FORBID_TAGS: ['style', 'a', 'area', 'form', 'img', 'image', 'picture', 'video', 'audio', 'source', 'track', 'iframe', 'object', 'embed', 'foreignObject', 'use', 'feImage', 'animate', 'animateMotion', 'animateTransform', 'set', 'link', 'meta', 'base', 'textarea', 'dialog', 'details', 'template', 'slot', 'math', 'script', 'noscript', 'canvas'],
+    FORBID_ATTR: ['href', 'xlink:href', 'src', 'srcset', 'action', 'formaction', 'name', 'autofocus', 'target', 'ping', 'background', 'poster', 'popover', 'popovertarget', 'popovertargetaction', 'accesskey', 'contenteditable', 'draggable', 'form', 'list', 'inert'],
+    ADD_ATTR: ['data-drag', 'data-click', 'data-input'],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: true,
+    RETURN_DOM_FRAGMENT: true,
+  };
+  function clean(w, html) {
+    wgMode = w;
+    try { return DOMPurify.sanitize(html, CFG); } finally { wgMode = null; }
+  }
+
+  /* ---------- drawing: patch the stage in place, so a drag or a slider isn't interrupted ---------- */
+  const keyOf = (n) => n.nodeType === 1 ? (n.getAttribute('data-drag') || n.getAttribute('data-click') || n.getAttribute('data-input') || n.id || '') : '';
+  function morph(a, b) {
+    for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+    for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+    if (a.tagName === 'INPUT') {
+      if (a.type === 'checkbox') a.checked = b.hasAttribute('checked');
+      else if (b.hasAttribute('value') && document.activeElement !== a && a.value !== b.getAttribute('value')) a.value = b.getAttribute('value');
+    }
+    morphKids(a, b);
+    if (a.tagName === 'SELECT') { const o = b.querySelector('option[selected]'); if (o && document.activeElement !== a) a.value = o.value || o.textContent; }
+  }
+  // Patch a's children into b's. A child with a key (data-drag/-click/-input, or an id) is matched by key wherever it
+  // now sits, so drawing a line in before a slider leaves the slider (the element under the reader's pointer, with
+  // its focus) in place; others are matched by position and kind.
+  function morphKids(a, b) {
+    // keyed children found through a map, not by scanning: reversing thousands of them was quadratic
+    const byKey = new Map();
+    for (let c = a.firstChild; c; c = c.nextSibling) { const k = keyOf(c); if (k && !byKey.has(k)) byKey.set(k, c); }
+    let cur = a.firstChild;
+    for (const y of [...b.childNodes]) {
+      const k = keyOf(y);
+      let x = null;
+      if (k) {
+        const m = byKey.get(k);
+        byKey.delete(k);   // each old one is used at most once
+        if (m && m.parentNode === a && m.nodeName === y.nodeName) { if (m !== cur) a.insertBefore(m, cur); x = m; }
+      } else if (cur && cur.nodeType === y.nodeType && cur.nodeName === y.nodeName && !keyOf(cur)) x = cur;
+      if (!x) { a.insertBefore(y, cur); continue; }
+      if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; } else morph(x, y);
+      cur = x.nextSibling;
+    }
+    while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  }
+  function draw(w, html) {
+    if (html.length > MAX_OUT) throw new Error(`Its drawing is too big (${html.length} characters; at most ${MAX_OUT}).`);
+    const frag = clean(w, html);
+    if (frag.querySelectorAll('*').length > MAX_NODES) throw new Error(`Its drawing has too many parts (at most ${MAX_NODES}).`);
+    const next = document.createElement('div');
+    next.appendChild(frag);
+    morphKids(w.stage, next);
+    w.box.classList.remove('wg-wait');
+  }
+
+  function fail(w, e) {
+    if (w.dead) return;
+    w.wantsTick = false;
+    w.playing = false;
+    clearTimeout(w.timer);
+    syncPlay(w);
+    const box = w.box, reply = box.closest('.msg.assistant') && box.closest('.pane[data-tid]');
+    box.classList.add('wg-bad');
+    box.classList.remove('wg-wait');
+    box.dataset.err = String(e && e.message || e);
+    const why = box.querySelector('.wg-why');
+    why.hidden = false;
+    // the engine not starting isn't the widget's fault: no point asking the model for a fix
+    const engine = !!(e && e.engine);
+    why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
+    why.querySelector('span').textContent = engine ? 'This interactive diagram couldn’t start.' : 'This interactive diagram stopped with an error.';
+    why.querySelector('pre').textContent = box.dataset.err;
+  }
+
+  /* ---------- the boxes ---------- */
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+
+  function makeBox(src, final) {
+    const box = document.createElement('div');
+    box.className = 'wg-box wg-wait';
+    srcOf.set(box, src);
+    box.innerHTML = `<div class="wg-stage"></div><div class="wg-why" hidden></div>${BAR}<pre class="wg-src" hidden><code></code></pre>`;
+    box.querySelector('.wg-stage').dataset.msg = final ? 'Starting interactive diagram…' : 'Drawing interactive diagram…';
+    // a press on the widget's controls stays with it, so a canvas card doesn't start moving; stopped here, after the
+    // panes have seen it (the pane you press in is still the one ⌘\ and Alt+1–9 act on)
+    box.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.wg-bar, .wg-stage [data-drag], .wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button')) e.stopPropagation();
+    });
+    if (!final) box.dataset.done = '0';
+    return box;
+  }
+
+  function sweep() {
+    if (big && !big.ph.isConnected) unfull();
+    for (const w of live.values()) if (!w.box.isConnected) close(w);
+  }
+  function close(w) {
+    w.dead = true;
+    clearTimeout(w.timer);
+    live.delete(w.id);
+    if (worker) worker.postMessage({ op: 'close', id: w.id });
+    if (io) io.unobserve(w.box);
+  }
+
+  // Only a box that's in the page starts: a reply is often drawn before its pane is attached, and a widget started
+  // there would be swept away by the next reply's render (its box not in the page yet). So a root that isn't in the
+  // page waits a frame and the boxes are looked for again from the document.
+  let later = 0;
+  function renderWidgets(root) {
+    sweep();
+    if (!root.isConnected && root !== document) {
+      if (!later) later = requestAnimationFrame(() => { later = 0; renderWidgets(document); });
+      return;
+    }
+    for (const box of root.querySelectorAll('.wg-box:not([data-done])')) {
+      if (!box.isConnected) continue;
+      box.dataset.done = '1';
+      const src = srcOf.get(box) || '';
+      const id = nextId++, key = keyOfBox(box);
+      const w = { id, key, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
+      box.dataset.wg = id;
+      live.set(id, w);
+      observe(box);
+      send(w, 'open');
+    }
+  }
+
+  /* ---------- the reader's input → events ---------- */
+  const wOf = (el) => { const b = el && el.closest && el.closest('.wg-box[data-wg]'); return b && live.get(+b.dataset.wg); };
+  function svgPoint(el, cx, cy) {
+    const svg = el.closest('svg');
+    if (svg && svg.getScreenCTM) {
+      const m = svg.getScreenCTM();
+      if (m) { const p = new DOMPoint(cx, cy).matrixTransform(m.inverse()); return { x: +p.x.toFixed(2), y: +p.y.toFixed(2) }; }
+    }
+    const r = el.closest('.wg-stage').getBoundingClientRect();
+    return { x: Math.round(cx - r.left), y: Math.round(cy - r.top) };
+  }
+  let drag = null;
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target.closest && e.target.closest('.wg-stage [data-drag]'), w = wOf(t);
+    if (!t || !w || e.button > 0) return;
+    e.preventDefault();
+    try { w.stage.setPointerCapture(e.pointerId); } catch (_) {}
+    drag = { w, id: t.getAttribute('data-drag'), el: t, pid: e.pointerId };
+    w.box.classList.add('wg-dragging');
+    send(w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'start', ...svgPoint(t, e.clientX, e.clientY) }));
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pid) return;
+    const at = drag.el.isConnected ? drag.el : drag.w.stage.querySelector('svg') || drag.w.stage;
+    send(drag.w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'move', ...svgPoint(at, e.clientX, e.clientY) }), 'move:' + drag.id);
+  }, true);
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.pid) return;
+    const d = drag;
+    drag = null;
+    d.w.box.classList.remove('wg-dragging');
+    const at = d.el.isConnected ? d.el : d.w.stage.querySelector('svg') || d.w.stage;
+    send(d.w, 'event', JSON.stringify({ type: 'drag', id: d.id, phase: 'end', ...svgPoint(at, e.clientX, e.clientY) }));
+  };
+  document.addEventListener('pointerup', endDrag, true);
+  document.addEventListener('pointercancel', endDrag, true);
+
+  document.addEventListener('click', (e) => {
+    const back = e.target.closest && e.target.closest('.wg-away [data-wga=back]');
+    if (back) { e.preventDefault(); e.stopPropagation(); if (host.closeSide) host.closeSide(); return; }
+    const a = e.target.closest && e.target.closest('.wg-box [data-wga],.wg-box [data-wgfix]');
+    if (a) { e.preventDefault(); e.stopPropagation(); action(a); return; }
+    const t = e.target.closest && e.target.closest('.wg-stage [data-click]'), w = wOf(t);
+    if (!t || !w) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send(w, 'event', JSON.stringify({ type: 'click', id: t.getAttribute('data-click') }));
+  }, true);
+  const onInput = (e) => {
+    const t = e.target.closest && e.target.closest('.wg-stage [data-input]'), w = wOf(t);
+    if (!t || !w || (e.type === 'input' && t.tagName === 'SELECT')) return;   // a select sends input and change: count its change once
+    e.stopPropagation();
+    const value = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
+    send(w, 'event', JSON.stringify({ type: 'input', id: t.getAttribute('data-input'), value }), e.type === 'input' && t.type === 'range' ? 'in:' + t.getAttribute('data-input') : null);
+  };
+  document.addEventListener('input', onInput, true);
+  document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') onInput(e); }, true);
+  document.addEventListener('keydown', (e) => {
+    const t = e.target.closest && e.target.closest('.wg-stage [data-click],.wg-stage [data-drag]'), w = wOf(t);
+    if (!t || !w || e.target.matches('input,select,button') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (t.hasAttribute('data-click') && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault(); e.stopPropagation();
+      send(w, 'event', JSON.stringify({ type: 'click', id: t.getAttribute('data-click') }));
+      return;
+    }
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d || !t.hasAttribute('data-drag') || !t.getBBox) return;
+    e.preventDefault(); e.stopPropagation();
+    const svg = t.ownerSVGElement, vb = svg && svg.viewBox && svg.viewBox.baseVal, bb = t.getBBox();
+    const k = (vb && vb.width ? vb.width : 400) * (e.shiftKey ? 0.1 : 0.02);
+    const x = +(bb.x + bb.width / 2 + d[0] * k).toFixed(2), y = +(bb.y + bb.height / 2 + d[1] * k).toFixed(2), id = t.getAttribute('data-drag');
+    send(w, 'event', JSON.stringify({ type: 'drag', id, phase: 'start', x, y }));
+    send(w, 'event', JSON.stringify({ type: 'drag', id, phase: 'move', x, y }));
+    send(w, 'event', JSON.stringify({ type: 'drag', id, phase: 'end', x, y }));
+  }, true);
+
+  function action(a) {
+    const box = a.closest('.wg-box'), w = live.get(+box.dataset.wg);
+    if (a.dataset.wgfix) {
+      const pane = a.closest('.pane[data-tid]'), ta = pane && pane.querySelector('.composer textarea');
+      if (!ta) return;
+      const first = (srcOf.get(box) || '').trim().split('\n').find((l) => l.trim() && !/^\/\//.test(l.trim())) || '';
+      app.setDraft(pane.dataset.tid, `The interactive diagram that starts “${first.trim().slice(0, 40)}” stopped with an error:\n${box.dataset.err || ''}\nPlease send a corrected version of just that widget.`);
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      return;
+    }
+    if (a.dataset.wga === 'code') {
+      const pre = box.querySelector('.wg-src'), on = pre.hidden;
+      if (on) pre.firstChild.textContent = srcOf.get(box) || '';
+      pre.hidden = !on;
+      a.setAttribute('aria-expanded', on);
+      a.classList.toggle('on', on);
+      return;
+    }
+    if (a.dataset.wga === 'zedit') { app.editZoom(a, +box.dataset.z || 1, (z) => setZoom(box, z), 25, 400); return; }
+    if (/^z(in|out)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
+    if (w && a.dataset.wga === 'play') { play(w); return; }
+    if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); send(w, 'next'); return; }
+    if (w && a.dataset.wga === 'speed') { w.speedI = (w.speedI + 1) % SPEEDS.length; syncPlay(w); if (w.playing) schedule(w); return; }
+    if (a.dataset.wga === 'side') { box.closest('.dg-side') ? host.closeSide() : toSide(box); return; }
+    if (a.dataset.wga === 'full') { box.classList.contains('wg-full') ? unfull() : full(box); return; }
+    if (a.dataset.wga === 'reset') {
+      SAVED.delete(w ? w.key : keyOfBox(box));
+      if (w) close(w);
+      box.classList.remove('wg-bad');
+      box.querySelector('.wg-why').hidden = true;
+      box.querySelector('.wg-stage').replaceChildren();
+      delete box.dataset.done;
+      renderWidgets(box.parentElement || document);
+    }
+  }
+
+  /* ---------- zoom: the drawing's width (its svg scales with it; drags still land right, since they're measured
+     through the svg's own transform). Past 100% the stage scrolls; nothing is saved. ---------- */
+  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3], ZMIN = 0.25, ZMAX = 4;
+  // − and + go to the next step from wherever it is (a typed 130% goes to 125% or 150%)
+  function zoomBox(box, how) {
+    const z = +box.dataset.z || 1;
+    const n = how === 'zin' ? (ZOOMS.find((x) => x > z + 1e-6) ?? ZMAX) : ([...ZOOMS].reverse().find((x) => x < z - 1e-6) ?? ZMIN);
+    setZoom(box, n);
+  }
+  function setZoom(box, n) {
+    n = Math.round(Math.max(ZMIN, Math.min(ZMAX, n)) * 100) / 100;
+    if (n === 1) delete box.dataset.z; else box.dataset.z = n;
+    box.style.setProperty('--wz', n);
+    box.querySelector('.wg-zpct').textContent = Math.round(n * 100) + '%';
+    box.querySelector('[data-wga=zout]').disabled = n <= ZMIN;
+    box.querySelector('[data-wga=zin]').disabled = n >= ZMAX;
+  }
+
+  /* ---------- beside the conversation: the same box moved into the side panel (render.js openSide), and back ---------- */
+  function toSide(box) {
+    if (!host.openSide) return;
+    unfull();
+    // what's left in the reply: a line saying where it went (its words are CSS, so anchors don't change)
+    const ph = document.createElement('div');
+    ph.className = 'wg-away';
+    ph.innerHTML = `<button type="button" class="tb" data-wga="back" title="Put it back here">${ic('side')}</button>`;
+    box.before(ph);
+    const b = box.querySelector('[data-wga="side"]');
+    host.openSide({
+      el: box, kind: 'live', title: 'Interactive diagram',
+      onClose: () => {
+        box.classList.remove('wg-beside');
+        b.title = 'Beside the conversation: keep it open next to the panes';
+        if (big && big.box === box) unfull();
+        if (ph.isConnected) { ph.replaceWith(box); return; }
+        // the reply was drawn again meanwhile: its new copy of this widget takes on where the docked one got to
+        const me = live.get(+box.dataset.wg), st = me && SAVED.get(me.key);
+        box.remove();
+        sweep();
+        for (const o of live.values()) if (me && o.key === me.key && st != null) { o.state = st; o.open = false; send(o, 'open'); }
+      },
+    });
+    box.classList.add('wg-beside');
+    b.title = 'Put it back in the reply';
+  }
+
+  /* ---------- opened large: the same box (the same running widget) moved into an overlay, and back ---------- */
+  let big = null;
+  function full(box) {
+    unfull();
+    const ph = document.createComment('widget'), ov = document.createElement('div');
+    ov.className = 'wg-over';
+    box.before(ph);
+    document.body.appendChild(ov);
+    ov.appendChild(box);
+    box.classList.add('wg-full');
+    const b = box.querySelector('[data-wga="full"]');
+    b.innerHTML = ic('collapse');
+    b.title = 'Put this diagram back in the reply (Esc)';
+    big = { box, ph, ov };
+    ov.__close = unfull;
+    ov.addEventListener('pointerdown', (e) => { if (e.target === ov) unfull(); });
+  }
+  function unfull() {
+    if (!big) return;
+    const { box, ph, ov } = big;
+    big = null;
+    box.classList.remove('wg-full');
+    const b = box.querySelector('[data-wga="full"]');
+    b.innerHTML = ic('expand');
+    b.title = 'Open this diagram large (Esc to put it back)';
+    if (ph.isConnected) ph.replaceWith(box); else box.remove();
+    ov.remove();
+  }
+  document.addEventListener('keydown', (e) => { if (big && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); unfull(); } }, true);
+
+  /* ---------- animation: tick() at most 30 times a second, only for widgets on screen ---------- */
+  let io = null;
+  function observe(box) {
+    if (!('IntersectionObserver' in window)) return;
+    if (!io) io = new IntersectionObserver((es) => { for (const en of es) { const w = live.get(+en.target.dataset.wg); if (w) w.visible = en.isIntersecting; } if (es.some((x) => x.isIntersecting)) loop(); });
+    io.observe(box);
+  }
+  // one Play/Pause for both: a widget with step() animates only while it's playing
+  const tickOff = (w) => (w.canStep ? !w.playing : w.paused);
+  let raf = 0, last = 0;
+  function loop() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+  function frame(now) {
+    raf = 0;
+    let any = false;
+    if (now - last >= 32) {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      for (const w of live.values()) {
+        if (!w.wantsTick || w.dead || tickOff(w)) continue;
+        if (!w.box.isConnected) { close(w); continue; }
+        if (!w.visible || document.hidden || w.busyTick) { any = any || w.wantsTick; continue; }
+        any = true;
+        w.busyTick = true;
+        w.chain = w.chain.then(() => (w.dead ? null : step(w, 'tick', dt))).catch((e) => fail(w, e)).finally(() => { w.busyTick = false; });
+      }
+    } else any = [...live.values()].some((w) => w.wantsTick && !w.dead && !tickOff(w));
+    if (any) raf = requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
+
+  return { makeBox, renderWidgets, widgetSrc: (box) => srcOf.get(box) };
+}
