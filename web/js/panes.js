@@ -838,7 +838,10 @@ function layout(){
   wrap.className='panes '+ui.layout;
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc))){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
   const seq=[],fresh=[],expanded=[];
-  const inDock=docInDock(),dEl=paneEls.get('doc'),dWas=dEl&&dEl.parentNode,dSpot=dEl&&docSpotNow();
+  const inDock=docInDock(),dEl=paneEls.get('doc');
+  const docWasFolded=dEl&&dEl.classList.contains('rail');
+  const restoreDoc=dEl&&(docWasFolded||dEl.parentNode!==wrap);
+  if(dEl&&!inDock&&!docWasFolded&&isCollapsed('doc'))app.sampleDocSpot();
   // when every pane not collapsed has a width you dragged it to (always so for the only one), the last of them fills
   // the space: its width is kept (it comes back when a pane without one opens) but only as its least, so closing or
   // collapsing the pane that was taking up the rest doesn't leave them all narrow beside empty space
@@ -884,7 +887,9 @@ function layout(){
   // moves the still-visible panes around the obsolete ones, resetting their scroll before the resize observers run.
   for(const n of [...wrap.children])if(!seq.includes(n))n.remove();
   seq.forEach((n,i)=>{if(wrap.children[i]!==n)wrap.insertBefore(n,wrap.children[i]||null)});
-  if(dEl&&dWas&&dWas!==wrap&&dEl.parentNode===wrap)putDocSpot(dSpot);   // back from the canvas's dock: moving it reset its scroll
+  // Unfolding at the same width produces no resize to restore the reading line. A document
+  // coming back from a stack or the canvas dock may have lost its scroll when it was detached.
+  if(restoreDoc&&dEl.parentNode===wrap&&!isCollapsed('doc'))putDocSpot(docSpotNow()||ui.dspot);
   fresh.forEach(tid=>renderPane(tid,true));
   for(const tid of expanded){
     const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');

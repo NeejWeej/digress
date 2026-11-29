@@ -34,13 +34,10 @@ SEED = "if(!sessionStorage.getItem('seeded')){sessionStorage.setItem('seeded','1
         json.dumps(json.dumps(CONV)),
         json.dumps(json.dumps({'devices': {'other': {'at': 100, 'ui': {'open': ['main', 'ba', 'bb'], 'collapsed': ['main', 'ba'], 'layout': 'cols', 'view': 'panes', 'sizes': {}}}}})))
 
-async def stack_round_trip(browser, pdf):
-    # One collapsed strip, then an expanded neighbour, then the document and a long chat.
-    # Folding the neighbour creates a stack before both readers; expanding it splits the stack.
+async def open_readers(browser, pdf, ui):
     pg = await browser.new_page(viewport={'width': 960, 'height': 800})
     doc = {'kind': 'pdf', 'name': 'paper.pdf', 'assetId': 'paper'} if pdf else {
         'kind': 'text', 'name': 'paper.md', 'text': LONG}
-    ui = {'open': ['main', 'ba', 'doc', 'bb'], 'collapsed': ['main'], 'layout': 'cols', 'view': 'panes'}
     seed = {'convs/c_stack': {**CONV, 'doc': doc}, 'layout/c_stack': {'devices': {'other': {'at': 100, 'ui': ui}}}}
     if pdf:
         seed['file/paper'] = {'type': 'application/pdf', 'data': base64.b64encode((Path(FIX) / 'paper.pdf').read_bytes()).decode()}
@@ -49,16 +46,22 @@ async def stack_round_trip(browser, pdf):
     await goto_app(pg); await booted(pg)
     if pdf: await pg.wait_for_function(PDF_DRAWN_JS)
     target = '.docpane .dpage[data-page="2"]' if pdf else '.docpane .docbody p:nth-child(25)'
-    chat = '.pane[data-tid=bb] .msg.assistant .body p:nth-child(30)'
-    # Put a known passage at the reading line in each pane, then measure its actual
-    # position independently of the app's page indicator or its saved spot.
-    position = """(e,scroll)=>{const pb=e.closest('.pb'), rect=e.getBoundingClientRect();
+    return pg, target
+
+# Put a known passage at the reading line in each pane, then measure its actual
+# position independently of the app's page indicator or its saved spot.
+POSITION = """(e,scroll)=>{const pb=e.closest('.pb'), rect=e.getBoundingClientRect();
         const delta=rect.top+rect.height*0.3-pb.getBoundingClientRect().top-pb.clientHeight*0.15;
         if(scroll)pb.scrollTop+=delta;
         return delta/rect.height}"""
+
+async def stack_round_trip(browser, pdf):
+    ui = {'open': ['main', 'ba', 'doc', 'bb'], 'collapsed': ['main'], 'layout': 'cols', 'view': 'panes'}
+    pg, target = await open_readers(browser, pdf, ui)
+    chat = '.pane[data-tid=bb] .msg.assistant .body p:nth-child(30)'
     await pg.wait_for_function("!document.querySelector('.pane[data-tid=bb]').__restoring")
     for sel in (target, chat):
-        await pg.locator(sel).evaluate(position, True)
+        await pg.locator(sel).evaluate(POSITION, True)
     await pg.wait_for_function("!!__digress.conv.ui.dspot && !!__digress.conv.ui.pspot?.bb")
     for action in ('collapse', 'expand'):
         if action == 'collapse':
@@ -70,8 +73,31 @@ async def stack_round_trip(browser, pdf):
             await pg.locator('.pane[data-tid=ba]:not(.rail)').wait_for()
         await frames(pg, 4)
         for sel, tolerance in ((target, 0.02 if pdf else 0.5), (chat, 0.5)):
-            offset = await pg.locator(sel).evaluate(position, False)
-            check(f'{doc["kind"]} / {action}: {sel} stays at the reading line', abs(offset) < tolerance, offset)
+            offset = await pg.locator(sel).evaluate(POSITION, False)
+            check(f'{"PDF" if pdf else "Markdown"} / {action}: {sel} stays at the reading line', abs(offset) < tolerance, offset)
+    await pg.close()
+
+async def document_inside_stack(browser, pdf):
+    ui = {'open': ['doc', 'main', 'bb'], 'collapsed': [], 'layout': 'cols', 'view': 'panes',
+          'dspot': ['p', 1, 0.3] if pdf else ['o', 60]}
+    pg, target = await open_readers(browser, pdf, ui)
+    focus = pg.locator('.pane[data-tid=bb] [data-act=focus]')
+    await focus.scroll_into_view_if_needed()
+    # Fold during the new scroll, before its debounce can replace the older saved spot.
+    await pg.locator(target).evaluate("""e=>{
+        const pb=e.closest('.pb');
+        pb.addEventListener('scroll',()=>document.querySelector('.pane[data-tid=bb] [data-act=focus]').click(),{once:true});
+        const r=e.getBoundingClientRect();pb.scrollTop+=r.top+r.height*0.3-pb.getBoundingClientRect().top-pb.clientHeight*0.15;
+    }""")
+    await pg.locator('.rail-stack[data-stack="doc,main"]').wait_for()
+    await focus.click()
+    await pg.locator(target).wait_for(state='attached')
+    await frames(pg, 4)
+    offset = await pg.locator(target).evaluate(POSITION, False)
+    check('restoring the rightmost pane’s neighbours returns to the passage inside the stacked document',
+          abs(offset) < (0.02 if pdf else 0.5), (pdf, offset))
+    if pdf:
+        check('the PDF header agrees with the restored page', await pg.locator('.docpane .pgn').inner_text() == 'Page 2')
     await pg.close()
 
 async def main():
@@ -95,7 +121,9 @@ async def main():
         check('a document reference opening the document leaves the pane after the stack where it was', abs(after - before) < 2, (before, after))
         check('no page errors', not errs, errs[:3])
         await pg.close()
-        for pdf in (True, False): await stack_round_trip(b, pdf)
+        for pdf in (True, False):
+            await stack_round_trip(b, pdf)
+            await document_inside_stack(b, pdf)
         await b.close()
     sys.exit(1 if fails else 0)
 
