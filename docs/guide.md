@@ -54,7 +54,7 @@ Switch views from the top bar at any time; the conversation is the same.
   - *Soft low-glare light themes:* **Rainforest Day**, **Map Room**, **Greenhouse**, **Reading Room**.
   - The atmospheric themes also dress the background around panes (clouds, scanlines, fireflies, book spines, map grid) and their edges.
 - **PDF page appearance:** leave PDFs as printed or switch to **Dark**, **Dim**, **Sepia**, or **Match the theme**. This only changes display—the model always sees the original pages.
-- **Fonts:** changes conversation text (replies, messages, documents, quotes, sidebar titles) while keeping UI controls unchanged: Default (serif replies, sans messages), Sans, Serif, Mono, System, **Literata**, **Newsreader**, **Fraunces**, **IBM Plex**, **Jost**, **Space Grotesk**, **Source Sans**, and readability-focused **Lexend**, **Atkinson Hyperlegible**, **Inclusive Sans**, and **Comic Neue**.
+- **Fonts:** changes conversation text (replies, messages, documents, quotes, sidebar titles) while keeping UI controls unchanged: Default (serif replies, sans messages), Sans, Serif, Mono, System, **Alegreya** (small-cap section headings and Courier Prime code), **Literata**, **Newsreader**, **Fraunces**, **IBM Plex**, **Jost**, **Space Grotesk**, **Source Sans**, and readability-focused **Lexend**, **Atkinson Hyperlegible**, **Inclusive Sans**, and **Comic Neue**.
 - **Lines between panes:** toggle connector lines in Columns and Rows from the view menu, the caret at the end of Columns · Rows · Canvas (canvas always keeps its own).
 
 ## Search, organization & trash

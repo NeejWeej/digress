@@ -18,6 +18,7 @@ window.PDF_LOOKS=[['original','Original'],['match','Match the theme'],['dark','D
 window.applyPdfLook=function(id){document.documentElement.dataset.pdf=PDF_LOOKS.some(function(x){return x[0]===id})?id:'original'};
 /* Fonts: [id, name, stylesheets to load the first time it's used]. The CSS (:root[data-font=…]) sets --sans and --serif. */
 window.FONTS=[['default','Default',[]],['sans','Sans',[]],['serif','Serif',[]],['system','System',[]],['mono','Mono',[]],
+  ['alegreya','Alegreya',['https://cdn.jsdelivr.net/npm/@fontsource-variable/alegreya@5.3.0/wght.css','https://cdn.jsdelivr.net/npm/@fontsource-variable/alegreya@5.3.0/wght-italic.css','https://cdn.jsdelivr.net/npm/@fontsource/alegreya-sc@5.3.0/400.css','https://cdn.jsdelivr.net/npm/@fontsource/alegreya-sc@5.3.0/500.css','https://cdn.jsdelivr.net/npm/@fontsource/courier-prime@5.3.0/400.css']],
   ['literata','Literata',['https://cdn.jsdelivr.net/npm/@fontsource-variable/literata@5.3.0/opsz.css','https://cdn.jsdelivr.net/npm/@fontsource-variable/literata@5.3.0/opsz-italic.css']],
   ['newsreader','Newsreader',['https://cdn.jsdelivr.net/npm/@fontsource-variable/newsreader@5.3.0/opsz.css','https://cdn.jsdelivr.net/npm/@fontsource-variable/newsreader@5.3.0/opsz-italic.css']],
   ['fraunces','Fraunces',['https://cdn.jsdelivr.net/npm/@fontsource-variable/fraunces@5.3.0/opsz.css','https://cdn.jsdelivr.net/npm/@fontsource-variable/fraunces@5.3.0/opsz-italic.css']],
@@ -53,6 +54,11 @@ window.LIBS={
   'https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@0.32.0/dist/index.js':['lib/quickjs-emscripten-core@0.32.0/dist/index.js','sha384-6ICrA1DXMaLahZjYzIHTvJKEpjwXmuig8QKUStXzV5vvsMDoWSf+Jgnk212EBdXb'],
   'https://cdn.jsdelivr.net/npm/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js':['lib/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js','sha384-S5GFzKuSVKnQfSb9lGORRT83DmPOfRXa/J1Kc5qWqVkjKrFviKQIM6wfb4e3lKMh'],
   'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.js':['lib/@dagrejs/dagre@3.1.4/dist/dagre.min.js','sha384-9S64SA+FeRWrlHinPqBXeMUJZHBwwSce4iOoGlSTD92vhopLo3y2N5jIBj0xF5o3'],
+  'https://cdn.jsdelivr.net/npm/@fontsource-variable/alegreya@5.3.0/wght.css':['lib/@fontsource-variable/alegreya@5.3.0/wght.css','sha384-GpzpjBqzI9VJiCwQ3OiO/HldJMWhiOxF2A83p6RqcSUS+QXLgsvUQXxMF4q6hinp'],
+  'https://cdn.jsdelivr.net/npm/@fontsource-variable/alegreya@5.3.0/wght-italic.css':['lib/@fontsource-variable/alegreya@5.3.0/wght-italic.css','sha384-jF5lboJTfjT+k/qsDQc7YShWNB1X0P9545dGocBnGRaTCImeMSbax1gfrn54BF0h'],
+  'https://cdn.jsdelivr.net/npm/@fontsource/alegreya-sc@5.3.0/400.css':['lib/@fontsource/alegreya-sc@5.3.0/400.css','sha384-AcRN1dtA2LvvAMJqptdEtzBS2W1vUSokOpILibUQQWlvRZszrYyrCgIA4V57D4yf'],
+  'https://cdn.jsdelivr.net/npm/@fontsource/alegreya-sc@5.3.0/500.css':['lib/@fontsource/alegreya-sc@5.3.0/500.css','sha384-shz8hcAkzbzCEE7d2q9MZCKxuNMke/YWvQP2ZuNxoOnRKA63ZAWnEBXV8SOEpoGI'],
+  'https://cdn.jsdelivr.net/npm/@fontsource/courier-prime@5.3.0/400.css':['lib/@fontsource/courier-prime@5.3.0/400.css','sha384-g24tIPwvqMIz3fMezXofkpgjG/4wQL50F4EEyzmQ3h+UQT+OxlELxzR99GpVN2aV'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/index.css':['lib/@fontsource-variable/inter@5.3.0/index.css','sha384-ZTIcl2CmY0wyM9ANOhomBco7rEUIlWztf6lGcLKCocKUrIgGCsfisuZyE+hadW8K'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.1/opsz.css':['lib/@fontsource-variable/source-serif-4@5.3.1/opsz.css','sha384-Ktdk96S1doSfVUF+A/SL6weKFW02MkWdMs7nF4jF8911fTOBtkpfEG/j5dNTdfCu'],
   'https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.1/opsz-italic.css':['lib/@fontsource-variable/source-serif-4@5.3.1/opsz-italic.css','sha384-E4O6zmht8FYvPd86XLa0A/YqSVbj8hkmkNQ6AgFev+P4t+I8amS3Myp9vk0z0N6Z'],
