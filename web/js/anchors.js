@@ -16,3 +16,9 @@ export function charPos(root, cont, off) {
   }
   return c;
 }
+// the other way: the text node and offset of the k-th non-whitespace character (counted as charPos counts), or the end
+export function charAt(root, k) {
+  const w = textWalker(root); let n, c = 0, last = null;
+  while ((n = w.nextNode())) { last = n; const s = n.nodeValue; for (let i = 0; i < s.length; i++) { if (/\s/.test(s[i])) continue; if (c === k) return [n, i]; c++; } }
+  return last ? [last, last.nodeValue.length] : null;
+}

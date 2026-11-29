@@ -265,10 +265,12 @@ export function serverLayout() {
   return {
     get: async (id) => (await okOrThrow(await fetch(u(id), { cache: 'no-store' }))).json(),
     put: async (id, ui) => {
+      const body = JSON.stringify(ui);
       await okOrThrow(await fetch(u(id) + '?device=' + encodeURIComponent(await layoutKey()), {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(ui),
+        body,
+        keepalive: body.length < 60000,
       }));
     },
   };

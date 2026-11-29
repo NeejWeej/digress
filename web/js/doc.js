@@ -1,7 +1,7 @@
 // Document mode: PDF.js rendering, Markdown/article reader, reading mark, document tools,
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
 import { esc, trunc, pdfTitleOk, plain } from './text.js';
-import { textWalker, nonWs, flatLen, charPos } from './anchors.js';
+import { textWalker, nonWs, flatLen, charPos, charAt } from './anchors.js';
 import {
   isDocBranch, isWholePage, docImgRefOf, pageText as pageTextOf,
   docTooLong as docTooLongOf,
@@ -622,9 +622,6 @@ const docMark=()=>{const m=state.conv&&state.conv.doc&&state.conv.doc.mark;retur
 const markLabel=(m)=>{if(m[0]==='p')return `p. ${m[1]}`;const n=docState&&docState.text?nonWs(docState.text):0;return n?`${Math.min(99,Math.round(m[1]/n*100))}% in`:'in the text'};
 function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.docbody')}
 // the text node and offset at nonWs character k of root (k past the end: the end)
-function charAt(root,k){const w=textWalker(root);let n,c=0,last=null;
-  while((n=w.nextNode())){last=n;const s=n.nodeValue;for(let i=0;i<s.length;i++){if(/\s/.test(s[i]))continue;if(c===k)return [n,i];c++}}
-  return last?[last,last.nodeValue.length]:null}
 /* Where you are in the document, kept as you scroll (as a mark: page and how far down it, or a character), so the
    view can be put back after the pane moves (Columns <-> the canvas's dock: moving an element resets its scroll)
    or is laid out again at another width (the pixels no longer point at the same place). One spot for both views. */
@@ -638,7 +635,9 @@ function noteDocSpot(){if(docView.restoring)return;clearTimeout(docSpotT);docSpo
    device's layout, spot included (a page and how far down it doesn't depend on the screen). */
 let dspotT=0;
 function keepDocSpot(m){const c=state.conv;if(!c||!c.doc||!c.ui)return;const same=JSON.stringify(c.ui.dspot)===JSON.stringify(m);c.ui.dspot=m;if(same)return;clearTimeout(dspotT);dspotT=setTimeout(()=>{dspotT=0;app.saveLayoutNow()},2000)}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&dspotT){clearTimeout(dspotT);dspotT=0;app.saveLayoutNow()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushDocSpot()});
+// the same before another conversation opens: a save later would be of that one's layout
+function flushDocSpot(){if(dspotT){clearTimeout(dspotT);dspotT=0;app.saveLayoutNow()}}
 // once per document opened: back to this device's last spot, unless something already moved the view (a jump)
 function resumeDoc(){
   if(!docState||docState.resumed)return;
@@ -1556,7 +1555,7 @@ window.addEventListener('message',async e=>{
     DOC_STARTERS, get docState() { return docState; }, set docState(v) { docState = v; },
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
-    buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot,
+    buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
     docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
     revealDocAnchor, linkPages, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
