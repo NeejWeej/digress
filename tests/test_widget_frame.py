@@ -28,10 +28,14 @@ async def main():
         meta = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', open(os.path.join(REPO, 'web', 'widget-frame.html')).read()).group(1)
         with urllib.request.urlopen(base + '/widget-frame.html') as r:
             csp, xfo, body = r.headers.get('content-security-policy') or '', r.headers.get('x-frame-options'), r.read().decode()
-        check('GET /widget-frame.html sends the frame’s own policy (its meta tag) as a header', csp.startswith(meta) and 'widget-frame.js' in body, csp)
+        check('GET /widget-frame.html sends the frame’s own policy (its meta tag) as a header', csp.startswith(meta) and '<script>' in body, csp)
         check('…which allows no connections and lets only Digress frame it', "connect-src 'none'" in csp and "default-src 'none'" in csp and "frame-ancestors 'self'" in csp and xfo == 'SAMEORIGIN', [csp, xfo])
-        with urllib.request.urlopen(base + '/js/widget-frame.js') as r:
-            check('…and its script is served like the page’s other modules', r.status == 200 and 'javascript' in r.headers.get('content-type', ''))
+        # its one script is inline, allowed by its exact hash: the hash in the policy must be the script's
+        import base64, hashlib
+        html = open(os.path.join(REPO, 'web', 'widget-frame.html'), encoding='utf-8').read()
+        scripts = re.findall(r'<script>([\s\S]*?)</script>', html)
+        want = "'sha256-" + base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode() + "'" if len(scripts) == 1 else None
+        check('…its one inline script is allowed by its exact hash, and nothing else is (no script-src \'self\')', want and want in meta and "'self'" not in meta.split('script-src', 1)[1].split(';')[0], [want, meta])
 
         st, _ = req(base, 'PUT', '/api/store/convs/cFrame', CONV)
         check('(set up: a saved conversation with a widget)', st == 200, st)

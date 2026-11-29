@@ -16,7 +16,7 @@
 import { app, ic, state } from './state.js';
 
 // The engine as CommonJS (a classic worker in an opaque origin can't load ES modules): fetched here, each from this
-// server or else the CDN, checked against LIBS' hash, and joined into one script in the frame (widget-frame.js).
+// server or else the CDN, checked against LIBS' hash, and joined into one script in the frame (web/widget-frame.html).
 const FILES = {
   ffit: 'https://cdn.jsdelivr.net/npm/@jitl/quickjs-ffi-types@0.32.0/dist/index.js',
   core: 'https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@0.32.0/dist/index.js',
@@ -38,7 +38,7 @@ async function libText(cdn) {
 }
 
 // The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here. A
-// classic script (after widget-frame.js's require()); it talks to the page over the port the frame hands it.
+// classic script (after the frame's require()); it talks to the page over the port the frame hands it.
 const WORKER = () => `
 let Q = null, PORT = null;
 const postMessage = (m) => PORT.postMessage(m);
@@ -66,6 +66,20 @@ function run(w, code, ms){
   }
   const v = w.ctx.dump(r.value); r.value.dispose(); return typeof v === 'string' ? v : '';
 }
+// What a step returned, checked here, outside QuickJS: a widget can redefine anything in its own sandbox (the prelude's
+// __step included), so its limits are kept by this code, before anything is sent to the page.
+function checked(out) {
+  if (!out) return '';
+  if (out.length > ${MAX_OUT + MAX_STATE + 4096}) throw new Error('What it returned is too big.');
+  let r;
+  try { r = JSON.parse(out); } catch (e) { throw new Error('What it returned isn’t valid.'); }
+  if (!r || typeof r !== 'object') throw new Error('What it returned isn’t valid.');
+  if (r.end) return '{"end":true}';
+  const v = typeof r.v === 'string' ? r.v : '';
+  if (v.length > ${MAX_OUT}) throw new Error('Its drawing is too big (' + v.length + ' characters; at most ${MAX_OUT}).');
+  const s = typeof r.s === 'string' && r.s.length <= ${MAX_STATE} ? r.s : null;
+  return JSON.stringify({ v, s, t: r.t === true, p: r.p === true });
+}
 function handle(e) {
   const m = e.data;
   if (m.op === 'close') return close(m.id);
@@ -82,7 +96,7 @@ function handle(e) {
       out = m.state != null ? run(w, '__step("restore",' + JSON.stringify(m.state) + ')', 1500) : run(w, '__step("init","")', 1500);
     } else if (!w) throw new Error('This widget was closed.');
     else out = run(w, '__step(' + JSON.stringify(m.op) + ',' + JSON.stringify(String(m.arg)) + ')', m.op === 'tick' ? 100 : 500);
-    postMessage({ id: m.id, seq: m.seq, out });
+    postMessage({ id: m.id, seq: m.seq, out: checked(out) });
   } catch (err) {
     close(m.id);
     postMessage({ id: m.id, seq: m.seq, error: String(err && err.message || err).slice(0, 600) });
@@ -192,19 +206,25 @@ export function createWidgets(host = {}) {
       frame.src = new URL('widget-frame.html', document.baseURI).href;
       const ch = new MessageChannel(), port = ch.port1;
       const wk = { postMessage: (m) => port.postMessage(m), terminate: () => { port.close(); frame.remove(); }, set onmessage(f) { port.onmessage = f; } };
+      // each step has its own deadline and says which one stuck, so a failure in someone's browser can be told apart
       await new Promise((ok, no) => {
-        const fail = (msg) => { done(); wk.terminate(); no(new Error(msg)); };
-        const t = setTimeout(() => fail('The widget engine didn’t start.'), 20000);
+        let t = 0;
+        const fail = (msg) => { done(); wk.terminate(); no(Object.assign(new Error('The widget engine didn’t start: ' + msg), { engine: true })); };
+        const wait = (ms, msg) => { clearTimeout(t); t = setTimeout(() => fail(msg), ms); };
+        wait(15000, 'its frame (widget-frame.html) didn’t load.');
+        frame.addEventListener('load', () => wait(6000, 'its frame loaded, but its script never answered (blocked by an extension, or the frame got an error page).'), { once: true });
         const onMsg = (e) => {
           if (e.source !== frame.contentWindow || !e.data) return;
-          if (e.data.wgFrameReady) frame.contentWindow.postMessage({ files, runtime: WORKER() }, '*', [ch.port2]);   // what it gets is the engine's public code
-          else if (e.data.wgFrameError) fail('The widget engine couldn’t start: ' + e.data.wgFrameError);
+          if (e.data.wgFrameReady) {
+            wait(20000, 'its frame answered, but the engine in it never did.');
+            frame.contentWindow.postMessage({ files, runtime: WORKER() }, '*', [ch.port2]);   // what it gets is the engine's public code
+          } else if (e.data.wgFrameError) fail('its frame reported that ' + e.data.wgFrameError + '.');
         };
         const done = () => { clearTimeout(t); removeEventListener('message', onMsg); };
         addEventListener('message', onMsg);
         port.onmessage = (e) => {
           if (e.data && e.data.ready) { done(); ok(); }
-          else if (e.data && e.data.failed) fail('The widget engine couldn’t start: ' + e.data.failed);
+          else if (e.data && e.data.failed) fail('the engine failed: ' + e.data.failed);
         };
         document.body.appendChild(frame);
       });
@@ -280,11 +300,13 @@ export function createWidgets(host = {}) {
 
   function apply(w, out) {
     if (!out) return;
+    if (typeof out !== 'string' || out.length > MAX_OUT + MAX_STATE + 4096) throw new Error('What it returned is too big.');
     const r = JSON.parse(out);
     if (r.end) { w.ended = true; w.playing = false; syncPlay(w); return; }
     w.ended = false;
     w.canStep = !!r.p;
-    if (r.s != null) { w.state = r.s; save(w.key, r.s); }
+    // a state too big (or impossible) to keep: it starts over if it's redrawn, rather than going back to an older one
+    if (typeof r.s === 'string' && r.s.length <= MAX_STATE) { w.state = r.s; save(w.key, r.s); } else { w.state = null; SAVED.delete(w.key); }
     w.wantsTick = !!r.t;
     draw(w, r.v);
     syncPlay(w);
@@ -400,14 +422,17 @@ export function createWidgets(host = {}) {
   // now sits, so drawing a line in before a slider leaves the slider (the element under the reader's pointer, with
   // its focus) in place; others are matched by position and kind.
   function morphKids(a, b) {
+    // keyed children found through a map, not by scanning: reversing thousands of them was quadratic
+    const byKey = new Map();
+    for (let c = a.firstChild; c; c = c.nextSibling) { const k = keyOf(c); if (k && !byKey.has(k)) byKey.set(k, c); }
     let cur = a.firstChild;
     for (const y of [...b.childNodes]) {
       const k = keyOf(y);
       let x = null;
       if (k) {
-        let m = cur;
-        while (m && keyOf(m) !== k) m = m.nextSibling;
-        if (m && m.nodeName === y.nodeName) { if (m !== cur) a.insertBefore(m, cur); x = m; }
+        const m = byKey.get(k);
+        byKey.delete(k);   // each old one is used at most once
+        if (m && m.parentNode === a && m.nodeName === y.nodeName) { if (m !== cur) a.insertBefore(m, cur); x = m; }
       } else if (cur && cur.nodeType === y.nodeType && cur.nodeName === y.nodeName && !keyOf(cur)) x = cur;
       if (!x) { a.insertBefore(y, cur); continue; }
       if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; } else morph(x, y);
@@ -437,13 +462,15 @@ export function createWidgets(host = {}) {
     box.dataset.err = String(e && e.message || e);
     const why = box.querySelector('.wg-why');
     why.hidden = false;
-    why.innerHTML = `<span></span>${reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
-    why.querySelector('span').textContent = 'This interactive diagram stopped with an error.';
+    // the engine not starting isn't the widget's fault: no point asking the model for a fix
+    const engine = !!(e && e.engine);
+    why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
+    why.querySelector('span').textContent = engine ? 'This interactive diagram couldn’t start.' : 'This interactive diagram stopped with an error.';
     why.querySelector('pre').textContent = box.dataset.err;
   }
 
   /* ---------- the boxes ---------- */
-  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="z1" title="Back to 100%">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
 
   function makeBox(src, final) {
     const box = document.createElement('div');
@@ -590,7 +617,8 @@ export function createWidgets(host = {}) {
       a.classList.toggle('on', on);
       return;
     }
-    if (/^z(in|out|1)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
+    if (a.dataset.wga === 'zedit') { app.editZoom(a, +box.dataset.z || 1, (z) => setZoom(box, z), 25, 400); return; }
+    if (/^z(in|out)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
     if (w && a.dataset.wga === 'play') { play(w); return; }
     if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); send(w, 'next'); return; }
     if (w && a.dataset.wga === 'speed') { w.speedI = (w.speedI + 1) % SPEEDS.length; syncPlay(w); if (w.playing) schedule(w); return; }
@@ -609,15 +637,20 @@ export function createWidgets(host = {}) {
 
   /* ---------- zoom: the drawing's width (its svg scales with it; drags still land right, since they're measured
      through the svg's own transform). Past 100% the stage scrolls; nothing is saved. ---------- */
-  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3], ZMIN = 0.25, ZMAX = 4;
+  // − and + go to the next step from wherever it is (a typed 130% goes to 125% or 150%)
   function zoomBox(box, how) {
-    const z = +box.dataset.z || 1, i = ZOOMS.indexOf(z);
-    const n = how === 'z1' ? 1 : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 2 : i) + (how === 'zin' ? 1 : -1)))];
+    const z = +box.dataset.z || 1;
+    const n = how === 'zin' ? (ZOOMS.find((x) => x > z + 1e-6) ?? ZMAX) : ([...ZOOMS].reverse().find((x) => x < z - 1e-6) ?? ZMIN);
+    setZoom(box, n);
+  }
+  function setZoom(box, n) {
+    n = Math.round(Math.max(ZMIN, Math.min(ZMAX, n)) * 100) / 100;
     if (n === 1) delete box.dataset.z; else box.dataset.z = n;
     box.style.setProperty('--wz', n);
     box.querySelector('.wg-zpct').textContent = Math.round(n * 100) + '%';
-    box.querySelector('[data-wga=zout]').disabled = n <= ZOOMS[0];
-    box.querySelector('[data-wga=zin]').disabled = n >= ZOOMS[ZOOMS.length - 1];
+    box.querySelector('[data-wga=zout]').disabled = n <= ZMIN;
+    box.querySelector('[data-wga=zin]').disabled = n >= ZMAX;
   }
 
   /* ---------- beside the conversation: the same box moved into the side panel (render.js openSide), and back ---------- */

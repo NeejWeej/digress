@@ -58,12 +58,29 @@ export function createRenderer() {
     return mathLoadP;
   }
 
+  /* MathJax's output is inserted after the reply was sanitized, so it's cleaned itself: the html and require packages
+     are off (index.html), and in case anything like them gets through, only MathJax's own ids, references (#MJX-…,
+     its font cache) and mjx- classes survive, styles only if inert, and links are unwrapped. */
+  function cleanMath(root) {
+    for (const e of [root, ...root.querySelectorAll('*')]) {
+      if (e.localName === 'a' && e !== root) { e.replaceWith(...e.childNodes); continue; }
+      for (const at of [...e.attributes]) {
+        const k = at.name.toLowerCase(), v = at.value;
+        if (k === 'id' ? !/^MJX-/.test(v)
+          : (k === 'href' || k === 'xlink:href') ? !/^#MJX-/.test(v)
+          : k === 'class' ? !/^(mjx-[\w-]+\s*)+$/.test(v)
+          : k === 'style' ? /url|expression|\\|@|position|z-index|inset|top|left|right|bottom|transform/i.test(v)
+          : /^on/i.test(k)) e.removeAttribute(at.name);
+      }
+    }
+    return root;
+  }
   const TEXC = new Map();
   function texSvg(t, d) {
     const k = (d ? 'D' : 'I') + t;
     let n = TEXC.get(k);
     if (!n) {
-      n = MathJax.tex2svg(t, { display: d });
+      n = cleanMath(MathJax.tex2svg(t, { display: d }));
       if (TEXC.size > 300) TEXC.delete(TEXC.keys().next().value);
       TEXC.set(k, n);
     }
@@ -91,14 +108,32 @@ export function createRenderer() {
   DOMPurify.addHook('uponSanitizeElement', (n, d) => {
     if (noRemote && d.tagName === 'style' && cssRemote(n.textContent || '')) n.textContent = '';
   });
+  DOMPurify.addHook('uponSanitizeElement', (n, d) => {
+    // a reply's input: only Markdown's task-list checkbox (a text field could pose as the app asking for a key)
+    if (noRemote === 'reply' && d.tagName === 'input' && (n.getAttribute && (n.getAttribute('type') || '').toLowerCase()) !== 'checkbox' && n.parentNode) n.parentNode.removeChild(n);
+  });
   DOMPurify.addHook('afterSanitizeAttributes', (n) => {
     if (!noRemote || !n.attributes) return;
     const tag = n.nodeName.toLowerCase();
     for (const a of [...n.attributes]) {
       const k = a.name.toLowerCase(), v = a.value;
-      if (k === 'style' || /url\s*\(/i.test(v)) {
-        if (cssRemote(v)) n.removeAttribute(a.name);
-      } else if (['srcset', 'poster', 'background', 'ping', 'lowsrc', 'dynsrc'].includes(k)) {
+      // a reply's own markup: no class but Markdown's language-* on code (the app's handlers and styles key on classes),
+      // and inline style only from a short list of harmless properties (nothing that positions, layers or moves it)
+      if (noRemote === 'reply' && k === 'class') {
+        const keep = v.split(/\s+/).filter((c) => /^language-[\w+#.-]+$/.test(c)).join(' ');
+        keep ? n.setAttribute('class', keep) : n.removeAttribute('class');
+        continue;
+      }
+      if (noRemote === 'reply' && k === 'style') {
+        const keep = replyStyle(v);
+        if (!keep) { n.removeAttribute(a.name); continue; }
+        if (keep !== v) n.setAttribute('style', keep);
+      }
+      const val = n.getAttribute(a.name);
+      if (val == null) continue;
+      if ((k === 'style' || /url\s*\(/i.test(val)) && cssRemote(val)) { n.removeAttribute(a.name); if (tag === 'img' && k === 'src' && !nearUrl(val)) n.setAttribute('data-rsrc', val); continue; }
+      // (a src or href is judged by where it points, even when it also looks like CSS: "…?u=url(#x)" once slipped past)
+      if (['srcset', 'poster', 'background', 'ping', 'lowsrc', 'dynsrc'].includes(k)) {
         if (k === 'srcset' && tag === 'img' && !n.getAttribute('src')) {
           const u = v.trim().split(/\s+/)[0];
           if (u && !nearUrl(u)) n.setAttribute('data-rsrc', u);
@@ -112,9 +147,21 @@ export function createRenderer() {
     }
   });
 
+  // inline styles a reply may keep: nothing that can position, layer, move or size it over the app
+  const REPLY_CSS = new Set(['color', 'background-color', 'text-align', 'font-weight', 'font-style', 'text-decoration', 'vertical-align', 'white-space', 'padding', 'border', 'border-radius', 'font-variant', 'letter-spacing', 'list-style-type']);
+  function replyStyle(css) {
+    return css.split(';').map((d) => d.trim()).filter((d) => {
+      const i = d.indexOf(':');
+      return i > 0 && REPLY_CSS.has(d.slice(0, i).trim().toLowerCase()) && !/url\s*\(|expression|\\|@/i.test(d);
+    }).join('; ');
+  }
+  // what a reply's own markup may contain (Markdown plus a little HTML): none of the app's hooks, no stylesheets, forms or
+  // ids, since the app's click handlers act on data- attributes and classes, and getElementById finds the first id
+  const REPLY_CFG = { FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'option', 'button', 'dialog', 'template', 'slot', 'iframe', 'frame', 'object', 'embed', 'base', 'meta', 'link'], FORBID_ATTR: ['id', 'name', 'formaction', 'form', 'popover', 'popovertarget', 'popovertargetaction', 'autofocus', 'contenteditable', 'tabindex', 'accesskey'], ALLOW_DATA_ATTR: false };
+  // a reply (cfg left out) gets REPLY_CFG; Mermaid's own svg passes its config and keeps its styles and ids
   const purifyNoRemote = (html, cfg) => {
-    noRemote = true;
-    try { return DOMPurify.sanitize(html, cfg); } finally { noRemote = false; }
+    noRemote = cfg ? true : 'reply';
+    try { return DOMPurify.sanitize(html, cfg || REPLY_CFG); } finally { noRemote = false; }
   };
 
   const RIMG_OK = new Set();
@@ -284,7 +331,7 @@ export function createRenderer() {
         if (cpyPress && cpyPress.b === prev) cpyPress.moved = true;
       }
     });
-    el.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+    el.querySelectorAll('a').forEach((a) => { if (a.namespaceURI === 'http://www.w3.org/1999/xhtml') { a.target = '_blank'; a.rel = 'noopener'; } });   // an svg <a> has no settable target: setting it threw and stopped the whole pane drawing
     if (!o.doc && !el.classList.contains('docbody')) app.linkPages(el, { doc: state.conv && state.conv.doc });
   }
 
@@ -524,6 +571,8 @@ export function createRenderer() {
     const pct = ov.querySelector('.dg-pct');
     const pz = panZoom(ov.firstChild, src, { pad: 24, onTap: () => close(), onZoom: (k) => { pct.textContent = Math.round(k * 100) + '%'; } });
     ov.querySelector('.dg-bar').addEventListener('click', (e) => zoomBarClick(pz, e, close));
+    pct.title = 'Zoom level: click to type one';
+    pct.addEventListener('click', () => app.editZoom(pct, pz.k(), (z) => pz.zoom(z / pz.k()), 25, 1200));
     const key = (e) => {
       if (e.key === 'Escape') close();
       else if (!zoomKeys(pz, e)) return;
@@ -585,6 +634,8 @@ export function createRenderer() {
       body.classList.add('dg-stage');
       const pct = p.querySelector('.dg-pct');
       pz = panZoom(body, src, { pad: 16, top: true, maxScale: 1.6, onZoom: (k) => { pct.textContent = Math.round(k * 100) + '%'; } });
+      pct.title = 'Zoom level: click to type one';
+      pct.addEventListener('click', () => app.editZoom(pct, pz.k(), (z) => pz.zoom(z / pz.k()), 25, 1200));
     } else body.appendChild(el);
     side = { p, pz, onClose, conv: state.conv && state.conv.id, src, from };
     p.querySelector('.dg-shead').addEventListener('click', (e) => {

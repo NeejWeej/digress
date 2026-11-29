@@ -208,7 +208,7 @@ window.libElsewhere=function(el){for(var k in LIBS)if(LIBS[k][0]===el.getAttribu
 <script src="prompts.js"></script>
 <script src="threads.js"></script>
 <script>
-window.MathJax={svg:{fontCache:'local'},startup:{typeset:false,ready(){MathJax.startup.defaultReady();MathJax.startup.promise.then(()=>{window.__mathReady&&window.__mathReady()})}}};
+window.MathJax={tex:{packages:{'[-]':['html','require']},autoload:{html:[],require:[]}},svg:{fontCache:'local'},startup:{typeset:false,ready(){MathJax.startup.defaultReady();MathJax.startup.promise.then(()=>{window.__mathReady&&window.__mathReady()})}}};
 </script>
 <script type="module" src="js/app.js"></script>
 </body>

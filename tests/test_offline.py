@@ -63,6 +63,16 @@ async def main():
             check('the page is controlled by it', await pg.evaluate('!!navigator.serviceWorker.controller'))
             check('online: the Review button shows the 2 due cards', '2 due' in await pg.locator('#reviewBtn').text_content())
             await pg.wait_for_function(CACHED, arg=asset, polling=100)
+            # a widget's sandboxed frame loads too (a navigation through the worker): it must not replace the page's copy
+            wconv = {'id': 'cW', 'title': 'Widget', 'created': 1, 'updated': 2, 'nextColor': 0, 'threads': {'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1}},
+                     'order': {'main': ['u1', 'a1']}, 'msgs': {'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},
+                     'a1': {'id': 'a1', 'thread': 'main', 'role': 'assistant', 'ver': 0, 'content': '```widget\nfunction init(){return {}}\nfunction view(s){return \'<p>hi</p>\'}\n```\n'}},
+                     'ui': {'open': ['main'], 'collapsed': [], 'layout': 'cols', 'view': 'panes', 'sizes': {}}}
+            req(base, 'PUT', '/api/store/convs/cW', wconv)
+            await pg.evaluate("location.hash='#c=cW'"); await quiet(pg); await pg.reload(); await booted(pg)   # (a reload: a hash alone opens only a conversation the page already lists)
+            await pg.wait_for_function("(()=>{const b=document.querySelector('.wg-box');return b&&!b.classList.contains('wg-wait')&&!b.classList.contains('wg-bad')})()", timeout=30000)
+            kept = await pg.evaluate("""async () => { for (const k of await caches.keys()) { const c = await caches.open(k), r = await c.match(new URL('./', location.href).href); if (r) return (await r.text()).includes('id="app"'); } return null }""")
+            check('a widget’s frame loading doesn’t replace the cached page (it’s still the app)', kept is True, kept)
 
             # lose the connection: the server goes away and the network is cut
             await quiet(pg)   # (as above: nothing in flight when the server goes and the page reloads)

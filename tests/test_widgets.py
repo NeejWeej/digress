@@ -99,7 +99,9 @@ function view(s){
 }
 function update(s,e){ s.sel = e.id; }
 '''
-ANSWERS = {'mean vs median?': REPLY, 'plain?': 'Just text, nothing to run.', 'slow?': SLOW, 'misc?': MISC, 'twin again?': '```widget\n' + TWIN + '```\n', 'graph?': 'A flow:\n\n```widget\n' + GRAPH + '```\n'}
+GROW = "function init(){ return {n:0, pad:''}; }\nfunction view(s){ return '<button data-click=\"n\">grow '+s.n+'</button>'; }\nfunction update(s,e){ s.n++; if (s.n >= 2) s.pad = 'x'.repeat(250000); }\n"
+MANY = "function init(){ return {rev:false}; }\nfunction view(s){ var a=[]; for (var i=0;i<4000;i++) a.push('<span data-click=\"k'+i+'\">'+i+' </span>'); if (s.rev) a.reverse(); return '<p id=\"st\">'+(s.rev?'reversed':'forward')+'</p><div>'+a.join('')+'</div>'; }\nfunction update(s,e){ s.rev = !s.rev; }\n"
+ANSWERS = {'mean vs median?': REPLY, 'plain?': 'Just text, nothing to run.', 'slow?': SLOW, 'misc?': MISC, 'twin again?': '```widget\n' + TWIN + '```\n', 'graph?': 'A flow:\n\n```widget\n' + GRAPH + '```\n', 'grow?': '```widget\n' + GROW + '```\n\n```widget\n' + MANY + '```\n'}
 FAKE = ("window.__asked=0;const ANS=%s;window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{window.__asked++;const q=JSON.stringify(input);"
         "const k=Object.keys(ANS).sort((a,b)=>q.lastIndexOf(b)-q.lastIndexOf(a))[0];const out=ANS[k];opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};") % json.dumps(ANSWERS)
 STARTED = "[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].length===4&&[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].every(b=>!b.classList.contains('wg-wait'))"
@@ -232,8 +234,13 @@ async def main():
         await pg.mouse.move(bb['x'] + bb['width'] / 2 + 5.6 * 1.5 * (w1 / 600) * 10, bb['y'] + bb['height'] / 2, steps=3); await pg.mouse.up()
         await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b').textContent!=='21.2'")
         check('…and a drag there still moves the point by what the pointer moved (10 units here)', await mean() == '23.2', await mean())
-        await good.locator('.wg-zpct').click()
-        check('…clicking the percentage goes back to 100%', abs(await sw() - w1) < 1)
+        await good.locator('.wg-zpct').click(); zi = good.locator('input.zin')
+        await zi.fill('130'); await zi.press('Enter')
+        check('the percentage can be clicked and any zoom typed (130%)', abs(await sw() / w1 - 1.3) < 0.03 and await good.locator('.wg-zpct').inner_text() == '130%', [w1, await sw()])
+        await good.locator('[data-wga=zin]').click()
+        check('…and + goes on from there to the next step (150%)', await good.locator('.wg-zpct').inner_text() == '150%')
+        await good.locator('.wg-zpct').click(); await good.locator('input.zin').fill('100'); await good.locator('input.zin').press('Enter')
+        check('…typing 100 goes back to the drawing’s own size', abs(await sw() - w1) < 1)
 
         # ---- beside the conversation: the running widget moves into the side panel, and back, still where it was
         here = await mean()
@@ -385,6 +392,30 @@ async def main():
         await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-sel\"]').textContent==='c'")
         again = await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .wg-box rect[data-click]')].map(r=>['x','y','width','height'].map(k=>+r.getAttribute(k)))")
         check('…the same layout on the next redraw (a copy each time, cached)', again == boxes_, [boxes_, again])
+
+        # ---- a state too big to keep starts over on a redraw (it used to go back to the last one small enough); and a
+        # redraw that reorders thousands of keyed parts stays fast (matching them by scanning was quadratic)
+        await new_conv(pg)
+        ta = pg.locator('.pane[data-tid=main] textarea')
+        await ta.fill('grow?'); await answered(pg, ta.press('Enter'))
+        await pg.wait_for_function("[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].length===2&&[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].every(b=>!b.classList.contains('wg-wait'))", timeout=20000)
+        gw = pg.locator('.pane[data-tid=main] .wg-box').nth(0)
+        for n in (1, 2):
+            await gw.locator('button[data-click=n]').click()
+            await soon(pg, f"()=>/grow {n}/.test(document.querySelector('.pane[data-tid=main] .wg-box button[data-click=n]').textContent)")
+        gid = await pg.evaluate('__digress.conv.id')
+        await new_conv(pg); await pg.evaluate("id=>{location.hash='#c='+id}", gid)   # away and back: its panes drawn again from scratch
+        await pg.wait_for_function("id=>__digress.conv.id===id", arg=gid, timeout=20000)
+        await pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')&&b.querySelector('button[data-click=n]')})()", timeout=20000)
+        gtxt = await pg.locator('.pane[data-tid=main] .wg-box').nth(0).locator('button[data-click=n]').inner_text()
+        check('a state too big to keep starts over when redrawn, not from an older one', gtxt == 'grow 0', gtxt)
+        mw = pg.locator('.pane[data-tid=main] .wg-box').nth(1)
+        await pg.evaluate("window.__lt=0;new PerformanceObserver(l=>{for(const e of l.getEntries())window.__lt=Math.max(window.__lt,e.duration)}).observe({type:'longtask'})")
+        await mw.locator('[data-click=k0]').dispatch_event('click')
+        await soon(pg, "()=>/reversed/.test(document.querySelectorAll('.pane[data-tid=main] .wg-box')[1].querySelector('[id$=\"-st\"]').textContent)", timeout=20000)
+        first = await mw.locator('.wg-stage span').first.inner_text()
+        longest = await pg.evaluate('window.__lt')
+        check('reversing 4,000 keyed parts redraws in order, without freezing the page (longest task under 400 ms)', first.strip() == '3999' and longest < 400, [first, longest])
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
