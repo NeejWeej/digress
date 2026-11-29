@@ -80,6 +80,12 @@ async def main():
         await frames(pg, 3)
         held = await pg.evaluate("[+document.querySelector('.dpage[data-page=\"14\"] .dlayer').dataset.s, getSelection().toString()]")
         check('while you’re selecting on a page, it keeps its old drawing and your selection', held[0] == s0 and held[1] == sel and sel, [s0, held, sel])
+        # "Match theme" PDF pages blend their drawing with the page's colour: a scaled layer is its own compositing group,
+        # so the layer blends too while it's scaled (the page showed black in a dark theme, plain white in a light one)
+        for mode, want in (('dark', 'lighten'), ('light', 'multiply')):
+            got = await pg.evaluate(f"""(()=>{{const h=document.documentElement,was=[h.dataset.pdf,h.dataset.mode];h.dataset.pdf='match';h.dataset.mode='{mode}';
+              const ly=document.querySelector('.dpage[data-page="14"] .dlayer'),r=[ly.classList.contains('scaled'),getComputedStyle(ly).mixBlendMode];h.dataset.pdf=was[0];h.dataset.mode=was[1];return r}})()""")
+            check(f'Match theme ({mode}): a page held scaled blends like its drawing ({want})', got == [True, want], got)
         await pg.evaluate("getSelection().removeAllRanges()"); await pdf_drawn(pg)
         check('…and swaps to the new one once you let go', await pg.evaluate("+document.querySelector('.dpage[data-page=\"14\"] .dlayer').dataset.s") == await pg.evaluate("__digress.docView.scale"))
 
