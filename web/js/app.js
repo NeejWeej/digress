@@ -11,7 +11,7 @@ import {
   state, app, io, settings, saveSettings, CUSTOM, quickList,
   MODELS, EFFORTS, modelLabel, PALETTE, ic, $, rid, qid,
   msgCache, cvMsgCache, paneEls, gutEls, streaming, unread,
-  newConv, T, color, isDesc, resetThreadIdx, shownOn, branchNum, isCollapsed,
+  newConv, T, color, isDesc, resetThreadIdx, shownOn, branchNum,
 } from './state.js';
 import { createRenderer } from './render.js';
 import { createCards } from './cards.js';
@@ -172,7 +172,7 @@ const {
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
   renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
-  wiresSoon, closeRailStack, draftOf, setDraft, panesOut,
+  wiresSoon, closeRailStack, draftOf, setDraft,
 } = PANES_MOD;
 
 /* ---------- canvas view (web/js/canvas.js) ---------- */
@@ -1271,12 +1271,22 @@ function fitScreen(){
   u.sizes={};for(const t of Object.keys(u.pz||{}))setPaneZoom(t,1);
   if(u.cv)delete u.cv.cz;
   if(u.view==='canvas'){renderCanvas();fitCanvas();save();setStatus('Fitted to this screen');return}
-  layout();save();
-  // the widths and zoom are reset, but more panes than fit the window still run past its edge: say so, not "fitted"
-  const o=panesOut(),n=o.before.length+o.after.length,cur=curPane();
-  if(!n){setStatus('Fitted to this screen');return}
-  toast(`Pane widths and zoom reset, but ${n} of ${o.shown} panes still don't fit this screen.`,cur&&u.open.filter(x=>!isCollapsed(x)).length>1?{label:'Collapse others',fn:()=>toggleFocus(cur)}:undefined);
+  layout();
+  // the widths and zoom are reset, but more panes are open than the window holds (each is at least 360 px): collapse
+  // just enough of them that the rest fit. Not by what's past the edge now (that depends on where you scrolled):
+  // the pane you're in stays, and then its nearest neighbours, alternating sides, while they still fit.
+  const was=u.collapsed.slice(),open=u.open.filter(x=>!was.includes(x));
+  if(!panesOverflow()||open.length<2){save();setStatus(panesOverflow()?'Pane widths and zoom reset':'Fitted to this screen');return}
+  const cur=open.includes(curPane())?curPane():open[0],at=open.indexOf(cur),near=[];
+  for(let d=1;near.length<open.length-1;d++){if(open[at+d])near.push(open[at+d]);if(open[at-d])near.push(open[at-d])}
+  const keep=[cur],shut=(k)=>{u.collapsed=[...was,...open.filter(x=>!k.includes(x))];layout()};
+  for(const tid of near){shut([...keep,tid]);if(panesOverflow())break;keep.push(tid)}
+  shut(keep);delete u.focusPrev;save();
+  const n=open.length-keep.length;
+  toast(`Collapsed ${n} pane${n>1?'s':''} so the rest fit this screen.`,{label:'Undo',fn:()=>{u.collapsed=was.filter(x=>u.open.includes(x));layout();save()}});
 }
+// more panes than the panes area holds, across (Columns) or down (Rows)
+function panesOverflow(){const w=$('#panes');return conv.ui.layout==='rows'?w.scrollHeight>w.clientHeight+1:w.scrollWidth>w.clientWidth+1}
 document.body.appendChild(themeMenu);document.body.appendChild(viewMenu);
 // each folded header names the choice in it ("Nord"), so you can see what's picked without opening it
 function themeHeads(){

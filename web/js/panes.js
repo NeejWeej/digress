@@ -705,23 +705,6 @@ addEventListener('resize',()=>placeRailStack());
 document.addEventListener('pointerdown',e=>{if(railStackPop&&!railStackPop.el.contains(e.target)&&!railStackPop.btn.contains(e.target))closeRailStack()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&railStackPop){closeRailStack();e.stopPropagation();e.preventDefault()}},true);
 
-/* Panes past the edge of the window (Columns: left and right; Rows: above and below). Each pane is at least 360 px
-   wide, so more than fit run off the side of #panes, which scrolls. Fit to this screen asks this afterwards, so it
-   doesn't say "Fitted" with a pane cut off. */
-function panesOut(){
-  const out={before:[],after:[],shown:0};
-  if(!state.conv||state.conv.ui.view!=='panes')return out;
-  const wrap=$('#panes'),r=wrap.getBoundingClientRect(),rows=state.conv.ui.layout==='rows';
-  for(const el of wrap.children){
-    const tids=el.classList.contains('pane')?[el.dataset.tid]:el.classList.contains('rail-stack')?el.dataset.stack.split(','):null;
-    if(!tids)continue;
-    if(!el.classList.contains('rail'))out.shown++;
-    const q=el.getBoundingClientRect(),[a,b,lo,hi]=rows?[q.top,q.bottom,r.top,r.bottom]:[q.left,q.right,r.left,r.right];
-    if(b>hi+1)out.after.push(...tids);else if(a<lo-1)out.before.push(...tids);
-  }
-  return out;
-}
-
 function makeRailStackEl(run){
   const el=document.createElement('div');
   el.className='rail-stack';el.setAttribute('role','button');el.tabIndex=0;
@@ -992,6 +975,6 @@ function wires(){
 
 
   return {
-    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, panesOut, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }
