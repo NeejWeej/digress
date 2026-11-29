@@ -87,6 +87,21 @@ async def main():
         await quiet(A); await A.reload(); await soon(A, "id=>__digress.conv&&__digress.conv.id===id", 'cLONG'); await held(A)
         check(same(m0, await A.evaluate(MARK, 'main')) and same(b0, await A.evaluate(MARK, 't1')), 'after a reload, both panes are back where you were', [m0, await A.evaluate(MARK, 'main')])
 
+        # collapsing and expanding a pane keeps its spot (including in WebKit where display:none resets scrollTop),
+        # and collapsing -> switching conversations -> coming back -> expanding puts it back too
+        await A.evaluate(SCROLL, ['t1', 0.45]); b_col = await A.evaluate(MARK, 't1')
+        await A.locator('.pane[data-tid=t1] [data-act=collapse]').click()
+        await soon(A, "document.querySelector('.pane[data-tid=t1]').classList.contains('rail')")
+        await A.locator('.pane[data-tid=t1]').click()
+        await soon(A, "!document.querySelector('.pane[data-tid=t1]').classList.contains('rail')"); await frames(A, 3)
+        check(same(b_col, await A.evaluate(MARK, 't1')), 'collapsing and expanding a pane keeps its spot (even right after scrolling)', [b_col, await A.evaluate(MARK, 't1')])
+        await A.locator('.pane[data-tid=t1] [data-act=collapse]').click()
+        await soon(A, "document.querySelector('.pane[data-tid=t1]').classList.contains('rail')")
+        await open_(A, 'cSHORT'); await open_(A, 'cLONG'); await held(A)
+        await A.locator('.pane[data-tid=t1]').click()
+        await soon(A, "!document.querySelector('.pane[data-tid=t1]').classList.contains('rail')"); await frames(A, 3)
+        check(same(b_col, await A.evaluate(MARK, 't1')), 'a pane left collapsed across a conversation switch comes back to its spot when expanded', [b_col, await A.evaluate(MARK, 't1')])
+
         # at the bottom: nothing kept, comes back at the bottom
         await A.evaluate(SCROLL, ['main', 1]); await soon(A, f"!({SPOTTED})('main')")
         await open_(A, 'cSHORT'); await open_(A, 'cLONG'); await held(A)

@@ -410,7 +410,8 @@ function restorePaneSpots(){
   const ps=u.pspot||{};
   for(const k of Object.keys(ps))if(!u.open.includes(k)||!ps[k]||!ps[k].mid)delete ps[k];
   for(const tid of u.open){
-    const el=paneEls.get(tid);if(tid==='doc'||!el||isCollapsed(tid))continue;
+    const el=paneEls.get(tid);if(tid==='doc'||!el)continue;
+    if(isCollapsed(tid)){el.__wantSpot=ps[tid]||{bottom:true};continue}
     if(ps[tid]&&holdPaneSpot(el,ps[tid]))continue;
     delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end
     holdPaneSpot(el,{bottom:true});
@@ -828,7 +829,7 @@ function layout(){
   const wrap=$('#panes'),ui=state.conv.ui;
   wrap.className='panes '+ui.layout;
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc))){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
-  const seq=[],fresh=[];
+  const seq=[],fresh=[],expanded=[];
   const inDock=docInDock(),dEl=paneEls.get('doc'),dWas=dEl&&dEl.parentNode,dSpot=dEl&&docSpotNow();
   // when every pane not collapsed has a width you dragged it to (always so for the only one), the last of them fills
   // the space: its width is kept (it comes back when a pane without one opens) but only as its least, so closing or
@@ -848,6 +849,10 @@ function layout(){
       const run=visible.slice(i,j);
       for(const rtid of run){
         const isNew=!paneEls.has(rtid);const el=paneEl(rtid);
+        if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&!el.__restoring&&el.__lag){
+          const pb=el.querySelector(':scope>.pb');
+          if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+        }
         el.classList.add('rail');el.classList.remove('sized');el.style.flex='';el.title='Click to expand';
         if(isNew)fresh.push(rtid);else updateHeader(rtid);
       }
@@ -861,6 +866,7 @@ function layout(){
       continue;
     }
     const isNew=!paneEls.has(tid);const el=paneEl(tid);
+    if(!isNew&&el.classList.contains('rail')&&tid!=='doc')expanded.push(tid);
     el.classList.remove('rail');el.title='';
     const sz=ui.sizes[tid];el.style.flex=sz?`${tid===filler?1:0} 0 ${sz}px`:'';el.classList.toggle('sized',!!sz);
     seq.push(el);if(isNew)fresh.push(tid);else updateHeader(tid);
@@ -874,6 +880,17 @@ function layout(){
   if(dEl&&dWas&&dWas!==wrap&&dEl.parentNode===wrap)putDocSpot(dSpot);   // back from the canvas's dock: moving it reset its scroll
   while(wrap.children.length>seq.length)wrap.lastChild.remove();
   fresh.forEach(tid=>renderPane(tid,true));
+  for(const tid of expanded){
+    const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');
+    if(!pb||pb.clientWidth<=100)continue;
+    if(el.__wantSpot){
+      const s=el.__wantSpot;el.__wantSpot=null;
+      if(!holdPaneSpot(el,s)){if(ui.pspot){delete ui.pspot[tid];if(!Object.keys(ui.pspot).length)delete ui.pspot}holdPaneSpot(el,{bottom:true})}
+    }else if(el.__spot){
+      putPaneSpot(el,el.__spot);
+    }
+    pb.__tw=pb.clientWidth;
+  }
   syncViewSeg();
   wiresSoon();markCur();invalidate('badges');markCardButtons();
   if(inDock)placeDocPane();
