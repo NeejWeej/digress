@@ -82,7 +82,7 @@ function addMsg(tid,role,content,extra){
   if(back.length)setTimeout(()=>{for(const t of back)if(T(t.id))renderPane(t.id);if(state.conv.ui.view==='canvas')invalidate('canvas')});
   return m;
 }
-async function send(tid,text,imgs){
+async function send(tid,text,imgs,onAccepted){
   text=(text||'').trim();imgs=imgs||[];if(!text&&!imgs.length)return;
   if(streaming.has(tid)){toast('Wait for the current reply to finish');return}
   const c0=state.conv,t=T(tid);if(!c0||!t)return;
@@ -98,6 +98,7 @@ async function send(tid,text,imgs){
   // asked in main with the PDF open beside it: the question keeps the page it was asked on (PROMPTS.lookingAt)
   if(tid==='main'&&state.docState&&state.docState.kind==='pdf'&&state.conv.ui.open.includes('doc')&&!isCollapsed('doc')&&app.docView.current)extra={...extra,lookAt:app.docView.current};
   addMsg(tid,'user',text,extra);
+  onAccepted?.();
   const am=addMsg(tid,'assistant','');am.pending=true;
   renderPane(tid,true);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){invalidate('canvas');const f=document.querySelector(`#cv .cnode[data-ctid="${tid}"] .cfull`);if(f)f.scrollTop=f.scrollHeight}

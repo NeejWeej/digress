@@ -18,6 +18,7 @@ MAP = {
     'mermaid.min.js': ROOT + 'mermaid/dist/mermaid.min.js',
 }
 FAKE = r"""window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{
+  if(window.holdReply)await new Promise(resolve=>{window.finishReply=resolve});
   const out='Attention is a soft dictionary lookup over the keys, scaled by the square root of the dimension.';
   opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};"""
 fails = []
@@ -91,6 +92,22 @@ async def main():
         await pg.keyboard.press('Slash')
         check('Escape allows jumping away and returning to the same draft', await focused(reply) and await reply.input_value() == draft)
         await pg.keyboard.press('Escape')
+
+        await pg.keyboard.press('Slash')
+        await reply.fill('   ')
+        await pg.keyboard.press('Enter')
+        check('an empty send leaves the cursor in the reply box', await focused(reply))
+        await reply.fill('one more question')
+        await pg.evaluate('window.holdReply=true')
+        await pg.keyboard.press('Enter')
+        await pg.wait_for_function('typeof window.finishReply === "function"')
+        check('sending focuses the reading pane while the answer is pending', await focused(pane.locator(':scope > .pb')))
+        await pg.keyboard.press('Alt+Digit1')
+        await pg.keyboard.press('Slash')
+        await ta.fill('a different draft')
+        await pg.evaluate('window.holdReply=false; window.finishReply()')
+        await pg.wait_for_function("!Object.values(__digress.conv.msgs).some(m => m.pending)")
+        check('the reply finishing leaves focus and the new draft in the other pane', await focused(ta) and await ta.input_value() == 'a different draft')
 
         focus = 'ControlOrMeta+Alt+Backslash'
         target = pg.locator(f'.pane[data-tid="{b2}"]')
