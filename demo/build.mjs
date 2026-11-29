@@ -69,11 +69,14 @@ fs.writeFileSync(path.join(OUT, '_headers'), [
   '',
   // the interactive diagrams' engine room (web/widget-frame.html): its own policy, from its meta tag (no connections;
   // WebAssembly and a blob: worker allowed only there), framed only by this site. After /*, so its detaches (!) apply.
-  '/widget-frame.html',
-  '  ! Content-Security-Policy',
-  '  ! X-Frame-Options',
-  `  Content-Security-Policy: ${FRAME_CSP}; frame-ancestors 'self'`,
-  '  X-Frame-Options: SAMEORIGIN',
-  '',
+  // Workers redirects the .html request to /widget-frame. The final response needs the same headers.
+  ...['/widget-frame.html', '/widget-frame'].flatMap(route => [
+    route,
+    '  ! Content-Security-Policy',
+    '  ! X-Frame-Options',
+    `  Content-Security-Policy: ${FRAME_CSP}; frame-ancestors 'self'`,
+    '  X-Frame-Options: SAMEORIGIN',
+    '',
+  ]),
 ].join('\n'));
 console.log('demo site built in', OUT);

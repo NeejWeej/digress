@@ -215,7 +215,11 @@ async def main():
                   "'unsafe-inline'" not in script_src and "'sha256-" in script_src, script_src)
 
             blocks = {b.split('\n', 1)[0].strip(): b for b in headers_txt.split('\n\n') if b.strip()}
-            fb = blocks.get('/widget-frame.html', '')
+            # Workers serves the frame body at the extensionless URL after redirecting the .html request.
+            fb = blocks.get('/widget-frame', '')
+            check('both widget URLs receive the same frame-only headers',
+                  bool(fb) and fb.splitlines()[1:] == blocks.get('/widget-frame.html', '').splitlines()[1:]
+                  and 'X-Frame-Options: SAMEORIGIN' in fb, fb)
             frame_csp = next((ln.split('Content-Security-Policy:', 1)[1].strip() for ln in fb.splitlines() if ln.strip().startswith('Content-Security-Policy:')), '')
             check('the main page’s policy allows no blob: scripts and no WebAssembly (the widgets’ engine only runs in its frame)', "blob:" not in script_src and 'wasm' not in script_src, script_src)
             check('…and the frame’s rule comes after /*, detaches the site’s policy and framing ban, and allows no connections',
@@ -238,7 +242,7 @@ async def main():
                     if not os.path.isfile(f): return await r.fulfill(status=404, body='not found')
                     ct = 'text/javascript; charset=utf-8' if f.endswith(('.js', '.mjs')) else (mimetypes.guess_type(f)[0] or 'application/octet-stream')
                     # the frame gets its own rule (after /*, detaching the site's policy), as Cloudflare serves it
-                    return await r.fulfill(path=f, content_type=ct, headers={'Content-Security-Policy': frame_csp if f.endswith('widget-frame.html') else csp_line})
+                    return await r.fulfill(path=f, content_type=ct, headers={'Content-Security-Policy': (frame_csp or csp_line) if f.endswith('widget-frame.html') else csp_line})
                 return await r.abort()
             await csp_pg.route('**/*', csp_route)
             await csp_pg.goto(csp_url)
