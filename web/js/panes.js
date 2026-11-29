@@ -705,10 +705,9 @@ addEventListener('resize',()=>placeRailStack());
 document.addEventListener('pointerdown',e=>{if(railStackPop&&!railStackPop.el.contains(e.target)&&!railStackPop.btn.contains(e.target))closeRailStack()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&railStackPop){closeRailStack();e.stopPropagation();e.preventDefault()}},true);
 
-/* ---------- panes past the edge (Columns: left and right; Rows: above and below) ----------
-   More panes than fit the window run off the side of #panes, which scrolls, but nothing showed it: a pane could be
-   clipped or wholly out of sight. A chip at each edge with panes past it says how many; it opens a list of them (go
-   to one), and Collapse others for the pane you're in. Fit to this screen asks the same question (panesOut). */
+/* Panes past the edge of the window (Columns: left and right; Rows: above and below). Each pane is at least 360 px
+   wide, so more than fit run off the side of #panes, which scrolls. Fit to this screen asks this afterwards, so it
+   doesn't say "Fitted" with a pane cut off. */
 function panesOut(){
   const out={before:[],after:[],shown:0};
   if(!state.conv||state.conv.ui.view!=='panes')return out;
@@ -722,71 +721,6 @@ function panesOut(){
   }
   return out;
 }
-const paneName=(tid)=>tid==='doc'?((state.conv.doc&&state.conv.doc.name)||'Document'):tid==='main'?'Main thread':((T(tid)&&T(tid).title)||'Branch');
-const moreChips={};
-function moreChip(side){
-  if(moreChips[side])return moreChips[side];
-  const b=document.createElement('button');b.type='button';b.className='pmore '+side;
-  b.addEventListener('click',()=>openPaneMore(b,side));
-  $('#stage').appendChild(b);return moreChips[side]=b;
-}
-let moreRAF=0;
-const GUT_CLEAR=18;   // room left between a chip and a resize handle (whose touch area reaches 10 px past it)
-function markOverflow(){
-  if(moreRAF)return;moreRAF=requestAnimationFrame(()=>{moreRAF=0;
-    const o=panesOut(),rows=state.conv&&state.conv.ui.layout==='rows';
-    for(const side of ['before','after']){
-      const n=o[side].length;if(!n&&!moreChips[side])continue;
-      const b=moreChip(side);b.classList.toggle('on',n>0);b.classList.toggle('rows',!!rows);
-      if(!n){if(railStackPop&&railStackPop.btn===b)closeRailStack();continue}
-      const arrow=rows?(side==='after'?'↓':'↑'):(side==='after'?'›':'‹');
-      b.textContent=side==='after'?`${n} more ${arrow}`:`${arrow} ${n} more`;
-      b.title=`${n} pane${n>1?'s':''} ${rows?(side==='after'?'below':'above'):(side==='after'?'to the right':'to the left')}, past the edge of the window: ${o[side].map(paneName).join(', ')}`;
-      // never over a resize handle near that edge (on a phone the pane's handle runs down the screen's edge): step in past it
-      const sr=$('#stage').getBoundingClientRect(),edge=rows?(side==='after'?sr.bottom:sr.top):(side==='after'?sr.right:sr.left);
-      const size=rows?b.offsetHeight:b.offsetWidth;
-      // each handle as [near, far]: how far in from this edge it starts and ends, its touch area included
-      const spans=[...$('#panes').querySelectorAll(':scope>.gut')].map(g=>g.getBoundingClientRect()).filter(q=>q.width||q.height)
-        .map(q=>{const a=rows?q.top:q.left,z=rows?q.bottom:q.right;return side==='after'?[edge-z-GUT_CLEAR,edge-a+GUT_CLEAR]:[a-edge-GUT_CLEAR,z-edge+GUT_CLEAR]})
-        .sort((x,y)=>x[0]-y[0]);
-      let inset=12;
-      for(const [near,far] of spans)if(far>inset&&near<inset+size)inset=far;   // the chip would cover it: past it, then check the next
-      b.style.setProperty('--pm-inset',Math.round(inset)+'px');
-    }
-  });
-}
-// the list behind a chip: the panes past that edge (click one to go there), and Collapse others for the pane you're in
-function openPaneMore(btn,side){
-  const same=railStackPop&&railStackPop.btn===btn;
-  closeRailStack();
-  const tids=panesOut()[side];
-  if(same||!tids.length)return;
-  const el=document.createElement('div');el.className='rspop pmpop';el.setAttribute('role','dialog');
-  const cur=app.curPane(),canFocus=cur&&state.conv.ui.open.filter(x=>!isCollapsed(x)).length>1;
-  el.innerHTML=`<div class="rsph"><span>${tids.length} past the edge</span></div><div class="rslist"></div>`+
-    (canFocus?`<div class="pmfoot"><button type="button" class="shbtn" data-pmfocus="1"></button><span class="pmhint">so the pane you're in has the room; again, or Esc, puts the others back</span></div>`:'');
-  const list=el.querySelector('.rslist');
-  for(const tid of tids){
-    const t=tid==='doc'||tid==='main'?null:T(tid);
-    const item=document.createElement('div');item.className='rsitem';item.dataset.rstid=tid;
-    item.style.setProperty('--c',t?color(t):'var(--faint)');
-    item.innerHTML=`<div class="rsrow"><button type="button" class="rsgo" data-pmgo="${esc(tid)}">${tid==='doc'?`<span class="docico">${ic('doc')}</span>`:'<span class="dot"></span>'}<span class="rsbody"><span class="rst"></span>${isCollapsed(tid)?'<span class="rssub">collapsed</span>':''}</span></button></div>`;
-    item.querySelector('.rst').textContent=paneName(tid);
-    list.appendChild(item);
-  }
-  if(canFocus)el.querySelector('[data-pmfocus]').textContent=`Collapse the others, keep “${trunc(paneName(cur),28)}”`;
-  el.addEventListener('click',e=>{
-    if(e.target.closest('[data-pmfocus]')){closeRailStack();app.toggleFocus(cur);return}
-    const go=e.target.closest('[data-pmgo]');
-    if(go){closeRailStack();app.revealPane(go.dataset.pmgo)}
-  });
-  document.body.appendChild(el);btn.classList.add('open');
-  railStackPop={el,btn,tids};placeRailStack();
-}
-const moreRO=new ResizeObserver(()=>markOverflow());
-moreRO.observe($('#panes'));
-$('#panes').addEventListener('scroll',()=>markOverflow(),{passive:true});
-addEventListener('resize',()=>markOverflow());
 
 function makeRailStackEl(run){
   const el=document.createElement('div');
@@ -857,8 +791,6 @@ function layout(){
   if(dEl&&dWas&&dWas!==wrap&&dEl.parentNode===wrap)putDocSpot(dSpot);   // back from the canvas's dock: moving it reset its scroll
   while(wrap.children.length>seq.length)wrap.lastChild.remove();
   fresh.forEach(tid=>renderPane(tid,true));
-  for(const n of seq)if(n.classList.contains('pane')||n.classList.contains('rail-stack'))moreRO.observe(n);
-  markOverflow();
   syncViewSeg();
   wiresSoon();markCur();invalidate('badges');markCardButtons();
   if(inDock)placeDocPane();
@@ -1060,6 +992,6 @@ function wires(){
 
 
   return {
-    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, panesOut, markOverflow, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, panesOut, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }
