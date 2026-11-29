@@ -68,7 +68,7 @@ export function createRenderer() {
         const k = at.name.toLowerCase(), v = at.value;
         if (k === 'id' ? !/^MJX-/.test(v)
           : (k === 'href' || k === 'xlink:href') ? !/^#MJX-/.test(v)
-          : k === 'class' ? !/^(mjx-[\w-]+\s*)+$/.test(v)
+          : k === 'class' ? !/^mjx-[\w-]+(?:\s+mjx-[\w-]+)*$/.test(v.trim())
           : k === 'style' ? /url|expression|\\|@|position|z-index|inset|top|left|right|bottom|transform/i.test(v)
           : /^on/i.test(k)) e.removeAttribute(at.name);
       }

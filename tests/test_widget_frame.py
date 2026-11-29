@@ -32,8 +32,17 @@ async def main():
         check('…which allows no connections and lets only Digress frame it', "connect-src 'none'" in csp and "default-src 'none'" in csp and "frame-ancestors 'self'" in csp and xfo == 'SAMEORIGIN', [csp, xfo])
         # its one script is inline, allowed by its exact hash: the hash in the policy must be the script's
         import base64, hashlib
-        html = open(os.path.join(REPO, 'web', 'widget-frame.html'), encoding='utf-8').read()
-        scripts = re.findall(r'<script>([\s\S]*?)</script>', html)
+        from html.parser import HTMLParser
+        class Scripts(HTMLParser):
+            def __init__(self): super().__init__(); self.on = False; self.out = []
+            def handle_starttag(self, t, a):
+                if t == 'script': self.on = True; self.out.append('')
+            def handle_endtag(self, t):
+                if t == 'script': self.on = False
+            def handle_data(self, d):
+                if self.on: self.out[-1] += d
+        p_html = Scripts(); p_html.feed(open(os.path.join(REPO, 'web', 'widget-frame.html'), encoding='utf-8').read())
+        scripts = p_html.out
         want = "'sha256-" + base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode() + "'" if len(scripts) == 1 else None
         check('…its one inline script is allowed by its exact hash, and nothing else is (no script-src \'self\')', want and want in meta and "'self'" not in meta.split('script-src', 1)[1].split(';')[0], [want, meta])
 
