@@ -8,6 +8,7 @@ import {
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
+import { charPos, charAt } from './anchors.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -305,9 +306,10 @@ function notePaneSpot(el){if(el.__restoring)return;const pb=el.querySelector('.p
   // resize is handled), not the reader: it mustn't replace the spot that's about to be put back
   if(pb&&pb.__tw&&Math.abs(pb.clientWidth-pb.__tw)>1)return;
   if(pb&&pb.clientWidth>100){el.__lag=true;el.__atEnd=pb.scrollHeight-pb.scrollTop-pb.clientHeight<4}
-  clearTimeout(el.__spotT);el.__spotT=setTimeout(()=>{if(pb&&pb.clientWidth>100&&!el.__restoring){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false}},120)}
+  clearTimeout(el.__spotT);el.__spotT=setTimeout(()=>{if(pb&&pb.clientWidth>100&&!el.__restoring){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}},120)}
 function putPaneSpot(el,sp){
   const pb=el.querySelector('.pb');if(!sp||!pb)return;
+  if(el.__stopHold)el.__stopHold(true);
   el.__restoring=true;clearTimeout(el.__spotT);
   const t=sp.text,cr=t&&t.node.isConnected&&pb.contains(t.node)&&charRect(t.node,t.off);
   if(sp.bottom)pb.scrollTop=pb.scrollHeight;
@@ -316,6 +318,104 @@ function putPaneSpot(el,sp){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
     pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE}}
   requestAnimationFrame(()=>requestAnimationFrame(()=>{el.__restoring=false;el.__spotTop=pb.scrollTop}));
+}
+/* Where each pane was, kept per conversation in this window's layout (ui.pspot[tid]: saved with api/layout, never with
+   the conversation, so another window or device keeps its own), so coming back to the conversation, here or after a
+   reload, puts every pane back where you were reading instead of at its end. Stored as the message, which character in
+   it (counted as anchors are: charPos, so math that renders later doesn't shift it) and how far down the pane; a pane
+   at its bottom keeps nothing, so it comes back at the bottom, following what's new. A layout-only save a moment after
+   scrolling stops, and at once when the tab hides or another conversation opens (flushPaneSpots). */
+function savedSpot(el,sp){
+  if(!sp||sp.bottom||!sp.mid)return null;
+  const out={mid:sp.mid,i:sp.i,f:Math.round(sp.f*1000)/1000};
+  const m=el.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`),t=sp.text;
+  if(m&&t&&t.node.isConnected&&m.contains(t.node)){
+    // a character that's there, on this line: the caret can sit at the end of a text node (the reading line past the
+    // end of a paragraph's last line) or on a space, and counted from there it would come back as the first character
+    // of the next paragraph or line, a line or more lower
+    const s=t.node.nodeValue;let off=Math.min(t.off,s.length-1);while(off>0&&/\s/.test(s[off]))off--;
+    const at=off>=0?charPos(m,t.node,off):-1,cr=at>=0&&charRect(t.node,off);
+    if(cr){out.at=at;out.y=Math.round(cr.top-el.getBoundingClientRect().top)}
+  }
+  return out;
+}
+let pspotT=0;
+function keepPaneSpot(el,sp){
+  const c=state.conv,tid=el.dataset.tid;if(!c||!c.ui||!tid||tid==='doc'||c.ui.view!=='panes')return;
+  const was=c.ui.pspot||{},next={...was},s=savedSpot(el,sp);
+  if(s)next[tid]=s;else delete next[tid];
+  for(const k of Object.keys(next))if(!c.ui.open.includes(k))delete next[k];   // only the panes that are open
+  if(JSON.stringify(next)===JSON.stringify(was))return;
+  if(Object.keys(next).length)c.ui.pspot=next;else delete c.ui.pspot;
+  clearTimeout(pspotT);pspotT=setTimeout(()=>{pspotT=0;app.saveLayoutNow()},2000);
+}
+// leaving the conversation (another one opening: a save later would be of that one's layout) or the tab hiding:
+// where every pane is right now, not the spot noted a moment after it last stopped scrolling (the reader may have
+// clicked away within that moment), then saved. A pane still being put back keeps the spot it's being put back to.
+function flushPaneSpots(){
+  for(const [tid,el] of paneEls){
+    if(tid==='doc'||el.__restoring||isCollapsed(tid))continue;const pb=el.querySelector(':scope>.pb');
+    if(pb&&pb.clientWidth>100&&pb.clientHeight&&el.__lag){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+  }
+  if(pspotT){clearTimeout(pspotT);pspotT=0;app.saveLayoutNow()}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushPaneSpots()});
+// the scroll offset that puts a saved spot back at the same height in the pane, or null when its message isn't there
+function spotScroll(el,s){
+  if(s.bottom){const pb=el.querySelector('.pb');return pb?pb.scrollHeight-pb.clientHeight:null}
+  const pb=el.querySelector('.pb'),m=pb&&pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(s.mid)}"]`);if(!m)return null;
+  if(s.at!=null){const a=charAt(m,s.at),cr=a&&charRect(a[0],a[1]);if(cr&&cr.height)return pb.scrollTop+cr.top-el.getBoundingClientRect().top-s.y}
+  const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=s.i>=0&&blocks[s.i]||m,r=host.getBoundingClientRect();
+  return pb.scrollTop+r.top+s.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE;
+}
+// put it back, and keep putting it back for a moment while the pane is still being laid out (math, diagrams and
+// pictures render later and move the text), unless the reader scrolls, touches, clicks or types, or something else
+// moves the pane meanwhile (a search result, a citation or a card opening the conversation to a message wins)
+function holdPaneSpot(el,s,ms=1200){
+  const pb=el.querySelector('.pb');if(!pb)return false;
+  if(el.__stopHold)el.__stopHold(true);
+  const first=spotScroll(el,s);if(first==null)return false;
+  el.__restoring=true;clearTimeout(el.__spotT);pb.scrollTop=first;let last=pb.scrollTop,aim=first,stopped=false;
+  const w0=pb.clientWidth;
+  if(w0>100){el.__spot=s.bottom?{bottom:true}:paneSpotNow(pb);el.__spotTop=pb.scrollTop}
+  const end=performance.now()+ms,evs=['wheel','touchstart','pointerdown','keydown'];
+  const done=(keep)=>{
+    if(stopped)return;stopped=true;
+    if(el.__stopHold===done)el.__stopHold=null;
+    for(const t of evs)pb.removeEventListener(t,quit);
+    el.__restoring=false;
+    if(!keep&&pb.isConnected&&pb.clientWidth>100){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop}
+  };
+  const quit=()=>done();
+  el.__stopHold=done;
+  for(const t of evs)pb.addEventListener(t,quit,{passive:true,once:true});
+  const tick=()=>{
+    if(stopped||performance.now()>end||!pb.isConnected)return done();
+    if(Math.abs(pb.clientWidth-w0)>1)return done(true);   // a resize is underway: paneRO puts el.__spot back
+    const max=pb.scrollHeight-pb.clientHeight;
+    if(Math.abs(pb.scrollTop-last)>2&&!(pb.scrollTop>=max-1&&pb.scrollTop<last))return done();   // moved by something else (not just clamped short)
+    // write only when the text it's holding has moved (math or a picture above it laid out): not just because the
+    // scroll offset differs, which is also what a smooth scroll starting elsewhere looks like on its first frame, and
+    // setting scrollTop would cancel that (a search result opening the conversation was stopped dead this way)
+    const t=spotScroll(el,s);if(t!=null&&Math.abs(t-aim)>1){aim=t;pb.scrollTop=t;last=pb.scrollTop}
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);return true;
+}
+// a conversation just opened (its panes built afresh, at their ends): each pane back to where this window last was;
+// one with no spot kept is held at its end while it's laid out (math and diagrams render after it's built and would
+// otherwise leave it short of the end, the newest reply partly out of sight)
+function restorePaneSpots(){
+  const u=state.conv&&state.conv.ui;if(!u||u.view!=='panes')return;
+  const ps=u.pspot||{};
+  for(const k of Object.keys(ps))if(!u.open.includes(k)||!ps[k]||!ps[k].mid)delete ps[k];
+  for(const tid of u.open){
+    const el=paneEls.get(tid);if(tid==='doc'||!el||isCollapsed(tid))continue;
+    if(ps[tid]&&holdPaneSpot(el,ps[tid]))continue;
+    delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end
+    holdPaneSpot(el,{bottom:true});
+  }
+  if(u.pspot&&!Object.keys(u.pspot).length)delete u.pspot;
 }
 const paneRO=new ResizeObserver(es=>{for(const e of es){
   const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc')continue;const w=pb.clientWidth;
@@ -975,6 +1075,6 @@ function wires(){
 
 
   return {
-    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

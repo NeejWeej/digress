@@ -172,7 +172,7 @@ const {
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
   renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
-  wiresSoon, closeRailStack, draftOf, setDraft,
+  wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
 } = PANES_MOD;
 
 /* ---------- canvas view (web/js/canvas.js) ---------- */
@@ -200,7 +200,7 @@ const DOC_MOD = createDoc();
 const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
-  buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE,
+  buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
   docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
   revealDocAnchor, linkPages, runDocTool, trailText,
   docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDocRegion,
@@ -635,6 +635,7 @@ async function deleteConv(id){
 }
 function setConv(c,o={}){
   const prev=conv;
+  if(prev&&prev!==c){flushPaneSpots();flushDocSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
   clearHere();   // "You were here" belongs to this conversation's canvas visit
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
@@ -664,6 +665,7 @@ function setConv(c,o={}){
   else jobOf(conv,true);
   closeViews();syncViewsUI();
   applyConvLlm();showInUrl();resumeRuns();syncSkillT();
+  restorePaneSpots();
 }
 // The address names the open conversation (#c=ID) once it's saved, so a window can be opened, reloaded or
 // bookmarked straight to it. replaceState: switching conversations doesn't add Back steps.
