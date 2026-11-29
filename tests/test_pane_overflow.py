@@ -1,7 +1,8 @@
 """More panes than fit the window, and Collapse others putting your layout back.
   - At 1280 px four panes don't fit (360 px each at least): two run past the right edge.
-  - Fit to this screen says so (it used to say "Fitted" with a pane cut off and one out of sight), with Collapse
-    others; where they all fit it says Fitted.
+  - Fit to this screen collapses just enough of them that the rest fit: the pane you're in stays, then its nearest
+    neighbours while they fit (it used to say "Fitted" with a pane cut off and one out of sight). Its note says how
+    many it collapsed, and Undo puts them back. Where they all fit it says Fitted.
   - Collapse others, turned off (or Esc), puts back the panes that were collapsed before, not every pane expanded;
     so does turning it off after a reload (ui.focusPrev, this device's layout). A pane expanded by hand meanwhile is
     the layout from then on.
@@ -59,11 +60,19 @@ async def main():
         check('at 1280 px four panes don’t fit: two are past the right edge', w == {'main': 'in', 't2': 'in', 't3': 'out', 't4': 'out'}, w)
         await pg.screenshot(path=OUT + '/pane_overflow.png')
 
-        # Fit to this screen: they still don't fit, and it says so
-        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 200)
+        # Fit to this screen: collapses just enough that the rest fit, keeping the pane you're in and its neighbour
+        await pg.evaluate("document.querySelector('#panes').scrollLeft=1e6"); await settle(pg, 200)
+        await pg.locator('.pane[data-tid=t3] textarea').click(); await settle(pg, 100)   # the pane you're in: Branch t3
+        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 300)
+        check('Fit to this screen collapses the two that don’t fit: t3 (the pane you’re in) and t4 beside it stay open',
+              await pg.evaluate(COLLAPSED) == ['main', 't2'], await pg.evaluate(COLLAPSED))
+        over = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollWidth>w.clientWidth+1})()")
+        check('…and now everything fits: nothing past the edge', not over and set((await pg.evaluate(WHERE)).values()) == {'in'}, await pg.evaluate(WHERE))
         toast = await pg.evaluate("document.querySelector('#toast').textContent")
-        check('Fit to this screen says 2 of 4 panes still don’t fit, not “Fitted”', "2 of 4 panes still don't fit" in toast and await pg.evaluate("document.querySelector('#status').textContent") != 'Fitted to this screen', toast)
-        check('…and offers Collapse others', await pg.locator('#toast .tact').text_content() == 'Collapse others')
+        check('its note says so, with Undo', 'Collapsed 2 panes so the rest fit' in toast and await pg.locator('#toast .tact').text_content() == 'Undo', toast)
+        await pg.locator('#toast .tact').click(); await settle(pg, 200)
+        check('Undo puts them back', await pg.evaluate(COLLAPSED) == [], await pg.evaluate(COLLAPSED))
+        await pg.evaluate("document.querySelector('#panes').scrollLeft=0"); await settle(pg, 200)
 
         # Collapse others puts back what was collapsed before (t4 was), not every pane expanded
         t2 = pg.locator('.pane[data-tid=t2]')
@@ -90,7 +99,16 @@ async def main():
         await pg.locator('.rspop [data-rsexpand=t4]').click(); await settle(pg, 200)
         check('a pane expanded by hand while the others are collapsed is the layout from then on (the saved one is dropped)',
               await pg.evaluate(COLLAPSED) == ['t2', 't3'] and await pg.evaluate("!('focusPrev' in __digress.conv.ui)"), [await pg.evaluate(COLLAPSED), await pg.evaluate("Object.keys(__digress.conv.ui)")])
-        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev"); await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 200)
+        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
+
+        # in Rows the same, top to bottom (each pane at least 340 px tall)
+        await pg.locator('button[data-v=rows]').click(); await settle(pg, 300)
+        tall = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")
+        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 300)
+        after = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")
+        n = len(await pg.evaluate(COLLAPSED))
+        check('in Rows, Fit collapses just enough that the rest fit top to bottom', tall and not after and 0 < n < 4, [tall, after, await pg.evaluate(COLLAPSED)])
+        await pg.locator('#toast .tact').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
 
         # where everything fits, Fit says Fitted
         await pg.set_viewport_size({'width': 1900, 'height': 1000})
