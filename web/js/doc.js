@@ -304,7 +304,8 @@ let docPageRAF=0;
 function trackDocPage(){
   if(docPageRAF)return;docPageRAF=requestAnimationFrame(()=>{docPageRAF=0;
     const el=paneEls.get('doc');if(!el||!docState||docState.kind!=='pdf')return;
-    const pb=el.querySelector('.pb'),y=pb.getBoundingClientRect().top+pb.clientHeight*READ_LINE;   // the mark's line: the page shown is the page a mark would go on
+    const pb=el.querySelector('.pb');if(!pb.clientHeight)return;   // a queued scroll can run after the document folds
+    const y=pb.getBoundingClientRect().top+pb.clientHeight*READ_LINE;   // the mark's line: the page shown is the page a mark would go on
     for(const pg of el.querySelectorAll('.dpage')){const r=pg.getBoundingClientRect();if(r.bottom>=y){if(docView.current!==+pg.dataset.page){docView.current=+pg.dataset.page;updateHeader('doc')}break}}
   });
 }
@@ -627,7 +628,7 @@ function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.d
    or is laid out again at another width (the pixels no longer point at the same place). One spot for both views. */
 let docSpotT=0;
 function sampleDocSpot(){
-  docSpotT=0;
+  clearTimeout(docSpotT);docSpotT=0;
   const el=paneEls.get('doc');
   if(docView.restoring||!el?.isConnected||!el.querySelector('.pb')?.clientHeight)return;
   const m=readingSpot();
@@ -644,7 +645,7 @@ function keepDocSpot(m){const c=state.conv;if(!c||!c.doc||!c.ui)return;const sam
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushDocSpot()});
 // the same before another conversation opens: a save later would be of that one's layout
 function flushDocSpot(){
-  if(docSpotT){clearTimeout(docSpotT);sampleDocSpot()}
+  if(docSpotT)sampleDocSpot();
   if(dspotT){clearTimeout(dspotT);dspotT=0;app.saveLayoutNow()}
 }
 // once per document opened: back to this device's last spot, unless something already moved the view (a jump)
@@ -1565,7 +1566,7 @@ window.addEventListener('message',async e=>{
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
+    sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
     revealDocAnchor, linkPages, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDocRegion,
