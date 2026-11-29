@@ -626,8 +626,14 @@ function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.d
    view can be put back after the pane moves (Columns <-> the canvas's dock: moving an element resets its scroll)
    or is laid out again at another width (the pixels no longer point at the same place). One spot for both views. */
 let docSpotT=0;
-function noteDocSpot(){if(docView.restoring)return;clearTimeout(docSpotT);docSpotT=setTimeout(()=>{const el=paneEls.get('doc');
-  if(!el||!el.isConnected||!el.getClientRects().length||docView.restoring)return;const m=readingSpot();if(m){docView.spot={conv:state.conv&&state.conv.id,m};keepDocSpot(m)}},150)}
+function sampleDocSpot(){
+  docSpotT=0;
+  const el=paneEls.get('doc');
+  if(docView.restoring||!el?.isConnected||!el.querySelector('.pb')?.clientHeight)return;
+  const m=readingSpot();
+  if(m){docView.spot={conv:state.conv&&state.conv.id,m};keepDocSpot(m)}
+}
+function noteDocSpot(){if(docView.restoring)return;clearTimeout(docSpotT);docSpotT=setTimeout(sampleDocSpot,150)}
 /* The same spot is kept in this device's layout (ui.dspot, saved with api/layout, never with the conversation), so
    opening the conversation again, here or after a reload, puts the document back where this screen was: resumeDoc.
    Saved a moment after scrolling stops, and at once when the tab is hidden; a layout-only save, so a long
@@ -637,7 +643,10 @@ let dspotT=0;
 function keepDocSpot(m){const c=state.conv;if(!c||!c.doc||!c.ui)return;const same=JSON.stringify(c.ui.dspot)===JSON.stringify(m);c.ui.dspot=m;if(same)return;clearTimeout(dspotT);dspotT=setTimeout(()=>{dspotT=0;app.saveLayoutNow()},2000)}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushDocSpot()});
 // the same before another conversation opens: a save later would be of that one's layout
-function flushDocSpot(){if(dspotT){clearTimeout(dspotT);dspotT=0;app.saveLayoutNow()}}
+function flushDocSpot(){
+  if(docSpotT){clearTimeout(docSpotT);sampleDocSpot()}
+  if(dspotT){clearTimeout(dspotT);dspotT=0;app.saveLayoutNow()}
+}
 // once per document opened: back to this device's last spot, unless something already moved the view (a jump)
 function resumeDoc(){
   if(!docState||docState.resumed)return;
@@ -650,7 +659,7 @@ function docSpotNow(){const sp=docView.spot;return sp&&state.conv&&sp.conv===sta
 function putDocSpot(m){
   const el=paneEls.get('doc');if(!m||!el)return false;const pb=el.querySelector('.pb');
   const sp=markSpot(m);if(!sp||!pb.clientHeight)return false;
-  clearTimeout(docSpotT);docView.restoring=true;
+  clearTimeout(docSpotT);docSpotT=0;docView.restoring=true;
   const r=sp.host.getBoundingClientRect();
   pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*READ_LINE;
   docView.spot={conv:state.conv.id,m};requestAnimationFrame(()=>{docView.restoring=false});

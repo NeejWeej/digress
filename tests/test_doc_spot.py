@@ -107,6 +107,21 @@ async def main():
         m = await pg.evaluate(MARK)
         check('“Mark where you got up to” marks that same page', m and m[0] == 'p' and m[1] == shown, [m, shown])
         await pg.screenshot(path=OUT + '/doc_spot_quote.png')
+        # Leave in the scroll event itself, after the pane's listener has queued its sample.
+        # This exercises the switch at a deterministic point inside the debounce.
+        cid = await pg.evaluate("__digress.conv.id")
+        await pg.evaluate("""() => {
+            const pb=document.querySelector('.docpane .pb'), page=pb.querySelector('.dpage[data-page="2"]');
+            pb.addEventListener('scroll',()=>document.querySelector('#newConv').click(),{once:true});
+            pb.scrollTop+=page.getBoundingClientRect().top+page.clientHeight*0.3
+                -pb.getBoundingClientRect().top-pb.clientHeight*0.15;
+        }""")
+        await pg.wait_for_function("id=>__digress.conv.id!==id", arg=cid)
+        await pg.wait_for_function("""id=>Object.values(JSON.parse(localStorage.getItem('fakesrv:layout/'+id)).devices)
+            .some(({ui})=>ui.dspot?.[1]===2 && Math.abs(ui.dspot[2]-0.3)<0.02)""", arg=cid)
+        await pg.locator(f'#clist [data-conv="{cid}"]').first.click()
+        await pg.wait_for_function(PDF_DRAWN_JS)
+        await pg.wait_for_function(f"() => ({WHERE}).page===2 && Math.abs(({WHERE}).f-0.3)<0.02")
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

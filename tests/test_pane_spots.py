@@ -83,6 +83,25 @@ async def main():
         check(not await A.evaluate("JSON.stringify(__digress.conv).includes('pspot')") or 'pspot' not in json.dumps(s.convs()['cLONG']),
               'the spots are never saved with the conversation itself')
 
+        # A new phone profile inherits the desktop layout. Check the original character's
+        # actual rectangle after the text wraps and the header takes a different height.
+        phone_ctx = await s.b.new_context(viewport={'width': 700, 'height': 285})
+        phone = await s.window(phone_ctx, '/#c=cLONG')
+        desktop_spot = next(p['main'] for p in ps if 'main' in p)
+        await phone.wait_for_function(MATH)
+        heights = await phone.evaluate("""async spot=>{
+            const {charAt}=await import('/js/anchors.js');
+            const pe=document.querySelector('.pane[data-tid=main]'), pb=pe.querySelector('.pb');
+            const [node,off]=charAt(pb.querySelector('.msg[data-mid="'+spot.mid+'"]'),spot.at);
+            const range=document.createRange();range.setStart(node,off);range.setEnd(node,off+1);
+            const top=pb.getBoundingClientRect().top;
+            return [spot.y+pe.getBoundingClientRect().top-top, range.getBoundingClientRect().top-top, pb.clientHeight];
+        }""", desktop_spot)
+        old_y, restored_y, height = heights
+        check(old_y > height*0.6+2 and 6 <= restored_y <= height*0.6+2,
+              'a desktop character below the phone restore limit lands in the upper part of its visible body', heights)
+        await phone_ctx.close()
+
         # a reload comes back to them
         await quiet(A); await A.reload(); await soon(A, "id=>__digress.conv&&__digress.conv.id===id", 'cLONG'); await held(A)
         check(same(m0, await A.evaluate(MARK, 'main')) and same(b0, await A.evaluate(MARK, 't1')), 'after a reload, both panes are back where you were', [m0, await A.evaluate(MARK, 'main')])

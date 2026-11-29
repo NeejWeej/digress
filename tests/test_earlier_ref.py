@@ -46,6 +46,8 @@ BASE = {'layout': 'cols', 'view': 'panes', 'sizes': {}}
 async def page(b, ui):
     pg = await (await b.new_context(viewport={'width': 1400, 'height': 850})).new_page()
     errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+    # This navigation fixture has no model. Resolve the fake server’s startup probe immediately.
+    await pg.add_init_script("window.fakeLLM={use:async()=>null}")
     await pg.add_init_script(seed(ui))
     await goto_app(pg); await booted(pg)
     await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c_earl'")
@@ -58,42 +60,34 @@ async def main():
         # (a) same thread
         pg, errs = await page(b, dict(BASE, open=['main'], collapsed=[]))
         sel = '.pane[data-tid="main"]'
-        await pg.wait_for_function("(()=>{const l=document.querySelector('%s .msg[data-mid=\"m6\"] a.pref[data-earlier]');return !!l})()" % sel)
         pb = pg.locator(sel + ' .pb')
-        await pb.evaluate("p=>{p.scrollTop=p.scrollHeight}"); await frames(pg)
-        await pb.evaluate("p=>{const m=p.querySelector('.msg[data-mid=\"m6\"]');p.scrollTop=m.offsetTop-20}"); await frames(pg)
-        spot = await pb.evaluate("p=>p.scrollTop")
-        await pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]').click()
-        await soon(pg, "() => document.querySelector('%s').classList.contains('hasprev')" % sel)
-        await soon(pg, "() => document.querySelector('%s .pb').scrollTop < %d - 300" % (sel, spot))
-        cls = await pg.locator(sel).get_attribute('class')
-        check('same thread: pane scrolled up and has hasprev + backpill', 'hasprev' in cls and 'backpill' in cls, cls)
-        check('same thread: the pill is visible', await pg.locator(sel + ' .jb-go').is_visible())
-        await pg.locator(sel + ' .jb-go').click()
-        await soon(pg, "() => Math.abs(document.querySelector('%s .pb').scrollTop - %d) < 60" % (sel, spot))
-        await soon(pg, "() => !document.querySelector('%s').classList.contains('backpill')" % sel)
-        check('Back returns to the old spot and the pill hides', not await pg.locator(sel + ' .jb-go').is_visible())
+        link = pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]')
+        async def follow():
+            # Measure where the reader clicks, after the link has been brought into view.
+            await link.scroll_into_view_if_needed()
+            spot = await pb.evaluate("p=>p.scrollTop")
+            await link.click()
+            await pg.wait_for_function("""y=>{const e=document.querySelector('.pane[data-tid=main]');
+                return e.classList.contains('backpill') && e.querySelector('.pb').scrollTop < y-300}""", arg=spot)
+            return spot
 
-        # x dismisses the pill, keeps the small button
-        await pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]').click()
-        await soon(pg, "() => document.querySelector('%s').classList.contains('backpill')" % sel)
+        spot = await follow()
+        pill = pg.locator(sel + ' .jb-go')
+        check('same thread: the return pill is visible', await pill.is_visible())
+        await pill.click()
+        await pg.wait_for_function("y=>Math.abs(document.querySelector('.pane[data-tid=main] .pb').scrollTop-y)<=2", arg=spot)
+        check('Back returns to the old spot and the pill hides', not await pill.is_visible())
+
+        spot = await follow()
         await pg.locator(sel + ' .jb-x').click()
-        await soon(pg, "() => !document.querySelector('%s').classList.contains('backpill')" % sel)
-        check('x hides the pill but leaves the small return button', 'hasprev' in await pg.locator(sel).get_attribute('class')
+        check('x hides the pill but leaves the small return button', not await pill.is_visible()
               and await pg.locator(sel + ' .jump .jp').is_visible())
-        # scrolling back by hand hides the small button too (after the jump settles)
-        await pg.wait_for_function("(()=>{const e=document.querySelector('%s');return !e.__jumping})()" % sel)
-        await pb.evaluate("(p,y)=>{p.scrollTop=y}", spot); await frames(pg)
-        await soon(pg, "() => !document.querySelector('%s').classList.contains('hasprev')" % sel)
-        check('scrolling back by hand near the old spot clears it', True)
-        # and the pill itself clears that way
-        await pb.evaluate("(p,y)=>{p.scrollTop=y}", spot); await frames(pg)
-        await pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]').click()
-        await soon(pg, "() => document.querySelector('%s').classList.contains('backpill')" % sel)
-        await pg.wait_for_function("(()=>{const e=document.querySelector('%s');return !e.__jumping})()" % sel)
-        await pb.evaluate("(p,y)=>{p.scrollTop=y+10}", spot); await frames(pg)
-        await soon(pg, "() => !document.querySelector('%s').classList.contains('backpill')" % sel)
-        check('scrolling back by hand hides the pill', True)
+        await pb.evaluate("(p,y)=>p.scrollTo({top:y,behavior:'instant'})", spot)
+        await pg.wait_for_function("!document.querySelector('.pane[data-tid=main]').classList.contains('hasprev')")
+
+        spot = await follow()
+        await pb.evaluate("(p,y)=>p.scrollTo({top:y+10,behavior:'instant'})", spot)
+        await pg.wait_for_function("!document.querySelector('.pane[data-tid=main]').classList.contains('backpill')")
         check('(a) no page errors', not errs, errs[:3])
         await pg.context.close()
 
@@ -107,7 +101,7 @@ async def main():
             # a DOM click: Playwright's own click scrolls the link into view first (in WebKit it moved the pane by 8px), which is not what is being checked
             await pg.locator(bs + ' .msg[data-mid="b2"] a.pref[data-earlier]').evaluate("a => a.click()")
             tag = 'parent (main %s)' % ('collapsed' if collapsed else 'open')
-            await soon(pg, "() => document.querySelector('.pane[data-tid=\"main\"]:not(.rail)') && document.getElementById('backChip').classList.contains('show')")
+            await pg.wait_for_function("() => document.querySelector('.pane[data-tid=\"main\"]:not(.rail)') && document.getElementById('backChip').classList.contains('show')")
             await frames(pg, 3)
             after, maxs, w = await pg.locator(bs + ' .pb').evaluate("p=>[p.scrollTop,p.scrollHeight-p.clientHeight,p.clientWidth]")
             # (expanding the strip narrows this pane and reflows it, so it keeps its place at the bottom rather than the same pixel)
@@ -115,8 +109,7 @@ async def main():
             check(tag + ': the clicking pane stays where it was', abs(after - (maxs if collapsed else before)) < 12, (before, after, maxs))
             check(tag + ': no pill in it', 'backpill' not in await pg.locator(bs).get_attribute('class'))
             check(tag + ': the parent is open (expanded)', await pg.locator('.pane[data-tid="main"]:not(.rail)').count() == 1)
-            await soon(pg, "() => { const pb=document.querySelector('.pane[data-tid=main] .pb').getBoundingClientRect(),m=document.querySelector('.pane[data-tid=main] .msg[data-mid=m2]').getBoundingClientRect(); return m.bottom>pb.top&&m.top<pb.bottom }")
-            vis = await pg.evaluate("(()=>{const pb=document.querySelector('.pane[data-tid=\"main\"] .pb').getBoundingClientRect(),m=document.querySelector('.pane[data-tid=\"main\"] .msg[data-mid=\"m2\"]').getBoundingClientRect();return m.bottom>pb.top&&m.top<pb.bottom})()")
+            vis = await soon(pg, "() => { const pb=document.querySelector('.pane[data-tid=main] .pb').getBoundingClientRect(),m=document.querySelector('.pane[data-tid=main] .msg[data-mid=m2]').getBoundingClientRect(); return m.bottom>pb.top&&m.top<pb.bottom }")
             check(tag + ': it scrolled to the passage', vis)
             check(tag + ': the Back chip shows', await pg.locator('#backChip').is_visible())
             check(tag + ': no page errors', not errs, errs[:3])
