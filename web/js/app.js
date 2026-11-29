@@ -1063,11 +1063,11 @@ webT.querySelector('.wi').outerHTML=ic('globe');
 // usual; the tab at the top of the screen (#zenX), the Zen button or ⌘/Ctrl+. switch it.
 let zen=false;
 function setZen(on){
-  zen=!!on;$('#app').classList.toggle('zen',zen);$('#app').classList.remove('zenside');$('#zenB').setAttribute('aria-pressed',String(zen));$('#zenB').classList.toggle('on',zen);
+  zen=!!on;$('#app').classList.toggle('zen',zen);$('#app').classList.remove('zenside');const zr=document.querySelector('.thzen');if(zr)zr.setAttribute('aria-checked',zen?'true':'false');   /* the view menu's row: made after this first runs */
   try{if(zen)sessionStorage.setItem('digress:zen','1');else sessionStorage.removeItem('digress:zen')}catch(e){}
   closeMore();if(themeMenu.classList.contains('open'))themeMenu.classList.remove('open');
 }
-$('#zenB').innerHTML=ic('zen')+'<b class="mlbl">Zen</b>';$('#zenB').onclick=()=>setZen(!zen);$('#zenX').onclick=()=>setZen(false);
+$('#zenX').onclick=()=>setZen(false);
 $('#zenS').innerHTML=ic('side');$('#zenS').onclick=()=>$('#app').classList.add('zenside');
 const zenSideAway=()=>$('#app').classList.remove('zenside');
 document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS'))zenSideAway()},true);
@@ -1086,6 +1086,7 @@ function closeTopmost(){
   if($('#docModal').classList.contains('show')){closeDocModal();return true}
   if($('#pal').classList.contains('show')){closePalette();return true}
   if(themeMenu.classList.contains('open')){closeThemes();return true}
+  if(closeViewMenu())return true;
   if(modelsOpen()){closeModels();return true}
   if(connModal.classList.contains('show')){closeConnections();return true}
   if(moreMenu.classList.contains('open')){closeMore();return true}
@@ -1212,11 +1213,16 @@ for(const [id,name] of FONTS){
   const b=document.createElement('button');b.dataset.font=id;b.setAttribute('role','menuitemradio');b.title=FONT_TIPS[id]||'';
   b.innerHTML=`<span class="fnsw" data-f="${id}">Aa</span><span></span><span class="ck">${ic('check')}</span>`;b.children[1].textContent=name;fontList.appendChild(b);
 }
-// one switch below the sections: the lines from a branch's pane to where it came from (Columns and Rows;
-// the canvas keeps its own lines). On unless turned off; kept on this device with the theme.
+/* The view menu: the caret at the end of Columns · Rows · Canvas (#viewMore). How the panes are laid out, not how
+   things look, so it's beside the views and not in Appearance: Fit to this screen, Expand all panes, the lines
+   between panes and Zen. */
+const viewMore=$('#viewMore');viewMore.innerHTML=ic('chev');
+const viewMenu=document.createElement('div');viewMenu.className='thmenu thview';viewMenu.setAttribute('role','menu');viewMenu.innerHTML='<div class="thh">View</div>';
+// the lines from a branch's pane to where it came from (Columns and Rows; the canvas keeps its own lines).
+// On unless turned off; kept on this device with the theme.
 const wireRow=document.createElement('button');wireRow.className='thwire';wireRow.dataset.wires='';wireRow.setAttribute('role','menuitemcheckbox');
 wireRow.title='The lines from each branch’s pane to where it came from, in Columns and Rows (the canvas always shows its own)';
-wireRow.innerHTML=`${ic('branch')}<span>Lines between panes</span><span class="ck">${ic('check')}</span>`;themeMenu.appendChild(wireRow);
+wireRow.innerHTML=`${ic('branch')}<span>Lines between panes</span><span class="ck">${ic('check')}</span>`;
 function setWires(on,keep){$('#app').classList.toggle('nowires',!on);wireRow.setAttribute('aria-checked',on?'true':'false');
   if(keep){settings.wires=on;saveSettings()}if(on)wiresSoon()}
 setWires(settings.wires!==false);
@@ -1224,7 +1230,42 @@ setWires(settings.wires!==false);
 // window, each pane's zoom (the PDF's too) back to 100%, and on the canvas each card's own zoom; the canvas fits the tree
 const fitRow=document.createElement('button');fitRow.className='thfit';fitRow.dataset.fitscreen='';fitRow.setAttribute('role','menuitem');
 fitRow.title='Undo the pane widths and zoom levels in this conversation, so it fits this screen (after a bigger screen, say)';
-fitRow.innerHTML=`${ic('fit')}<span>Fit to this screen</span>`;themeMenu.appendChild(fitRow);
+fitRow.innerHTML=`${ic('fit')}<span>Fit to this screen</span>`;
+// every collapsed pane expanded at once: two clicks away on purpose (a strip's own Expand all is for the strips in it),
+// and undoable, since at a normal width it usually leaves panes running past the edge
+const expandRow=document.createElement('button');expandRow.className='thexp';expandRow.dataset.expandall='';expandRow.setAttribute('role','menuitem');
+expandRow.innerHTML=`${ic('expand')}<span>Expand all panes</span>`;
+const zenRow=document.createElement('button');zenRow.className='thzen';zenRow.dataset.zen='';zenRow.setAttribute('role','menuitemcheckbox');zenRow.setAttribute('aria-checked','false');
+zenRow.title='Hide everything but the panes, for reading. ⌘. / Ctrl+. or the tab at the top leaves it';
+zenRow.innerHTML=`${ic('zen')}<span>Zen</span><kbd class="thkey">${keyLabel(IS_IPAD?'Ctrl+.':'Mod+.')}</kbd><span class="ck">${ic('check')}</span>`;
+viewMenu.append(fitRow,expandRow,wireRow,zenRow);
+function expandAll(){
+  if(!conv)return;const ui=conv.ui,was=ui.collapsed.slice();if(!was.length)return;
+  ui.collapsed=[];delete ui.focusPrev;layout();save();
+  toast(`Expanded ${was.length} pane${was.length>1?'s':''}.`,{label:'Undo',fn:()=>{ui.collapsed=was.filter(x=>ui.open.includes(x));layout();save()}});
+}
+function syncViewMenu(){
+  const can=!!conv&&conv.ui.view==='panes'&&conv.ui.collapsed.length>0;
+  expandRow.disabled=!can;expandRow.title=!conv||conv.ui.view!=='panes'?'In Columns and Rows: expand every collapsed pane':can?`Expand the ${conv.ui.collapsed.length} collapsed pane${conv.ui.collapsed.length>1?'s':''} (Undo in the note that follows)`:'No pane is collapsed';
+  zenRow.setAttribute('aria-checked',zen?'true':'false');
+}
+function placeViewMenu(){
+  const r=viewMore.getBoundingClientRect(),vh=(window.visualViewport?visualViewport.height:innerHeight);
+  viewMenu.style.maxHeight=(vh-16)+'px';
+  viewMenu.style.top=Math.max(8,Math.min(r.bottom+6,vh-viewMenu.offsetHeight-8))+'px';
+  viewMenu.style.left=Math.max(8,Math.min(innerWidth-viewMenu.offsetWidth-8,r.right-viewMenu.offsetWidth))+'px';
+}
+function closeViewMenu(){if(!viewMenu.classList.contains('open'))return false;viewMenu.classList.remove('open');viewMore.setAttribute('aria-expanded','false');return true}
+viewMore.onclick=(e)=>{e.stopPropagation();if(closeViewMenu())return;closeThemes();if(!moreMenu.contains(viewMore))closeMore();syncViewMenu();viewMenu.classList.add('open');viewMore.setAttribute('aria-expanded','true');placeViewMenu()};
+viewMenu.addEventListener('click',e=>{e.stopPropagation();
+  if(e.target.closest('button[data-wires]'))return setWires(settings.wires===false,true);
+  const done=(fn)=>{closeViewMenu();if(moreMenu.classList.contains('open'))closeMore();fn()};
+  if(e.target.closest('button[data-fitscreen]'))return done(fitScreen);
+  const x=e.target.closest('button[data-expandall]');if(x&&!x.disabled)return done(expandAll);
+  if(e.target.closest('button[data-zen]'))return done(()=>setZen(!zen));
+});
+document.addEventListener('click',closeViewMenu);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&viewMenu.classList.contains('open')){e.stopPropagation();closeViewMenu()}},true);
 function fitScreen(){
   if(!conv)return;const u=conv.ui;
   u.sizes={};for(const t of Object.keys(u.pz||{}))setPaneZoom(t,1);
@@ -1236,7 +1277,7 @@ function fitScreen(){
   if(!n){setStatus('Fitted to this screen');return}
   toast(`Pane widths and zoom reset, but ${n} of ${o.shown} panes still don't fit this screen.`,cur&&u.open.filter(x=>!isCollapsed(x)).length>1?{label:'Collapse others',fn:()=>toggleFocus(cur)}:undefined);
 }
-document.body.appendChild(themeMenu);
+document.body.appendChild(themeMenu);document.body.appendChild(viewMenu);
 // each folded header names the choice in it ("Nord"), so you can see what's picked without opening it
 function themeHeads(){
   for(const h of themeMenu.querySelectorAll('.thgrp')){
@@ -1278,8 +1319,6 @@ themeMenu.addEventListener('click',e=>{e.stopPropagation();
   const h=e.target.closest('.thgrp');
   if(h){h.setAttribute('aria-expanded',h.getAttribute('aria-expanded')==='true'?'false':'true');placeThemes();
     if(h.getAttribute('aria-expanded')==='true'){const l=h.nextElementSibling;if(l.getBoundingClientRect().bottom>themeMenu.getBoundingClientRect().bottom)h.scrollIntoView({block:'start',behavior:'smooth'})}return}
-  if(e.target.closest('button[data-wires]'))return setWires(settings.wires===false,true);
-  if(e.target.closest('button[data-fitscreen]')){closeThemes();return fitScreen()}
   const b=e.target.closest('button[data-theme],button[data-pdf],button[data-font]');if(!b)return;if(b.dataset.font)setFont(b.dataset.font,true);else if(b.dataset.pdf)setPdfLook(b.dataset.pdf,true);else setTheme(b.dataset.theme,true)});
 document.addEventListener('click',closeThemes);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&themeMenu.classList.contains('open')){e.stopPropagation();closeThemes()}},true);
@@ -1288,8 +1327,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(set
    moved, not copied, so they keep working the same way. Rechecked whenever the bar's size or contents change. */
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
-const TOP_MOVABLE=[$('#resetOrder'),$('#zenB'),themeB,$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
-const MENU_ORDER=new Map([[mSel.closest('.sel'),0],[eSel.closest('.sel'),1],[webT,2],[$('#skillT'),3],[$('#viewSeg'),4],[themeB,5],[$('#zenB'),6],[$('#resetOrder'),7]]);
+const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
+const MENU_ORDER=new Map([[mSel.closest('.sel'),0],[eSel.closest('.sel'),1],[webT,2],[$('#skillT'),3],[$('#viewSeg'),4],[themeB,5],[$('#resetOrder'),6]]);
 for(const el of TOP_MOVABLE){el.__home=document.createComment('');el.before(el.__home)}
 let fitting=false;
 function fitTop(){
@@ -1309,7 +1348,7 @@ function closeMore(){moreMenu.classList.remove('open');moreB.setAttribute('aria-
 moreB.onclick=(e)=>{e.stopPropagation();if(moreMenu.classList.contains('open'))return closeMore();
   moreMenu.classList.add('open');moreB.setAttribute('aria-expanded','true');const r=moreB.getBoundingClientRect();
   moreMenu.style.top=(r.bottom+6)+'px';moreMenu.style.left=Math.max(8,Math.min(innerWidth-moreMenu.offsetWidth-8,r.right-moreMenu.offsetWidth))+'px'};
-document.addEventListener('click',e=>{if(moreMenu.classList.contains('open')&&!moreMenu.contains(e.target)&&!themeMenu.contains(e.target))closeMore()});
+document.addEventListener('click',e=>{if(moreMenu.classList.contains('open')&&!moreMenu.contains(e.target)&&!themeMenu.contains(e.target)&&!viewMenu.contains(e.target))closeMore()});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&moreMenu.classList.contains('open')&&!themeMenu.classList.contains('open')){closeMore()}});
 new ResizeObserver(()=>fitTop()).observe(topBar);
 const topObs=new MutationObserver(()=>fitTop());topObs.observe(topBar,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class'],characterData:true});

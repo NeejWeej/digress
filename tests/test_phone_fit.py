@@ -2,7 +2,7 @@
   - Zoom (− / + / Fit) is never hidden: a narrow pane header wraps its buttons onto another row instead,
     in Columns and in the document on the canvas.
   - On the canvas, the document card's Expand fills the canvas; Side keeps it to the left half; Expand again fills it.
-  - The palette button is Appearance; its "Fit to this screen" undoes pane widths and zoom levels.
+  - The palette button is Appearance; "Fit to this screen" (in the view menu, the caret by the views) undoes pane widths and zoom levels.
   - A layout taken from another device keeps the view and what's open, but not pane widths, zoom levels or
     cards stuck to the screen (sized for that device's screen).
 Asserts and exits non-zero."""
@@ -62,13 +62,13 @@ async def main():
         await pg.locator('#dock .docpanecard [data-cact=docdock]').click(); await frames(pg, 3)
         check('Expand from there fills the canvas again', (await pg.evaluate(CARD))[0] >= w[1] - 22)
 
-        # Appearance: Fit to this screen
+        # the view menu: Fit to this screen
         check('the palette button is Appearance', 'Appearance' in await pg.locator('#themeB').get_attribute('title'))
         await pg.locator('#dock .pane.docpane [data-act=zin]').click(); await pg.locator('#dock .pane.docpane [data-act=zin]').click()
         await pg.evaluate("__digress.conv.ui.sizes={main:900};__digress.conv.ui.cv.cz={main:1.6}")
         check('(set up: the document is zoomed in)', await pg.evaluate("(__digress.conv.ui.pz||{}).doc>1"))
-        await pg.evaluate("document.querySelector('#themeB').click()")
-        await pg.locator('.thmenu.open button[data-fitscreen]').click(); await frames(pg, 3)
+        await pg.evaluate("document.querySelector('#viewMore').click()")
+        await pg.locator('.thview.open button[data-fitscreen]').click(); await frames(pg, 3)
         st = await pg.evaluate("[Object.keys(__digress.conv.ui.pz||{}).length,Object.keys(__digress.conv.ui.sizes).length,Object.keys(__digress.conv.ui.cv.cz||{}).length]")
         check('Fit to this screen: zoom back to 100%, no pane widths, no card zoom', st == [0, 0, 0], st)
         check('…and closes the menu', await pg.locator('.thmenu.open').count() == 0)

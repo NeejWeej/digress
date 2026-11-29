@@ -55,7 +55,7 @@ async def main():
         check('the lines stay in Zen', await pg.evaluate(LINES))
         await pg.keyboard.press('Control+.'); await frames(pg)
 
-        await pg.locator('#themeB').click()
+        await pg.locator('#viewMore').click()
         row = pg.locator(ROW)
         check('the palette menu has the row, ticked', await row.count() == 1 and await row.get_attribute('aria-checked') == 'true')
         await row.click(); await frames(pg)
@@ -72,7 +72,7 @@ async def main():
         check('the canvas keeps its own lines', await pg.evaluate("!!document.querySelector('#cv path, #cv line')"))
         await pg.evaluate("document.querySelector('#viewSeg button[data-v=cols]').click()"); await reopen()
 
-        await pg.locator('#themeB').click(); await pg.locator(ROW).click(); await frames(pg, 3)
+        await pg.locator('#viewMore').click(); await pg.locator(ROW).click(); await frames(pg, 3)
         check('clicking it again brings them back', await pg.evaluate(LINES) and await pg.locator(ROW).get_attribute('aria-checked') == 'true')
         await pg.keyboard.press('Escape')
         await saved(pg, layout=True); await pg.reload(); await booted(pg); await reopen()
