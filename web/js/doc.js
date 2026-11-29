@@ -320,7 +320,7 @@ function updateDocHeader(){
   }else o.innerHTML=bl;
   // opened from a link: show where it came from
   const src=state.conv.doc.source;if(src&&/^https?:\/\//i.test(src)&&docViewReady()){try{const a=document.createElement('a');a.href=src;a.target='_blank';a.rel='noopener noreferrer';a.className='docsrc';a.textContent=new URL(src).hostname;a.title=src;o.append(' · ',a)}catch(e){}}
-  const f=el.querySelector('[data-act="focus"]');const on=isFocused('doc');f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=on?'Expand the other panes again (Esc)':'Collapse the other panes';f.classList.toggle('on',on);
+  const f=el.querySelector('[data-act="focus"]');const on=isFocused('doc');f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=state.conv.doc.name;
 }
 function renderDocPane(force){

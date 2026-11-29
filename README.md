@@ -92,6 +92,7 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 | <kbd>⌘'</kbd> | Canvas, or back to the panes (Columns or Rows, whichever you had) |
 | <kbd>⌘⇧'</kbd> | Switch Columns and Rows |
 | <kbd>⌘\\</kbd> | Collapse the pane you're in to a strip, or expand it again (on the canvas: expand or shrink the selected card) |
+| <kbd>⌘⌥\\</kbd> | Collapse the other panes, or restore the previous layout |
 | <kbd>⌘⇧\\</kbd> | Close the pane you're in; the toast's **Undo** brings it back |
 | <kbd>Enter</kbd> / <kbd>⇧Enter</kbd> | Send / a new line |
 | <kbd>Esc</kbd> | Close the question box; put back the panes **Collapse others** folded, as they were |

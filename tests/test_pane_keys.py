@@ -59,6 +59,21 @@ async def main():
         check('⌘\\ collapses it to a strip (while typing)', await rails() == [b1] and await cur() == [b1], [await rails(), await cur()])
         await pg.keyboard.press(COLLAPSE); await frames(pg)
         check('…and again expands it', await rails() == [], await rails())
+        await pg.keyboard.press(COLLAPSE)
+
+        focus = 'ControlOrMeta+Alt+Backslash'
+        target = pg.locator(f'.pane[data-tid="{b2}"]')
+        tip = target.locator('[data-act=focus]')
+        async def focus_tip():
+            return await tip.evaluate("b=>b.title||b.dataset.tip")
+        await target.locator('textarea').focus()
+        check('hover names the collapse-others shortcut', 'Ctrl+Alt+\\' in await focus_tip())
+        await pg.keyboard.press(focus)
+        check('focus collapses the other panes while typing', set(await pg.evaluate('__digress.conv.ui.collapsed')) == {'main', b1})
+        check('the restore tooltip names the shortcut and Escape', 'Ctrl+Alt+\\' in await focus_tip() and 'Esc' in await focus_tip())
+        await pg.keyboard.press(focus)
+        check('pressing again restores the previously collapsed pane', await rails() == [b1])
+        await pg.locator(f'.pane[data-tid="{b1}"]').click(); await frames(pg)
 
         await pg.locator(f'.pane[data-tid="{b1}"] textarea').focus()
         await pg.keyboard.press(CLOSE); await frames(pg)
@@ -82,6 +97,8 @@ async def main():
         await pg.evaluate("document.querySelector('#viewSeg button[data-v=canvas]').click()"); await pg.locator(f'#cv .cnode[data-ctid="{b2}"]').wait_for(); await calm(pg)
         await pg.locator(f'#cv .cnode[data-ctid="{b2}"] .ch').click(); await frames(pg)
         full = lambda: pg.locator(f'#cv .cnode[data-ctid="{b2}"] .cfull').count()
+        await pg.keyboard.press(focus)
+        check('Collapse others leaves the canvas card alone', await full() == 0)
         before = await full()
         await pg.keyboard.press(COLLAPSE); await calm(pg)
         after = await full()
