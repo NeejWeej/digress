@@ -42,7 +42,7 @@ EVIL = r"""
 function init(){
   const r={};
   const probe=(name,f)=>{ try{ r[name]=String(f()); }catch(e){ r[name]='threw'; } };
-  const KNOWN=new Set('Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError InternalError globalThis Math JSON Reflect Proxy Map Set WeakMap WeakSet WeakRef FinalizationRegistry ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float16Array Float32Array Float64Array BigInt Atomics isNaN isFinite decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval Iterator Generator AsyncGenerator __s esc __step init view update'.split(' '));
+  const KNOWN=new Set('Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError InternalError globalThis Math JSON Reflect Proxy Map Set WeakMap WeakSet WeakRef FinalizationRegistry ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float16Array Float32Array Float64Array BigInt Atomics isNaN isFinite decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval Iterator Generator AsyncGenerator __s esc __step init view update layout edgePath __lay __layN __r'.split(' '));
   probe('extra', ()=>Object.getOwnPropertyNames(globalThis).filter(k=>!KNOWN.has(k)).join(',')||'none');
   for (const n of ['fetch','XMLHttpRequest','WebSocket','self','postMessage','importScripts','location','navigator','document','RTCPeerConnection','WebAssembly','setTimeout','std','os','Worker','indexedDB','localStorage'])
     probe(n, ()=>eval('typeof '+n));
@@ -87,7 +87,19 @@ STEPTICK = "function init(){ return {i:0, t:0}; }\nfunction step(s){ if (s.i >= 
 SELECT = "function init(){ return {n:0, v:'a'}; }\nfunction view(s){ return '<select data-input=\"s\">'+['a','b','c'].map(x=>'<option'+(x===s.v?' selected':'')+'>'+x+'</option>').join('')+'</select><span id=\"sn\">'+s.n+'</span>'; }\nfunction update(s,e){ s.n++; s.v=e.value; }\n"
 TWIN = "function init(){ return {n:0}; }\nfunction view(s){ return '<button data-click=\"n\">twin '+s.n+'</button>'; }\nfunction update(s,e){ s.n++; }\n"
 MISC = ''.join('```widget\n' + w + '```\n\n' for w in (KEYED, STEPTICK, SELECT, TWIN, TWIN))
-ANSWERS = {'mean vs median?': REPLY, 'plain?': 'Just text, nothing to run.', 'slow?': SLOW, 'misc?': MISC, 'twin again?': '```widget\n' + TWIN + '```\n'}
+GRAPH = r'''function init(){ return {sel:null}; }
+var G = {dir:'LR', nodes:[{id:'a',label:'Start'},{id:'b',label:'Check the input'},{id:'c',label:'Valid?'},{id:'d',label:'Save'},{id:'e',label:'Show the error\nand ask again'}],
+  edges:[{from:'a',to:'b'},{from:'b',to:'c'},{from:'c',to:'d',label:'yes'},{from:'c',to:'e',label:'no'},{from:'e',to:'b'}]};
+function view(s){
+  var L = layout(G), o = '<svg viewBox="0 0 '+L.width+' '+L.height+'">';
+  L.edges.forEach(function(e){ o += '<path class="w-edge" d="'+e.d+'" style="fill:none;stroke:var(--muted)"/>'; });
+  Object.keys(L.nodes).forEach(function(id){ var n = L.nodes[id]; o += '<rect data-click="'+id+'" x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="6" style="fill:'+(s.sel===id?'var(--accent)':'var(--panel)')+';stroke:var(--line)"/>'; });
+  L.nodes.a.x = 9999;   // changing what it returned doesn't change the next call's (it's a copy)
+  return o + '</svg><p id="sel">'+(s.sel||'none')+'</p>';
+}
+function update(s,e){ s.sel = e.id; }
+'''
+ANSWERS = {'mean vs median?': REPLY, 'plain?': 'Just text, nothing to run.', 'slow?': SLOW, 'misc?': MISC, 'twin again?': '```widget\n' + TWIN + '```\n', 'graph?': 'A flow:\n\n```widget\n' + GRAPH + '```\n'}
 FAKE = ("window.__asked=0;const ANS=%s;window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{window.__asked++;const q=JSON.stringify(input);"
         "const k=Object.keys(ANS).sort((a,b)=>q.lastIndexOf(b)-q.lastIndexOf(a))[0];const out=ANS[k];opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};") % json.dumps(ANSWERS)
 STARTED = "[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].length===4&&[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].every(b=>!b.classList.contains('wg-wait'))"
@@ -217,6 +229,11 @@ async def main():
         away = pg.locator('.pane[data-tid=main] .wg-away')
         check('Beside moves the running widget into the side panel, leaving a line in the reply saying so', await away.count() == 1 and await pg.locator('.dg-side [id$="-mean"] b').inner_text() == here)
         check('…a line that adds no text to the reply (anchors are unchanged)', await pg.evaluate("document.querySelector('.pane[data-tid=main] .wg-away').textContent.trim()") == '')
+        check('…its header names where it came from', await pg.locator('.dg-side .dg-from').inner_text() == 'Main thread')
+        await pg.locator('.pane[data-tid=main] .pb').evaluate('e=>e.scrollTop=e.scrollHeight')
+        await pg.locator('.dg-side .dg-from').click()
+        await soon(pg, "()=>!!document.querySelector('.pane[data-tid=main] .msg.assistant.flash .wg-away')")
+        check('…and takes you back to that reply (it flashes), the panel staying open', await pg.locator('.dg-side').count() == 1)
         sd = pg.locator('.dg-side [data-drag=p0]'); bb = await sd.bounding_box()
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down(); await pg.mouse.move(bb['x'] + 60, bb['y'] + 5, steps=3); await pg.mouse.up()
         await soon(pg, "h=>document.querySelector('.dg-side [id$=\"-mean\"] b').textContent!==h", here)
@@ -326,6 +343,23 @@ async def main():
         await ta.fill('twin again?'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=20000)
         check('…and the same widget in another conversation starts fresh', await pg.locator('.pane[data-tid=main] .wg-box button[data-click=n]').inner_text() == 'twin 0')
+
+        # ---- layout(): a graph laid out in the sandbox (dagre), drawn by the widget
+        await new_conv(pg)
+        ta = pg.locator('.pane[data-tid=main] textarea')
+        await ta.fill('graph?'); await answered(pg, ta.press('Enter'))
+        await pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=20000)
+        gb = pg.locator('.pane[data-tid=main] .wg-box')
+        err = await gb.evaluate("b=>b.dataset.err||''")
+        boxes_ = await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .wg-box rect[data-click]')].map(r=>['x','y','width','height'].map(k=>+r.getAttribute(k)))")
+        overlap = [(i, j) for i in range(len(boxes_)) for j in range(i + 1, len(boxes_)) if boxes_[i][0] < boxes_[j][0] + boxes_[j][2] and boxes_[j][0] < boxes_[i][0] + boxes_[i][2] and boxes_[i][1] < boxes_[j][1] + boxes_[j][3] and boxes_[j][1] < boxes_[i][1] + boxes_[i][3]]
+        check('layout() places every node, none overlapping', not err and len(boxes_) == 5 and not overlap, [err, boxes_, overlap])
+        paths = await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .wg-box .wg-stage path')].map(p=>p.getAttribute('d'))")
+        check('…and gives each edge a path to draw', len(paths) == 5 and all(p and p.startswith('M') for p in paths), paths)
+        await gb.locator('rect[data-click=c]').click()
+        await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-sel\"]').textContent==='c'")
+        again = await pg.evaluate("[...document.querySelectorAll('.pane[data-tid=main] .wg-box rect[data-click]')].map(r=>['x','y','width','height'].map(k=>+r.getAttribute(k)))")
+        check('…the same layout on the next redraw (a copy each time, cached)', again == boxes_, [boxes_, again])
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

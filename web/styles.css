@@ -795,6 +795,9 @@ mjx-assistive-mml{position:absolute!important;top:0;left:0;clip:rect(1px,1px,1px
 .dg-sgrip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2;touch-action:none}
 .dg-sgrip:hover,.dg-side.dg-resizing .dg-sgrip{background:linear-gradient(90deg,transparent 3px,var(--accent) 3px,var(--accent) 5px,transparent 5px)}
 .dg-shead{display:flex;align-items:center;gap:2px;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line);background:var(--pane-head,var(--panel));min-height:40px}
+.dg-shead .dg-from{width:auto;max-width:45%;gap:5px;padding:0 9px 0 6px;margin-right:6px;border:1px solid var(--line);border-radius:14px;font:12px var(--sans);color:var(--muted)}
+.dg-shead .dg-from span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dg-shead .dg-from .i{width:14px;height:14px;flex:none}
 .dg-stitle{flex:1;min-width:0;font:600 13px var(--sans);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dg-shead button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:7px;background:none;color:var(--muted);cursor:pointer;padding:0}
 .dg-shead button:hover{background:var(--line);color:var(--ink)}

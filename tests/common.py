@@ -323,6 +323,7 @@ CDN = {   # every library the page loads from a CDN, from node_modules
     'Readability.js': '@mozilla/readability/Readability.js', 'turndown@7.2.0/dist/turndown.js': 'turndown/dist/turndown.js',
     'turndown-plugin-gfm.js': 'turndown-plugin-gfm/dist/turndown-plugin-gfm.js',
     'html-to-image.js': 'html-to-image/dist/html-to-image.js',
+    '@dagrejs/dagre@3.1.4/dist/dagre.min.js': '@dagrejs/dagre/dist/dagre.min.js',
     'quickjs-emscripten-core@0.32.0/dist/index.mjs': 'quickjs-emscripten-core/dist/index.mjs',
     'quickjs-emscripten-core@0.32.0/dist/chunk-TAV5CUKK.mjs': 'quickjs-emscripten-core/dist/chunk-TAV5CUKK.mjs',
     'quickjs-emscripten-core@0.32.0/dist/chunk-V2S4ZYJR.mjs': 'quickjs-emscripten-core/dist/chunk-V2S4ZYJR.mjs',

@@ -552,13 +552,28 @@ export function createRenderer() {
     appEl().style.setProperty('--dgw', w + 'px');
     return w;
   }
+  // where a diagram came from: its thread and reply (a pane's or a canvas card's)
+  function whereFrom(n) {
+    const t = n.closest('[data-tid]') || n.closest('[data-ctid]'), m = n.closest('[data-mid]') || n.closest('[data-cmid]');
+    const tid = t && (t.dataset.tid || t.dataset.ctid), th = tid && state.conv && state.conv.threads[tid];
+    return th ? { tid, mid: m && (m.dataset.mid || m.dataset.cmid), name: tid === 'main' ? 'Main thread' : th.title || 'Branch' } : null;
+  }
+  // back to the reply it came from: its pane (opened if it isn't) scrolled to it, which flashes; on the canvas, its card
+  function backTo(f) {
+    if (!f || !state.conv || !state.conv.threads[f.tid]) return;
+    if (state.conv.ui && state.conv.ui.view === 'canvas') { if (app.focusCard) app.focusCard(f.tid); return; }
+    if (app.revealPane) app.revealPane(f.tid);
+    if (f.mid && app.revealMsg) app.revealMsg(f.tid, f.mid);
+  }
   function openSide({ el, title, kind, src, onClose }) {
+    const from = whereFrom(el || src);
     closeSide();
     const p = document.createElement('aside');
     p.className = 'dg-side';
     p.setAttribute('aria-label', title + ', beside the conversation');
-    p.innerHTML = `<div class="dg-sgrip" title="Drag to resize · double-click for the default width"></div><div class="dg-shead"><span class="dg-stitle"></span>${kind === 'copy' ? ZOOM_BAR('') + `<button type="button" data-dg="full" title="Full screen">${ic('expand')}</button>` : ''}<button type="button" data-dg="x" title="Close: put it back in the reply (Esc)">${ic('x')}</button></div><div class="dg-sbody"></div>`;
+    p.innerHTML = `<div class="dg-sgrip" title="Drag to resize · double-click for the default width"></div><div class="dg-shead">${from ? `<button type="button" class="dg-from" data-dg="back" title="Back to the reply it came from">${ic('back')}<span></span></button>` : ''}<span class="dg-stitle"></span>${kind === 'copy' ? ZOOM_BAR('') + `<button type="button" data-dg="full" title="Full screen">${ic('expand')}</button>` : ''}<button type="button" data-dg="x" title="Close: put it back in the reply (Esc)">${ic('x')}</button></div><div class="dg-sbody"></div>`;
     p.querySelector('.dg-stitle').textContent = title;
+    if (from) p.querySelector('.dg-from span').textContent = from.name;
     const body = p.querySelector('.dg-sbody');
     let w = 440;
     try { w = +localStorage.getItem(SIDE_W) || 440; } catch (e) {}
@@ -571,11 +586,12 @@ export function createRenderer() {
       const pct = p.querySelector('.dg-pct');
       pz = panZoom(body, src, { pad: 16, top: true, maxScale: 1.6, onZoom: (k) => { pct.textContent = Math.round(k * 100) + '%'; } });
     } else body.appendChild(el);
-    side = { p, pz, onClose, conv: state.conv && state.conv.id, src };
+    side = { p, pz, onClose, conv: state.conv && state.conv.id, src, from };
     p.querySelector('.dg-shead').addEventListener('click', (e) => {
       const b = e.target.closest('[data-dg]');
       if (!b) return;
       if (b.dataset.dg === 'full') { fullView(src, title.toLowerCase()); return; }
+      if (b.dataset.dg === 'back') { backTo(side.from); return; }
       zoomBarClick(pz, e, closeSide);
     });
     const grip = p.querySelector('.dg-sgrip');

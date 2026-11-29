@@ -31,6 +31,10 @@ const FILES = [
   [VARI + 'index.mjs'],
 ].map(([u]) => u);
 
+// layout(): dagre (the layered graph layout Mermaid uses too), loaded into a widget's sandbox only if it calls layout(
+const DAGRE = 'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.js';
+const usesLayout = (src) => /\blayout\s*\(/.test(src);
+
 const LIMIT = { open: 4000, event: 1500, tick: 1000 };   // the page's watchdog: no answer in time ends the worker
 const MAX_OUT = 300000, MAX_NODES = 6000, MAX_STATE = 200000, MAX_SAVED = 100;
 
@@ -47,7 +51,9 @@ import { newQuickJSWASMModuleFromVariant } from ${JSON.stringify(core)};
 import variant from ${JSON.stringify(vari)};
 const Q = await newQuickJSWASMModuleFromVariant(variant);
 const PRELUDE = ${JSON.stringify(PRELUDE)};
-const W = new Map();
+const W = new Map(), LIB = {};
+// dagre wants structuredClone, a browser API QuickJS doesn't have: it gets a plain deep copy, for its own use only
+const LIBWRAP = { dagre: (t) => 'globalThis.__dagre=(function(structuredClone){' + t + '\\n;return dagre})(function sc(v){if(v===null||typeof v!=="object")return v;if(Array.isArray(v))return v.map(sc);if(v instanceof Map)return new Map([...v].map(function(e){return [e[0],sc(e[1])]}));if(v instanceof Set)return new Set([...v].map(sc));var o={};for(var k in v)if(Object.prototype.hasOwnProperty.call(v,k))o[k]=sc(v[k]);return o});""' };
 function close(id){ const w = W.get(id); if (!w) return; W.delete(id); try { w.ctx.dispose() } catch (e) {} try { w.rt.dispose() } catch (e) {} }
 function run(w, code, ms){
   const end = Date.now() + ms;
@@ -63,6 +69,7 @@ function run(w, code, ms){
 self.onmessage = (e) => {
   const m = e.data;
   if (m.op === 'close') return close(m.id);
+  if (m.op === 'lib') { LIB[m.name] = m.src; postMessage({ id: m.id, seq: m.seq, out: '' }); return; }
   try {
     let w = W.get(m.id), out;
     if (m.op === 'open') {
@@ -70,6 +77,7 @@ self.onmessage = (e) => {
       const rt = Q.newRuntime(); rt.setMemoryLimit(64 * 1024 * 1024); rt.setMaxStackSize(512 * 1024);
       w = { rt, ctx: rt.newContext() }; W.set(m.id, w);
       run(w, PRELUDE, 200);
+      for (const n of m.libs || []) { if (!LIB[n]) throw new Error('The ' + n + ' library is missing.'); run(w, LIBWRAP[n](LIB[n]), 1500); }
       run(w, m.src + '\\n;""', 1500);
       out = m.state != null ? run(w, '__step("restore",' + JSON.stringify(m.state) + ')', 1500) : run(w, '__step("init","")', 1500);
     } else if (!w) throw new Error('This widget was closed.');
@@ -87,6 +95,46 @@ postMessage({ ready: true });
 const PRELUDE = `
 var __s;
 function esc(x){ return String(x).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+var __lay = {}, __layN = [];
+function __r(x){ return Math.round(x * 10) / 10; }
+function edgePath(p){
+  if (!p || !p.length) return '';
+  var d = 'M' + __r(p[0].x) + ' ' + __r(p[0].y), i;
+  if (p.length === 2) return d + ' L' + __r(p[1].x) + ' ' + __r(p[1].y);
+  for (i = 1; i < p.length - 1; i++) {
+    var last = i === p.length - 2, ex = last ? p[i + 1].x : (p[i].x + p[i + 1].x) / 2, ey = last ? p[i + 1].y : (p[i].y + p[i + 1].y) / 2;
+    d += ' Q' + __r(p[i].x) + ' ' + __r(p[i].y) + ' ' + __r(ex) + ' ' + __r(ey);
+  }
+  return d;
+}
+function layout(g){
+  if (typeof __dagre === 'undefined') throw new Error('layout() is not available here.');
+  g = g || {};
+  var key = JSON.stringify(g);
+  if (!__lay[key]) {
+    var G = new __dagre.graphlib.Graph({ multigraph: true });
+    G.setGraph({ rankdir: g.dir || 'TB', nodesep: g.gap || 24, ranksep: g.rankGap || 44, edgesep: 12, marginx: 6, marginy: 6 });
+    G.setDefaultEdgeLabel(function(){ return {}; });
+    (g.nodes || []).forEach(function(n){
+      var label = String(n.label != null ? n.label : n.id), lines = label.split('\\n');
+      var w = n.w || Math.max(44, Math.max.apply(null, lines.map(function(l){ return l.length; })) * 7.2 + 26), h = n.h || lines.length * 16 + 18;
+      G.setNode(String(n.id), { width: w, height: h });
+    });
+    (g.edges || []).forEach(function(e, i){
+      var o = {};
+      if (e.label != null && e.label !== '') { o.label = String(e.label); o.width = o.label.length * 6.6 + 10; o.height = 16; o.labelpos = 'c'; }
+      G.setEdge(String(e.from), String(e.to), o, 'e' + i);
+    });
+    __dagre.layout(G);
+    var out = { width: __r(G.graph().width), height: __r(G.graph().height), nodes: {}, edges: [] };
+    G.nodes().forEach(function(id){ var n = G.node(id); out.nodes[id] = { x: __r(n.x - n.width / 2), y: __r(n.y - n.height / 2), w: __r(n.width), h: __r(n.height), cx: __r(n.x), cy: __r(n.y) }; });
+    G.edges().forEach(function(ed){ var e = G.edge(ed); out.edges.push({ from: ed.v, to: ed.w, d: edgePath(e.points), points: e.points.map(function(p){ return { x: __r(p.x), y: __r(p.y) }; }), label: e.label, lx: e.x == null ? null : __r(e.x), ly: e.y == null ? null : __r(e.y) }); });
+    __lay[key] = JSON.stringify(out);
+    __layN.push(key);
+    if (__layN.length > 16) delete __lay[__layN.shift()];
+  }
+  return JSON.parse(__lay[key]);   // a copy: changing it can't change the next call's
+}
 function __step(kind, a){
   if (typeof view !== 'function') throw new Error('The widget has no view(state) function.');
   var n;
@@ -127,6 +175,9 @@ export function createWidgets(host = {}) {
     const first = pending.values().next().value;
     if (first) dog = setTimeout(() => kill(first.w), limit(first.op));
   }
+
+  let dagreP = null;
+  const dagreText = () => dagreP || (dagreP = libText(DAGRE).catch((e) => { dagreP = null; throw e; }));
 
   function getWorker() {
     if (workerP) return workerP;
@@ -193,7 +244,9 @@ export function createWidgets(host = {}) {
       try {
         const wk = await getWorker();
         if (!w.open) {
-          const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state });
+          const libs = usesLayout(w.src) ? ['dagre'] : [];
+          if (libs.length && !wk.__dagre) { await req(wk, w, { op: 'lib', name: 'dagre', src: await dagreText() }); wk.__dagre = true; }
+          const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state, libs });
           w.open = true;
           apply(w, out);
           if (op === 'open') return;
