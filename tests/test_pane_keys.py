@@ -70,6 +70,10 @@ async def main():
         async def focused(locator):
             return await locator.evaluate('el => document.activeElement === el')
         check('Option+2 skips the folded pane and focuses the thread itself', await focused(pane.locator(':scope > .pb')) and await cur() == [b2])
+        async def reading_highlight():
+            return await pane.evaluate("""p => [p.classList.contains('cur'),
+                getComputedStyle(p.querySelector(':scope > .pb')).outlineStyle]""")
+        selection_style = await reading_highlight()
         await pg.keyboard.press('Slash')
         check('slash focuses the reply without inserting a slash', await focused(reply) and await reply.input_value() == '')
         await reply.fill('keep my draft')
@@ -79,6 +83,9 @@ async def main():
         draft = await reply.input_value()
         check('slash is ordinary text in a reply', draft.endswith('/'))
         await pg.keyboard.press('Escape')
+        check('Escape restores the same pane highlight without an inner focus ring',
+              await focused(pane.locator(':scope > .pb')) and await reading_highlight() == selection_style
+              and selection_style[1] == 'none', [selection_style, await reading_highlight()])
         await pg.keyboard.press('Alt+Digit1')
         await pg.keyboard.press('Alt+Digit2')
         await pg.keyboard.press('Slash')

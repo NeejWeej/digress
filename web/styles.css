@@ -554,7 +554,10 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .panes.rows .pane{min-width:0;min-height:340px}
 .pane::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--c);opacity:.9}
 .pane.main::before{opacity:0}
-.pane.cur{border-color:color-mix(in srgb,var(--c) 45%,var(--line2))}   /* the pane ⌘\ and ⌘⇧\ act on (only with 2+ panes) */
+.pane.cur,.pane:only-of-type:has(> .pb:focus-visible){border-color:color-mix(in srgb,var(--c) 45%,var(--line2))}
+/* Reading focus uses the pane border, including after Escape from its composer. */
+#panes > .pane > .pb:focus{outline:none}
+@media (forced-colors:active){#panes > .pane:has(> .pb:focus-visible){outline:2px solid Highlight;outline-offset:-2px}}
 .pane.hl{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
 .ph{display:flex;align-items:center;gap:8px;padding:12px 8px 10px 14px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
 .ph .dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
