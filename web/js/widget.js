@@ -7,29 +7,21 @@
 // that comes out is markup, which this page sanitizes much more strictly than a reply (no links, images, styles,
 // remote url()s, data- attributes the app acts on, or classes the app styles) before drawing it. So even a widget a
 // prompt-injected model wrote to leak the conversation has no way to send anything anywhere.
+// And in depth: the worker itself is started inside widget-frame.html, a sandboxed frame with an opaque origin whose
+// policy allows no connections, so even code that broke out of QuickJS would find no network and nothing of Digress's.
 //
 // The contract the model writes to (PROMPTS.howDigress): init() → state, view(state) → svg/html string,
 // update(state, event) → state, optionally tick(state, dt) for animation. The page keeps the state as JSON, so a
 // widget killed for running too long, or redrawn with its reply, picks up where it was.
 import { app, ic, state } from './state.js';
 
-const V = '0.32.0';
-const CORE = `https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@${V}/dist/`;
-const FFIT = `https://cdn.jsdelivr.net/npm/@jitl/quickjs-ffi-types@${V}/dist/`;
-const VARI = `https://cdn.jsdelivr.net/npm/@jitl/quickjs-singlefile-browser-release-sync@${V}/dist/`;
-// [url, the relative imports it makes] in dependency order: each is fetched (this server's copy, else the CDN's, both
-// checked against LIBS' hash) and its imports rewritten to the blob URLs of the ones before it.
-const FILES = [
-  [FFIT + 'index.mjs'],
-  [CORE + 'chunk-V2S4ZYJR.mjs'],
-  [CORE + 'chunk-TAV5CUKK.mjs'],
-  [CORE + 'module-ES6BEMUI.mjs'],
-  [CORE + 'index.mjs'],
-  [VARI + 'chunk-FGV2HSCH.mjs'],
-  [VARI + 'ffi.mjs'],
-  [VARI + 'emscripten-module.browser-XIKQQPVU.mjs'],
-  [VARI + 'index.mjs'],
-].map(([u]) => u);
+// The engine as CommonJS (a classic worker in an opaque origin can't load ES modules): fetched here, each from this
+// server or else the CDN, checked against LIBS' hash, and joined into one script in the frame (widget-frame.js).
+const FILES = {
+  ffit: 'https://cdn.jsdelivr.net/npm/@jitl/quickjs-ffi-types@0.32.0/dist/index.js',
+  core: 'https://cdn.jsdelivr.net/npm/quickjs-emscripten-core@0.32.0/dist/index.js',
+  variant: 'https://cdn.jsdelivr.net/npm/@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js',   // the WebAssembly inlined: nothing to fetch later
+};
 
 // layout(): dagre (the layered graph layout Mermaid uses too), loaded into a widget's sandbox only if it calls layout(
 const DAGRE = 'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.js';
@@ -45,11 +37,19 @@ async function libText(cdn) {
   try { return await get(new URL(l[0], document.baseURI).href); } catch (_) { return get(cdn); }
 }
 
-// The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here.
-const WORKER = (core, vari) => `
-import { newQuickJSWASMModuleFromVariant } from ${JSON.stringify(core)};
-import variant from ${JSON.stringify(vari)};
-const Q = await newQuickJSWASMModuleFromVariant(variant);
+// The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here. A
+// classic script (after widget-frame.js's require()); it talks to the page over the port the frame hands it.
+const WORKER = () => `
+let Q = null, PORT = null;
+const postMessage = (m) => PORT.postMessage(m);
+self.onmessage = (e) => {
+  if (PORT || !e.data || !e.data.port) return;
+  PORT = e.data.port;
+  self.postMessage('up');   // to the frame: its blob URL can go
+  const { newQuickJSWASMModuleFromVariant } = __req('core'), v = __req('variant');
+  newQuickJSWASMModuleFromVariant(v.default || v).then((q) => { Q = q; PORT.onmessage = handle; PORT.postMessage({ ready: true }); },
+    (err) => PORT.postMessage({ failed: String(err && err.message || err) }));
+};
 const PRELUDE = ${JSON.stringify(PRELUDE)};
 const W = new Map(), LIB = {};
 // dagre wants structuredClone, a browser API QuickJS doesn't have: it gets a plain deep copy, for its own use only
@@ -66,7 +66,7 @@ function run(w, code, ms){
   }
   const v = w.ctx.dump(r.value); r.value.dispose(); return typeof v === 'string' ? v : '';
 }
-self.onmessage = (e) => {
+function handle(e) {
   const m = e.data;
   if (m.op === 'close') return close(m.id);
   if (m.op === 'lib') { LIB[m.name] = m.src; postMessage({ id: m.id, seq: m.seq, out: '' }); return; }
@@ -87,8 +87,7 @@ self.onmessage = (e) => {
     close(m.id);
     postMessage({ id: m.id, seq: m.seq, error: String(err && err.message || err).slice(0, 600) });
   }
-};
-postMessage({ ready: true });
+}
 `;
 
 // Runs inside QuickJS, before the widget's own code.
@@ -182,27 +181,33 @@ export function createWidgets(host = {}) {
   function getWorker() {
     if (workerP) return workerP;
     workerP = (async () => {
-      const urls = {};
-      for (const cdn of FILES) {
-        const name = cdn.slice(cdn.lastIndexOf('/') + 1);
-        let t = await libText(cdn);
-        t = t.replace(/\/\/# sourceMappingURL=\S+/g, '');
-        t = t.replace(/(["'])(\.\/[\w.-]+\.mjs|@jitl\/quickjs-ffi-types)\1/g, (m, q, spec) => {
-          const key = spec[0] === '@' ? 'FFIT' : (cdn.startsWith(CORE) ? 'C:' : 'V:') + spec.slice(2);
-          return urls[key] ? JSON.stringify(urls[key]) : m;
-        });
-        const key = cdn.startsWith(FFIT) ? 'FFIT' : (cdn.startsWith(CORE) ? 'C:' : 'V:') + name;
-        urls[key] = URL.createObjectURL(new Blob([t], { type: 'text/javascript' }));
-      }
-      const src = URL.createObjectURL(new Blob([WORKER(urls['C:index.mjs'], urls['V:index.mjs'])], { type: 'text/javascript' }));
-      const wk = new Worker(src, { type: 'module', name: 'digress-widgets' });
-      // its modules are all loaded once it says it's ready (or failed): their blob URLs aren't needed after that
-      const free = () => { for (const u of [...Object.values(urls), src]) URL.revokeObjectURL(u); };
+      const files = {};
+      for (const k of Object.keys(FILES)) files[k] = await libText(FILES[k]);
+      // the frame: sandboxed without allow-same-origin, so an opaque origin; widget-frame.html's policy: no connections
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.className = 'wg-frame';
+      frame.src = new URL('widget-frame.html', document.baseURI).href;
+      const ch = new MessageChannel(), port = ch.port1;
+      const wk = { postMessage: (m) => port.postMessage(m), terminate: () => { port.close(); frame.remove(); }, set onmessage(f) { port.onmessage = f; } };
       await new Promise((ok, no) => {
-        const t = setTimeout(() => { wk.terminate(); no(new Error('The widget engine didn’t start.')); }, 20000);
-        wk.onmessage = (e) => { if (e.data && e.data.ready) { clearTimeout(t); ok(); } };
-        wk.onerror = (e) => { clearTimeout(t); no(new Error('The widget engine couldn’t start' + (e && e.message ? ': ' + e.message : '.'))); };
-      }).finally(free);
+        const fail = (msg) => { done(); wk.terminate(); no(new Error(msg)); };
+        const t = setTimeout(() => fail('The widget engine didn’t start.'), 20000);
+        const onMsg = (e) => {
+          if (e.source !== frame.contentWindow || !e.data) return;
+          if (e.data.wgFrameReady) frame.contentWindow.postMessage({ files, runtime: WORKER() }, '*', [ch.port2]);   // what it gets is the engine's public code
+          else if (e.data.wgFrameError) fail('The widget engine couldn’t start: ' + e.data.wgFrameError);
+        };
+        const done = () => { clearTimeout(t); removeEventListener('message', onMsg); };
+        addEventListener('message', onMsg);
+        port.onmessage = (e) => {
+          if (e.data && e.data.ready) { done(); ok(); }
+          else if (e.data && e.data.failed) fail('The widget engine couldn’t start: ' + e.data.failed);
+        };
+        document.body.appendChild(frame);
+      });
       wk.onmessage = (e) => {
         const m = e.data, p = pending.get(m.seq);
         if (!p) return;

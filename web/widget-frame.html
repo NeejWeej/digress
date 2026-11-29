@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- The interactive diagrams' engine room (web/js/widget.js). The page opens this in an <iframe sandbox="allow-scripts">
+     (no allow-same-origin), so it runs in an opaque origin: no cookies, storage or API of Digress's. Its policy below
+     (also sent as a header by the server and the demo) allows no connections at all, and the worker it starts, which
+     runs QuickJS and the widgets' code, inherits it. So even code that broke out of QuickJS would find no network and
+     nothing of Digress's. The server and the demo read this meta tag for their header; tests/test_widgets.py checks. -->
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Digress widgets</title>
+<script src="js/widget-frame.js"></script>

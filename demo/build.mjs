@@ -49,10 +49,8 @@ fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 // Cloudflare Workers static-asset headers: strict CSP without 'unsafe-inline' for scripts
 // (exact SHA-256 hashes of the fixed inline boot scripts in web/index.html are computed at build time),
 // connect-src allows only self + Gemini for browser BYOK, no-cache on app files, immutable on /lib/*.
-// script-src also allows 'wasm-unsafe-eval' and blob: for interactive diagrams (web/js/widget.js): their engine is
-// QuickJS compiled to WebAssembly, loaded as hash-checked modules rewritten to blob: URLs inside a blob: worker.
-// Neither lets in injected markup: a blob: URL can only be made by script already running, and
-// 'wasm-unsafe-eval' compiles WebAssembly only, never JavaScript.
+const FRAME_CSP = (fs.readFileSync(path.join(OUT, 'widget-frame.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
+if (!FRAME_CSP) throw new Error('web/widget-frame.html has no Content-Security-Policy meta tag');
 const scriptHashes = [];
 for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
   const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
@@ -60,7 +58,7 @@ for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/
 }
 fs.writeFileSync(path.join(OUT, '_headers'), [
   '/*',
-  `  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: ${scriptHashes.join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
+  `  Content-Security-Policy: default-src 'self'; script-src 'self' ${scriptHashes.join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
   '  X-Content-Type-Options: nosniff',
   '  Referrer-Policy: no-referrer',
   '  X-Frame-Options: DENY',
@@ -68,6 +66,14 @@ fs.writeFileSync(path.join(OUT, '_headers'), [
   '',
   '/lib/*',
   '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  // the interactive diagrams' engine room (web/widget-frame.html): its own policy, from its meta tag (no connections;
+  // WebAssembly and a blob: worker allowed only there), framed only by this site. After /*, so its detaches (!) apply.
+  '/widget-frame.html',
+  '  ! Content-Security-Policy',
+  '  ! X-Frame-Options',
+  `  Content-Security-Policy: ${FRAME_CSP}; frame-ancestors 'self'`,
+  '  X-Frame-Options: SAMEORIGIN',
   '',
 ].join('\n'));
 console.log('demo site built in', OUT);

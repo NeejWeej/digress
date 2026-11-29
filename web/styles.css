@@ -832,6 +832,7 @@ img.dg-node{-webkit-user-drag:none}
 .mm-msg{margin:8px 0 0;font-size:11.5px;color:var(--faint);white-space:pre-wrap}
 /* interactive diagrams (web/js/widget.js): drawn by a sealed program, in this page's theme. contain:paint keeps
    whatever it draws inside its box (position:fixed included), so it can't cover the app. */
+.wg-frame{position:absolute;width:0;height:0;border:0;visibility:hidden}   /* the widgets' sandboxed engine (widget.js): never shown */
 .wg-box{margin:1em 0;padding:12px 14px 6px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2);font:13px/1.4 var(--sans);color:var(--ink);
   --c1:var(--ht);--c2:var(--hs);--c3:var(--hn);--c4:var(--hk);--c5:var(--hy);--bad:var(--danger);--good:var(--hs)}
 .wg-stage{position:relative;contain:paint;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;min-height:40px}

@@ -806,6 +806,14 @@ async function route(req, res) {
     const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
     return sendStatic(req, res, path.join(ROOT, 'web', url.pathname.slice(1)), type, { 'cache-control': 'no-cache' });
   }
+  // the interactive diagrams' sandboxed engine room (web/js/widget.js): its policy, from its own meta tag (the one place
+  // it's written), goes out as a header too: no connections at all, inherited by the worker it starts
+  if (req.method === 'GET' && url.pathname === '/widget-frame.html') {
+    const f = path.join(ROOT, 'web', 'widget-frame.html');
+    const csp = (readFileSync(f, 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
+    if (!csp) return fail(res, 500, 'widget-frame.html has no policy');
+    return sendStatic(req, res, f, 'text/html; charset=utf-8', { 'cache-control': 'no-cache', 'content-security-policy': csp + "; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN', 'x-content-type-options': 'nosniff' });
+  }
   if (req.method === 'GET' && /^\/js\/[a-z0-9_-]+\.js$/i.test(url.pathname)) {
     const f = path.join(ROOT, 'web', url.pathname.slice(1));
     if (!existsSync(f)) return fail(res, 404, 'Not found');

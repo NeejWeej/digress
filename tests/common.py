@@ -116,6 +116,11 @@ async def goto_app(pg, page=PAGE):
         if not os.path.isfile(f): return await r.fulfill(status=404, body='not found')
         await r.fulfill(path=f, content_type='text/javascript; charset=utf-8')
     await pg.route(APP_URL + 'js/**', serve_js)
+    async def serve_frame(r):   # the widgets' sandboxed frame, with its policy as a header, as the server sends it
+        f = os.path.join(REPO, 'web', 'widget-frame.html')
+        csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', open(f).read()).group(1)
+        await r.fulfill(path=f, content_type='text/html; charset=utf-8', headers={'Content-Security-Policy': csp + "; frame-ancestors 'self'"})
+    await pg.route(APP_URL + 'widget-frame.html', serve_frame)
     await pg.route(APP_URL + 'lib/**', serve_lib)   # the libraries, as the server serves them from node_modules
     await pg.goto(APP_URL)
 
@@ -323,16 +328,10 @@ CDN = {   # every library the page loads from a CDN, from node_modules
     'Readability.js': '@mozilla/readability/Readability.js', 'turndown@7.2.0/dist/turndown.js': 'turndown/dist/turndown.js',
     'turndown-plugin-gfm.js': 'turndown-plugin-gfm/dist/turndown-plugin-gfm.js',
     'html-to-image.js': 'html-to-image/dist/html-to-image.js',
+    '@jitl/quickjs-ffi-types@0.32.0/dist/index.js': '@jitl/quickjs-ffi-types/dist/index.js',
+    'quickjs-emscripten-core@0.32.0/dist/index.js': 'quickjs-emscripten-core/dist/index.js',
+    '@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js': '@jitl/quickjs-singlefile-cjs-release-sync/dist/index.js',
     '@dagrejs/dagre@3.1.4/dist/dagre.min.js': '@dagrejs/dagre/dist/dagre.min.js',
-    'quickjs-emscripten-core@0.32.0/dist/index.mjs': 'quickjs-emscripten-core/dist/index.mjs',
-    'quickjs-emscripten-core@0.32.0/dist/chunk-TAV5CUKK.mjs': 'quickjs-emscripten-core/dist/chunk-TAV5CUKK.mjs',
-    'quickjs-emscripten-core@0.32.0/dist/chunk-V2S4ZYJR.mjs': 'quickjs-emscripten-core/dist/chunk-V2S4ZYJR.mjs',
-    'quickjs-emscripten-core@0.32.0/dist/module-ES6BEMUI.mjs': 'quickjs-emscripten-core/dist/module-ES6BEMUI.mjs',
-    '@jitl/quickjs-ffi-types@0.32.0/dist/index.mjs': '@jitl/quickjs-ffi-types/dist/index.mjs',
-    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/index.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/index.mjs',
-    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/chunk-FGV2HSCH.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/chunk-FGV2HSCH.mjs',
-    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/ffi.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/ffi.mjs',
-    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/emscripten-module.browser-XIKQQPVU.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/emscripten-module.browser-XIKQQPVU.mjs',
 }
 
 
