@@ -293,7 +293,9 @@ async def new_conv(pg):
 PDF_DRAWN_JS = r"""(() => { const o = document.querySelector('.pane[data-tid=doc] .ph-origin'), pb = document.querySelector('.pane[data-tid=doc] .pb');
   if (!o || !pb || !/Page \d+ of \d+/.test(o.textContent)) return false;
   const r = pb.getBoundingClientRect(), near = [...pb.querySelectorAll('.dpage')].filter(d => { const b = d.getBoundingClientRect(); return b.bottom > r.top - 900 && b.top < r.bottom + 900 });
-  return near.length > 0 && near.every(d => { const c = d.querySelector('canvas'); return c && c.width >= d.offsetWidth - 2 && d.querySelector('.textLayer span') }) })()"""
+  // drawn sharp: at the scale the pages are laid out at now, not a drawing scaled to it while the new one is made
+  const s = window.__digress && __digress.docView && __digress.docView.scale;
+  return near.length > 0 && near.every(d => { const c = d.querySelector('canvas'); return c && c.width >= d.offsetWidth - 2 && (!s || +c.dataset.s === s) && !d.querySelector('.dlayer.scaled') && d.querySelector('.textLayer span') }) })()"""
 
 
 async def pdf_drawn(pg, timeout=30000):
@@ -301,8 +303,8 @@ async def pdf_drawn(pg, timeout=30000):
 
 
 async def pdf_fitted(pg, timeout=30000):
-    """After the panes change size: the PDF (at 100%) has been laid out again to fit its pane (the app does that
-    250 ms after a resize) and drawn."""
+    """After the panes change size: the PDF (at 100%) has been laid out again to fit its pane (at once, what's drawn
+    scaled to it) and drawn sharp (250 ms after the resize settles)."""
     await pg.wait_for_function("(()=>{const pb=document.querySelector('.pane[data-tid=doc] .pb'),d=pb&&pb.querySelector('.dpage');"
                                "return !!d&&Math.abs(d.offsetWidth-Math.max(260,pb.clientWidth-46))<=1})()", timeout=timeout)
     await pdf_drawn(pg, timeout)
