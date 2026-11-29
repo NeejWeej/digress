@@ -143,6 +143,50 @@ async def main():
               and await pg.locator('#panes > .pane.rail').count() == 0
               and await pg.locator('#panes > .pane').count() == 4)
 
+        await pg.locator('.pane[data-tid="main"] [data-act="focus"]').click()
+        await stack.click()
+        menu = pg.locator('.rspop')
+        await menu.locator('[data-rsmore=b_p3]').click()
+        await menu.locator('[data-rsclose=b_p1]').click()
+        check('closing one row leaves the others and their open details in place',
+              await menu.locator('.rsrow').count() == 2 and await menu.locator('.rsdet:visible').count() == 1
+              and await stack.get_attribute('data-stack') == 'b_p5,b_p3')
+        await menu.locator('[data-rsclose=b_p3]').press('Enter')
+        check('the last single strip keeps its menu and receives keyboard focus on its close button',
+              await menu.locator('.rsph span').inner_text() == '1 collapsed'
+              and await pg.locator('.pane.rail[data-tid=b_p5]').count() == 1
+              and await pg.evaluate("document.activeElement.dataset.rsclose === 'b_p5'"))
+        await pg.keyboard.press('Enter')
+        check('closing the final row dismisses the menu and preserves the closed threads',
+              await menu.count() == 0 and await pg.evaluate("__digress.conv.ui.open.join() === 'main' && Object.keys(__digress.conv.threads).length === 4"))
+
+        # Start another conversation layout with enough rows to put the middle offscreen.
+        long_page = await b.new_page(viewport={'width': 1400, 'height': 850})
+        await long_page.add_init_script(SEED + """
+          const c=JSON.parse(localStorage.getItem('fakesrv:convs/c_sort'));
+          const layout=JSON.parse(localStorage.getItem('fakesrv:layout/c_sort'));
+          const ui=layout.devices.other.ui;
+          ui.open=['main']; ui.collapsed=[];
+          for(let i=0;i<40;i++){
+            const id='row'+i;
+            c.threads[id]={...c.threads.b_p1,id,title:'Branch '+i};
+            c.order[id]=[]; ui.open.push(id); ui.collapsed.push(id);
+          }
+          localStorage.setItem('fakesrv:convs/c_sort', JSON.stringify(c));
+          localStorage.setItem('fakesrv:layout/c_sort', JSON.stringify(layout));
+        """)
+        await goto_app(long_page); await booted(long_page)
+        await long_page.locator('.rail-stack').click()
+        menu = long_page.locator('.rspop')
+        close = menu.locator('[data-rsclose=row20]')
+        await close.evaluate("b=>b.scrollIntoView({block:'center'})")
+        top = await menu.evaluate('el=>el.scrollTop')
+        await close.click()
+        check('closing a middle row keeps the long list at the same scroll position',
+              top > 0 and abs(await menu.evaluate('el=>el.scrollTop') - top) <= 1)
+        await long_page.locator('.pane[data-tid=main] .ph-title').click()
+        check('clicking outside still dismisses the list after trimming', await menu.count() == 0)
+
         await b.close()
     if fails:
         print('FAILED:', fails)

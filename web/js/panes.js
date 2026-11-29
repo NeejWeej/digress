@@ -806,7 +806,19 @@ function openRailStack(btn,tids){
     const cls=e.target.closest('[data-rsclose]');
     if(cls){
       const id=cls.dataset.rsclose;
-      closeRailStack();app.closeThread(id);return;
+      const row=cls.closest('.rsitem'),neighbor=row.nextElementSibling||row.previousElementSibling;
+      const top=el.scrollTop;
+      app.closeThread(id); // layout dismisses the popover and replaces its anchor
+      tids=tids.filter(tid=>tid!==id);
+      if(!neighbor)return;
+      const anchor=tids.length===1?paneEls.get(tids[0]):$('#panes').querySelector(`.rail-stack[data-stack="${CSS.escape(tids.join(','))}"]`);
+      if(!anchor?.isConnected)return;
+      row.remove();
+      el.querySelector('.rsph span').textContent=tids.length+' collapsed';
+      mountRailStack(el,anchor);
+      el.scrollTop=top;
+      if(e.detail===0)neighbor.querySelector('.rsx').focus();
+      return;
     }
     const exp=e.target.closest('[data-rsexpand]');
     if(exp){
@@ -815,9 +827,12 @@ function openRailStack(btn,tids){
       closeRailStack();layout();save();app.revealPane(id);
     }
   });
+  mountRailStack(el,btn);
+}
+function mountRailStack(el,btn){
   document.body.appendChild(el);
   btn.classList.add('open');
-  railStackPop={el,btn,tids};
+  railStackPop={el,btn};
   placeRailStack();
   invalidate('badges');   // each row's own reply state (the strip shows only the stack's)
 }
