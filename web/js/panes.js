@@ -880,13 +880,11 @@ function layout(){
     seq.push(el);if(isNew)fresh.push(tid);else updateHeader(tid);
     const g=gutEl(tid);g.classList.toggle('glast',i===visible.length-1);seq.push(g);   // the last pane gets one too, so its size can be changed
   }
-  for(const [_tid,g] of gutEls)if(!seq.includes(g))g.remove();
-  // drop what's left over (the old collapsed-pane stack: it's made anew each time) before putting things in order:
-  // otherwise the loop below moves every pane after it to make room, and moving an element resets its scroll
-  for(const n of [...wrap.children])if(!seq.includes(n)&&!n.classList.contains('pane'))n.remove();
+  // Remove obsolete children first, including panes now represented by a stack. Otherwise insertBefore
+  // moves the still-visible panes around the obsolete ones, resetting their scroll before the resize observers run.
+  for(const n of [...wrap.children])if(!seq.includes(n))n.remove();
   seq.forEach((n,i)=>{if(wrap.children[i]!==n)wrap.insertBefore(n,wrap.children[i]||null)});
   if(dEl&&dWas&&dWas!==wrap&&dEl.parentNode===wrap)putDocSpot(dSpot);   // back from the canvas's dock: moving it reset its scroll
-  while(wrap.children.length>seq.length)wrap.lastChild.remove();
   fresh.forEach(tid=>renderPane(tid,true));
   for(const tid of expanded){
     const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');
