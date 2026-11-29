@@ -275,7 +275,7 @@ function paneEl(tid){
    went, the window resized): text re-wraps at once, and the same scroll offset would point somewhere else. As you
    scroll, a pane notes what's at its reading line (the message, the paragraph in it, how far into that) or that it's
    at the bottom; a width change puts that back. Safari has no scroll anchoring of its own, and Chrome's misses this. */
-const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,mjx-container[display],img,hr';
+const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,.wg-box,mjx-container[display],img,hr';
 function paneSpotNow(pb){
   if(pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
   const top=pb.getBoundingClientRect().top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];

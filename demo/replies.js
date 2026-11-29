@@ -121,6 +121,54 @@ flowchart LR
 \`\`\`
 
 This is the rule of thumb on [p. 2]: from a small prior, even a ×10 test leaves you small. You need either a much bigger ratio or a few independent results.`,
+
+    // an interactive diagram (```widget, web/js/widget.js): the reading's 1,000 people, counted step by step with Play
+    'can i play with these numbers myself': `Yes: here are the reading's 1,000 people [p. 1]. Press **Play** to count them a step at a time, then move the sliders and watch how few of the positives are ill while the disease is rare, however good the test is.
+
+\`\`\`widget
+function init(){ return { prev: 1, sens: 90, fpr: 9, stage: 0 }; }
+var CAP = [
+  '1,000 people. Press Play to count them the way the reading does.',
+  'Some are ill: the base rate. At 1%, that is only a handful.',
+  'Everyone is tested. Most ill people test positive, but so do a few of the many healthy ones.',
+  'Keep only the positives: everyone a positive result could be. How many of them are ill?'
+];
+function step(s){ if (s.stage >= 3) return false; s.stage++; }
+function update(s, e){ if (e.type === 'input') s[e.id] = e.value; }
+function counts(s){
+  var ill = Math.round(1000 * s.prev / 100), tp = Math.round(ill * s.sens / 100), fp = Math.round((1000 - ill) * s.fpr / 100);
+  return { ill: ill, tp: tp, fp: fp };
+}
+function sq(c){ return '<svg viewBox="0 0 10 10" style="width:11px;height:11px;vertical-align:-1px"><rect width="10" height="10" rx="2" style="fill:' + c + '"/></svg>'; }
+function slider(id, label, v, min, max, st, unit){
+  return '<label>' + label + ' <input type="range" data-input="' + id + '" min="' + min + '" max="' + max + '" step="' + st + '" value="' + v + '"> <b class="w-mono">' + v + unit + '</b></label>';
+}
+function view(s){
+  var c = counts(s), cols = 40, sz = 14, g = 3, o = '<svg viewBox="0 0 ' + (cols * (sz + g) - g) + ' ' + (25 * (sz + g) - g) + '">';
+  for (var i = 0; i < 1000; i++) {
+    var ill = i < c.ill, tp = i < c.tp, fp = !ill && i < c.ill + c.fp, fill = 'var(--line)', op = 1;
+    if (s.stage >= 1 && ill) fill = 'var(--c4)';
+    if (s.stage >= 2 && tp) fill = 'var(--bad)';
+    if (s.stage >= 2 && fp) fill = 'var(--c1)';
+    if (s.stage >= 3 && !(tp || fp)) op = 0.12;
+    o += '<rect x="' + (i % cols) * (sz + g) + '" y="' + Math.floor(i / cols) * (sz + g) + '" width="' + sz + '" height="' + sz + '" rx="3" style="fill:' + fill + ';opacity:' + op + '"/>';
+  }
+  o += '</svg>';
+  var pos = c.tp + c.fp, post = pos ? 100 * c.tp / pos : 0;
+  o += '<p class="w-note">' + esc(CAP[s.stage]) + '</p>';
+  o += '<div class="w-row w-small">' + sq('var(--c4)') + ' ill, tested negative ' + sq('var(--bad)') + ' ill, tested positive ' + sq('var(--c1)') + ' healthy, tested positive ' + sq('var(--line)') + ' healthy, negative</div>';
+  o += '<div class="w-row">' + slider('prev', 'Base rate', s.prev, 0.5, 20, 0.5, '%') + slider('sens', 'Catches', s.sens, 50, 100, 1, '%') + slider('fpr', 'False alarms', s.fpr, 1, 30, 1, '%') + '</div>';
+  o += '<div class="w-row"><div class="w-stat"><b>' + pos + '</b>test positive</div><div class="w-stat"><b>' + c.tp + '</b>of them are ill</div><div class="w-stat"><b style="color:var(--accent)">' + post.toFixed(1) + '%</b>chance a positive is ill</div></div>';
+  return o;
+}
+\`\`\`
+
+Two things to try:
+
+- Raise the **base rate** to 10%: the same test now means about a **53%** chance, because there are far more ill people for it to find.
+- Lower **false alarms** to 1% at a 1% base rate: still only about **47%**. A rare disease needs a test whose false alarms are rarer still, which is the likelihood-ratio point on [p. 2].
+
+*This diagram is a small program the model wrote for the answer. It runs sealed, in a separate JavaScript engine with no network and no access to this page, your conversations or your API key: all it can do is draw in its box, and playing with it costs nothing. The shield under it says so, and the code button shows every line.*`,
   };
 
   // the sample conversation without a document (how HTTPS works), keyed the same way

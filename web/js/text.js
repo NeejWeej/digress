@@ -16,7 +16,7 @@ export const plain = (md) => stripCiteQuotes(md)
   .replace(/^[ \t]*\|?[ \t]*:?-{2,}[-:| \t]*$/gm, '')                        // table separator rows
   .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*?)[ \t]*$/gm, (m, x) => /[.?!:;,]$/.test(x) ? x : x + ';')   // list markers go; items stay apart
   .replace(/^#{1,6}[ \t]+(.+?)[ \t#]*$/gm, (m, h) => /[.?!:;]$/.test(h) ? h : h + '.')   // a heading reads as a sentence
-  .replace(/```mermaid[\s\S]*?(```|$)/g, ' [diagram] ').replace(/```[\s\S]*?(```|$)/g, ' [code] ').replace(/\$\$[\s\S]*?\$\$/g, ' [equation] ').replace(/\$([^$\n]+)\$/g, (m, t) => texText(t)).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim();
+  .replace(/```mermaid[\s\S]*?(```|$)/g, ' [diagram] ').replace(/```widget[\s\S]*?(```|$)/g, ' [interactive diagram] ').replace(/```[\s\S]*?(```|$)/g, ' [code] ').replace(/\$\$[\s\S]*?\$\$/g, ' [equation] ').replace(/\$([^$\n]+)\$/g, (m, t) => texText(t)).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>|]/g, '').replace(/\s+/g, ' ').trim();
 
 // a PDF's Title metadata, cleaned, or '' when it's missing or junk (a file name, "Untitled", "Microsoft Word - x.docx", "Slide 1"...)
 export function pdfTitleOk(raw) {

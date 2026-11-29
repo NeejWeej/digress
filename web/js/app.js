@@ -115,7 +115,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct,
+  renderRich, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, closeSide,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -1121,6 +1121,7 @@ const installedApp=()=>matchMedia('(display-mode: standalone), (display-mode: fu
 const BACK_GUARD={digressBack:1},BACK_AGAIN_MS=2500;
 function closeTopmost(){
   const lb=document.querySelector('.lightbox');if(lb){lb.click();return true}
+  const fo=document.querySelector('.dg-over,.wg-over');if(fo&&fo.__close){fo.__close();return true}
   if($('#modal').classList.contains('show')){closeModal();return true}
   if($('#docModal').classList.contains('show')){closeDocModal();return true}
   if($('#pal').classList.contains('show')){closePalette();return true}
@@ -1349,6 +1350,7 @@ setFont(settings.font||'default',true);
 function setTheme(id,keep){
   const was=document.documentElement.dataset.theme;id=applyTheme(id);
   if(keep){settings.theme=id;saveSettings();themeMenu.querySelectorAll('button[data-theme]').forEach(b=>b.setAttribute('aria-checked',b.dataset.theme===settings.theme?'true':'false'));themeHeads()}
+  if(document.documentElement.dataset.theme!==was&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
   if(document.documentElement.dataset.theme!==was&&isMermaidOk()){mermaidTheme();document.querySelectorAll('.mermaid-box[data-done]').forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}
 }
 setTheme(settings.theme,true);

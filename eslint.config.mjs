@@ -19,7 +19,7 @@ export default [
         Event: 'readonly', CustomEvent: 'readonly', EventSource: 'readonly', BroadcastChannel: 'readonly',
         MessageChannel: 'readonly', HTMLElement: 'readonly', Element: 'readonly', Node: 'readonly',
         NodeFilter: 'readonly', Range: 'readonly', Selection: 'readonly', DOMParser: 'readonly',
-        MutationObserver: 'readonly', ResizeObserver: 'readonly', IntersectionObserver: 'readonly',
+        MutationObserver: 'readonly', ResizeObserver: 'readonly', IntersectionObserver: 'readonly', Worker: 'readonly', DOMPoint: 'readonly',
         Image: 'readonly', Audio: 'readonly', HTMLCanvasElement: 'readonly', OffscreenCanvas: 'readonly',
         createImageBitmap: 'readonly', getComputedStyle: 'readonly', matchMedia: 'readonly',
         requestAnimationFrame: 'readonly', cancelAnimationFrame: 'readonly', queueMicrotask: 'readonly',

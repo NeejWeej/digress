@@ -323,6 +323,15 @@ CDN = {   # every library the page loads from a CDN, from node_modules
     'Readability.js': '@mozilla/readability/Readability.js', 'turndown@7.2.0/dist/turndown.js': 'turndown/dist/turndown.js',
     'turndown-plugin-gfm.js': 'turndown-plugin-gfm/dist/turndown-plugin-gfm.js',
     'html-to-image.js': 'html-to-image/dist/html-to-image.js',
+    'quickjs-emscripten-core@0.32.0/dist/index.mjs': 'quickjs-emscripten-core/dist/index.mjs',
+    'quickjs-emscripten-core@0.32.0/dist/chunk-TAV5CUKK.mjs': 'quickjs-emscripten-core/dist/chunk-TAV5CUKK.mjs',
+    'quickjs-emscripten-core@0.32.0/dist/chunk-V2S4ZYJR.mjs': 'quickjs-emscripten-core/dist/chunk-V2S4ZYJR.mjs',
+    'quickjs-emscripten-core@0.32.0/dist/module-ES6BEMUI.mjs': 'quickjs-emscripten-core/dist/module-ES6BEMUI.mjs',
+    '@jitl/quickjs-ffi-types@0.32.0/dist/index.mjs': '@jitl/quickjs-ffi-types/dist/index.mjs',
+    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/index.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/index.mjs',
+    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/chunk-FGV2HSCH.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/chunk-FGV2HSCH.mjs',
+    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/ffi.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/ffi.mjs',
+    '@jitl/quickjs-singlefile-browser-release-sync@0.32.0/dist/emscripten-module.browser-XIKQQPVU.mjs': '@jitl/quickjs-singlefile-browser-release-sync/dist/emscripten-module.browser-XIKQQPVU.mjs',
 }
 
 

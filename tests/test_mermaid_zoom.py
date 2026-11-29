@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames
+from common import new_conv, soon, ROOT, OUT, launch_args, goto_app, booted, answered, frames
 from common import CORS
 
 MAP = {
@@ -107,6 +107,53 @@ async def main():
         s6 = await pg.evaluate(STATE, SEL)
         check('closing the strip does too', not s6['on'] and s6['k'] == 1 and abs(s6['w'] - s1['w']) < 1, s6)
 
+        # full screen: a copy over the whole window, where the wheel zooms and dragging moves it
+        FULL = "(()=>{const o=document.querySelector('.dg-over'),n=o&&o.querySelector('.dg-node');if(!n)return null;const r=n.getBoundingClientRect(),m=new DOMMatrix(getComputedStyle(n).transform);return {w:r.width,h:r.height,k:m.a,x:m.e,y:m.f}})()"
+        await box.hover(); await box.locator('[data-mmz=full]').click()
+        await pg.wait_for_selector('.dg-over .dg-node svg, .dg-over svg.dg-node'); await frames(pg)
+        f0 = await pg.evaluate(FULL)
+        check('Full screen shows the diagram over the whole window, fitted and bigger than in the reply', f0 and f0['k'] == 1 and (f0['h'] > s1['vh'] * 1.2 or f0['w'] > s1['w'] * 1.2) and f0['h'] <= 850, [f0, s1])
+        await pg.mouse.move(650, 400); await pg.mouse.wheel(0, -400); await frames(pg)
+        f1 = await pg.evaluate(FULL)
+        check('…the wheel zooms it there (not the page)', f1['k'] > 1.5, f1)
+        await pg.mouse.move(650, 400); await pg.mouse.down(); await pg.mouse.move(560, 330, steps=4); await pg.mouse.up(); await frames(pg)
+        f2 = await pg.evaluate(FULL)
+        check('…dragging moves it', f2['x'] < f1['x'] - 60 and f2['y'] < f1['y'] - 40 and await pg.locator('.dg-over').count() == 1, [f1, f2])
+        await pg.keyboard.press('0'); await frames(pg)
+        check('…0 fits it again', (await pg.evaluate(FULL))['k'] == 1)
+        nb = await pg.locator('.dg-over .dg-node').bounding_box()
+        await pg.mouse.click(nb['x'] + nb['width'] / 2, nb['y'] + nb['height'] / 2); await frames(pg)
+        check('…a click on the drawing itself leaves it open (only the backdrop closes it)', await pg.locator('.dg-over').count() == 1)
+        await pg.mouse.dblclick(nb['x'] + nb['width'] / 2, nb['y'] + nb['height'] / 2); await frames(pg)
+        check('…and a double-click on it zooms in', await pg.locator('.dg-over').count() == 1 and abs((await pg.evaluate(FULL) or {'k': 0})['k'] - 2.5) < 0.01)
+        await pg.keyboard.press('0'); await frames(pg)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        check('…and Esc closes it, leaving the reply’s diagram as it was', await pg.locator('.dg-over').count() == 0 and (await pg.evaluate(STATE, SEL))['k'] == 1)
+        await box.hover(); await box.locator('[data-mmz=full]').click(); await pg.wait_for_selector('.dg-over')
+        await pg.mouse.click(20, 20); await frames(pg)
+        check('…as does a click on the backdrop', await pg.locator('.dg-over').count() == 0)
+
+        # a copy must look like the diagram it copies: Mermaid scopes its styles to the svg's id (a copy without it came out as black boxes)
+        LOOK = "sel=>{const r=document.querySelector(sel+' svg .node rect, '+sel+' svg .node polygon, '+sel+' svg rect.basic');if(!r)return null;const c=getComputedStyle(r);return [c.fill,c.stroke].join(' ')}"
+        want = await pg.evaluate(LOOK, SEL)
+        await box.hover(); await box.locator('[data-mmz=full]').click(); await pg.wait_for_selector('.dg-over .dg-node')
+        check('the full-screen copy has the diagram’s own colors', want and await pg.evaluate(LOOK, '.dg-over') == want, [want, await pg.evaluate(LOOK, '.dg-over')])
+        await pg.keyboard.press('Escape')
+
+        # beside the conversation: a copy in a panel docked right; the panes get narrower, and come back
+        pw = "document.querySelector('.pane[data-tid=main]').getBoundingClientRect().width"
+        w0 = await pg.evaluate(pw)
+        await box.hover(); await box.locator('[data-mmz=side]').click(); await pg.wait_for_selector('.dg-side .dg-node'); await frames(pg, 4)
+        sb = await pg.locator('.dg-side').bounding_box()
+        check('Beside opens it in a panel on the right, and the panes make room for it (nothing covered)', sb['x'] + sb['width'] >= 1299 and await pg.evaluate(pw) < w0 - 200 and await pg.evaluate("document.querySelector('.pane[data-tid=main]').getBoundingClientRect().right") <= sb['x'] + 1, [w0, sb])
+        check('…with the diagram’s own colors', await pg.evaluate(LOOK, '.dg-side') == want)
+        g = await pg.locator('.dg-sgrip').bounding_box(); sw = sb['width']
+        await pg.mouse.move(g['x'] + 4, g['y'] + 300); await pg.mouse.down(); await pg.mouse.move(g['x'] - 150, g['y'] + 300, steps=5); await pg.mouse.up(); await frames(pg, 4)
+        sw2 = (await pg.locator('.dg-side').bounding_box())['width']
+        check('…its edge resizes it, and the width is remembered on this device', abs(sw2 - sw - 154) < 6 and await pg.evaluate("localStorage.getItem('dg:sidew')") == str(round(sw2)), [sw, sw2])
+        await pg.locator('.dg-side [data-dg=x]').click(); await frames(pg, 4)
+        check('…✕ closes it and the panes take the room back', await pg.locator('.dg-side').count() == 0 and abs(await pg.evaluate(pw) - w0) < 2)
+
         # on the canvas, inside a card
         await pg.locator('#viewSeg [data-v=canvas]').click(); await frames(pg)
         await pg.locator('#cv .cnode[data-ctid=main] [data-cact=exp]').first.click()
@@ -126,6 +173,11 @@ async def main():
         pos2 = await pg.evaluate("(()=>{const n=document.querySelector('#cv .cnode[data-ctid=main]');return [n.offsetLeft,n.offsetTop]})()")
         print('canvas drag:', c1['sl'], c1['st'], '->', c2['sl'], c2['st'], pos1, pos2, cam0, await pg.evaluate('JSON.stringify(__digress.conv.ui.cv&&__digress.conv.ui.cv.cam||null)'))
         check('…and dragging it there moves the diagram (not the card or the canvas)', c2['sl'] > c1['sl'] + 30 and pos2 == pos1, [c1, c2, pos1, pos2])
+        await pg.locator('#viewSeg [data-v=cols]').click(); await frames(pg)
+        await box.hover(); await box.locator('[data-mmz=side]').click(); await pg.wait_for_selector('.dg-side')
+        await new_conv(pg)
+        await soon(pg, "()=>!document.querySelector('.dg-side')")
+        check('Beside closes when you switch conversations (it belongs to one)', True)
         # a phone: no zoom strip (the browser's pinch-zoom does it); the height cap still applies
         ph = await b.new_page(viewport={'width': 390, 'height': 800}, is_mobile=True, has_touch=True)
         await ph.route('**/*', route); await ph.add_init_script(FAKE); await goto_app(ph); await booted(ph)
@@ -133,6 +185,7 @@ async def main():
         pta = ph.locator('.pane[data-tid=main] textarea'); await pta.fill('Draw the steps'); await answered(ph, pta.press('Enter'))
         await ph.wait_for_function(f"!!document.querySelector('{SEL} .mm-view svg')", timeout=20000)
         check('on a phone there is no zoom button (pinch-zoom the page instead)', not await ph.locator(SEL + ' [data-mmz=tog]').is_visible())
+        check('…but there is a full-screen button', await ph.locator(SEL + ' [data-mmz=full]').is_visible())
         check('…and the tall diagram still fits in 60% of the height', (await ph.locator(SEL + ' .mm-view').bounding_box())['height'] <= 0.6 * 800 + 2)
         check('no page errors', not errs, errs[:3])
         await b.close()

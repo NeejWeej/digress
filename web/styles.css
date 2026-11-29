@@ -786,12 +786,112 @@ mjx-assistive-mml{position:absolute!important;top:0;left:0;clip:rect(1px,1px,1px
 .rimgbox[data-k] .mm-view.mm-drag{cursor:grabbing}
 .rimgbox.mmz-on .mm-ctl{display:inline-flex}.rimgbox.mmz-on .mm-tog{opacity:1}
 .rimgbox .mm-bar{line-height:normal}
-@media (hover:none) and (pointer:coarse){.mm-bar{display:none}}   /* phones and tablets without a mouse: the browser's own pinch-zoom does it better */
+@media (hover:none) and (pointer:coarse){.mm-ctl,.mm-tog:not(.mm-full){display:none!important}.mm-full{opacity:.7}}   /* phones and tablets without a mouse: the browser's pinch-zoom does it inline; full screen is where a diagram gets big */
+.mermaid-box.mmz-on .mm-full{opacity:.7}
+/* beside the conversation (openSide in render.js): docked right, the stage narrower beside it; this page only */
+.app.dgside .stage{margin-right:var(--dgw,440px)}
+.dg-side{position:fixed;right:0;top:48px;bottom:0;width:var(--dgw,440px);z-index:30;display:flex;flex-direction:column;background:var(--panel);border-left:var(--pane-edge-w,1px) solid var(--line);box-shadow:-6px 0 18px rgba(0,0,0,.05)}
+.app.zen .dg-side{top:0}
+.dg-sgrip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2;touch-action:none}
+.dg-sgrip:hover,.dg-side.dg-resizing .dg-sgrip{background:linear-gradient(90deg,transparent 3px,var(--accent) 3px,var(--accent) 5px,transparent 5px)}
+.dg-shead{display:flex;align-items:center;gap:2px;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line);background:var(--pane-head,var(--panel));min-height:40px}
+.dg-stitle{flex:1;min-width:0;font:600 13px var(--sans);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dg-shead button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:7px;background:none;color:var(--muted);cursor:pointer;padding:0}
+.dg-shead button:hover{background:var(--line);color:var(--ink)}
+.dg-shead .i{width:16px;height:16px}
+.dg-shead .dg-pct{min-width:40px;font-size:11px}
+.dg-sbody{position:relative;flex:1;min-height:0;overflow:auto;padding:14px}
+.dg-sbody.dg-stage{padding:0;overflow:hidden}
+.dg-side .wg-box{margin:0;border:0;padding:0;background:none}
+.dg-side .wg-stage svg{max-height:none}
+.wg-box.wg-beside [data-wga=side]{background:var(--user-bg);color:var(--ink);opacity:1}
+@media (max-width:760px){.mm-side,.wg-sidebtn{display:none!important}}
+.wg-away{display:flex;align-items:center;gap:10px;margin:1em 0;padding:10px 14px;border:1px dashed var(--line2);border-radius:12px;color:var(--muted);font:12.5px var(--sans)}
+.wg-away::before{content:"Interactive diagram · shown beside the conversation";flex:1}
+.wg-away .tb{display:inline-flex;align-items:center;gap:6px}
+.wg-away .tb::after{content:"Put it back"}
+.wg-away .i{width:15px;height:15px}
+/* a diagram or image full screen (fullView in render.js) */
+.dg-over{position:fixed;inset:0;z-index:95;background:var(--bg);display:flex;flex-direction:column}
+.dg-stage{position:relative;flex:1;overflow:hidden;cursor:grab;touch-action:none;background:var(--panel-2)}
+.dg-stage.dg-drag{cursor:grabbing}
+.dg-node{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none!important;max-height:none!important;user-select:none;-webkit-user-select:none}
+img.dg-node{-webkit-user-drag:none}
+.dg-bar{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow)}
+.dg-bar button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer;padding:0}
+.dg-bar button:hover{background:var(--line);color:var(--ink)}
+.dg-bar .i{width:17px;height:17px}
+.dg-pct{min-width:46px;text-align:center;font:12px var(--mono);color:var(--muted)}
 .mm-err{text-align:left}
 .mermaid-box.mm-bad{text-align:left;color:var(--muted)}
 .mm-why{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px}
 .mm-why span{flex:1;min-width:180px}
 .mm-msg{margin:8px 0 0;font-size:11.5px;color:var(--faint);white-space:pre-wrap}
+/* interactive diagrams (web/js/widget.js): drawn by a sealed program, in this page's theme. contain:paint keeps
+   whatever it draws inside its box (position:fixed included), so it can't cover the app. */
+.wg-box{margin:1em 0;padding:12px 14px 6px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2);font:13px/1.4 var(--sans);color:var(--ink);
+  --c1:var(--ht);--c2:var(--hs);--c3:var(--hn);--c4:var(--hk);--c5:var(--hy);--bad:var(--danger);--good:var(--hs)}
+.wg-stage{position:relative;contain:paint;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;min-height:40px}
+.wg-box.wg-wait .wg-stage:empty::before{content:attr(data-msg);display:block;padding:24px 0;text-align:center;color:var(--faint);font-size:12.5px}
+.wg-stage svg{display:block;max-width:100%;height:auto;max-height:70vh;margin:0 auto;overflow:hidden;fill:var(--ink);color:var(--ink);font-family:var(--sans)}
+.wg-stage svg text{fill:var(--ink);font-size:12px}
+.wg-stage [data-drag]{cursor:grab;touch-action:none}
+.wg-box.wg-dragging,.wg-box.wg-dragging [data-drag]{cursor:grabbing}
+.wg-stage [data-click]{cursor:pointer}
+.wg-stage [data-drag]:focus-visible,.wg-stage [data-click]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wg-stage button{font:inherit;font-size:12.5px;padding:5px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+.wg-stage button:hover{background:var(--user-bg)}
+.wg-stage button:disabled{opacity:.45;cursor:default}
+.wg-stage input[type=range]{accent-color:var(--accent);vertical-align:middle;width:160px;max-width:100%}
+.wg-stage input[type=checkbox]{accent-color:var(--accent)}
+.wg-stage select{font:inherit;padding:3px 6px;border:1px solid var(--line2);border-radius:7px;background:var(--panel);color:var(--ink)}
+.wg-stage label{display:inline-flex;align-items:center;gap:6px;margin:2px 12px 2px 0;color:var(--muted)}
+.wg-stage .w-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:6px 0}
+.wg-stage .w-col{display:flex;flex-direction:column;gap:6px}
+.wg-stage .w-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;align-items:start}
+.wg-stage .w-stat{display:inline-flex;flex-direction:column;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.wg-stage .w-stat b{font-size:17px;font-weight:600;color:var(--ink)}
+.wg-stage .w-muted,.wg-stage .w-stat{color:var(--muted)}
+.wg-stage .w-small{font-size:11.5px}
+.wg-stage .w-mono{font-family:var(--mono)}
+.wg-stage .w-note{margin:6px 0;color:var(--muted);font-size:12.5px}
+.wg-stage .w-accent{color:var(--accent);fill:var(--accent);stroke:var(--accent)}
+.wg-bar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 2px;margin:4px -8px 0 0;user-select:none;-webkit-user-select:none}
+.wg-bar>*{flex:none}
+.wg-bar .ib{border:0;background:none;cursor:pointer;padding:0;width:26px;height:26px}
+.wg-bar .i{width:15px;height:15px}
+.wg-safe{display:inline-flex;align-items:center;margin-right:4px;color:var(--faint);cursor:help}
+.wg-bar>.wg-gap{flex:1 1 0;min-width:0}
+.wg-zoom{display:inline-flex;align-items:center;margin-right:6px}
+.wg-zpct{min-width:40px;height:24px;border:0;border-radius:6px;background:none;color:var(--faint);font:11px var(--mono);cursor:pointer;padding:0}
+.wg-zpct:hover{background:var(--line);color:var(--ink)}
+.wg-bar .ib:disabled{opacity:.3;cursor:default}
+@media (hover:hover){.wg-zoom{opacity:0;transition:opacity .15s}.wg-box:hover .wg-zoom,.wg-box:focus-within .wg-zoom,.wg-box[data-z] .wg-zoom{opacity:1}}
+.wg-box[data-z] .wg-stage{overflow:auto;max-height:75vh}
+.wg-box[data-z] .wg-stage svg{width:calc(100% * var(--wz,1));max-width:none;max-height:none}
+.dg-side .wg-box[data-z] .wg-stage{max-height:none}
+.wg-play{display:inline-flex;align-items:center;gap:4px}
+.wg-play[hidden]{display:none}
+.wg-bar .wg-pbtn{white-space:nowrap;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 9px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--ink);font:500 12.5px var(--sans);cursor:pointer}
+.wg-bar .wg-pbtn:hover{background:var(--user-bg)}
+.wg-bar .wg-pbtn.on{border-color:var(--accent);color:var(--accent)}
+.wg-bar .wg-pbtn .i{width:14px;height:14px}
+.wg-bar .wg-play .ib{opacity:1}
+.wg-speed{min-width:34px;height:26px;border:0;border-radius:7px;background:none;color:var(--muted);font:12px var(--mono);cursor:pointer}
+.wg-speed:hover{background:var(--line);color:var(--ink)}
+.wg-safe .i{width:14px;height:14px}
+@media (hover:hover){.wg-bar .ib{opacity:.55}.wg-box:hover .wg-bar .ib,.wg-box:focus-within .wg-bar .ib{opacity:1}}
+.wg-over{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:3vh 3vw}
+.wg-box.wg-full{width:min(1280px,100%);max-height:100%;overflow:auto;margin:0;background:var(--panel);box-shadow:var(--shadow)}
+.wg-box.wg-full{width:min(1100px,100%)}
+.wg-box.wg-full .wg-stage{font-size:15px}
+.wg-box.wg-full .wg-stage svg{max-height:calc(94vh - 110px);max-width:min(100%,960px)}
+.wg-src{margin:6px 0 4px;max-height:40vh;overflow:auto;font-size:11.5px;text-align:left}
+.wg-why{margin:4px 0 8px;font-size:12.5px;color:var(--muted)}
+.wg-why[hidden]{display:none}
+.wg-why:not([hidden]){display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wg-why span{flex:1;min-width:180px}
+.wg-why pre{flex-basis:100%;margin:2px 0 0;font-size:11.5px;color:var(--faint);white-space:pre-wrap}
 .thinking{display:inline-flex;gap:4px;padding:10px 0}
 .thinking i{width:6px;height:6px;border-radius:50%;background:var(--faint);animation:bl 1.2s infinite}
 .thinking i:nth-child(2){animation-delay:.15s}.thinking i:nth-child(3){animation-delay:.3s}

@@ -237,6 +237,15 @@ async def main():
             await csp_pg.locator('.dpage canvas').first.wait_for(state='visible', timeout=15000)
             await csp_pg.locator('.dpage .textLayer span').first.wait_for(timeout=15000)
             check('built demo renders its sample PDF under the generated _headers CSP', not csp_errs, csp_errs[:3])
+            # the sample's interactive diagram: its engine (WebAssembly, blob: modules in a blob: worker) runs under the
+            # same CSP, and Play steps it through (a CSP that blocks it shows the widget's error, not a page error)
+            await csp_pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=30000)
+            wb = csp_pg.locator('.pane[data-tid=main] .wg-box')
+            check('…and its interactive diagram starts under that CSP', not await wb.evaluate("b=>b.classList.contains('wg-bad')") and await wb.locator('.wg-stage svg rect').count() >= 1000, await wb.evaluate("b=>b.dataset.err||''"))
+            await wb.scroll_into_view_if_needed(); await wb.locator('[data-wga=next]').click()
+            await csp_pg.wait_for_function("()=>/Some are ill/.test(document.querySelector('.pane[data-tid=main] .wg-box .w-note').textContent)", timeout=10000)
+            check('…and steps', True)
+            check('…without a CSP error', not csp_errs, csp_errs[:3])
             await csp_ctx.close()
 
             # Lock/Forget during an in-flight Gemini tool-call run aborts it and sends zero further Gemini requests;
