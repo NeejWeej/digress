@@ -364,7 +364,14 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 function spotScroll(el,s){
   if(s.bottom){const pb=el.querySelector('.pb');return pb?pb.scrollHeight-pb.clientHeight:null}
   const pb=el.querySelector('.pb'),m=pb&&pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(s.mid)}"]`);if(!m)return null;
-  if(s.at!=null){const a=charAt(m,s.at),cr=a&&charRect(a[0],a[1]);if(cr&&cr.height)return pb.scrollTop+cr.top-el.getBoundingClientRect().top-s.y}
+  if(s.at!=null&&Number.isFinite(s.y)){
+    const a=charAt(m,s.at),cr=a&&charRect(a[0],a[1]);
+    if(cr&&cr.height){
+      const top=pb.getBoundingClientRect().top,bodyY=s.y-(top-el.getBoundingClientRect().top);
+      const y=Math.min(pb.clientHeight*0.6,Math.max(8,bodyY));
+      return pb.scrollTop+cr.top-top-y;
+    }
+  }
   const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=s.i>=0&&blocks[s.i]||m,r=host.getBoundingClientRect();
   return pb.scrollTop+r.top+s.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE;
 }
@@ -437,8 +444,9 @@ function updateJump(el){
 // pill: also float a "Back to where you were" pill over the pane (a jump within the thread you're reading, which
 // would otherwise leave you only the small ↩ button to find your way back)
 function rememberSpot(pe,pill){
-  const pb=pe.querySelector('.pb');pe.__prev=pb.scrollTop;pe.__jumping=true;pe.classList.add('hasprev');if(pill)pe.classList.add('backpill');
-  setTimeout(()=>{pe.__jumping=false},900);
+  const pb=pe.querySelector('.pb');pe.__prev=pb.scrollTop;pe.classList.add('hasprev');if(pill)pe.classList.add('backpill');
+  // A quick return can finish scrolling while the initial jump is still guarded.
+  clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},900);
 }
 function autosize(ta){ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,200)+'px'}
 function submit(tid){if(streaming.has(tid))return;const el=paneEls.get(tid);const ta=el.querySelector('textarea');const v=ta.value.trim();if(!v&&!getPending(tid).length)return;const imgs=takePending(tid);ta.value='';autosize(ta);setDraft(tid,'');send(tid,v,imgs)}
