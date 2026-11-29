@@ -232,6 +232,11 @@ const KEYS=[
     [['Mod+Shift+\\'],'Close the pane you’re in (the toast can undo it)',['Mod+Shift+Backslash']],
     [['?'],'Show or hide this list',['Shift+Slash']],
   ]],
+  ['In Columns and Rows',[
+    [['Alt+1–9'],'Select an expanded pane in layout order, including offscreen panes',Array.from({length:9},(_,i)=>'Alt+Digit'+(i+1))],
+    [['/'],'Start typing in the selected thread’s reply box',['Slash']],
+    [['Esc'],'Leave the reply box and keep the draft',['Escape']],
+  ]],
   ['Asking',[
     [['Enter'],'Send',['Enter']],
     [['Shift+Enter'],'A new line',['Shift+Enter']],
@@ -811,7 +816,38 @@ document.addEventListener('selectionchange',()=>{
   clearTimeout(selT);selT=setTimeout(()=>{if(!mouseHeld&&!pop.classList.contains('show'))checkSelection()},450);
 });
 document.addEventListener('mousedown',e=>{if(!pop.contains(e.target))hidePop()});
+// Focus the scrollable body so native reading keys work. focusin updates the current-pane outline.
+function focusReadingPane(pane){
+  const body=pane.querySelector(':scope > .pb');
+  body.tabIndex=-1;
+  if(document.activeElement!==body)body.focus({preventScroll:true});
+  else{CANVAS_MOD.lastPane={cid:conv.id,tid:pane.dataset.tid};markCur()} // wheel may have selected another pane
+}
+function paneReadingKey(e){
+  if(!conv||conv.ui.view==='canvas'||e.defaultPrevented||e.isComposing||e.metaKey||e.ctrlKey||e.shiftKey)return false;
+  const paneSelector='#panes > .pane[data-tid]:not(.rail)';
+  let pane,reply;
+  if(e.altKey){
+    // macOS Option can put a symbol in key. code identifies the physical number key.
+    if(!/^Digit[1-9]$/.test(e.code)||typingIn(e.target)||e.getModifierState('AltGraph'))return false;
+    pane=document.querySelectorAll(paneSelector)[Number(e.code.slice(-1))-1];
+  }else if(e.key==='/'&&e.target.matches(paneSelector+' > .pb')){
+    reply=e.target.parentElement.querySelector('.composer textarea:enabled');
+  }else if(e.key==='Escape'&&e.target.matches('.composer textarea')){
+    pane=e.target.closest(paneSelector);
+  }
+  if(!pane&&!reply)return false;
+  if(document.querySelector('.modal.show,.pal.show,[role="dialog"].show,[role="dialog"].open,[role="menu"].open,.brpop,.rspop,.lightbox,#pop.show'))return false;
+  e.preventDefault();
+  if(reply)reply.focus({preventScroll:true});
+  else{
+    focusReadingPane(pane);
+    if(e.altKey)pane.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+  }
+  return true;
+}
 document.addEventListener('keydown',e=>{
+  if(paneReadingKey(e))return;
   if(e.key==='Tab'&&pop.classList.contains('show')&&document.activeElement!==popIn){e.preventDefault();popIn.focus();return}
   if(conv&&conv.ui.view==='canvas'&&!e.target.closest('input,textarea,select,[contenteditable="true"]')&&!$('#pal').classList.contains('show')&&!pop.classList.contains('show')){
     const S=cvState(),tid=S.sel,isD=tid&&S.dock&&S.dock[tid];
