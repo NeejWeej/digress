@@ -65,7 +65,7 @@ export function createDoc() {
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
 const DOC_STARTERS=['Give me an overview of this document','What\'s the main contribution or argument?','Outline the sections with page references','What background do I need to follow this?'];
 let docState=null;
-const docView={scale:1,width:0,current:1,rendered:new Map(),visible:new Set(),obs:null,ro:null,resizeT:0,built:null};
+const docView={scale:1,width:0,current:1,rendered:new Map(),visible:new Set(),obs:null,ro:null,sharpT:0,built:null,laid:null,w1:0};   // laid: the docState its pages are laid out for; w1: page 1's width at scale 1
 const docViewReady=()=>!!(docState&&(docState.loaded||docState.pdfReady));
 const MAX_PDF_PAGES=16;
 const MAX_PDF_PIXELS=24_000_000;   // ~96 MiB raw RGBA canvas backing store across cached offscreen pages
@@ -78,7 +78,7 @@ function cancelPdfEntry(entry,pg){
     if(entry.canvas){entry.canvas.width=0;entry.canvas.height=0;entry.canvas=null}
     if(entry.page){try{entry.page.cleanup()}catch(_){}entry.page=null}
   }
-  if(pg){pg.querySelectorAll('canvas').forEach(cv=>{cv.width=0;cv.height=0});pg.querySelectorAll('canvas,.textLayer,sup.fn,.dregion').forEach(n=>n.remove())}
+  if(pg){pg.querySelectorAll('canvas').forEach(cv=>{cv.width=0;cv.height=0});pg.querySelectorAll('.dlayer,canvas,.textLayer,sup.fn,.dregion').forEach(n=>n.remove())}
 }
 function clearPdfRendered(){
   for(const entry of docView.rendered.values())cancelPdfEntry(entry,null);
@@ -206,7 +206,7 @@ function startDoc(){
   if(docState&&docState.key===key)return docState.ready;
   destroyDoc(docState);
   if(docView.obs)docView.obs.disconnect();
-  clearPdfRendered();docView.visible=new Set();docView.current=1;docView.width=0;docView.stale=false;docView.built=null;
+  clearPdfRendered();docView.visible=new Set();docView.current=1;docView.width=0;docView.stale=false;docView.built=null;docView.laid=null;
   const st=docState={key,kind:d.kind,name:d.name,pages:null,n:d.pages||0,error:null,loaded:false,pdfReady:false,progress:0};
   st.ready=(async()=>{
     try{
@@ -283,18 +283,19 @@ function docPaneEl(){
     <div class="rail-label"><span class="docico">${ic('doc')}</span><span class="rl"></span></div>`;
   const pb=el.querySelector('.pb');
   pb.addEventListener('scroll',()=>{invalidate('wires-soon');updateJump(el);trackDocPage();noteDocSpot()},{passive:true});
-  if(docView.ro)docView.ro.disconnect();clearTimeout(docView.resizeT);
+  if(docView.ro)docView.ro.disconnect();clearTimeout(docView.sharpT);docView.sharpT=0;
   docView.ro=new ResizeObserver(()=>{
     // a text document re-wraps the moment its width changes (another pane closed, the sidebar went): the same scroll
     // offset is now somewhere else, so put the reading spot back right away
     if(docState&&docState.loaded&&docState.kind!=='pdf'){const w=pb.clientWidth;if(pb.__tw&&w>100&&Math.abs(w-pb.__tw)>1){const sp=docSpotNow();if(sp)putDocSpot(sp)}pb.__tw=w;return}
     if(!docViewReady()||docState.kind!=='pdf')return;
     // a redraw that was put off while the pane had no width (hidden, mid-move) happens now; otherwise only a real change
-    if(pb.clientWidth<100||(!docView.stale&&Math.abs(pb.clientWidth-docView.width)<40))return;
-    // re-fit after the resize settles, but only if the same PDF is still open in this pane
-    // (switching to another document inside the 250 ms used to rebuild the old one from the new state)
-    const ds=docState;
-    clearTimeout(docView.resizeT);docView.resizeT=setTimeout(async()=>{if(docState!==ds||!ds.pdf||paneEls.get('doc')!==el||!el.isConnected)return;if(pb.clientWidth<100||(!docView.stale&&Math.abs(pb.clientWidth-docView.width)<40))return;const cur=docView.current,sp=docSpotNow();await buildPdfPages(el,el.querySelector('.docwrap'));if(!putDocSpot(sp))scrollDocToPage(cur,false)},250);
+    if(pb.clientWidth<100||(!docView.stale&&Math.abs(pb.clientWidth-docView.width)<2))return;
+    if(!docState.pdf||paneEls.get('doc')!==el||!el.isConnected)return;
+    // laid out at the new width at once, what's drawn scaled to it; drawn sharp once the resize settles (buildPdfPages).
+    // A pane that was hidden (its scroll may have been reset) goes back to the last spot noted, not where it is now
+    const was=docView.stale,cur=docView.current,sp=was?docSpotNow():null;
+    buildPdfPages(el,el.querySelector('.docwrap'),{settle:true}).then(()=>{if(was&&!putDocSpot(sp))scrollDocToPage(cur,false)});
   });
   docView.ro.observe(pb);
   paneEls.set('doc',el);app.originRO.observe(el);return el;
@@ -354,11 +355,37 @@ function renderDocPane(force){
   }
   updateDocHeader();invalidate('wires-soon');
 }
-function buildPdfPages(el,wrap){
+/* Laying the pages out at a new size (a zoom, a new width: focus, a neighbour collapsing, the window).
+   The first time (a new document) the page boxes are made. After that they're resized where they are: each page's
+   drawing is scaled to the new size in the same frame (its .dlayer, by CSS), so the page is the right size at once
+   and nothing goes blank, then drawn sharp again (sharpenPdf: the page you're on first), once a resize has settled
+   (opts.settle, 250 ms) or straight away for a zoom. Drawn pages away from the view are let go meanwhile: keeping
+   two drawings of one page is only worth it for the pages you can see. */
+function buildPdfPages(el,wrap,opts){
   const st=docState;
-  // pages already shown (a zoom, a new width): the same pixel offset is somewhere else once they're resized, so note
-  // where the reading line is now, page and how far down it, and put it back on the new pages
+  // pages already shown: the same pixel offset is somewhere else once they're resized, so note where the reading line
+  // is now, page and how far down it, and put it back on the resized pages
   const pb0=el.querySelector('.pb'),keep=wrap.querySelector('.dpage')&&pb0&&pb0.clientHeight?readingSpot():null;
+  if(st&&st.pdf&&docView.laid===st&&wrap.querySelector('.dpage')&&pb0.clientWidth>=100){
+    docView.width=pb0.clientWidth;docView.stale=false;
+    const scale=Math.max(260,pb0.clientWidth-44-2)/docView.w1*paneZoom('doc');
+    if(Math.abs(scale-docView.scale)>1e-6){
+      docView.scale=scale;rescalePdfPages(el);
+      if(keep)putDocSpot(keep);
+      placeMark();invalidate('wires-soon');
+      // the old drawings kept to show meanwhile: only near the view, and within half the pixel budget, nearest the page
+      // you're on first (that one always), since each page is drawn a second time before its old drawing goes
+      let kept=0;
+      const near=[...docView.rendered].sort(([a],[b])=>Math.abs(a-docView.current)-Math.abs(b-docView.current));
+      for(const [p,e] of near){
+        if(docView.visible.has(p)&&(p===docView.current||kept+(e.pixels||0)<=MAX_PDF_PIXELS/2)){kept+=e.pixels||0;continue}
+        docView.rendered.delete(p);cancelPdfEntry(e,el.querySelector(`.dpage[data-page="${p}"]`));
+      }
+    }
+    clearTimeout(docView.sharpT);docView.sharpT=0;
+    if(opts&&opts.settle)docView.sharpT=setTimeout(()=>{docView.sharpT=0;sharpenPdf()},250);else sharpenPdf();
+    return docView.built=Promise.resolve();
+  }
   const p=(async()=>{
     const pdf=st&&st.pdf,pb=el.querySelector('.pb');if(!pdf)return;
     // never at the width of a pane that's hidden or being moved (0: the pages came out at the 260px minimum and, with
@@ -370,16 +397,26 @@ function buildPdfPages(el,wrap){
     if(pb.clientWidth<100){docView.stale=true;return}   // (hidden while the page was fetched)
     docView.stale=false;
     const W=Math.max(260,pb.clientWidth-44-2);   // the padding, and nothing else: the scrollbar's space is already reserved (scrollbar-gutter)
-    docView.scale=W/v1.width*paneZoom('doc');docView.width=pb.clientWidth;
+    docView.scale=W/v1.width*paneZoom('doc');docView.width=pb.clientWidth;docView.w1=v1.width;docView.laid=st;clearTimeout(docView.sharpT);docView.sharpT=0;
     if(docView.obs)docView.obs.disconnect();
     clearPdfRendered();docView.visible=new Set();wrap.innerHTML='';
     docView.obs=new IntersectionObserver(ents=>{
-      for(const en of ents){const p=+en.target.dataset.page;if(en.isIntersecting){docView.visible.add(p);renderPdfPage(p)}else docView.visible.delete(p)}
+      const pr=pb.getBoundingClientRect();
+      for(const en of ents){
+        const p=+en.target.dataset.page;if(!en.isIntersecting){docView.visible.delete(p);continue}
+        docView.visible.add(p);
+        // while a resize settles, sharpenPdf draws the pages near the view in order (the one you're on first): only a
+        // page actually on screen with nothing drawn on it is drawn straight away
+        const r=en.boundingClientRect,onScreen=r.bottom>pr.top&&r.top<pr.bottom;
+        if(docView.sharpT&&!(onScreen&&!docView.rendered.has(p)))continue;
+        renderPdfPage(p,docView.rendered.has(p)&&docView.rendered.get(p).scale!==docView.scale);
+      }
       evictPdfPages();
     },{root:pb,rootMargin:'900px 0px'});
     for(let i=1;i<=pdf.numPages;i++){
       const pg=document.createElement('div');pg.className='dpage';pg.dataset.page=i;
-      pg.style.width=Math.round(v1.width*docView.scale)+'px';pg.style.height=Math.round(v1.height*docView.scale)+'px';
+      pg.dataset.w1=v1.width;pg.dataset.h1=v1.height;   // its size at scale 1 (page 1's until it's drawn), so every new size comes from it
+      pg.style.width=(v1.width*docView.scale)+'px';pg.style.height=(v1.height*docView.scale)+'px';
       pg.innerHTML=`<div class="pnum">${i}</div><button class="pask" data-pask="${i}" title="Open a side branch about this whole page; the AI gets an image of it">Ask about p. ${i}</button>`;wrap.appendChild(pg);docView.obs.observe(pg);
     }
     if(keep)putDocSpot(keep);
@@ -387,6 +424,33 @@ function buildPdfPages(el,wrap){
   })();
   docView.built=p;return p;
 }
+// every page box at docView.scale, from its size at scale 1; what's drawn on it scaled to match until it's drawn again
+function rescalePdfPages(el){
+  const s=docView.scale;
+  for(const pg of el.querySelectorAll('.dpage')){
+    pg.style.width=(+pg.dataset.w1*s)+'px';pg.style.height=(+pg.dataset.h1*s)+'px';
+    const ly=pg.querySelector(':scope>.dlayer');
+    if(ly){const k=s/+ly.dataset.s,off=Math.abs(k-1)>=1e-4;ly.style.transform=off?`scale(${k})`:'';ly.classList.toggle('scaled',off)}
+    for(const f of pg.querySelectorAll(':scope>sup.fn'))if(f.dataset.y1)f.style.top=(+f.dataset.y1*s)+'px';   // a branch's marker, in the margin
+  }
+}
+// draw the pages in view sharp at the new scale: the one you're on first, then the nearest, one at a time
+let sharpRun=0;
+function sharpenPdf(){
+  const run=++sharpRun,want=docView.scale;
+  const order=[...docView.visible].sort((a,b)=>Math.abs(a-docView.current)-Math.abs(b-docView.current));
+  (async()=>{for(const p of order){
+    if(run!==sharpRun||docView.scale!==want)return;
+    const e=docView.rendered.get(p);if(e&&e.scale===want)continue;
+    await renderPdfPage(p,true);
+  }})();
+}
+// a page whose new drawing is ready while you're selecting text on it keeps the old one until you let go:
+// swapping the text layer under a selection would drop it
+const pendingSwaps=new Map();
+function selectingOn(pg){const s=getSelection();if(!s||!s.rangeCount||s.isCollapsed)return false;try{return s.getRangeAt(0).intersectsNode(pg)}catch(_){return false}}
+function runSwaps(){if(!pendingSwaps.size)return;for(const [i,f] of [...pendingSwaps]){const pg=document.querySelector(`.docpane .dpage[data-page="${i}"]`);if(pg&&selectingOn(pg))continue;pendingSwaps.delete(i);f()}}
+document.addEventListener('selectionchange',runSwaps);document.addEventListener('pointerup',()=>setTimeout(runSwaps,0));
 async function makeTextLayer(page,vp){
   const tl=document.createElement('div');tl.className='textLayer';tl.style.setProperty('--scale-factor',vp.scale);
   const tc=await page.getTextContent();
@@ -452,9 +516,11 @@ function renderPdfPage(i,force){
   const pg=el.querySelector(`.dpage[data-page="${i}"]`);if(!pg)return Promise.resolve();
   const prev=docView.rendered.get(i);
   if(prev&&!force)return prev.job;
-  if(prev){docView.rendered.delete(i);cancelPdfEntry(prev,null)}
+  // drawing it again (at a new scale): stop the old drawing if it's still going, but leave what's on the page there
+  // until the new one replaces it, so the page never goes blank
+  if(prev){docView.rendered.delete(i);if(prev.task){try{prev.task.cancel()}catch(_){}prev.task=null}if(prev.canvas&&!prev.canvas.isConnected){prev.canvas.width=0;prev.canvas.height=0;prev.canvas=null}}
   const st=docState,scale=docView.scale;
-  const entry={job:null,task:null,pixels:0,canvas:null,page:null};
+  const entry={job:null,task:null,pixels:0,canvas:null,page:null,scale};
   const isCurrent=()=>docState===st&&docView.scale===scale&&docView.rendered.get(i)===entry;
   entry.job=(async()=>{
     const page=await st.pdf.getPage(i);
@@ -473,11 +539,18 @@ function renderPdfPage(i,force){
     if(!isCurrent()){cv.width=0;cv.height=0;entry.canvas=null;return}
     const tl=await makeTextLayer(page,vp);
     if(!isCurrent()){cv.width=0;cv.height=0;entry.canvas=null;return}
-    pg.style.width=vp.width+'px';pg.style.height=vp.height+'px';
-    pg.querySelectorAll('canvas').forEach(c=>{c.width=0;c.height=0});
-    pg.querySelectorAll('canvas,.textLayer,sup.fn,.dregion').forEach(n=>n.remove());
-    pg.appendChild(cv);pg.appendChild(tl);applyDocAnchorsPdf(pg,tl,i-1);invalidate('wires-soon');
-    evictPdfPages();
+    // the drawing and its text layer in one layer, which records the scale it's drawn at (rescalePdfPages scales it)
+    const ly=document.createElement('div');ly.className='dlayer';ly.dataset.s=scale;cv.dataset.s=scale;
+    ly.style.width=vp.width+'px';ly.style.height=vp.height+'px';ly.append(cv,tl);
+    const swap=()=>{
+      if(!isCurrent()||!pg.isConnected){cv.width=0;cv.height=0;entry.canvas=null;return}
+      pg.dataset.w1=vp.width/scale;pg.dataset.h1=vp.height/scale;pg.style.width=vp.width+'px';pg.style.height=vp.height+'px';
+      pg.querySelectorAll('canvas').forEach(c=>{c.width=0;c.height=0});
+      pg.querySelectorAll(':scope>.dlayer,:scope>canvas,:scope>.textLayer,:scope>sup.fn,:scope>.dregion').forEach(n=>n.remove());
+      pg.appendChild(ly);applyDocAnchorsPdf(pg,tl,i-1);invalidate('wires-soon');
+      evictPdfPages();
+    };
+    if(selectingOn(pg))pendingSwaps.set(i,swap);else swap();
   })().catch(e=>{
     entry.task=null;
     if(entry.canvas&&!entry.canvas.isConnected){entry.canvas.width=0;entry.canvas.height=0;entry.canvas=null}
@@ -502,7 +575,7 @@ function applyDocAnchorsPdf(pg,tl,pageIdx){
       if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion'+(t.resolved?' res':'');d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
     }else{const first=wrapText(tl,t.anchorText,t,{noMarker:true});if(first)y=first.getBoundingClientRect().top-pg.getBoundingClientRect().top}
     while(used.some(u=>Math.abs(u-y)<18))y+=18;used.push(y);
-    const m=docMarker(t);m.style.top=Math.max(0,y)+'px';pg.appendChild(m);
+    const m=docMarker(t);m.style.top=Math.max(0,y)+'px';m.dataset.y1=Math.max(0,y)/docView.scale;pg.appendChild(m);
   }
 }
 function applyDocAnchorsText(root){for(const t of docBranches()){
@@ -518,10 +591,10 @@ async function refreshDocAnchors(page){
     el.querySelectorAll('.dpage[data-cont]').forEach(p=>more.add(+p.dataset.page));pages=[...more];
   }
   for(const i of pages){
-    const pg=el.querySelector(`.dpage[data-page="${i}"]`);if(!pg||!pg.querySelector('.textLayer'))continue;
-    const page_=await docState.pdf.getPage(i);const vp=page_.getViewport({scale:docView.scale});
-    const tl=await makeTextLayer(page_,vp);
-    pg.querySelectorAll('.textLayer,sup.fn,.dregion').forEach(n=>n.remove());pg.appendChild(tl);applyDocAnchorsPdf(pg,tl,i-1);
+    const pg=el.querySelector(`.dpage[data-page="${i}"]`),ly=pg&&pg.querySelector(':scope>.dlayer');if(!ly||!ly.querySelector('.textLayer'))continue;
+    const page_=await docState.pdf.getPage(i);const vp=page_.getViewport({scale:+ly.dataset.s});   // the scale its drawing is at
+    const tl=await makeTextLayer(page_,vp);if(!ly.isConnected)continue;
+    ly.querySelectorAll('.textLayer').forEach(n=>n.remove());pg.querySelectorAll(':scope>sup.fn,:scope>.dregion').forEach(n=>n.remove());ly.appendChild(tl);applyDocAnchorsPdf(pg,tl,i-1);
   }
   invalidate('wires-soon');
 }

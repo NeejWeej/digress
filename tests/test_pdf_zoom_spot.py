@@ -133,4 +133,5 @@ async def main():
     if fails: print(f'\n{len(fails)} failed'); sys.exit(1)
     print('\nall passed')
 
-asyncio.run(main())
+if __name__ == '__main__':   # (test_pdf_smooth_resize.py imports its helpers)
+    asyncio.run(main())

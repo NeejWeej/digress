@@ -1294,6 +1294,7 @@ sup.fn.res{background:transparent;color:var(--c);box-shadow:inset 0 0 0 1.3px va
 .docwrap{display:flex;flex-direction:column;align-items:safe center;gap:22px;padding-bottom:20px}
 .dpage{position:relative;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);border-radius:2px;flex:none}
 .dpage canvas{position:absolute;inset:0;border-radius:2px}
+.dpage .dlayer{position:absolute;left:0;top:0;transform-origin:0 0}   /* a page's drawing and text layer, at the scale it's drawn at (data-s); scaled by CSS until drawn again */
 /* PDF pages: Original (as printed), Dark (inverted, hues turned back, not quite black), Dim, Sepia; "Match the
    theme" is Dark under a dark theme. Only the drawn page is filtered: the text layer, markers and the reading mark
    aren't, and what the model gets (snips, page images) is drawn from the PDF unfiltered. */
