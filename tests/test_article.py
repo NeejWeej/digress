@@ -93,7 +93,7 @@ async def main():
             text = await body.inner_text()
             check('the article opens in reader view: its heading and text', 'Why attention scales' in text and 'ZEBRA-ART' in text and 'Scaling by the square root' in text, text[:300])
             check('math (KaTeX, Wikipedia) comes through as TeX the page typesets, not run-together characters and escaped source',
-                  await body.locator('.math mjx-container').count() == 3 and await body.locator('.math.display mjx-container').count() == 1 and await body.locator('.math.raw').count() == 0
+                  await body.locator('.math .katex, .math mjx-container').count() == 3 and await body.locator('.math.display .katex-display, .math.display mjx-container').count() == 1 and await body.locator('.math.raw').count() == 0
                   and 'DatasetgzipQwen3' not in text and '\\\\ell' not in text and 'x_1^2' not in text and 'eq.svg' not in await body.inner_html(), text[-400:])
             check('…with who wrote it and where', 'Ada Writer' in text and 'Test Blog' in text, text[:200])
             check('…and without the page around it (navigation, footer)', 'Subscribe to our newsletter' not in text and 'cookie settings' not in text)

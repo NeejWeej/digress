@@ -97,8 +97,8 @@ async def search_loads(pg):
     except Exception: return False
 
 async def math_loads(pg):
-    # MathJax loads lazily on first math content, not eagerly on an empty page
-    eager = await pg.evaluate('!!(window.MathJax && window.MathJax.tex2svg)')
+    # KaTeX loads lazily on first math content, not eagerly on an empty page
+    eager = await pg.evaluate('!!window.katex')
     await pg.evaluate("""(() => {
       const c = __digress.conv;
       c.msgs.m_math = { id: 'm_math', thread: 'main', role: 'assistant', content: 'Euler: $e^{i\\\\pi}+1=0$', ts: Date.now(), ver: 1 };
@@ -108,7 +108,7 @@ async def math_loads(pg):
     # trigger render via opening/switching view or reloading a pane with math
     await pg.locator('[data-v=canvas]').click()
     await pg.locator('.cnode.main [data-cact=exp]').click()
-    try: await pg.wait_for_function('!!(window.MathJax && window.MathJax.tex2svg)', timeout=20000); return (not eager, True)
+    try: await pg.wait_for_function('!!window.katex && !!document.querySelector(".math .katex")', timeout=20000); return (not eager, True)
     except Exception: return (not eager, False)
 
 async def main():

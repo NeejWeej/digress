@@ -7,13 +7,14 @@
 // that comes out is markup, which this page sanitizes much more strictly than a reply (no links, images, styles,
 // remote url()s, data- attributes the app acts on, or classes the app styles) before drawing it. So even a widget a
 // prompt-injected model wrote to leak the conversation has no way to send anything anywhere.
-// And in depth: the worker itself is started inside widget-frame.html, a sandboxed frame with an opaque origin whose
-// policy allows no connections, so even code that broke out of QuickJS would find no network and nothing of Digress's.
+// And in depth: the worker itself is started in the sandbox (sandbox.js: widget-frame.html, a sandboxed frame with an
+// opaque origin whose policy allows no connections), so even code that broke out of QuickJS would find no network and nothing of Digress's.
 //
 // The contract the model writes to (PROMPTS.howDigress): init() → state, view(state) → svg/html string,
 // update(state, event) → state, optionally tick(state, dt) for animation. The page keeps the state as JSON, so a
 // widget killed for running too long, or redrawn with its reply, picks up where it was.
 import { app, ic, state } from './state.js';
+import { sandboxWorker, libText } from './sandbox.js';
 
 // The engine as CommonJS (a classic worker in an opaque origin can't load ES modules): fetched here, each from this
 // server or else the CDN, checked against LIBS' hash, and joined into one script in the frame (web/widget-frame.html).
@@ -30,12 +31,6 @@ const usesLayout = (src) => /\blayout\s*\(/.test(src);
 const LIMIT = { open: 4000, event: 1500, tick: 1000 };   // the page's watchdog: no answer in time ends the worker
 const MAX_OUT = 300000, MAX_NODES = 6000, MAX_STATE = 200000, MAX_SAVED = 100;
 
-async function libText(cdn) {
-  const l = (window.LIBS || {})[cdn];
-  const get = async (u) => { const r = await fetch(u, l ? { integrity: l[1] } : {}); if (!r.ok) throw new Error('Could not load ' + u); return r.text(); };
-  if (!l) return get(cdn);
-  try { return await get(new URL(l[0], document.baseURI).href); } catch (_) { return get(cdn); }
-}
 
 // The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here. A
 // classic script (after the frame's require()); it talks to the page over the port the frame hands it.
@@ -197,37 +192,20 @@ export function createWidgets(host = {}) {
     workerP = (async () => {
       const files = {};
       for (const k of Object.keys(FILES)) files[k] = await libText(FILES[k]);
-      // the frame: sandboxed without allow-same-origin, so an opaque origin; widget-frame.html's policy: no connections
-      const frame = document.createElement('iframe');
-      frame.setAttribute('sandbox', 'allow-scripts');
-      frame.setAttribute('aria-hidden', 'true');
-      frame.tabIndex = -1;
-      frame.className = 'wg-frame';
-      frame.src = new URL('widget-frame.html', document.baseURI).href;
-      const ch = new MessageChannel(), port = ch.port1;
-      const wk = { postMessage: (m) => port.postMessage(m), terminate: () => { port.close(); frame.remove(); }, set onmessage(f) { port.onmessage = f; } };
-      // each step has its own deadline and says which one stuck, so a failure in someone's browser can be told apart
+      const engineErr = (msg) => Object.assign(new Error('The widget engine didn’t start: ' + msg), { engine: true });
+      let wk;
+      try { wk = await sandboxWorker({ files, runtime: WORKER(), mode: 'cjs', name: 'digress-widgets' }); }
+      catch (e) { throw e.engine ? engineErr(e.message) : e; }
       await new Promise((ok, no) => {
-        let t = 0;
-        const fail = (msg) => { done(); wk.terminate(); no(Object.assign(new Error('The widget engine didn’t start: ' + msg), { engine: true })); };
-        const wait = (ms, msg) => { clearTimeout(t); t = setTimeout(() => fail(msg), ms); };
-        wait(15000, 'its frame (widget-frame.html) didn’t load.');
-        frame.addEventListener('load', () => wait(6000, 'its frame loaded, but its script never answered (blocked by an extension, or the frame got an error page).'), { once: true });
-        const onMsg = (e) => {
-          if (e.source !== frame.contentWindow || !e.data) return;
-          if (e.data.wgFrameReady) {
-            wait(20000, 'its frame answered, but the engine in it never did.');
-            frame.contentWindow.postMessage({ files, runtime: WORKER() }, '*', [ch.port2]);   // what it gets is the engine's public code
-          } else if (e.data.wgFrameError) fail('its frame reported that ' + e.data.wgFrameError + '.');
-        };
-        const done = () => { clearTimeout(t); removeEventListener('message', onMsg); };
-        addEventListener('message', onMsg);
-        port.onmessage = (e) => {
-          if (e.data && e.data.ready) { done(); ok(); }
+        const fail = (msg) => { clearTimeout(t); wk.terminate(); no(engineErr(msg)); };
+        const t = setTimeout(() => fail('its frame answered, but the engine in it never did.'), 20000);
+        wk.onerror = fail;
+        wk.onmessage = (e) => {
+          if (e.data && e.data.ready) { clearTimeout(t); ok(); }
           else if (e.data && e.data.failed) fail('the engine failed: ' + e.data.failed);
         };
-        document.body.appendChild(frame);
       });
+      wk.onerror = () => kill(null);   // the worker died under us: the widgets reopen in a new one
       wk.onmessage = (e) => {
         const m = e.data, p = pending.get(m.seq);
         if (!p) return;

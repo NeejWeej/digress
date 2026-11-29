@@ -758,6 +758,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .cbx[data-live]:hover .cpy,.cbx[data-live] .cpy.done{opacity:1}
 .body :not(pre)>code{font-family:var(--mono);font-size:.84em;background:var(--code-bg);padding:.12em .38em;border-radius:5px;border:1px solid var(--line)}
 .math.display{display:block;text-align:center;margin:.9em 0;overflow-x:auto;overflow-y:hidden}
+.math.display .katex-display{margin:0}
 .math.raw{font-family:var(--mono);font-size:.85em;color:var(--muted)}
 mjx-container{color:inherit}
 mjx-assistive-mml{position:absolute!important;top:0;left:0;clip:rect(1px,1px,1px,1px)!important;padding:1px 0 0 0!important;border:0!important;display:block!important;width:auto!important;overflow:hidden!important;user-select:none}

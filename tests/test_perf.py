@@ -113,10 +113,10 @@ async def browser_checks():
         await goto_app(pg)
         await booted(pg)
 
-        # 1. Lazy MathJax: not loaded on empty page or plain reply, loads on math reply
+        # 1. Lazy math: not loaded on empty page or plain reply, loads on math reply
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('first'); await answered(pg, ta.press('Enter'))
-        check('MathJax not loaded when no math is rendered', not await pg.evaluate('!!(window.MathJax && window.MathJax.tex2svg)'))
+        check('math not loaded when no math is rendered', not await pg.evaluate('!!window.katex'))
 
         # 2. Incremental search index: open search, find alpha_one, then add beta_two and search again
         await pg.keyboard.press('Control+k')
@@ -125,8 +125,8 @@ async def browser_checks():
         await pg.keyboard.press('Escape')
 
         await ta.fill('second'); await answered(pg, ta.press('Enter'))
-        await pg.wait_for_function("!!(window.MathJax && window.MathJax.tex2svg && document.getElementById('MJX-SVG-styles'))", timeout=20000)
-        check('MathJax lazy-loads once math appears and renders SVG', await pg.locator('span.math svg').count() >= 1)
+        await pg.wait_for_function("!!window.katex && document.querySelectorAll('span.math .katex').length >= 1", timeout=20000)
+        check('KaTeX lazy-loads once math appears and renders', await pg.locator('span.math .katex').count() >= 1)
 
         await pg.keyboard.press('Control+k')
         await pg.locator('#palIn').fill('beta_two')

@@ -101,7 +101,7 @@ async def main():
         # 7c: math while streaming
         ta = pg.locator('.pane[data-tid="main"] textarea'); await ta.fill('Stream a reply'); await ta.press('Enter')
         await pg.wait_for_function("(()=>{const c=__digress.conv,m=c.msgs[c.order.main.at(-1)];return m.pending&&(m.content||'').length>200})()", timeout=15000)
-        mid = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.pane[data-tid=main] .msg.assistant .body')].at(-1);return [!!b.querySelector('span.math svg'),b.textContent.includes('\\\\mathrm')]})()")
+        mid = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.pane[data-tid=main] .msg.assistant .body')].at(-1);return [!!b.querySelector('span.math .katex, span.math svg'),b.textContent.includes('\\\\mathrm')]})()")
         check('7. math is typeset while the reply is still streaming (no raw LaTeX)', mid[0] and not mid[1], mid)
         await idle()
 
