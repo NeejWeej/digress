@@ -61,6 +61,30 @@ async def main():
         check('…and again expands it', await rails() == [], await rails())
         await pg.keyboard.press(COLLAPSE)
 
+        # The collapsed middle pane gets no number. Use the physical digit even
+        # on a Mac layout where Option+2 reports a symbol as the event's key.
+        await pg.evaluate("""document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+            {key:'™',code:'Digit2',altKey:true,bubbles:true,cancelable:true}))""")
+        pane = pg.locator(f'#panes > .pane[data-tid="{b2}"]')
+        reply = pane.locator('.composer textarea')
+        async def focused(locator):
+            return await locator.evaluate('el => document.activeElement === el')
+        check('Option+2 skips the folded pane and focuses the thread itself', await focused(pane.locator(':scope > .pb')) and await cur() == [b2])
+        await pg.keyboard.press('Slash')
+        check('slash focuses the reply without inserting a slash', await focused(reply) and await reply.input_value() == '')
+        await reply.fill('keep my draft')
+        await pg.keyboard.press('Alt+Digit1')
+        check('numbered jumps yield to text entry', await focused(reply))
+        await pg.keyboard.press('Slash')
+        draft = await reply.input_value()
+        check('slash is ordinary text in a reply', draft.endswith('/'))
+        await pg.keyboard.press('Escape')
+        await pg.keyboard.press('Alt+Digit1')
+        await pg.keyboard.press('Alt+Digit2')
+        await pg.keyboard.press('Slash')
+        check('Escape allows jumping away and returning to the same draft', await focused(reply) and await reply.input_value() == draft)
+        await pg.keyboard.press('Escape')
+
         focus = 'ControlOrMeta+Alt+Backslash'
         target = pg.locator(f'.pane[data-tid="{b2}"]')
         tip = target.locator('[data-act=focus]')

@@ -60,6 +60,14 @@ async def main():
         check('at 1280 px four panes don’t fit: two are past the right edge', w == {'main': 'in', 't2': 'in', 't3': 'out', 't4': 'out'}, w)
         await pg.screenshot(path=OUT + '/pane_overflow.png')
 
+        # Navigation uses the entire layout even when the destination starts offscreen.
+        await pg.evaluate('document.activeElement.blur()')
+        await pg.keyboard.press('Alt+Digit4')
+        await pg.wait_for_function("document.activeElement.matches('.pane[data-tid=t4] > .pb')")
+        check('fourth pane is brought fully into view', (await pg.evaluate(WHERE))['t4'] == 'in')
+        await pg.keyboard.press('Alt+Digit1')
+        check('first pane is reachable from the opposite edge', (await pg.evaluate(WHERE))['main'] == 'in')
+
         # Fit to this screen: collapses just enough that the rest fit, keeping the pane you're in and its neighbour
         await pg.evaluate("document.querySelector('#panes').scrollLeft=1e6"); await settle(pg, 200)
         await pg.locator('.pane[data-tid=t3] textarea').click(); await settle(pg, 100)   # the pane you're in: Branch t3
@@ -103,6 +111,8 @@ async def main():
 
         # in Rows the same, top to bottom (each pane at least 340 px tall)
         await pg.locator('button[data-v=rows]').click(); await settle(pg, 300)
+        await pg.keyboard.press('Alt+Digit4')
+        check('fourth row is brought fully into view', (await pg.evaluate(WHERE))['t4'] == 'in')
         tall = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")
         await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 300)
         after = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")

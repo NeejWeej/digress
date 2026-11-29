@@ -69,6 +69,12 @@ async def main():
         check('(page 3 is showing)', await pg.evaluate(PAGE_SHOWN) == 3)
         check('the spot is noted in this device’s layout (page 3)', await soon(pg, "() => { const d = __digress.conv.ui.dspot; return Array.isArray(d) && d[0] === 'p' && d[1] === 3 }"), await pg.evaluate(DSPOT))
         where0 = await pg.evaluate(WHERE)
+        await pg.evaluate('document.activeElement.blur()')
+        await pg.keyboard.press('Alt+Digit2')
+        await pg.keyboard.press('Alt+Digit1')
+        await pg.keyboard.press('Slash')
+        check('selecting the document keeps its reading position and slash leaves focus there',
+              await pg.evaluate("document.activeElement.matches('.docpane > .pb')") and await pg.evaluate(WHERE) == where0)
         # it's saved a couple of seconds after scrolling stops: wait for the layout on its way to the server (not a fixed time)
         check('…and saved with the layout (api/layout), not with the conversation',
               await soon(pg, "() => JSON.stringify(__digress.conv.ui) === __digress.sync.ui && !__digress.sync.uiSaving && __digress.sync.ui.includes('dspot')", timeout=15000), await pg.evaluate("__digress.sync.ui"))
