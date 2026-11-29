@@ -208,7 +208,15 @@ async def main():
         check('Open large moves the running widget into an overlay', await pg.locator('.wg-over .wg-box.wg-full').count() == 1 and await pg.locator('.wg-over [id$="-mean"] b').inner_text() == after)
         await pg.keyboard.press('Escape')
         check('Esc puts it back in the reply, still where it was', await pg.locator('.wg-over').count() == 0 and await boxes.count() == 4 and await mean() == after)
-        await good.locator('[data-wga=reset]').click()
+        # Inspect before the asynchronous engine can answer. Even two quick resets must leave the current
+        # drawing and toolbar in place until the replacement view is ready.
+        steady = await good.evaluate("""box => {
+          const stage = box.querySelector('.wg-stage'), drawing = stage.firstElementChild;
+          const reset = box.querySelector('[data-wga=reset]'), top = reset.getBoundingClientRect().top;
+          reset.click(); reset.click();
+          return drawing && stage.firstElementChild === drawing && reset.getBoundingClientRect().top === top;
+        }""")
+        check('reset keeps the current drawing and toolbar in place while init runs', steady)
         await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b')?.textContent==='21.2'")
         check('Start over runs init() again', True)
 

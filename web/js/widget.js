@@ -249,6 +249,7 @@ export function createWidgets(host = {}) {
         if (!w.open) {
           const libs = usesLayout(w.src) ? ['dagre'] : [];
           if (libs.length && !wk.__dagre) { await req(wk, w, { op: 'lib', name: 'dagre', src: await dagreText() }); wk.__dagre = true; }
+          if (w.dead) return;
           const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state, libs });
           w.open = true;
           apply(w, out);
@@ -277,7 +278,7 @@ export function createWidgets(host = {}) {
   }
 
   function apply(w, out) {
-    if (!out) return;
+    if (w.dead || !out) return;
     if (typeof out !== 'string' || out.length > MAX_OUT + MAX_STATE + 4096) throw new Error('What it returned is too big.');
     const r = JSON.parse(out);
     if (r.end) { w.ended = true; w.playing = false; syncPlay(w); return; }
@@ -422,9 +423,13 @@ export function createWidgets(host = {}) {
     if (html.length > MAX_OUT) throw new Error(`Its drawing is too big (${html.length} characters; at most ${MAX_OUT}).`);
     const frag = clean(w, html);
     if (frag.querySelectorAll('*').length > MAX_NODES) throw new Error(`Its drawing has too many parts (at most ${MAX_NODES}).`);
-    const next = document.createElement('div');
-    next.appendChild(frag);
-    morphKids(w.stage, next);
+    // Keep the last drawing in place during reset. Swap in fresh controls only when init's view is ready.
+    if (w.fresh) {
+      w.stage.replaceChildren(frag);
+      w.fresh = false;
+    } else {
+      morphKids(w.stage, frag);
+    }
     w.box.classList.remove('wg-wait');
   }
 
@@ -489,15 +494,19 @@ export function createWidgets(host = {}) {
     }
     for (const box of root.querySelectorAll('.wg-box:not([data-done])')) {
       if (!box.isConnected) continue;
-      box.dataset.done = '1';
-      const src = srcOf.get(box) || '';
-      const id = nextId++, key = keyOfBox(box);
-      const w = { id, key, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
-      box.dataset.wg = id;
-      live.set(id, w);
-      observe(box);
-      send(w, 'open');
+      startBox(box, keyOfBox(box));
     }
+  }
+
+  function startBox(box, key, fresh = false) {
+    box.dataset.done = '1';
+    const src = srcOf.get(box) || '';
+    const id = nextId++;
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
+    box.dataset.wg = id;
+    live.set(id, w);
+    observe(box);
+    send(w, 'open');
   }
 
   /* ---------- the reader's input → events ---------- */
@@ -603,13 +612,12 @@ export function createWidgets(host = {}) {
     if (a.dataset.wga === 'side') { box.closest('.dg-side') ? host.closeSide() : toSide(box); return; }
     if (a.dataset.wga === 'full') { box.classList.contains('wg-full') ? unfull() : full(box); return; }
     if (a.dataset.wga === 'reset') {
-      SAVED.delete(w ? w.key : keyOfBox(box));
+      const key = w ? w.key : keyOfBox(box);
+      SAVED.delete(key);
       if (w) close(w);
       box.classList.remove('wg-bad');
       box.querySelector('.wg-why').hidden = true;
-      box.querySelector('.wg-stage').replaceChildren();
-      delete box.dataset.done;
-      renderWidgets(box.parentElement || document);
+      startBox(box, key, true);
     }
   }
 
