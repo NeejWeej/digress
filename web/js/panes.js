@@ -449,7 +449,18 @@ function rememberSpot(pe,pill){
   clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},900);
 }
 function autosize(ta){ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,200)+'px'}
-function submit(tid){if(streaming.has(tid))return;const el=paneEls.get(tid);const ta=el.querySelector('textarea');const v=ta.value.trim();if(!v&&!getPending(tid).length)return;const imgs=takePending(tid);ta.value='';autosize(ta);setDraft(tid,'');send(tid,v,imgs)}
+function submit(tid){
+  if(streaming.has(tid))return;
+  const el=paneEls.get(tid),form=el.querySelector('.composer'),ta=form.querySelector('textarea');
+  const text=ta.value.trim();
+  if(!text&&!getPending(tid).length)return;
+  const imgs=takePending(tid);
+  ta.value='';autosize(ta);setDraft(tid,'');
+  send(tid,text,imgs,()=>{
+    // Attaching images can take time. Keep any newer draft or focus where the reader put it.
+    if(form.contains(document.activeElement)&&!ta.value)app.focusReadingPane(el);
+  });
+}
 /* Unsent text in a thread's message box: kept on this device (localStorage, never saved with the conversation or
    synced: a half-typed question belongs to the screen it was typed on), so a reload or another conversation in
    between doesn't lose it. One draft per conversation and thread, shared by the pane's composer and the canvas
