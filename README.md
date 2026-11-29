@@ -94,7 +94,7 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 | <kbd>⌘\\</kbd> | Collapse the pane you're in to a strip, or expand it again (on the canvas: expand or shrink the selected card) |
 | <kbd>⌘⇧\\</kbd> | Close the pane you're in; the toast's **Undo** brings it back |
 | <kbd>Enter</kbd> / <kbd>⇧Enter</kbd> | Send / a new line |
-| <kbd>Esc</kbd> | Close the question box; expand the panes **Collapse others** folded |
+| <kbd>Esc</kbd> | Close the question box; put back the panes **Collapse others** folded, as they were |
 | <kbd>?</kbd> | Show or hide the keyboard shortcuts (not while typing) |
 | <kbd>Space</kbd> | On the canvas: read the selected card full screen (again or <kbd>Esc</kbd>: back) |
 | <kbd>⌘⌥←</kbd> <kbd>⌘⌥→</kbd> <kbd>⌘⌥↑</kbd> <kbd>⌘⌥↓</kbd> | On the canvas: dock the selected card left, right, full screen; undock it |

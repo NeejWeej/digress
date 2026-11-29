@@ -11,7 +11,7 @@ import {
   state, app, io, settings, saveSettings, CUSTOM, quickList,
   MODELS, EFFORTS, modelLabel, PALETTE, ic, $, rid, qid,
   msgCache, cvMsgCache, paneEls, gutEls, streaming, unread,
-  newConv, T, color, isDesc, resetThreadIdx, shownOn, branchNum,
+  newConv, T, color, isDesc, resetThreadIdx, shownOn, branchNum, isCollapsed,
 } from './state.js';
 import { createRenderer } from './render.js';
 import { createCards } from './cards.js';
@@ -110,7 +110,7 @@ const {
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
   crossPageText, createBranch, deleteBranch, openThread, closeThread,
-  toggleCollapse, isFocused, toggleFocus, revealPane, revealAnchor, revealMsg,
+  toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, revealMsg,
 } = createGeneration();
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
@@ -172,7 +172,7 @@ const {
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
   renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
-  wiresSoon, closeRailStack, draftOf, setDraft,
+  wiresSoon, closeRailStack, draftOf, setDraft, panesOut,
 } = PANES_MOD;
 
 /* ---------- canvas view (web/js/canvas.js) ---------- */
@@ -234,7 +234,7 @@ const KEYS=[
   ['Asking',[
     [['Enter'],'Send',['Enter']],
     [['Shift+Enter'],'A new line',['Shift+Enter']],
-    [['Esc'],'Close the question box; expand the panes “Collapse others” folded',['Escape']],
+    [['Esc'],'Close the question box; put back the panes “Collapse others” folded, as they were',['Escape']],
   ]],
   ['In search',[
     [['↑','↓','Enter'],'Pick and open a result',['ArrowUp','ArrowDown']],
@@ -822,7 +822,7 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){
     if(pop.classList.contains('show')){hidePop();return}
-    if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){conv.ui.collapsed=[];layout();save()}
+    if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
   }
 });
 document.addEventListener('keyup',e=>{if(e.shiftKey&&/Arrow/.test(e.key))checkSelection()});
@@ -1229,8 +1229,12 @@ function fitScreen(){
   if(!conv)return;const u=conv.ui;
   u.sizes={};for(const t of Object.keys(u.pz||{}))setPaneZoom(t,1);
   if(u.cv)delete u.cv.cz;
-  if(u.view==='canvas'){renderCanvas();fitCanvas()}else layout();
-  save();setStatus('Fitted to this screen');
+  if(u.view==='canvas'){renderCanvas();fitCanvas();save();setStatus('Fitted to this screen');return}
+  layout();save();
+  // the widths and zoom are reset, but more panes than fit the window still run past its edge: say so, not "fitted"
+  const o=panesOut(),n=o.before.length+o.after.length,cur=curPane();
+  if(!n){setStatus('Fitted to this screen');return}
+  toast(`Pane widths and zoom reset, but ${n} of ${o.shown} panes still don't fit this screen.`,cur&&u.open.filter(x=>!isCollapsed(x)).length>1?{label:'Collapse others',fn:()=>toggleFocus(cur)}:undefined);
 }
 document.body.appendChild(themeMenu);
 // each folded header names the choice in it ("Nord"), so you can see what's picked without opening it
@@ -1392,7 +1396,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  toast, lightbox, loadScript, linkPages, renderRich,
+  toggleFocus, toast, lightbox, loadScript, linkPages, renderRich,
   imageBlob, imageURL, storeImages, openActivity,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,

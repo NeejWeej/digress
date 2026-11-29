@@ -671,7 +671,7 @@ function markReplies(){
   document.querySelectorAll('#tree .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map)));
 }
 function toggleCollapse(tid){
-  const ui=state.conv.ui;
+  const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now
   if(isCollapsed(tid))ui.collapsed=ui.collapsed.filter(x=>x!==tid);
   else{
     if(ui.open.filter(x=>!isCollapsed(x)).length<=1){toast('At least one pane stays open');return}
@@ -680,10 +680,18 @@ function toggleCollapse(tid){
   invalidate('panes');save();
 }
 const isFocused=(tid)=>state.conv.ui.open.length>1&&!isCollapsed(tid)&&state.conv.ui.open.every(x=>x===tid||isCollapsed(x));
+// Collapse others keeps the panes that were collapsed before (ui.focusPrev, this device's layout), so turning it off,
+// or Esc, puts back exactly that layout, not every pane expanded
 function toggleFocus(tid){
   const ui=state.conv.ui;
-  if(isFocused(tid))ui.collapsed=[];else ui.collapsed=ui.open.filter(x=>x!==tid);
+  if(isFocused(tid))unfocus();
+  else{ui.focusPrev={tid,collapsed:ui.collapsed.filter(x=>x!==tid)};ui.collapsed=ui.open.filter(x=>x!==tid)}
   invalidate('panes');revealPane(tid);save();
+}
+function unfocus(){
+  const ui=state.conv.ui,f=ui.focusPrev,on=ui.open.find(isFocused);
+  ui.collapsed=f&&f.tid===on?f.collapsed.filter(x=>x!==on&&ui.open.includes(x)):[];
+  delete ui.focusPrev;
 }
 function revealPane(tid){
   const el=paneEls.get(tid);if(!el)return;
@@ -727,6 +735,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, markReplies, toggleCollapse, isFocused, toggleFocus, revealPane, revealAnchor, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, revealMsg,
   };
 }
