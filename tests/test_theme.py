@@ -13,7 +13,7 @@ MAP = {'marked.min.js': ROOT + 'marked/marked.min.js', 'purify.min.js': ROOT + '
        'highlight.min.js': ROOT + '@highlightjs/cdn-assets/highlight.min.js', 'tex-svg-full.js': ROOT + 'mathjax/es5/tex-svg-full.js'}
 FAKE = r"""
 window.__sys = [];
-window.fakeLLM = { use: async (n) => n === 'sample' ? async (input, opts) => { window.__sys.push(input[0].content.split('\n\n---\n\n')[0]); return {text: 'Hi.', truncated: false}; } : null };
+window.fakeLLM = { use: async (n) => n === 'sample' ? async (input, opts) => { window.__sys.push(input[0].content.split('\n\n---\n\n')[0]); return {text: '## Reading\n\n### Example\n\n#### Detail\n\n*Italic* and `code` beside $x^2$.\n\n```js\nconst x = 2;\n```', truncated: false}; } : null };
 """
 UNFOLD = "document.querySelectorAll('.thmenu.open .thgrp[aria-expanded=false]').forEach(b=>b.click())"   # open every section of the theme menu
 fails = []
@@ -36,6 +36,7 @@ async def main():
         var = lambda n: pg.evaluate(f"getComputedStyle(document.documentElement).getPropertyValue('{n}').trim()")
         theme = lambda: pg.evaluate('document.documentElement.dataset.theme')
 
+        check('Alegreya assets are lazy', not await pg.locator('link[data-fontcss*="alegreya"], link[data-fontcss*="courier-prime"]').count())
         check('starts matching the device (light here)', await theme() == 'light' and await var('--bg') == '#f5f3ee', await theme())
         await pg.locator('#themeB').click(); await frames(pg)
         names = await pg.locator('.thmenu button[data-theme]').all_text_contents()   # (the PDF pages looks follow: test_pdf_look.py)
@@ -105,13 +106,28 @@ async def main():
         check('…while the menu keeps its own font and its rows stay put', await pg.evaluate(body_font) == menu_font and await pg.evaluate(rows) == before)
         await pg.locator('.thgrp[data-g=font]').hover(); await frames(pg)
         check('…and moving off it puts the chosen font back', await font() == 'default')
-        await pg.locator('.thmenu.open button[data-font=literata]').click(); await frames(pg)
-        check('clicking a font keeps it, and a web font’s stylesheet is loaded only now', await font() == 'literata'
-              and await pg.evaluate("[...document.querySelectorAll('link[data-fontcss]')].some(l=>l.dataset.fontcss.includes('/literata@'))"))
+        await pg.locator('.thmenu.open button[data-font=alegreya]').click(); await frames(pg)
+        check('clicking a font keeps it, and a web font’s stylesheet is loaded only now', await font() == 'alegreya'
+              and await pg.evaluate("[...document.querySelectorAll('link[data-fontcss]')].some(l=>l.dataset.fontcss.includes('/alegreya@'))"))
         await pg.keyboard.press('Escape'); await quiet(pg); await pg.reload(); await booted(pg)
-        check('the font stays after a reload', await font() == 'literata')
+        check('the font stays after a reload', await font() == 'alegreya')
 
+        await pg.set_viewport_size({'width': 420, 'height': 760})
         ta = pg.locator('.pane[data-tid="main"] textarea'); await ta.fill('hello'); await answered(pg, ta.press('Enter'))
+        reply = pg.locator('.msg.assistant .body').last
+        await reply.locator('.katex').first.wait_for()
+        roles = {'h2': 'Alegreya Variable', 'h3': 'Alegreya SC', 'h4': 'Alegreya SC',
+                 'em': 'Alegreya Variable', 'p code': 'Courier Prime', 'pre code': 'Courier Prime'}
+        for selector, family in roles.items():
+            face = await reply.locator(selector).evaluate("""async e => {
+              const s = getComputedStyle(e), family = s.fontFamily.split(',')[0];
+              const faces = await document.fonts.load(s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+family, e.textContent);
+              return faces.length ? faces[0].family.replace(/["']/g, '') : null;
+            }""")
+            check(f'{selector} uses the loaded {family} face', face == family, face)
+        font_urls = await pg.evaluate("""performance.getEntriesByType('resource').map(r=>r.name)
+          .filter(u=>u.includes('alegreya')||u.includes('courier-prime'))""")
+        check('preset assets came from the local library', bool(font_urls) and all(u.startswith('http://digress.test/lib/') for u in font_urls), font_urls)
         sys_ = await pg.evaluate('window.__sys[0]')
         want = await pg.evaluate(r'PROMPTS.system + "\n\n" + PROMPTS.howDigress')
         check('the system prompt comes from web/prompts.js', sys_ == want and sys_.startswith('You are a tutor who loves these ideas'), (sys_ or '')[:200])

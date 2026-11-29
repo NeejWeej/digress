@@ -198,6 +198,11 @@
 :root[data-font=mono]{--serif:'JetBrains Mono Variable',ui-monospace,monospace;--you:'JetBrains Mono Variable',ui-monospace,monospace}
 :root[data-font=lexend]{--serif:'Lexend Variable',system-ui,sans-serif;--you:'Lexend Variable',system-ui,sans-serif}
 :root[data-font=atkinson]{--serif:'Atkinson Hyperlegible Next Variable',system-ui,sans-serif;--you:'Atkinson Hyperlegible Next Variable',system-ui,sans-serif}
+:root[data-font=alegreya]{--serif:'Alegreya Variable',Georgia,serif;--you:var(--serif)}
+:root[data-font=alegreya] :is(.body,.docbody) :is(h1,h2,h5,h6){font-family:var(--serif)}
+:root[data-font=alegreya] :is(.body,.docbody) :is(h3,h4){font-family:'Alegreya SC',var(--serif);font-weight:500}
+:root[data-font=alegreya] :is(.body,.docbody) h4{font-weight:400}
+:root[data-font=alegreya] :is(.body,.docbody) :is(pre,code){font-family:'Courier Prime',var(--mono)}
 :root[data-font=literata]{--serif:'Literata Variable',Georgia,serif;--you:'Literata Variable',Georgia,serif}
 :root[data-font=newsreader]{--serif:'Newsreader Variable',Georgia,serif;--you:'Newsreader Variable',Georgia,serif}
 :root[data-font=fraunces]{--serif:'Fraunces Variable',Georgia,serif;--you:'Fraunces Variable',Georgia,serif}
@@ -298,6 +303,7 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .fnsw[data-f=default]{font-family:'Source Serif 4 Variable',Georgia,serif}.fnsw[data-f=sans]{font-family:'Inter Variable',system-ui,sans-serif}.fnsw[data-f=serif]{font-family:'Source Serif 4 Variable',Georgia,serif}
 .fnsw[data-f=system]{font-family:system-ui,sans-serif}.fnsw[data-f=mono]{font-family:'JetBrains Mono Variable',monospace}.fnsw[data-f=lexend]{font-family:'Lexend Variable',sans-serif}
 .fnsw[data-f=atkinson]{font-family:'Atkinson Hyperlegible Next Variable',sans-serif}
+.fnsw[data-f=alegreya]{font-family:'Alegreya Variable',serif}
 .fnsw[data-f=literata]{font-family:'Literata Variable',serif}.fnsw[data-f=newsreader]{font-family:'Newsreader Variable',serif}.fnsw[data-f=plex]{font-family:'IBM Plex Serif',serif}
 .fnsw[data-f=inclusive]{font-family:'Inclusive Sans Variable',sans-serif}.fnsw[data-f=sourcesans]{font-family:'Source Sans 3 Variable',sans-serif}.fnsw[data-f=comicneue]{font-family:'Comic Neue',sans-serif}
 .pdsw[data-p=match]{background:linear-gradient(135deg,#fff 50%,#1c1c1c 50%);color:transparent}
