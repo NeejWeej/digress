@@ -115,6 +115,10 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 - [Development](docs/development.md) & [AGENTS.md](AGENTS.md) — tests, live reload, media generation, and architecture notes.
 - [Future directions](docs/future.md) & [Done](docs/done.md) — roadmap and completed ideas.
 
+## Credits
+
+Digress was developed with Claude Opus 5.5, Gemini Neon, and GPT 6.2 Astra.
+
 ## License
 
-MIT — developed with Claude Opus 5.5, Gemini Neon, and GPT 6.2 Astra.
+MIT
