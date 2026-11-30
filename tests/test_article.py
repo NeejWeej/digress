@@ -37,12 +37,12 @@ ARTICLE = f'''<!doctype html><html><head><meta charset="utf-8"><title>Why attent
 <body><nav><a href="/">Home</a> <a href="/about">About</a> Subscribe to our newsletter</nav>
 <script>window.__ran = 1; fetch('/tracker');</script>
 <article><h1>Why attention scales</h1>
-<p>{TEXT} Here is a <a href="/related">related post</a> and the marker ZEBRA-ART.</p>
+<h2>Predictions</h2><h3>Example</h3><p>{TEXT} Here is a <a href="/related">related post</a> and the marker ZEBRA-ART.</p>
 <figure><img src="/fig1.png" alt="Loss curve"><figcaption>Figure 1: the loss falls as training goes on.</figcaption></figure>
 <p>{TEXT}</p>
 <a href="/big"><img src="/fig2.png" alt="Wrapped image"></a>
 <p><img src="/logo.svg" alt="An SVG logo"></p>
-<h2>Scaling by the square root</h2><p>{TEXT}</p>
+<h2>Scaling by the square root</h2><h3>Example</h3><p>{TEXT}</p>
 {MATH}
 </article><footer>Copyright footer junk, cookie settings</footer></body></html>'''.encode()
 
@@ -148,6 +148,31 @@ async def main():
             await saved(pg, layout=True); await pg.reload(); await booted(pg)
             await soon(pg, "() => (document.querySelector('.docbody')||{}).textContent?.includes('ZEBRA-ART') && [...document.querySelectorAll('.docbody .aimg.loaded .aview img')].some(i => i.complete && i.naturalWidth > 0)")
             check('after a reload the article and the loaded image are still there', 'ZEBRA-ART' in await pg.locator('.docbody').inner_text() and await pg.locator('.docbody .aimg.loaded .aview img').count() == 1 and hits.get('/fig1.png') == 1, hits)
+            # A fresh viewer receives the same article, including the already stored picture.
+            async def viewer_health(route):
+                response = await route.fetch()
+                health = await response.json()
+                await route.fulfill(json={**health, 'remoteImages': False})
+            viewer = await b.new_page(service_workers='block')
+            await viewer.route('**/*', route)
+            await viewer.route('**/api/health', viewer_health)
+            await viewer.add_init_script(BOOT_WATCH)
+            await viewer.goto(base + '/'); await booted(viewer)
+            cid = await pg.evaluate('__digress.conv.id')
+            await viewer.locator(f'[data-conv="{cid}"]').first.click()
+            orig_link = viewer.get_by_role('link', name='Open original image in a new tab').first
+            await orig_link.wait_for()
+            assert await orig_link.get_attribute('href') == f'http://{site}/fig2.png'
+            assert await orig_link.get_attribute('target') == '_blank'
+            assert await viewer.locator('[data-aload],[data-aall]').count() == 0
+            assert hits.get('/fig2.png', 0) == 0
+            tid = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorMsg==='DOC').id")
+            await pg.locator('#viewSeg [data-v=canvas]').click()
+            await pg.locator('#zViews').click()
+            await pg.get_by_role('button', name='Tree overview').click()
+            await pg.locator(f'.tree-node[data-thread="{tid}"]').click()
+            await pg.get_by_role('button', name='Predictions › Example', exact=True).click()
+            await pg.locator(f'#dock .docbody .anchor.flash[data-tid="{tid}"]').first.wait_for()
             check('no page errors', not errs, errs[:3])
             await b.close()
     finally:

@@ -307,10 +307,11 @@ export function toldWindows(st) {
   return w;
 }
 
-export function serverFiles() {
+export function serverFiles(config = {}) {
   return {
     kind: 'server',
     canUpload: true,
+    canLoadArticleImages: config.remoteImages !== false,
     fromLink: async (url, confirm) => {
       const r = await fetch('api/fetch-doc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, confirm: confirm || [] }) });
       if (r.status === 409) { const j = await r.json(); throw { message: j.error, warnings: j.warnings || [], url: j.url }; }

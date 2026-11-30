@@ -633,6 +633,7 @@ function textBranchPlaces(root,branches){
 }
 function applyDocAnchorsText(root){
   const branches=docBranches(), opts={passages:new Map()};
+  if(!branches.length){delete docState.branchHeadings;delete docState.textPlaces;return}
   const legacy=branches.filter(t=>!t.anchorRange&&(t.anchorBox||t.anchorAt||t.anchorImg)
     &&!Number.isFinite(t.anchorBox?.top?.offset)&&!Number.isFinite(t.anchorImg?.offset));
   if(legacy.length){
@@ -646,10 +647,36 @@ function applyDocAnchorsText(root){
     for(const tid of paneEls.keys())if(state.conv.threads[tid]?.anchorMsg==='DOC')updateHeader(tid);
     invalidate('map');
   }else delete docState.textPlaces;
+  // Read heading titles before branch badges add their numbers to the document.
+  const stack=[];
+  const headings=[...root.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(el=>{
+    const level=Number(el.tagName[1]),title=el.textContent.trim();
+    while(stack.length&&stack.at(-1).level>=level)stack.pop();
+    const label=[stack.at(-1)?.title,title].filter(Boolean).join(' › ');
+    stack.push({level,title});
+    return {el,label};
+  });
+  function headingAt(start){
+    let lo=0,hi=headings.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1,h=headings[mid].el;
+      if(h===start||(h.compareDocumentPosition(start)&Node.DOCUMENT_POSITION_FOLLOWING))lo=mid+1;
+      else hi=mid;
+    }
+    return headings[lo-1]?.label||'';
+  }
+  const blocks=snipBlocks(root),images=new Map();
+  for(const badge of root.querySelectorAll('.dimg sup.fn'))images.set(badge.dataset.tid,badge.closest('.dimg'));
+  docState.branchHeadings=new Map();
+  root.__branchStarts=new Map();
   for(const t of branches){
+    let start;
     if(t.anchorShot){
-      if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t,opts);
-    }else if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t,opts);
+      if(t.anchorRange&&t.regionText)start=wrapText(root,t.regionText,t,opts);
+    }else if(t.anchorText&&!t.anchorImg)start=wrapText(root,t.anchorText,t,opts);
+    if(start)root.__branchStarts.set(t.id,start);
+    start=start||images.get(t.id)||blocks[t.anchorBox?.top?.index];
+    if(start)docState.branchHeadings.set(t.id,headingAt(start));
   }
   return drawSnipBoxes(root,branches,docMarker);
 }
@@ -899,7 +926,7 @@ function goToEarlier(fromMid,quote){
   });
 }
 async function revealDocAnchor(t,quiet){
-  if(t.anchorShot&&!t.anchorBox&&!t.anchorRange&&!t.anchorAt){
+  if(t.anchorShot&&!t.anchorBox&&!t.anchorRange&&!t.anchorAt&&!t.anchorRegion&&!t.anchorImg){
     if(!quiet)app.toast('This snip was saved without a document location.');
     return;
   }
@@ -908,7 +935,7 @@ async function revealDocAnchor(t,quiet){
   if(!quiet)rememberSpot(el);
   if(docState.kind==='pdf'){await scrollDocToPage(t.anchorPage+1,false);await renderPdfPage(t.anchorPage+1)}
   requestAnimationFrame(()=>{
-    const a=el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);if(!a)return;
+    const a=el.querySelector('.docbody')?.__branchStarts?.get(t.id)||el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);if(!a)return;
     if(t.anchorImg&&isWholePage(t.anchorImg)){const w=a.closest('.dimg');if(w){w.classList.remove('flash');void w.offsetWidth;w.classList.add('flash')}}
     pb.scrollBy({top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
     revealPane('doc');
@@ -1439,9 +1466,16 @@ function paintFigure(f){
     const body=f.closest('.docbody');if(body)docImages(body);return}
   const bt=document.createElement('span');bt.className='abtns';
   bt.innerHTML=`<button class="ib" data-aload title="Load this image. Digress downloads it (like the article itself) and keeps a copy with this conversation.">${ic('dl')}</button><a class="ib" target="_blank" rel="noopener noreferrer" title="Open the original image in a new tab">${ic('ext')}</a>`;
-  bt.querySelector('a').href=url;f.appendChild(bt);
+  const original=bt.querySelector('a');
+  original.href=url;
+  if(io.files.canLoadArticleImages===false){
+    bt.querySelector('button').remove();original.className='original-image';
+    original.dataset.label='Open original image';original.setAttribute('aria-label','Open original image in a new tab');
+  }
+  f.appendChild(bt);
 }
 function articleBar(wrap,body){
+  if(io.files.canLoadArticleImages===false)return;
   const n=body.querySelectorAll('.aimg').length;if(!n)return;
   const left=body.querySelectorAll('.aimg:not(.loaded)').length,bar=document.createElement('div');bar.className='abar';
   bar.innerHTML=`${ic('img')}<span></span>${left?`<button class="mbtn" data-aall>Load ${left===n?'all':'the other'} ${left}</button>`:''}`;

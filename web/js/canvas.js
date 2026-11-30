@@ -746,10 +746,135 @@ function syncViewsUI(){
   b.innerHTML=ic('views')+`<span class="vn">${esc(v?v.name:'Views')}</span>`;
   const m=$('#cvViews');if(m&&m.classList.contains('open'))renderViewsMenu();
 }
+function openTreeOverview(){
+  closeViews();
+  const conv=state.conv,root=conv.doc?'doc':'main';
+  const current=cvState().sel||cvHere||root;
+  const trail=new Set();
+  for(let id=current;id&&!trail.has(id);id=visParentId(id))trail.add(id);
+
+  // Give each leaf a column. A fork sits between its outermost children.
+  const nodes=[],edges=[],width=170,height=54,pitch=186,level=112,pad=24;
+  let leaves=0,maxDepth=0;
+  function place(id,depth){
+    const node={id,y:pad+depth*level};
+    nodes.push(node);
+    maxDepth=Math.max(maxDepth,depth);
+    const kids=kidsOf(id).map(child=>place(child.id,depth+1));
+    node.x=kids.length?(kids[0].x+kids[kids.length-1].x)/2:pad+width/2+pitch*leaves++;
+    for(const child of kids)edges.push([node,child]);
+    return node;
+  }
+  place(root,0);
+  const boardWidth=2*pad+width+pitch*(leaves-1),boardHeight=2*pad+height+level*maxDepth;
+  const dialog=document.createElement('dialog');
+  dialog.className='tree-overview';dialog.setAttribute('aria-labelledby','treeOverviewTitle');
+  dialog.innerHTML='<header><div><small>Tree overview</small><h2 id="treeOverviewTitle"></h2></div><div class="tree-tools"><button class="tb" data-scale>Fit</button><button class="ib" data-close aria-label="Close tree overview">'+ic('x')+'</button></div></header><div class="tree-scroll"><div class="tree-board"></div></div><section class="tree-preview"><div aria-live="polite"><strong></strong><div class="tree-source" hidden></div><blockquote hidden></blockquote><p></p></div><button class="tb" data-open-card>Open card</button></section>';
+  dialog.querySelector('h2').textContent=conv.title||'Conversation';
+  const board=dialog.querySelector('.tree-board'),scroll=dialog.querySelector('.tree-scroll');
+  board.style.width=boardWidth+'px';board.style.height=boardHeight+'px';
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('aria-hidden','true');
+  for(const [parent,child] of edges){
+    const y=parent.y+height,mid=(y+child.y)/2;
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',`M ${parent.x} ${y} C ${parent.x} ${mid}, ${child.x} ${mid}, ${child.x} ${child.y}`);
+    if(trail.has(child.id))path.classList.add('trail');
+    svg.append(path);
+  }
+  board.append(svg);
+  const preview=dialog.querySelector('.tree-preview');
+  let picked;
+  function select(button){
+    if(picked)picked.setAttribute('aria-pressed','false');
+    picked=button;
+    button.setAttribute('aria-pressed','true');
+    const id=button.dataset.thread,t=conv.threads[id];
+    const first=role=>(conv.order[id]||[]).map(mid=>conv.msgs[mid]).find(m=>m?.role===role&&m.content);
+    const question=first('user'),answer=first('assistant');
+    const title=button.textContent;
+    preview.querySelector('strong').textContent=question?.content?trunc(plain(question.content),200):title;
+    const source=preview.querySelector('.tree-source');
+    source.replaceChildren();source.hidden=!conv.doc||!isDocBranch(t);
+    if(!source.hidden){
+      const doc=state.docState?.key===conv.id?state.docState:null;
+      const pdf=conv.doc.kind==='pdf',heading=doc?.branchHeadings?.get(id);
+      const pages=pdf&&!conv.doc.left&&!doc?.error?docPagesLabel(t,true):'';
+      const located=doc&&!doc.error&&(pdf?pages&&docViewReady():heading!==undefined);
+      const link=document.createElement(located?'button':'span');
+      link.textContent=pages?pages[0].toUpperCase()+pages.slice(1):heading||'From document';
+      if(located){
+        link.title='Show passage in document';
+        link.onclick=()=>{
+          if(state.conv?.id!==conv.id||!T(id))return;
+          dialog.close();
+          if(!docInDock())dockCard('doc',REGIONS.fill);
+          revealDocAnchor(T(id));
+        };
+      }
+      source.append(link);
+    }
+    const quote=preview.querySelector('blockquote');
+    quote.textContent=trunc(t?.anchorText,160);quote.hidden=!quote.textContent;
+    const count=kidsOf(id).length;
+    preview.querySelector('p').textContent=answer?trunc(plain(answer.content),320):
+      id==='doc'?count+' direct '+(count===1?'branch':'branches'):'No reply yet.';
+  }
+  preview.querySelector('[data-open-card]').onclick=()=>{
+    const id=picked.dataset.thread;
+    dialog.close();
+    if(state.conv?.id===conv.id&&state.conv.ui.view==='canvas'&&(id==='doc'?state.conv.doc:T(id))){
+      focusCard(id);raiseCard(id);
+    }
+  };
+  for(const {id,x,y} of nodes){
+    const b=document.createElement('button');
+    b.className='tree-node';b.dataset.thread=id;
+    if(trail.has(id))b.classList.add('trail');
+    if(id===current)b.setAttribute('aria-current','location');
+    b.style.left=(x-width/2)+'px';b.style.top=y+'px';
+    b.style.width=width+'px';b.style.height=height+'px';
+    const label=id==='doc'?conv.doc.name:id==='main'?'Main thread':T(id)?.title;
+    const title=document.createElement('span');title.textContent=label||'Branch';
+    b.append(title);b.title=title.textContent;
+    b.setAttribute('aria-pressed','false');
+    b.onclick=()=>select(b);
+    board.append(b);
+  }
+  document.body.append(dialog);
+  const scale=dialog.querySelector('[data-scale]');
+  // Start at reading size. Fit is a deliberate overview of the entire tree.
+  let fitted=false;
+  function revealPicked(){
+    picked.scrollIntoView({block:'nearest',inline:'center'});
+  }
+  scroll.addEventListener('wheel',e=>{
+    // A shallow, wide tree has no vertical overflow. A mouse wheel can still browse its siblings.
+    if(e.ctrlKey||e.shiftKey||e.deltaX||!e.deltaY||scroll.scrollHeight>scroll.clientHeight+1||scroll.scrollWidth<=scroll.clientWidth)return;
+    const unit=e.deltaMode===1?16:e.deltaMode===2?scroll.clientWidth:1;
+    scroll.scrollLeft+=e.deltaY*unit;e.preventDefault();
+  },{passive:false});
+  function size(){
+    const fit=Math.min(1,scroll.clientWidth/boardWidth,scroll.clientHeight/boardHeight);
+    board.style.zoom=String(fitted?fit:1);
+    scale.hidden=fit>=1;scale.textContent=fitted?'Actual size':'Fit';
+  }
+  scale.onclick=()=>{
+    fitted=!fitted;size();
+    revealPicked();
+  };
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  dialog.onkeydown=e=>e.stopPropagation();
+  const observer=new ResizeObserver(size);
+  dialog.onclose=()=>{observer.disconnect();dialog.remove();$('#zViews').focus({preventScroll:true})};
+  select(board.querySelector('[aria-current]')||board.querySelector('button'));
+  dialog.showModal();size();revealPicked();observer.observe(scroll);
+}
+
 function renderViewsMenu(edit){
   const m=$('#cvViews'),cur=state.conv.ui.cvView,vs=Object.entries(state.conv.views||{}).sort((a,b)=>a[1].name.localeCompare(b[1].name));
   const ck=(on)=>`<span class="vck">${on?ic('check'):''}</span>`;
-  m.innerHTML=`<div class="thh">Canvas views, shared with your other devices</div>`+
+  m.innerHTML=`<div class="vrow"><button data-tree-overview>${ic('canvas')} Tree overview</button></div><div class="thh">Canvas views, shared with your other devices</div>`+
     `<div class="vrow"><button data-vuse="">${ck(!cur)}<span>This device</span><small>its own arrangement</small></button></div>`+
     vs.map(([id,v])=>edit===id?`<form data-vren="${id}"><input value="${esc(v.name)}" maxlength="60" aria-label="New name"><button class="tb">Rename</button></form>`:
       `<div class="vrow"><button data-vuse="${id}" title="Lay this canvas out like this view (on this device; the view itself only changes with Update)">${ck(cur===id)}<span>${esc(v.name)}</span></button>`+
@@ -765,6 +890,7 @@ function closeViews(){const m=$('#cvViews');if(m)m.classList.remove('open')}
 (()=>{
   const m=document.createElement('div');m.className='thmenu cvviews';m.id='cvViews';m.setAttribute('role','menu');document.body.appendChild(m);
   m.addEventListener('click',e=>{
+    if(e.target.closest('[data-tree-overview]')){openTreeOverview();return}
     const u=e.target.closest('[data-vuse]');if(u){useView(u.dataset.vuse||null);closeViews();return}
     const up=e.target.closest('[data-vupd]');if(up){updateView(up.dataset.vupd);return}
     const ed=e.target.closest('[data-vedit]');if(ed){renderViewsMenu(ed.dataset.vedit);return}

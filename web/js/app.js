@@ -68,7 +68,7 @@ async function initConnectors(){
         return Array.isArray(j.results)?j.results:[];
       },
     }):serverStore('index');
-    io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;io.files=serverFiles();
+    io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;io.files=serverFiles(srv);
     io.skills=serverStore('skills');io.prompts=serverStore('prompts');
     await Promise.all([io.llm.loadModels(),loadCustom()]);
     if(!srv.llm)showBanner(true,io.llm.why);
@@ -1177,6 +1177,7 @@ const installedApp=()=>matchMedia('(display-mode: standalone), (display-mode: fu
    one, right after, closes the app. It works by keeping one extra history entry (BACK_GUARD) on top. */
 const BACK_GUARD={digressBack:1},BACK_AGAIN_MS=2500;
 function closeTopmost(){
+  const tree=document.querySelector('dialog.tree-overview[open]');if(tree){tree.close();return true}
   const lb=document.querySelector('.lightbox');if(lb){lb.click();return true}
   const fo=document.querySelector('.dg-over,.wg-over');if(fo&&fo.__close){fo.__close();return true}
   if($('#modal').classList.contains('show')){closeModal();return true}

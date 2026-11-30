@@ -342,7 +342,7 @@
 
     if (p[0] === 'health') {
       const on = !!activeKey;
-      return json({ app: 'digress', sharing: { publish: false }, llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
+      return json({ app: 'digress', sharing: { publish: false }, remoteImages: false, llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
     }
     if (p[0] === 'share') return json({ error: 'Hosted sharing is disabled.' }, 503);
     if (p[0] === 'models') {
