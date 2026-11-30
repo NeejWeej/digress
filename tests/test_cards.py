@@ -14,6 +14,7 @@ window.fakeLLM = {use: async (n) => n !== 'sample' ? null : async (input, opts) 
   window.__calls.push({last, effort: opts.effort});
   let out;
   if (last.includes('[Flashcards]')) {
+    if (window.pauseDrafts) await new Promise(resolve => { window.resumeDraft = resolve; });
     const about = (last.match(/about “([^”]*)”/) || [, 'the main thread'])[1];
     const tk = last.includes('the takeaway below');
     out = '```json\n' + JSON.stringify(tk ? [{front: 'Takeaway Q: why divide by sqrt(d)?', back: 'To keep the **variance** at 1.'}]
@@ -90,8 +91,15 @@ async def main():
         # Make cards: the remaining 2 threads (main + the first branch); then nothing new
         await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show [data-kact=make]')")
         check('Make cards counts only what is new', 'Make cards · 2 new' in await pg.locator('[data-kact=make]').text_content(), await pg.locator('[data-kact=make]').text_content())
+        await pg.evaluate("window.pauseDrafts = true")
         await pg.locator('[data-kact=make]').click()
+        for thread in (1, 2):
+            await soon(pg, '''thread => !!window.resumeDraft &&
+                document.querySelector('[data-kact=make] small')?.textContent === 'Thread ' + thread + ' of 2' ''', thread)
+            await pg.evaluate("() => { const resume = window.resumeDraft; window.resumeDraft = null; resume(); }")
+        await pg.evaluate("window.pauseDrafts = false")
         await soon(pg, "() => document.querySelector('[data-kact=make]').textContent.includes('Up to date')"); await soon(pg, "() => { const cards = Object.keys(localStorage).filter(k=>k.startsWith('fakesrv:cards/')).map(k=>JSON.parse(localStorage.getItem(k))); return cards.filter(c => c.status === 'inbox').length >= 7 }")
+        assert not await pg.locator('[data-kact=make] small').count()
         check('…and then is up to date', 'Up to date' in await pg.locator('[data-kact=make]').text_content())
         n_inbox = len([c for c in await stored() if c['status'] == 'inbox'])
         check('all drafts wait in the inbox', n_inbox == 7, str(n_inbox))

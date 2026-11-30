@@ -44,7 +44,7 @@ You can also ask:
   pressed twice); a toast says when the cards are in, with **Open**. With nothing new, the button (which then
   counts the branch's cards) opens that branch's cards instead, where **Draft more** asks for more on purpose.
 - **Make cards** in the panel (it says how many threads are new) drafts from everything that changed since
-  the last time, thread by thread.
+  the last time, thread by thread. During drafting, the button shows which thread it is working on, such as **Thread 3 of 8**.
 
 Each draft is one model call, using the same model, context and document as the conversation, so the
 cards can check the document rather than guess. It drafts at most three or four cards each time, and fewer
