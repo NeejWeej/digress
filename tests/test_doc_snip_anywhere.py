@@ -206,6 +206,20 @@ async def main():
         await badge.click()
         check('a wordless snip still opens from its document marker after reload',
               await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg').is_visible())
+        region = pg.locator(f'{DOC} .text-snip[data-tid="{empty["id"]}"]')
+        visible_cover = await region.bounding_box()
+        line = await target.bounding_box()
+        assert visible_cover and visible_cover['height'] > 5 and visible_cover['width'] > 5
+        assert line['y'] <= visible_cover['y'] + visible_cover['height']/2 <= line['y'] + line['height']
+        # Older wordless snips retained the screenshot but no location. Never imply
+        # that their origin was the last paragraph by appending a footnote there.
+        await pg.evaluate("""async id=>{
+          const {state,app}=await import('./js/state.js');
+          delete state.conv.threads[id].anchorBox;
+          app.renderDocPane(true);
+        }""", empty['id'])
+        assert not await pg.locator(f'{DOC} sup.fn[data-tid="{empty["id"]}"]').count()
+        assert await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg img').count() == 1
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

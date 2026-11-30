@@ -32,7 +32,6 @@ export function drawSnipBoxes(body, branches, marker) {
     const validEdge = edge => Number.isInteger(edge?.index) && edge.index >= 0 && edge.index < blocks.length && Number.isFinite(edge.fraction);
     const badge = body.querySelector('sup.fn[data-tid="' + CSS.escape(t.id) + '"]');
     if (!validEdge(box.top) || !validEdge(box.bottom) || !Number.isFinite(box.x) || !Number.isFinite(box.w)) {
-      if (!badge) body.append(marker(t));
       continue;
     }
     const key = JSON.stringify(box);

@@ -586,7 +586,6 @@ function applyDocAnchorsText(root){
   for(const t of branches){
     if(t.anchorShot){
       if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t,opts);
-      else if(!t.anchorBox&&!t.anchorAt)root.append(docMarker(t)); // old snip without a recorded location
     }else if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t,opts);
   }
   return drawSnipBoxes(root,branches,docMarker);
@@ -840,6 +839,10 @@ function goToEarlier(fromMid,quote){
   });
 }
 async function revealDocAnchor(t,quiet){
+  if(t.anchorShot&&!t.anchorBox&&!t.anchorRange&&!t.anchorAt){
+    if(!quiet)app.toast('This snip was saved without a document location.');
+    return;
+  }
   openDocPane();await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el)return;const pb=el.querySelector('.pb');
   if(!quiet)rememberSpot(el);
