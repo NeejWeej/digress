@@ -1502,6 +1502,7 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
 .origin .ol a.clink{color:var(--accent);text-decoration:none;font-size:11.5px;margin-left:auto;white-space:nowrap}
 .origin .ol a.clink:hover{text-decoration:underline}
 .mbox.wide{width:520px}
+.mbox:has(.xopts){max-height:100%;overflow:auto}
 .mbox.wide:has(.mview){width:760px}
 .mview{max-height:68vh;overflow:auto;margin:0 -4px;padding:0 4px}.mview h3{font:600 13px var(--sans);margin:14px 0 6px}
 .mvp{border:1px solid var(--line);border-radius:8px;margin:4px 0;padding:4px 8px}.mvp summary{cursor:pointer;font-size:13px}.mvp summary small{color:var(--faint);margin-left:6px}

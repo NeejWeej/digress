@@ -342,7 +342,7 @@
 
     if (p[0] === 'health') {
       const on = !!activeKey;
-      return json({ app: 'digress', llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
+      return json({ app: 'digress', sharing: { publish: false }, llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
     }
     if (p[0] === 'models') {
       if (!activeKey) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto' });

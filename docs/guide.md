@@ -106,7 +106,13 @@ Open **Prompts, skills & tools** (the sliders button beside Activity in the side
 - **Multi-device sync & resilience:** switching back to a tab pulls updates without reloading while preserving per-device layout. Concurrent edits merge automatically (conflicting replies from the same point become versions). Unsaved changes on flaky connections show in the top bar, retry automatically, warn before closing, and flush on tab switch/lock. Replies continue on the server if you lock your phone, switch apps, or reload, and time out after 10 minutes with **Continue** available.
 - **Export & import (`⤓` on a conversation row, or `⤓` in any branch's header for just that branch):**
   - **`.digress` archive:** full conversation, branches, highlights, takeaways, and pasted images in one compressed file, with checkboxes to include the document and flashcards (imported into the inbox without review history). Open any `.digress` file via **New from a document**, drag-and-drop, or on the [demo site](https://digress.neejweej.workers.dev/) (stays local to that browser).
-  - **Shareable link (`#share=…`):** packs the conversation into the URL's `#` fragment (never sent to any server), with separate checkboxes for document, images, and flashcards, a live size estimate, and an option to point the link at `digress.neejweej.workers.dev` when sharing from a local or Tailnet server.
+  - **Shareable link (`#share=…`):** packs the conversation into the URL's `#` fragment (never sent to any server), with separate checkboxes for document, images, and flashcards, a live size estimate, and an option to point the link at `digress.neejweej.workers.dev` when sharing from a local or Tailnet server (configurable with `DIGRESS_PUBLIC_URL`).
   - **Markdown (`.md`):** readable export with branches nested under their source passages and takeaways quoted.
   - **Anki (`.csv`):** kept flashcards with source quotes and conversation tags.
 - **Ask about Digress:** click **?** beside *How it works* in the sidebar for an unsaved chat backed by Digress's own documentation.
+
+### Hosted snapshots
+
+Use the download button in the main pane for a whole conversation or in a branch pane for that branch and its descendants. In **Hosted link**, choose whether to include the full document, images and flashcards. The size shown is the encrypted upload size. **Create hosted link** publishes one immutable snapshot and shows its expiry and a link to copy.
+
+Anyone with the complete link can preview and import the snapshot before expiry. The key travels in the URL fragment. The snapshot host receives only encrypted bytes. The public viewer runs the decryption code, so use a viewer you trust. After import, the demo keeps a separate copy in that browser even after the link expires. Clearing site data removes that copy.

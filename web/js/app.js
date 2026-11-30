@@ -2,9 +2,10 @@ import { captureSnipBox } from './doc-snip-box.js';
 import { esc, trunc, plain } from './text.js';
 import { textWalker, charPos } from './anchors.js';
 import { isDocBranch, isWholePage, cropRef } from './context.js';
+import { hostedParts } from './hosted-share.js';
 import { parseShareHash } from './share.js';
 import {
-  memoryStore, noLlm, noFiles, findServer, okOrThrow, offlineCards, serverStore,
+  shareConnector, memoryStore, noLlm, noFiles, findServer, okOrThrow, offlineCards, serverStore,
   otherScreen, DEVICE, layoutKey, serverLayout, WINDOWS, toldWindows,
   serverFiles, runId, serverLlm,
 } from './connectors.js';
@@ -52,6 +53,7 @@ window.__digress = { get conv() { return conv; }, get sync() { return (conv && s
    They come from the Digress server (server/server.mjs); nothing else in the app should call the server directly. */
 async function initConnectors(){
   const srv=await findServer();
+  io.sharing=shareConnector(srv?.sharing);
   if(srv){
     io.llm=serverLlm(srv);io.store=toldWindows(serverStore('convs','Saved'));io.layout=serverLayout();
     io.index=srv.search?Object.assign(serverStore('index'),{
@@ -981,7 +983,7 @@ document.addEventListener('click',e=>{
       case 'restart':startMainOver();break;
       case 'newfromdoc':newFromDoc();break;
       case 'back':revealAnchor(tid);break;
-      case 'export':openExport(conv.id,tid);break;
+      case 'export':openExport(conv.id,tid==='main'?undefined:tid);break;
       case 'jend':{const pb=pane.querySelector('.pb');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jsearch':openPalette('','thread',tid);break;
       case 'jmark':markButton(act);break;
@@ -1591,7 +1593,7 @@ if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(locati
 io.ready=initConnectors().catch(e=>{console.warn('connector setup failed',e);noServer()});
 io.ready.then(async()=>{fillModelPicker();await loadList();await maybeOpenLatest();loadCards();guardBack()});
 async function maybeOpenLatest(){
-  const shareHash=parseShareHash(location.hash)?location.hash:'';
+  const shareHash=(hostedParts(location.hash)||parseShareHash(location.hash))?location.hash:'';
   if(shareHash)try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
   try{
     if(!conv.order.main.length&&convList.length){

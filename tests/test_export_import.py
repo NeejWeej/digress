@@ -401,4 +401,4 @@ async def main():
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
     sys.exit(1 if fails else 0)
 
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { boundedBytes, HOSTED_LIMIT, shareId } from '../web/js/hosted-share.js';
 // Digress server: serves the app, keeps your data on disk, and relays model calls to Claude
 // (through the Claude Code CLI on your subscription, or the Anthropic API with a key).
 // No dependencies; needs Node 22.5 or newer (uses built-in node:sqlite). Configuration comes from the environment or a .env file.
@@ -59,6 +60,19 @@ function loadDotEnv(file) {
 }
 loadDotEnv(path.join(ROOT, '.env'));
 
+// Deployment settings are trusted operator inputs. Keep the upload credential out of provider subprocesses.
+function sharingUrl(value) {
+  if (!value) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) {
+    throw new Error('Sharing endpoints require a clean HTTPS URL.');
+  }
+  return url.href;
+}
+const viewerUrl = sharingUrl(process.env.DIGRESS_PUBLIC_URL);
+const uploadUrl = sharingUrl(process.env.DIGRESS_SHARE_UPLOAD_URL);
+const uploadSecret = process.env.DIGRESS_SHARE_UPLOAD_SECRET;
+delete process.env.DIGRESS_SHARE_UPLOAD_SECRET;
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1'; // localhost only by default; expose it with `tailscale serve`
 const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
@@ -838,7 +852,21 @@ async function route(req, res) {
 
   if (parts[1] === 'health' && req.method === 'GET') {
     const on = enabled();
-    return send(res, 200, { app: 'digress', search: true, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
+    return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
+  }
+  if (url.pathname === '/api/share' && req.method === 'POST') {
+    if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
+    if (req.headers['content-type'] !== 'application/octet-stream') return fail(res, 415, 'Expected encrypted bytes.');
+    const body = await readBody(req, HOSTED_LIMIT);
+    if (body.length <= 28) return fail(res, 400, 'Empty snapshot.');
+    try {
+      const reply = await fetch(uploadUrl, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(30000),
+        headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + uploadSecret } });
+      if (!reply.ok) { await reply.body?.cancel(); return fail(res, 502, 'Snapshot host refused the upload (' + reply.status + ').'); }
+      const receipt = JSON.parse(new TextDecoder().decode(await boundedBytes(reply.body, 1024)));
+      if (!shareId.test(receipt.id) || !Number.isSafeInteger(receipt.expires) || receipt.expires <= Date.now() || receipt.expires > 8.64e15) throw new Error();
+      return send(res, 201, { id: receipt.id, expires: receipt.expires });
+    } catch { return fail(res, 502, 'Snapshot host did not confirm the upload.'); }
   }
   if (parts[1] === 'models' && req.method === 'GET') {
     const models = await listModels(), def = await defaultModel();
