@@ -193,6 +193,27 @@ async def main():
         check('…and shows the document’s original source link when left out',
               await pg.locator('.docerr a[href="https://example.com/notes.md"]').count() == 1)
 
+        imported_id = sc['id']
+        await pg.evaluate("""async id=>{const {app}=await import('./js/state.js');
+          await app.SIDEBAR_MOD.setConvFlag(id,{title:'My revised copy',titleKept:true}); await app.openConv('cx1')}""", imported_id)
+        async def revisit():
+            await pg.evaluate("h => location.hash = h", share_hash)
+            await pg.locator('#modal.show').wait_for()
+        await revisit()
+        assert await pg.locator('#mOk').inner_text() == 'Open existing copy'
+        assert 'My revised copy' in await pg.locator('#mBody').inner_text()
+        await pg.locator('#mOk').click()
+        await pg.wait_for_function("id=>__digress.conv.id===id && __digress.conv.title==='My revised copy'", arg=imported_id)
+        await pg.evaluate("""async id=>{const {app}=await import('./js/state.js');await app.SIDEBAR_MOD.trashConv(id)}""", imported_id)
+        await revisit()
+        assert 'in Trash' in await pg.locator('#mBody').inner_text()
+        await pg.get_by_role('button', name='Restore and open').click()
+        await pg.wait_for_function('id=>__digress.conv.id===id && !__digress.conv.trashed', arg=imported_id)
+        await pg.evaluate('id=>__digress.deleteConv(id)', imported_id)
+        await revisit()
+        assert await pg.locator('#mTitle').inner_text() == 'Open shared conversation?'
+        await pg.locator('#mCancel').click()
+
         # shareable link with text/Markdown document included (inlined as plain UTF-8 before gzip, readable on import)
         await pg.evaluate("window.__copied = null; document.querySelector('[data-expconv=cx1]').click()"); await pg.wait_for_selector('#modal.show')
         await pg.locator('[name=xfmt][value=link]').check()

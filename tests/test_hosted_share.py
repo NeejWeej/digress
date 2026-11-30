@@ -63,6 +63,12 @@ async def main():
         assert await recipient.evaluate("""()=>{const doc=__digress.conv.doc;
           return doc.kind==='pdf' && JSON.parse(localStorage.getItem('fakesrv:file/'+doc.assetId)).data.startsWith('JVBER');}""")
         await recipient.evaluate('hash=>location.hash=hash', urlsplit(url).fragment)
+        await recipient.get_by_text('Already imported', exact=True).wait_for()
+        await recipient.get_by_role('button', name='Open existing copy').click()
+        assert await recipient.evaluate('__digress.convList.length') == 1
+        # A different full link to the same public id cannot open this saved copy.
+        bad = urlsplit(url).fragment[:-1] + ('A' if url[-1] != 'A' else 'B')
+        await recipient.evaluate('hash=>location.hash=hash', bad)
         await recipient.get_by_text('Snapshot unavailable or expired.', exact=True).wait_for()
         await browser.close()
 

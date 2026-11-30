@@ -178,9 +178,16 @@ function loadPdfLib(){
   })().catch(e=>{pdfLibP=null;throw e});
   return pdfLibP;
 }
-function chunkText(text){
-  const paras=String(text).split(/\n{2,}/),out=[];let cur='';
-  for(const p of paras){if(cur&&cur.length+p.length>4000){out.push(cur);cur=''}cur+=(cur?'\n\n':'')+p}
+function chunkText(text,starts){
+  const paras=text.split(/(\n{2,})/),out=[];let cur='',offset=0;
+  // Preserve the existing part numbers; record the source positions alongside them.
+  starts.push(0);
+  for(let i=0;i<paras.length;i+=2){
+    const p=paras[i];
+    if(cur&&cur.length+p.length>4000){out.push(cur);starts.push(offset);cur=''}
+    cur+=(cur?'\n\n':'')+p;
+    offset+=p.replace(/\r\n/g,'\n').length+(paras[i+1]?.length||0);
+  }
   if(cur||!out.length)out.push(cur);return out;
 }
 /* the PDF's first page as a small image for its canvas card. Drawn once from the PDF that's already open
@@ -244,7 +251,7 @@ function startDoc(){
           try{st.outline=await pdfOutline(pdf)}catch(e){st.outline=null}
           if(docState===st&&d.assetId)pdfTextCache.put(d.assetId,pdf.numPages,pages,st.outline);
         }
-      }else{st.text=String(data);st.pages=chunkText(st.text);st.n=st.pages.length}
+      }else{st.text=String(data);st.partStarts=[];st.pages=chunkText(st.text,st.partStarts);st.n=st.pages.length}
       st.loaded=true;
       if(!d.pages||d.pages!==st.n){d.pages=st.n}
     }catch(e){st.error=e;console.warn('doc load failed',e)}
@@ -349,7 +356,11 @@ function renderDocPane(force){
   else{
     const st=el.querySelector('.pb').scrollTop;
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
-    renderRich(b,docState.text,true,{doc:true});articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
+    const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts});
+    docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
+    b.__parts=parts;
+    for(const link of document.querySelectorAll('a.pref[data-part]'))labelPartLink(link);
+    articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
     articleBar(wrap,b);
     el.querySelector('.pb').scrollTop=st;
     placeMark();resumeDoc();setTimeout(offerMark,300);
@@ -851,17 +862,10 @@ async function goToDocPart(part,quote){
   const body=el.querySelector('.docbody'),pb=el.querySelector('.pb');if(!body||!pb)return;
   rememberSpot(el);
   if(quote&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
-  if(part>=1&&docState.pages&&docState.pages[part-1]){
-    const line=docState.pages[part-1].split(/\n+/).map(s=>s.trim()).find(s=>quoteWords(s).length>=3);
-    if(line){
-      const nodes=[],w=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);let text='',nd;
-      while((nd=w.nextNode())){nodes.push([nd,text.length]);text+=nd.data}
-      const m=text.toLowerCase().match(quoteRe(quoteWords(line).slice(0,8)));
-      if(m){const at=o=>{let lo=0,hi=nodes.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(nodes[mid][1]<=o)lo=mid;else hi=mid-1}return [nodes[lo][0],o-nodes[lo][1]]};
-        const r=document.createRange(),[a,ao]=at(m.index);r.setStart(a,ao);r.setEnd(a,ao);
-        pb.scrollBy({top:r.getBoundingClientRect().top-pb.getBoundingClientRect().top-24,behavior:'smooth'})}
-    }
-  }
+  const target=body.__parts?.[part-1]?.target;
+  if(target?.isConnected){
+    pb.scrollBy({top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/screenScale(body)-pb.clientHeight*READ_LINE,behavior:'smooth'});
+  }else toast('Couldn’t locate this passage in the document.');
 }
 function goToEarlier(fromMid,quote){
   if(!state.conv||!quote)return;
@@ -912,6 +916,22 @@ async function revealDocAnchor(t,quiet){
     setTimeout(() => invalidate('wires'),450);
   });
 }
+function labelPartLink(link){
+  const {part,cite}=link.dataset;
+  if(!part)return;
+  const doc=docState?.key===state.conv?.id?docState:null;
+  const i=Number(part)-1,info=doc?.partLabels?.[i];
+  // A closed document has no rendered blocks yet; its first source line still
+  // gives a bare citation a useful label without drawing the whole document.
+  const preview=cite||info?.preview||(doc?.pages?.[i]&&plain(doc.pages[i].trimStart().split('\n',1)[0]));
+
+  const label=cite?'“'+trunc(cite,44)+'”':trunc(info?.heading||preview,44);
+  if(!label)return;
+  // CSS supplies the visible label; stored message selections still count "[part N]".
+  link.dataset.label=label;
+  const title=cite?'Show “'+cite+'”':(info?.heading?info.heading+' · ':'')+(preview||'');
+  link.title=title;link.setAttribute('aria-label',title);
+}
 function linkPages(root,opts){
   // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
   const hasDoc=opts&&'doc' in opts;
@@ -934,7 +954,7 @@ function linkPages(root,opts){
   const hits=[];let n;while((n=w.nextNode())){re.lastIndex=0;if(re.test(n.nodeValue))hits.push(n)}
   for(const node of hits){
     const s=node.nodeValue,frag=document.createDocumentFragment();let last=0,m;re.lastIndex=0;
-    const mk=(text,attrs,title)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.title=title;return a};
+    const mk=(text,attrs,title)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.title=title;if(attrs.part)labelPartLink(a);return a};
     while((m=re.exec(s))){
       frag.append(s.slice(last,m.index));
       const c=m[0];
