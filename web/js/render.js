@@ -1,5 +1,5 @@
 // Markdown, MathJax, Mermaid, remote-content sanitization, diagram/image zoom, and code-copy rendering for Digress.
-import { CITE_Q_RE, esc, trunc } from './text.js';
+import { CITE_Q_RE, esc, mathSource, trunc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
 import { sandboxWorker, libText } from './sandbox.js';
@@ -488,6 +488,7 @@ export function createRenderer() {
     el.querySelectorAll('span.math').forEach((s) => {
       const m = maths[+s.dataset.i];
       if (!m) return;
+      mathSource.set(s, m.raw);
       if (mReady) {
         const h = texHtml(m.t, m.d);
         if (h != null) { s.innerHTML = h; return; }

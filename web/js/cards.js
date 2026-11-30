@@ -366,7 +366,9 @@ export function createCards() {
 
   function showQuote(root, scroller, quote, scale, opts = {}) {
     if (!root || !scroller) return false;
-    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg'), true);
+    // A verbatim source quote can contain TeX whose rendered glyphs have different text.
+    const sourceMath = opts.exact && (quote.includes('$') || quote.includes('\\(') || quote.includes('\\['));
+    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg'), true, sourceMath);
     const low = text.toLowerCase(), ws = quoteWords(quote);
     if (ws.length < (opts.exact ? 2 : 3)) return false;
     let from = -1, to = -1;
@@ -380,13 +382,15 @@ export function createCards() {
       const k = Math.min(6, ws.length), a = low.match(quoteRe(ws.slice(0, k))), b = low.match(quoteRe(ws.slice(-k)));
       if (a && b && b.index >= a.index) { from = a.index; to = b.index + b[0].length; } else return false;
     }
-    const at = (o) => {
+    const at = (o, end) => {
       let lo = 0, hi = nodes.length - 1;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nodes[mid][1] <= o) lo = mid; else hi = mid - 1; }
-      return [nodes[lo][0], o - nodes[lo][1]];
+      const [node, start] = nodes[lo];
+      // An endpoint inside source TeX selects the complete typeset expression.
+      return [node, node.nodeType === 1 ? (end ? node.childNodes.length : 0) : o - start + (end ? 1 : 0)];
     };
-    const r = document.createRange(), [a, ao] = at(from), [b, bo] = at(to - 1);
-    r.setStart(a, ao); r.setEnd(b, bo + 1);
+    const r = document.createRange(), [a, ao] = at(from), [b, bo] = at(to - 1, true);
+    r.setStart(a, ao); r.setEnd(b, bo);
     const rr = r.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
     scroller.scrollBy({ top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
     clearHit();
