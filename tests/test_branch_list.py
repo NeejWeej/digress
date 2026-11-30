@@ -64,6 +64,7 @@ async def main():
         rows = await pop.locator('[data-map]').evaluate_all('es=>es.map(e=>e.dataset.map)')
         check('main’s count opens its branches, nested', rows == [mbr, sub] and await pop.locator(f'[data-map="{mbr}"] + ul [data-map="{sub}"]').count() == 1, rows)
         check('…headed with how many and off what', 'branches off the main thread' in await pop.locator('.brhead').inner_text())
+        check('a chain with two descendants has no sort controls', not await pop.locator('.brsort').is_visible())
         check('…no row buttons in it', await pop.locator('.macts,[data-delb],[data-tfold]').count() == 0)
         await pg.screenshot(path=OUT + '/branch_list.png')
         await pg.mouse.click(900, 700); await frames(pg)
@@ -73,12 +74,23 @@ async def main():
         rows = await pop.locator('[data-map]').evaluate_all('es=>es.map(e=>e.dataset.map)')
         dbr = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorMsg==='DOC').id")
         check('the document’s lists the main thread first (the other head), then only the document’s', rows == ['main', dbr], rows)
+        check('the fixed Main row does not make one document branch sortable', not await pop.locator('.brsort').is_visible())
         await pg.keyboard.press('Escape'); await frames(pg)
         check('Escape closes it', await pop.count() == 0)
 
         await pg.locator(f'.pane[data-tid="{mbr}"] .ph-origin [data-brlist]').click(); await frames(pg)
         await pop.locator(f'[data-map="{sub}"]').click(); await frames(pg)
         check('a row opens its branch and closes the list', await pop.count() == 0 and await pg.locator(f'.pane[data-tid="{sub}"]').count() == 1)
+        # Add a second child under the same branch. Main then has a sortable
+        # nested level even though it still has just one immediate child.
+        await pg.evaluate(SELECT.replace('.pane .msg', f'.pane[data-tid="{mbr}"] .msg'), 'softmax')
+        await pg.locator('#popIn').fill('And the scores?'); await answered(pg, pg.locator('#popIn').press('Enter'))
+        await pg.locator('.pane[data-tid=main] [data-brlist=main]').click()
+        nested = pop.locator(f'[data-map="{mbr}"] + ul [data-map]')
+        before = await nested.evaluate_all('els=>els.map(el=>el.dataset.map)')
+        await pop.get_by_role('button', name='↓ From start').click()
+        check('a nested pair can be reversed without leaving the main pane list',
+              len(before) == 2 and await nested.evaluate_all('els=>els.map(el=>el.dataset.map)') == before[::-1])
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

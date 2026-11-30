@@ -65,7 +65,11 @@ function fillBrList(){
   // conversation, one tap from the document even when its pane is closed. Just its row, not its branches.
   const top=[];if(tid==='doc'){const li=mapNode('main',{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();li.firstChild.title='Open the main thread: the chat about the whole document';
     const m=document.createElement('ul');m.className='brtop brmain';m.appendChild(li);top.push(m)}
-  el.replaceChildren(...top,h,...(kids.length?[ul]:[]));placeBrList();
+  const controls=el.querySelector('.brsort');
+  // The document's fixed main row and a single chain cannot be reordered.
+  controls.hidden=!ul.querySelector('li + li');
+  updateSortLabels(controls.firstElementChild,controls.lastElementChild);
+  el.querySelector('.brrows').replaceChildren(...top,h,...(kids.length?[ul]:[]));placeBrList();
 }
 function placeBrList(){
   if(!brPop)return;const {el}=brPop;
@@ -82,6 +86,10 @@ function placeBrList(){
 function toggleBrList(tid,btn){
   const same=brPop&&brPop.tid===tid&&brPop.btn===btn;closeBrList();if(same)return;
   const el=document.createElement('div');el.className='brpop tree';el.setAttribute('role','dialog');
+  el.innerHTML='<div class="brsort" role="group" aria-label="Branch order"><button type="button" class="shbtn"></button><button type="button" class="shbtn"></button></div><div class="brrows"></div>';
+  const controls=el.querySelector('.brsort');
+  controls.firstElementChild.onclick=toggleBranchSort;
+  controls.lastElementChild.onclick=toggleBranchDir;
   document.body.appendChild(el);brPop={tid,el,btn,conv:state.conv.id};btn.classList.add('on');fillBrList();
 }
 addEventListener('resize',()=>placeBrList());
@@ -122,6 +130,14 @@ function sortBranches(list,parentTid){
     return String(a.id).localeCompare(String(b.id))*mul;
   });
   return [...head,...rest];
+}
+function updateSortLabels(mode,direction){
+  const time=branchSort==='time',forward=branchDir==='asc';
+  mode.textContent=time?'By time':'By place';
+  mode.title=time?'Sorted by time created. Click to sort by position in the document or thread.':'Sorted by position in the document or thread. Click to sort by time created.';
+  const [first,last]=time?['Oldest first','Newest first']:['From start','From end'];
+  direction.textContent=forward?'↓ '+first:'↑ '+last;
+  direction.title=(forward?first:last)+'. Switch to '+(forward?last:first).toLowerCase()+'.';
 }
 function toggleBranchSort(){
   branchSort=branchSort==='place'?'time':'place';
@@ -172,15 +188,8 @@ function renderMap(){
   if(nh){const b=document.createElement('button');b.className='showhid';b.dataset.showhid='1';b.textContent=state.conv.ui.showHidden?'Hide the hidden branches again':`Show ${nh} hidden branch${nh>1?'es':''}`;tree.appendChild(b)}
   const nThreads=Object.keys(state.conv.threads).length;
   const any=fold.length>0,ta=$('#treeAll'),ts=$('#treeSort'),td=$('#treeDir'),has=nThreads>1,canSort=nThreads>2;
-  if(ts){ts.style.display=canSort?'':'none';ts.textContent=branchSort==='place'?'By place':'By time';
-    ts.title=branchSort==='place'?'Sorted by position in the document or thread. Click to sort by time created.':'Sorted by time created. Click to sort by position in the document or thread.'}
-  if(td){
-    const forward=branchDir==='asc';
-    const [first,last]=branchSort==='time'?['Oldest first','Newest first']:['From start','From end'];
-    td.style.display=canSort?'':'none';
-    td.textContent=forward?'↓ '+first:'↑ '+last;
-    td.title=(forward?first:last)+'. Switch to '+(forward?last:first).toLowerCase()+'.';
-  }
+  ts.style.display=td.style.display=canSort?'':'none';
+  updateSortLabels(ts,td);
   ta.style.visibility=has?'':'hidden';ta.textContent=any?'Expand all':'Collapse all';
   ta.title=any?'Show every branch':'Collapse every thread to its top level, so the tree is easier to scan';
 }
