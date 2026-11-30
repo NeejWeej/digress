@@ -105,6 +105,14 @@ async def main():
         check('one marker, where the passage starts', markers == [1, 0], repr(markers))
         sent = str(await pg.evaluate("JSON.stringify(window.__calls[0])"))
         check('the model is told the pages and gets the whole passage', 'pp. 1–2' in sent and first2.strip()[:10] in sent, '')
+        # Redo on the first question opens a sibling about this exact cross-page passage.
+        original = pg.locator(f'.pane[data-tid="{t["id"]}"]')
+        await original.locator('.msg.assistant [data-act=redo]').click()
+        await pg.wait_for_function("""document.querySelectorAll('.dpage[data-page="1"] > sup.fn').length===2""")
+        assert await pg.locator('.dpage .anchor .anchor').count() == 0
+        sibling = await pg.evaluate("id=>Object.values(__digress.conv.threads).find(t=>t.anchorMsg==='DOC'&&t.id!==id).id", t['id'])
+        await pg.locator(f'.pane[data-tid="{sibling}"] [data-delb]').click()
+        await pg.locator('#mOk').click()
         # delete the branch: both pages lose the highlight
         await pg.locator('.pane:not([data-tid=doc]):not([data-tid=main]) [data-delb]').first.click(); await pg.locator('#mOk').click()
         await pg.wait_for_function("!document.querySelector('.dpage .anchor')", timeout=5000)

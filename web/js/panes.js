@@ -3,7 +3,7 @@ import { esc, trunc } from './text.js';
 import { isDocBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
-  state, app, paneEls, gutEls, msgCache, streaming, $, ic, qid, T, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
+  state, app, paneEls, gutEls, msgCache, streaming, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
   STARTERS, effortLabel, modelLabel, sysPrompt, quickList, resetThreadIdx,
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
@@ -57,7 +57,7 @@ export function createPanes() {
   const versionsOf = (...a) => app.versionsOf(...a);
 /* ---------- message elements ---------- */
 function anchorsKey(m){return branchesOn(m.id).map(t=>t.id+t.title+(t.resolved?'r':'')+(hiddenNow(t.id)?'h':'')).join(',')}
-function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${m.role==='user'?editKeep(m.id)+versionsOf(m.id).length:m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'&&T(m.fromThread)?T(m.fromThread).title:''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
+function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${m.role==='user'?editKeep(m.id)+versionsOf(m.id).length:m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
@@ -65,7 +65,7 @@ function msgEl(m){
   if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vs=versionsOf(m.id);
     if(eb!=='busy'||vs.length>1)el.insertAdjacentHTML('beforeend',`<div class="uact${vs.length>1?' has-v':''}">${vs.length>1?`<button class="vchip" data-vers="${esc(m.id)}" title="This question was asked more than once from here. Open the other versions side by side.">${ic('versions')}${vs.length} versions</button>`:''}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
   else if(m.role==='note'){
-    const src=T(m.fromThread);el.style.setProperty('--c',src?color(src):'var(--faint)');
+    const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
     if(src)el.querySelector('.nl').textContent=src.title;
     const body=el.querySelector('.body');

@@ -1452,6 +1452,7 @@ sup.fn.res{background:transparent;color:var(--c);box-shadow:inset 0 0 0 1.3px va
 .docpane.snipping .textLayer,.docpane.snipping .dpage sup.fn{pointer-events:none}
 .snipbox{position:absolute;z-index:4;pointer-events:none;border:2px solid var(--accent,#3f8fd2);background:color-mix(in srgb,var(--accent,#3f8fd2) 12%,transparent);border-radius:3px}
 .dregion{position:absolute;z-index:1;pointer-events:none;border:2px solid var(--c);border-radius:3px;background:color-mix(in srgb,var(--c) 6%,transparent)}
+.text-snip>sup.fn{pointer-events:auto;vertical-align:top}
 .dregion.res{border-style:dashed;opacity:.6}
 .dregion.flash{animation:pgflash 1.1s ease 2}
 .ph [data-act=snip].on{background:var(--panel-2);color:var(--accent,var(--ink))}

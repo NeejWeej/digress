@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, base64, json, struct, sys, zlib
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, frames, quiet, soon, OUT
+from common import launch_args, goto_app, booted, frames, quiet, soon, OUT, answered
 
 fails = []
 def check(name, ok, detail=''):
@@ -36,6 +36,10 @@ Foxtrot golf hotel india.
 | one | two |
 
 Kilo lima mike.
+
+$$a^2 + b^2 = c^2$$
+
+A paragraph with enough words to wrap across lines when its pane becomes narrow.
 
 Filler paragraph 0 with words to make the document long.\n\nFiller paragraph 1 with words to make the document long.\n\nFiller paragraph 2 with words to make the document long.\n\nFiller paragraph 3 with words to make the document long.\n\nFiller paragraph 4 with words to make the document long.\n\nFiller paragraph 5 with words to make the document long.\n\nFiller paragraph 6 with words to make the document long.\n\nFiller paragraph 7 with words to make the document long.\n\nFiller paragraph 8 with words to make the document long.\n\nFiller paragraph 9 with words to make the document long.\n\nFiller paragraph 10 with words to make the document long.\n\nFiller paragraph 11 with words to make the document long.\n\nFiller paragraph 12 with words to make the document long.\n\nFiller paragraph 13 with words to make the document long.\n\nFiller paragraph 14 with words to make the document long.\n\nFiller paragraph 15 with words to make the document long.\n\nFiller paragraph 16 with words to make the document long.\n\nFiller paragraph 17 with words to make the document long.\n\nFiller paragraph 18 with words to make the document long.\n\nFiller paragraph 19 with words to make the document long.\n\nFiller paragraph 20 with words to make the document long.\n\nFiller paragraph 21 with words to make the document long.\n\nFiller paragraph 22 with words to make the document long.\n\nFiller paragraph 23 with words to make the document long.\n\nFiller paragraph 24 with words to make the document long.\n\nFiller paragraph 25 with words to make the document long.\n\nFiller paragraph 26 with words to make the document long.\n\nFiller paragraph 27 with words to make the document long.\n\nFiller paragraph 28 with words to make the document long.\n\nFiller paragraph 29 with words to make the document long.\n\nFiller paragraph 30 with words to make the document long.\n\nFiller paragraph 31 with words to make the document long.\n\nFiller paragraph 32 with words to make the document long.\n\nFiller paragraph 33 with words to make the document long.\n\nFiller paragraph 34 with words to make the document long.\n\nFiller paragraph 35 with words to make the document long.\n\nFiller paragraph 36 with words to make the document long.\n\nFiller paragraph 37 with words to make the document long.\n\nFiller paragraph 38 with words to make the document long.\n\nFiller paragraph 39 with words to make the document long.\n\nFiller paragraph 40 with words to make the document long.\n\nFiller paragraph 41 with words to make the document long.\n\nFiller paragraph 42 with words to make the document long.\n\nFiller paragraph 43 with words to make the document long.\n\nFiller paragraph 44 with words to make the document long.\n\nFiller paragraph 45 with words to make the document long.\n\nFiller paragraph 46 with words to make the document long.\n\nFiller paragraph 47 with words to make the document long.\n\nFiller paragraph 48 with words to make the document long.\n\nFiller paragraph 49 with words to make the document long.\n\nFiller paragraph 50 with words to make the document long.\n\nFiller paragraph 51 with words to make the document long.\n\nFiller paragraph 52 with words to make the document long.\n\nFiller paragraph 53 with words to make the document long.\n\nFiller paragraph 54 with words to make the document long.\n\nFiller paragraph 55 with words to make the document long.\n\nFiller paragraph 56 with words to make the document long.\n\nFiller paragraph 57 with words to make the document long.\n\nFiller paragraph 58 with words to make the document long.\n\nFiller paragraph 59 with words to make the document long.
 
@@ -82,6 +86,64 @@ async def ask(pg, q):
     await pg.locator('#popIn').fill(q); await pg.keyboard.press('Enter')
     await soon(pg, f"!!window.__chatBodies && {ASKED}.length > {n}", timeout=15000)
 
+async def check_reflow(browser, errs):
+    pg = await browser.new_page(viewport={'width': 1400, 'height': 900})
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    await pg.add_init_script(SEED + FAKE)
+    await goto_app(pg); await booted(pg)
+    # Drag a real box around a centered equation. Opening a branch can
+    # already resize the pane. Compare the cover against the ink itself.
+    formula = pg.locator(f'{DOC} .math.display .katex-base').first
+    await formula.scroll_into_view_if_needed()
+    await pg.evaluate('document.fonts.ready')
+    ink = await formula.bounding_box()
+    await drag(pg, ink['x'] - 4, ink['y'] - 3,
+               ink['x'] + ink['width'] + 7, ink['y'] + ink['height'] + 3)
+    await ask(pg, 'This equation?')
+    await quiet(pg)
+    tid = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+    overlay = pg.locator(f'{DOC} .text-snip[data-tid="{tid}"]')
+    docbody = pg.locator(f'{DOC} .docbody')
+    def alignment():
+        return overlay.evaluate("""box=>{
+            const cover=box.getBoundingClientRect();
+            const ink=box.parentElement.querySelector('.math.display .katex-base').getBoundingClientRect();
+            return [cover.x-ink.x,cover.width-ink.width];
+        }""")
+    for width in [350, 580]:
+        await docbody.evaluate("(el,w)=>{el.style.width=w+'px';el.style.maxWidth='none'}", width)
+        await frames(pg, 2)
+        left, extra = await alignment()
+        assert abs(left + 4) < 3 and abs(extra - 11) < 3, (width, left, extra)
+    # Previously saved, uncapped snapshots carry the same size information.
+    await pg.evaluate("""async id=>{
+      const {state,app}=await import('./js/state.js');
+      delete state.conv.threads[id].anchorBox.captureWidth;
+      app.renderDocPane(true);
+    }""", tid)
+    await docbody.evaluate("el=>el.style.width='350px'")
+    await frames(pg, 2)
+    assert abs((await alignment())[0] + 4) < 3
+
+    paragraph = pg.locator(f'{DOC} p', has_text='A paragraph with enough words')
+    await paragraph.scroll_into_view_if_needed()
+    word = await paragraph.evaluate("""p=>{
+      const r=document.createRange(), t=p.firstChild, i=t.textContent.indexOf('enough words');
+      r.setStart(t,i);r.setEnd(t,i+12);return r.getBoundingClientRect().toJSON()
+    }""")
+    await drag(pg, word['left']-1, word['top'], word['right']+1, word['bottom'])
+    await ask(pg, 'These words?')
+    await quiet(pg)
+    text_id = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+    text_box = pg.locator(f'{DOC} .text-snip[data-tid="{text_id}"]')
+    original = await pg.evaluate("id=>__digress.conv.threads[id].anchorBox.captureWidth", text_id)
+    await docbody.evaluate("el=>el.style.width='230px'")
+    await text_box.wait_for(state='hidden')
+    assert 'enough words' in await pg.locator(f'{DOC} .anchor[data-tid="{text_id}"]').first.inner_text()
+    await docbody.evaluate("(el,w)=>el.style.width=w+'px'", original)
+    await text_box.wait_for(state='visible')
+    await pg.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(**launch_args())
@@ -121,6 +183,17 @@ async def main():
         check('…with its text and where it is (anchorRange)', bool(shot) and 'Alpha' in shot.get('regionText', '') and bool(shot.get('anchorRange')), shot)
         if shot:
             check('the box’s text is marked in the document', 'Alpha bravo' in (await pg.evaluate(f"[...document.querySelectorAll('{DOC} .anchor[data-tid={shot['id']}]')].map(a => a.textContent).join(' ')")))
+
+        assert shot
+        snippet = pg.locator(f'{DOC} .docbody > .dregion[data-tid="{shot["id"]}"]')
+        check('Markdown snips retain a translucent region at their source', await snippet.count() == 1)
+        # Redo the first question about the snip. Both versions have precisely the same passage.
+        await answered(pg, pg.locator(f'.pane[data-tid="{shot["id"]}"] .msg.assistant [data-act=redo]').click())
+        siblings = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).map(t=>t.id)")
+        assert len(siblings) == 2
+        for tid in siblings:
+            check('each version gets its own inline footnote immediately', await pg.locator(f'{DOC} sup.fn[data-tid="{tid}"]').count() == 1)
+        check('one underline for both versions', await pg.locator(f'{DOC} .anchor .anchor').count() == 0)
 
         # 2. a box over the table
         await pg.locator(f'{DOC} table').scroll_into_view_if_needed()
@@ -180,6 +253,37 @@ async def main():
         check('…with its words', 'Target xray yankee zulu' in await pg.evaluate(LAST_TEXT))
         sent = await pg.evaluate(ASKED + ".at(-1).messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(p => p.type === 'image').data")
         open(OUT + '/doc_snip_anywhere_zoomed.png', 'wb').write(base64.b64decode(sent))
+        # A short box in the blank end of a text line captures no word centers.
+        # The saved box alone must still give it a clickable source after reload.
+        await target.scroll_into_view_if_needed()
+        tp = await target.bounding_box()
+        x = tp['x'] + tp['width'] - 24
+        await drag(pg, x, tp['y'] + 2, x + 16, tp['y'] + 18)
+        await ask(pg, 'Empty part of the line?')
+        await quiet(pg)
+        empty = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorShot&&!t.anchorRange&&!t.anchorAt)")
+        assert empty and empty.get('anchorBox')
+        await pg.reload(); await booted(pg)
+        badge = pg.locator(f'{DOC} .text-snip sup.fn[data-tid="{empty["id"]}"]')
+        await badge.click()
+        check('a wordless snip still opens from its document marker after reload',
+              await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg').is_visible())
+        region = pg.locator(f'{DOC} .text-snip[data-tid="{empty["id"]}"]')
+        visible_cover = await region.bounding_box()
+        line = await target.bounding_box()
+        assert visible_cover and visible_cover['height'] > 5 and visible_cover['width'] > 5
+        assert line['y'] <= visible_cover['y'] + visible_cover['height']/2 <= line['y'] + line['height']
+        # Older wordless snips retained the screenshot but no location. Never imply
+        # that their origin was the last paragraph by appending a footnote there.
+        await pg.evaluate("""async id=>{
+          const {state,app}=await import('./js/state.js');
+          delete state.conv.threads[id].anchorBox;
+          app.renderDocPane(true);
+        }""", empty['id'])
+        assert not await pg.locator(f'{DOC} sup.fn[data-tid="{empty["id"]}"]').count()
+        assert await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg img').count() == 1
+        await pg.close()
+        await check_reflow(b, errs)
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

@@ -1,6 +1,7 @@
 // Document mode: PDF.js rendering, Markdown/article reader, reading mark, document tools,
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
 import { esc, trunc, pdfTitleOk, plain } from './text.js';
+import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
 import { textWalker, nonWs, flatLen, charPos, charAt } from './anchors.js';
 import {
   isDocBranch, isWholePage, docImgRefOf, pageText as pageTextOf,
@@ -330,6 +331,7 @@ function renderDocPane(force){
   const wrap=el.querySelector('.docwrap');
   const ready=!!(docState.loaded||docState.pdfReady);
   if(!force&&wrap.dataset.key===docState.key+(ready?'L':'')+(docState.error?'E':'')){updateDocHeader();return}
+  wrap.__clearSnips?.();delete wrap.__clearSnips;
   wrap.dataset.key=docState.key+(ready?'L':'')+(docState.error?'E':'');
   if(docState.error){
     wrap.innerHTML=`<div class="docerr"></div>`;const box=wrap.firstChild;box.textContent=docState.error.message||String(docState.error);
@@ -347,7 +349,7 @@ function renderDocPane(force){
   else{
     const st=el.querySelector('.pb').scrollTop;
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
-    renderRich(b,docState.text,true,{doc:true});articleFigures(b);docImages(b);applyDocAnchorsText(b);renderMermaid(b);
+    renderRich(b,docState.text,true,{doc:true});articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
     articleBar(wrap,b);
     el.querySelector('.pb').scrollTop=st;
     placeMark();resumeDoc();setTimeout(offerMark,300);
@@ -563,25 +565,31 @@ function renderPdfPage(i,force){
 }
 function docMarker(t){const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',color(t));s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s}
 function applyDocAnchorsPdf(pg,tl,pageIdx){
-  const used=[];delete pg.dataset.cont;
+  const used=[], passages=new Map();delete pg.dataset.cont;
   // the rest of a passage that started on an earlier page: highlighted here, its marker stays where it starts
   for(const t of docBranches().filter(t=>t.anchorEnd&&t.anchorPage<pageIdx&&t.anchorEnd.page>=pageIdx)){
     const lastPg=t.anchorEnd.page===pageIdx,e=lastPg?t.anchorEnd.e:flatLen(tl),s0=lastPg&&t.anchorEnd.s>0?t.anchorEnd.s:0;
-    if(e>s0&&wrapText(tl,'',{...t,anchorRange:{s:s0,e}},{noMarker:true}))pg.dataset.cont='1';
+    if(e>s0&&wrapText(tl,'',{...t,anchorRange:{s:s0,e}},{noMarker:true,passages}))pg.dataset.cont='1';
   }
   for(const t of docBranches().filter(t=>t.anchorPage===pageIdx)){
     let y=6;
     if(t.anchorRegion){
       const r=t.anchorRegion;
       if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion'+(t.resolved?' res':'');d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
-    }else{const first=wrapText(tl,t.anchorText,t,{noMarker:true});if(first)y=first.getBoundingClientRect().top-pg.getBoundingClientRect().top}
+    }else{const first=wrapText(tl,t.anchorText,t,{noMarker:true,passages});if(first)y=first.getBoundingClientRect().top-pg.getBoundingClientRect().top}
     while(used.some(u=>Math.abs(u-y)<18))y+=18;used.push(y);
     const m=docMarker(t);m.style.top=Math.max(0,y)+'px';m.dataset.y1=Math.max(0,y)/docView.scale;pg.appendChild(m);
   }
 }
-function applyDocAnchorsText(root){for(const t of docBranches()){
-  if(t.anchorShot){if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t);continue}   // a snip: its text, where there was some
-  if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t)}}
+function applyDocAnchorsText(root){
+  const branches=docBranches(), opts={passages:new Map()};
+  for(const t of branches){
+    if(t.anchorShot){
+      if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t,opts);
+    }else if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t,opts);
+  }
+  return drawSnipBoxes(root,branches,docMarker);
+}
 async function refreshDocAnchors(page){
   if(!state.conv.doc||!docViewReady())return;
   const el=paneEls.get('doc');if(!el)return;
@@ -831,12 +839,16 @@ function goToEarlier(fromMid,quote){
   });
 }
 async function revealDocAnchor(t,quiet){
+  if(t.anchorShot&&!t.anchorBox&&!t.anchorRange&&!t.anchorAt){
+    if(!quiet)app.toast('This snip was saved without a document location.');
+    return;
+  }
   openDocPane();await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el)return;const pb=el.querySelector('.pb');
   if(!quiet)rememberSpot(el);
   if(docState.kind==='pdf'){await scrollDocToPage(t.anchorPage+1,false);await renderPdfPage(t.anchorPage+1)}
   requestAnimationFrame(()=>{
-    const a=el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`.dimg sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);if(!a)return;
+    const a=el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);if(!a)return;
     if(t.anchorImg&&isWholePage(t.anchorImg)){const w=a.closest('.dimg');if(w){w.classList.remove('flash');void w.offsetWidth;w.classList.add('flash')}}
     pb.scrollBy({top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
     revealPane('doc');
@@ -1283,7 +1295,7 @@ async function shotDocRegion(body,r){
   await loadRasterizer();
   const b=body.getBoundingClientRect(),T_=b.top+r.y,B_=T_+r.h,L=b.left+r.x,R_=L+r.w;
   const hit=(q)=>q.bottom>=T_&&q.top<=B_&&q.right>=L&&q.left<=R_;
-  const kids=[...body.children].filter(c=>!c.classList.contains('snipbox')&&hit(c.getBoundingClientRect()));
+  const kids=snipBlocks(body).filter(c=>hit(c.getBoundingClientRect()));
   if(!kids.length)throw new Error('There’s nothing in that box.');
   const swap=new Map();   // img in the document → the kept copy's URL
   for(const w of body.querySelectorAll('.dimg')){
