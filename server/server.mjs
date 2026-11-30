@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { boundedBytes, HOSTED_LIMIT, shareId } from '../web/js/hosted-share.js';
 // Digress server: serves the app, keeps your data on disk, and relays model calls to Claude
 // (through the Claude Code CLI on your subscription, or the Anthropic API with a key).
 // No dependencies; needs Node 22.5 or newer (uses built-in node:sqlite). Configuration comes from the environment or a .env file.
 //
 //   GET  /api/health                   {app:'digress', search:true, llm:bool, provider, providers, web:bool, why}
+//   POST /api/share                    encrypted snapshot -> {id, expires} (when publishing is configured)
 //   GET  /api/models                   {models:[[id,label]], defaultLabel, default, chosen}
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
 //   GET /api/connections               the model providers and how each is connected (never a key, only its last 4)
@@ -25,6 +25,7 @@ import { boundedBytes, HOSTED_LIMIT, shareId } from '../web/js/hosted-share.js';
 //   POST /api/files?type=...           raw body -> {id}
 //   GET|DELETE /api/files/:id
 
+import { boundedBytes, HOSTED_LIMIT, shareId } from '../web/js/hosted-share.js';
 import http from 'node:http';
 import { promises as fs, createReadStream, readFileSync, existsSync, watch } from 'node:fs';
 import path from 'node:path';
