@@ -591,7 +591,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   const r4=(v)=>Math.round(v*1e4)/1e4;
   if(isDoc&&img&&img.region){const g=img.region;t.anchorRegion={x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)};if(img.regionText)t.regionText=img.regionText}
   if(isDoc&&img&&img.image){const g=img.image;t.anchorImg={key:g.key,n:g.n,x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)}}
-  if(img?.diagram){t.anchorDiagram=img.diagram;if(img.shot){t.anchorShot=img.shot;t.regionText=img.regionText}}
+  if(img?.diagram){t.anchorDiagram=img.diagram;if(img.diagramEdits)t.anchorDiagramEdits=img.diagramEdits;if(img.shot){t.anchorShot=img.shot;t.regionText=img.regionText}}
   if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near}
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(anchorText,40):'Side question';t.autoTitle=!anchorText}
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];

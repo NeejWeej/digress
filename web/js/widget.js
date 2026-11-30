@@ -14,6 +14,7 @@
 // update(state, event) → state, optionally tick(state, dt) for animation. The page keeps the state as JSON, so a
 // widget killed for running too long, or redrawn with its reply, picks up where it was.
 import { app, ic, state } from './state.js';
+import { createDiagramEditor } from './diagram-adjust.js';
 import { sandboxWorker, libText } from './sandbox.js';
 
 // The engine as CommonJS (a classic worker in an opaque origin can't load ES modules): fetched here, each from this
@@ -335,7 +336,7 @@ export function createWidgets(host = {}) {
   DOMPurify.addHook('uponSanitizeElement', (n, d) => {
     if (!wgMode || d.tagName !== 'input') return;
     const t = (n.getAttribute && n.getAttribute('type') || '').toLowerCase();
-    if (t !== 'range' && t !== 'checkbox' && n.parentNode) n.parentNode.removeChild(n);
+    if (t !== 'range' && t !== 'checkbox' && t !== 'radio' && n.parentNode) n.parentNode.removeChild(n);
   });
   DOMPurify.addHook('afterSanitizeAttributes', (n) => {
     if (!wgMode || !n.attributes) return;
@@ -364,6 +365,11 @@ export function createWidgets(host = {}) {
         n.setAttribute('style', `${k}:${v};` + (n.getAttribute('style') || ''));
       }
     }
+    // The sanitizer strips supplied names and form owners. Only radios grouped by this widget's
+    // event id get a native group, so selecting a choice cannot uncheck a different widget's choice.
+    if (tag === 'input' && n.type === 'radio' && n.hasAttribute('data-input')) {
+      n.name = 'digress-radio-' + wgMode.ns + n.getAttribute('data-input');
+    }
     if (tag === 'button') n.setAttribute('type', 'button');
     if (tag === 'input' && n.getAttribute('type') === 'range' && !n.hasAttribute('step')) n.setAttribute('step', 'any');
     if ((n.hasAttribute('data-click') || n.hasAttribute('data-drag')) && !n.hasAttribute('tabindex') && !/^(button|input|select)$/.test(tag)) {
@@ -386,12 +392,16 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- drawing: patch the stage in place, so a drag or a slider isn't interrupted ---------- */
-  const keyOf = (n) => n.nodeType === 1 ? (n.getAttribute('data-drag') || n.getAttribute('data-click') || n.getAttribute('data-input') || n.id || '') : '';
+  const keyOf = (n) => {
+    if (n.nodeType !== 1) return '';
+    if (n.tagName === 'INPUT' && n.type === 'radio') return JSON.stringify(['radio', n.name, n.value]);
+    return n.getAttribute('data-drag') || n.getAttribute('data-click') || n.getAttribute('data-input') || n.id || '';
+  };
   function morph(a, b) {
     for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
     for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
     if (a.tagName === 'INPUT') {
-      if (a.type === 'checkbox') a.checked = b.hasAttribute('checked');
+      if (a.type === 'checkbox' || a.type === 'radio') a.checked = b.hasAttribute('checked');
       else if (b.hasAttribute('value') && document.activeElement !== a && a.value !== b.getAttribute('value')) a.value = b.getAttribute('value');
     }
     morphKids(a, b);
@@ -453,7 +463,9 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- the boxes ---------- */
-  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+
+  const editDiagram = createDiagramEditor({ ...host, mountPreview, sweep, readState: box => live.get(+box.dataset.wg)?.state });
 
   function makeBox(src, final) {
     const box = document.createElement('div');
@@ -468,6 +480,18 @@ export function createWidgets(host = {}) {
     });
     if (!final) box.dataset.done = '0';
     return box;
+  }
+
+  // Preview state belongs to one working session. Seed the first preview from the live controls.
+  function mountPreview(container, src, session, initialState, candidate = false) {
+    const key = ['adjust', session, src].join('\u0001');
+    if (!SAVED.has(key) && initialState != null) save(key, initialState);
+    const box = makeBox(src, true);
+    box.hidden = candidate;
+    if (candidate) container.append(box); else container.replaceChildren(box);
+    sweep();
+    const widget = startBox(box, key);
+    return { box, ready: widget.chain };
   }
 
   function sweep() {
@@ -500,19 +524,23 @@ export function createWidgets(host = {}) {
 
   function startBox(box, key, fresh = false) {
     box.dataset.done = '1';
-    const src = srcOf.get(box) || '';
-    const id = nextId++;
-    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
     const msg = box.closest('.msg.assistant[data-mid]');
     if (msg && state.conv?.msgs[msg.dataset.mid] && !state.conv.msgs[msg.dataset.mid].pending) {
       box.dataset.sourceMid = msg.dataset.mid;
       box.dataset.diagram = [...msg.querySelectorAll('.wg-box,.wg-away')].indexOf(box) + 1;
+      const edited = state.conv.msgs[msg.dataset.mid].diagramEdits?.[box.dataset.diagram];
+      if (edited) { srcOf.set(box, edited); key = keyOfBox(box); }
     }
+    const src = srcOf.get(box) || '';
+    const id = nextId++;
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
+    box.querySelector('[data-wga=adjust]').hidden = !box.dataset.sourceMid;
     box.querySelector('.wg-ask').hidden = !box.dataset.sourceMid;
     box.dataset.wg = id;
     live.set(id, w);
     observe(box);
     send(w, 'open');
+    return w;
   }
 
   /* ---------- the reader's input → events ---------- */
@@ -600,6 +628,12 @@ export function createWidgets(host = {}) {
       app.setDraft(pane.dataset.tid, `The interactive diagram that starts “${first.trim().slice(0, 40)}” stopped with an error:\n${box.dataset.err || ''}\nPlease send a corrected version of just that widget.`);
       ta.focus();
       ta.setSelectionRange(ta.value.length, ta.value.length);
+      return;
+    }
+    if (a.dataset.wga === 'adjust') {
+      if (!state.conv?.msgs[box.dataset.sourceMid]) return;
+      if (big?.box === box) unfull();
+      editDiagram(box, srcOf.get(box));
       return;
     }
     if (a.dataset.wga === 'ask') {

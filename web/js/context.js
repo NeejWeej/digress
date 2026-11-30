@@ -252,6 +252,9 @@ export function buildContext(env, tid, excludeMid, opts) {
     }
     return false;
   };
+  // A diagram branch keeps the version the reader actually asked about, including the original.
+  const frozen = new Map();
+  for (const [, branch] of seq) if (branch?.anchorDiagram) frozen.set(branch.anchorMsg, branch.anchorDiagramEdits);
   let lastQ = '';
   seq.forEach(([m, pre], i) => {
     if (m.id === excludeMid) return;
@@ -263,6 +266,8 @@ export function buildContext(env, tid, excludeMid, opts) {
     }
     if (m.role === 'assistant' && (!c || m.pending)) return;
     if (m.role === 'assistant') {
+      const edits = frozen.has(m.id) ? frozen.get(m.id) : m.diagramEdits;
+      for (const [index, src] of Object.entries(edits || {})) c += prompts.adjust.kept(index, src);
       const refs = reportedRefs(m.sources);
       const item = refs.length ? { id: m.id, handle: 'S' + (lists.length + 1), question: trunc(lastQ, 160), refs } : null;
       if (item) lists.push(item);
