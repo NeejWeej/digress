@@ -793,7 +793,7 @@ function openDocShotPop(body,r,anchorEl){
 }
 function openDiagramPop(box,button){
   const stage=box.querySelector('.wg-stage'),diagram=Number(box.dataset.diagram);
-  const values=[...stage.querySelectorAll('input,select')].filter(el=>el.getClientRects().length).map(el=>{
+  const values=[...stage.querySelectorAll('input,select')].filter(el=>el.getClientRects().length && (el.type!=='radio'||el.checked)).map(el=>{
     const label=el.getAttribute('aria-label')||el.closest('label')?.innerText||el.dataset.input||el.type;
     return label.trim()+': '+(el.type==='checkbox'?el.checked:el.value);
   });

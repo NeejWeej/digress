@@ -23,6 +23,11 @@ async def main():
                   : question === 'abandoned' ? `function init(){return {clicked:false}}
                     function update(s,e){if(e.type==='click' && e.id==='toggle') s.clicked=!s.clicked}
                     function view(s){return '<button data-click="toggle">'+(s.clicked?'changed':'abandoned')+'</button>'}`
+                  : question === 'choices' ? `function init(){return {n:8}}
+                    function view(s){return '<svg viewBox="0 0 330 175"><text>'+s.n+' flips</text></svg>'
+                      + [8,16].map(n=>'<label><input type="radio" name="streak-length" data-input="n" value="'+n+'" '+(n===s.n?'checked':'')+'>'+n+'</label>').join('')}
+                    function update(s,e){if(e.type==='input' && e.id==='n') s.n=Number(e.value)}
+                    // `+'long source line '.repeat(100)
                   : 'function view(){return "<p>'+question+'</p>"}';
                 return {text:JSON.stringify({source, explanation:'workshop-only '+question+' '+currentDiagram.length})};
               }};
@@ -52,6 +57,19 @@ async def main():
             await ask('broken')
             await expect(editor.get_by_role('status')).to_contain_text('invalid preview')
             await expect(stage).to_have_text('abandoned')
+            # With both radios outside any form, a reused name would clear this unrelated selection.
+            await pg.evaluate('() => { const r=document.createElement("input"); r.type="radio";r.name="streak-length";r.id="outside-choice";r.checked=true;document.body.append(r); }')
+            await ask('choices')
+            await expect(stage.locator('svg')).to_have_text('8 flips')
+            width = await stage.evaluate('el=>el.clientWidth')
+            await editor.locator('[data-wga=code]').tap()
+            assert await stage.evaluate('el=>el.clientWidth') == width
+            await stage.get_by_text('16', exact=True).tap()
+            await expect(stage.locator('svg')).to_have_text('16 flips')
+            await expect(pg.locator('#outside-choice')).to_be_checked()
+            await expect(stage.get_by_role('radio', name='16')).to_be_checked()
+            await expect(stage.get_by_role('radio', name='8', exact=True)).not_to_be_checked()
+            await editor.get_by_text('Undo', exact=True).tap()
             await ask('accepted')
             await expect(stage).to_have_text('accepted')
             await editor.get_by_text('Undo', exact=True).tap()

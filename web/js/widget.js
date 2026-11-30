@@ -336,7 +336,7 @@ export function createWidgets(host = {}) {
   DOMPurify.addHook('uponSanitizeElement', (n, d) => {
     if (!wgMode || d.tagName !== 'input') return;
     const t = (n.getAttribute && n.getAttribute('type') || '').toLowerCase();
-    if (t !== 'range' && t !== 'checkbox' && n.parentNode) n.parentNode.removeChild(n);
+    if (t !== 'range' && t !== 'checkbox' && t !== 'radio' && n.parentNode) n.parentNode.removeChild(n);
   });
   DOMPurify.addHook('afterSanitizeAttributes', (n) => {
     if (!wgMode || !n.attributes) return;
@@ -365,6 +365,11 @@ export function createWidgets(host = {}) {
         n.setAttribute('style', `${k}:${v};` + (n.getAttribute('style') || ''));
       }
     }
+    // The sanitizer strips supplied names and form owners. Only radios grouped by this widget's
+    // event id get a native group, so selecting a choice cannot uncheck a different widget's choice.
+    if (tag === 'input' && n.type === 'radio' && n.hasAttribute('data-input')) {
+      n.name = 'digress-radio-' + wgMode.ns + n.getAttribute('data-input');
+    }
     if (tag === 'button') n.setAttribute('type', 'button');
     if (tag === 'input' && n.getAttribute('type') === 'range' && !n.hasAttribute('step')) n.setAttribute('step', 'any');
     if ((n.hasAttribute('data-click') || n.hasAttribute('data-drag')) && !n.hasAttribute('tabindex') && !/^(button|input|select)$/.test(tag)) {
@@ -387,12 +392,16 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- drawing: patch the stage in place, so a drag or a slider isn't interrupted ---------- */
-  const keyOf = (n) => n.nodeType === 1 ? (n.getAttribute('data-drag') || n.getAttribute('data-click') || n.getAttribute('data-input') || n.id || '') : '';
+  const keyOf = (n) => {
+    if (n.nodeType !== 1) return '';
+    if (n.tagName === 'INPUT' && n.type === 'radio') return JSON.stringify(['radio', n.name, n.value]);
+    return n.getAttribute('data-drag') || n.getAttribute('data-click') || n.getAttribute('data-input') || n.id || '';
+  };
   function morph(a, b) {
     for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
     for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
     if (a.tagName === 'INPUT') {
-      if (a.type === 'checkbox') a.checked = b.hasAttribute('checked');
+      if (a.type === 'checkbox' || a.type === 'radio') a.checked = b.hasAttribute('checked');
       else if (b.hasAttribute('value') && document.activeElement !== a && a.value !== b.getAttribute('value')) a.value = b.getAttribute('value');
     }
     morphKids(a, b);
