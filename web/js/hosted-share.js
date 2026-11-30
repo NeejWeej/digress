@@ -1,7 +1,7 @@
 // Hosted snapshots store IV + AES-GCM ciphertext. Only the URL fragment carries the key.
 import { FILE_MAX_DECODED, fromBase64Url, gzipBytes, gunzipBytesCapped, toBase64Url } from './share.js';
 
-export const HOSTED_LIMIT = 5 * 1024 * 1024;
+export const HOSTED_LIMIT = 15 * 1024 * 1024;
 export const shareId = /^[a-f0-9]{32}$/;
 export function hostedParts(hash) {
   return /^#snapshot=([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(hash);
@@ -12,7 +12,7 @@ export async function sealSnapshot(file) {
   if (new Blob([text]).size > FILE_MAX_DECODED) throw new Error('Snapshot exceeds the import size limit.');
   const gz = await gzipBytes(text);
   const size = gz.length + 28; // 12 byte IV and 16 byte authentication tag
-  if (size > HOSTED_LIMIT) throw new Error(`Encrypted snapshot exceeds the 5 MiB limit (${size.toLocaleString()} bytes).`);
+  if (size > HOSTED_LIMIT) throw new Error(`Encrypted snapshot exceeds the ${HOSTED_LIMIT / 1024 ** 2} MiB limit (${size.toLocaleString()} bytes).`);
   const key = crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const aes = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);

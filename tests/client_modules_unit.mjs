@@ -389,6 +389,7 @@ await test('encrypted snapshots authenticate contents and expire in storage', as
     headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + token } }), env);
   assert.equal((await upload(body, 'wrong')).status, 401);
   assert.equal(stored, undefined);
+  assert.equal((await upload(new Uint8Array(15 * 1024 * 1024), 'unit-test')).status, 201);
   assert.equal((await upload(new Uint8Array(HOSTED_LIMIT + 1), 'unit-test')).status, 413);
   const response = await upload(body, 'unit-test');
   const receipt = await response.json();
