@@ -53,7 +53,7 @@ async def main():
             errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
             await goto_site(pg, site); await booted(pg); await pg.wait_for_function(PDF_DRAWN_JS)
             conv = await pg.evaluate("(()=>{const c=__digress.conv;return {title:c.title,threads:Object.keys(c.threads).length,msgs:Object.keys(c.msgs).length,doc:!!c.doc}})()")
-            check('a first visit opens the sample conversation, with its document and branches', conv['title'].startswith('Bayes') and conv['doc'] and conv['threads'] == 4, conv)
+            check('a first visit opens the sample conversation, with its document and branches', conv['title'].startswith('Bayes') and conv['doc'] and conv['threads'] == 5, conv)
             snip = await pg.evaluate("""(()=>{const c=__digress.conv,t=Object.values(c.threads).find(t=>t.anchorRegion);if(!t)return null;
               const a=(c.order[t.id]||[]).map(id=>c.msgs[id]).find(m=>m.role==='assistant');return {page:t.anchorPage,text:t.regionText||'',reply:a?(a.content||a.text||''):''}})()""")
             fp = await pg.evaluate("""(()=>{const c=__digress.conv,t=Object.values(c.threads).find(t=>/false-positive rate/.test(t.title||''));if(!t)return null;
@@ -257,6 +257,9 @@ async def main():
             await wb.scroll_into_view_if_needed(); await wb.locator('[data-wga=next]').click()
             await csp_pg.wait_for_function("()=>/Some are ill/.test(document.querySelector('.pane[data-tid=main] .wg-box .w-note').textContent)", timeout=10000)
             check('…and steps', True)
+            await wb.locator('[data-wga=ask]').click()
+            await csp_pg.wait_for_function("()=>document.querySelector('#popQ .pimg')?.naturalWidth>0", timeout=20000)
+            await csp_pg.keyboard.press('Escape')
             check('…without a CSP error', not csp_errs, csp_errs[:3])
             await csp_ctx.close()
 

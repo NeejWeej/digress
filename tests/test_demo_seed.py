@@ -18,7 +18,7 @@ async def main():
     with tempfile.TemporaryDirectory() as site:
         build_site(site)
         seed_path = os.path.join(site, 'demo', 'seed.json'); seed = json.load(open(seed_path))
-        old_id = next(iter(seed['files']))
+        old_id = next(id for id, f in seed['files'].items() if f['type'] == 'application/pdf')
         async with async_playwright() as p:
             b = await p.chromium.launch(**launch_args())
             pg = await b.new_page(viewport={'width': 1400, 'height': 900})

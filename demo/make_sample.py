@@ -176,6 +176,18 @@ async def build(b, takeaways, recording):
             await mta.fill('Can I play with these numbers myself?'); await answered(pg, mta.press('Enter'))
             await pg.wait_for_function("(()=>{const b=document.querySelector('.pane[data-tid=main] .wg-box');return b&&!b.classList.contains('wg-wait')})()", timeout=30000)
             must(not await pg.locator('.pane[data-tid=main] .wg-box.wg-bad').count() and await pg.locator('.pane[data-tid=main] .wg-box .wg-play').is_visible(), 'the widget in the sample did not start, or has no Play')
+            widget = pg.locator('.pane[data-tid=main] .wg-box')
+            for _ in range(3):
+                await widget.locator('[data-wga=next]').click()
+            await pg.wait_for_function("()=>document.querySelector('.wg-box .w-note')?.textContent.startsWith('Keep only the positives')")
+            await widget.locator('[data-wga=ask]').click()
+            await pg.wait_for_function("()=>document.querySelector('#popQ .pimg')?.naturalWidth>0")
+            await pg.locator('#popIn').fill('Why do 98 people test positive instead of 99?')
+            await answered(pg, pg.locator('#popGo').click())
+            diagram_tid = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorDiagram).id")
+            diagram_branch = pg.locator(f'.pane[data-tid="{diagram_tid}"]')
+            must('9 true positives' in await diagram_branch.inner_text(), 'missing prepared diagram answer')
+            await diagram_branch.locator('[data-act=close]').click()
             await pg.locator('.pane[data-tid=main] .pb').evaluate('e=>e.scrollTop=0'); await frames(pg)
             await soon(pg, "()=>__digress.sync.sent&&!document.querySelector('#status').textContent.includes('Saving')")
             await pg.wait_for_timeout(800)   # (deliberate: let the last saves and the layout land)
@@ -189,6 +201,13 @@ async def build(b, takeaways, recording):
             for c in convs.values(): print('conversation:', c['title'], '|', len(c['threads']), 'threads,', len(c['msgs']), 'messages')
             print(sum(k.startswith('cards/') for k in store), 'cards |', sum(k.startswith('index/') for k in store), 'index entries')
             conv = next(c for c in convs.values() if c.get('doc'))
+            shot = next(t['anchorShot'] for t in conv['threads'].values() if t.get('anchorDiagram'))
+            snapshot = await pg.evaluate("""async id => {
+              const res = await fetch('api/files/'+id);
+              if (!res.ok) throw new Error('Missing diagram snapshot');
+              return Array.from(new Uint8Array(await res.arrayBuffer()));
+            }""", shot['asset'])
+            with open(os.path.join(HERE, 'sample-diagram.png'), 'wb') as f: f.write(bytes(snapshot))
             must(conv['doc'].get('assetId'), 'the reading has no document file')
             must(not errs, f'page errors: {errs[:3]}')
             v = '.'.join(f"{c['id']}.{c['rev']}" for c in sorted(convs.values(), key=lambda c: c['id']))
@@ -201,7 +220,8 @@ async def build(b, takeaways, recording):
             # the sample conversations sit in a "Demo conversations" folder: it shows folders, and keeps them apart from a visitor's own
             for k, d in store.items():
                 if k.startswith(('convs/', 'meta/convs/')) and isinstance(d, dict): d['folder'] = 'Demo conversations'
-            seed = {'v': v, 'store': store, 'files': {pdf_id: {'type': 'application/pdf', 'src': 'demo/sample.pdf'}}}
+            seed = {'v': v, 'store': store, 'files': {pdf_id: {'type': 'application/pdf', 'src': 'demo/sample.pdf'},
+                    shot['asset']: {'type': shot['type'], 'src': 'demo/sample-diagram.png'}}}
             with open(SEED, 'w') as f: json.dump(seed, f, ensure_ascii=False, separators=(',', ':'))
             print('wrote', SEED, os.path.getsize(SEED), 'bytes')
 

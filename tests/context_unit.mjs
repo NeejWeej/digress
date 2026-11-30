@@ -87,6 +87,25 @@ test('prompt-cache prefix stability: system prompt is identical across main, rep
   assert.deepEqual(cMain.tools, [...DOC_TOOL_NAMES, 'suggest_card']);
 });
 
+test('a frozen diagram view enters only its branch and the general question names the same widget', () => {
+  const env = makeEnv(), c = env.conv;
+  c.order.main = ['u', 'r'];
+  c.msgs.u = {id:'u', role:'user', thread:'main', content:'Explain.'};
+  c.msgs.r = {id:'r', role:'assistant', thread:'main', content:'Two diagrams.'};
+  for (const id of ['frozen', 'general']) {
+    c.threads[id] = {id, parent:'main', anchorMsg:'r', anchorDiagram:2};
+    c.order[id] = [id];
+    c.msgs[id] = {id, role:'user', thread:id, content:'Why?'};
+  }
+  Object.assign(c.threads.frozen, {anchorShot:{asset:'saved-view',type:'image/png'},regionText:'Step 4'});
+  const context = id => buildContext(env, id).messages;
+  const frozen = context('frozen').at(-1).content;
+  assert.equal(frozen.find(p => p.type === 'image').ref.asset, 'saved-view');
+  assert.match(frozen[0].text, /diagram 2.*Step 4/s);
+  assert.match(context('general').at(-1).content, /diagram 2/);
+  for (const id of ['main', 'general']) assert.doesNotMatch(JSON.stringify(context(id)), /saved-view|Step 4/);
+});
+
 test('cardToolOf: suggest_card only with cards on, suggest not off (missing = on; auto is independent) and a tool-capable model', () => {
   const io = { llm: { supportsTools: true } };
   assert.deepEqual(cardToolOf({ cards: { on: true } }, io), ['suggest_card']);

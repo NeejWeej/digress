@@ -1230,14 +1230,57 @@ function imgMarker(w,t,i){
    drawn again the same. */
 const HTML_TO_IMAGE='https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js';
 const BLANK_PX='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+let rasterizer=null;
+function loadRasterizer(){
+  if(!rasterizer)rasterizer=loadScript(HTML_TO_IMAGE).catch(e=>{rasterizer=null;throw e});
+  return rasterizer;
+}
 let fontCssMemo=null;
 function docFontCss(node){
   const k=(document.documentElement.dataset.font||'default')+(node.querySelector('code,pre')?'+mono':'');   // the families it uses
   if(!fontCssMemo||fontCssMemo.k!==k)fontCssMemo={k,p:htmlToImage.getFontEmbedCSS(node).catch(e=>{fontCssMemo=null;console.warn('fonts not embedded in the snip',e);return ''})};
   return fontCssMemo.p;
 }
+// Freeze the sanitized stage synchronously, before loading the rasterizer or waiting for fonts.
+async function shotDiagram(box){
+  const stage=box.querySelector('.wg-stage'),copy=stage.cloneNode(true);
+  const width=stage.offsetWidth,height=stage.offsetHeight;
+  if(!width||!height)throw new Error('The diagram has no visible area.');
+  const backgroundColor=getComputedStyle(box).backgroundColor;
+  const shell=document.createElement('div');
+  shell.className=box.className;
+  shell.dataset.done='1';shell.inert=true;
+  shell.style.cssText='position:fixed;top:0;left:0;opacity:0;pointer-events:none;z-index:-1;margin:0;padding:0;border:0';
+  shell.style.width=width+'px';
+  const frame=document.createElement('div');
+  frame.style.cssText='position:relative;overflow:hidden';
+  frame.style.width=width+'px';frame.style.height=height+'px';
+  copy.style.width=width+'px';copy.style.height=height+'px';
+  copy.style.maxHeight='none';copy.style.overflow='visible';copy.style.contain='none';
+  copy.style.transform='translate('+(-stage.scrollLeft)+'px,'+(-stage.scrollTop)+'px)';
+  // html-to-image deep-clones SVG without resolving descendant styles. Freeze the actual paint and
+  // sizes, including theme colors, zoom and fullscreen, before the live widget can draw another step.
+  const originals=stage.querySelectorAll('svg,svg *');
+  copy.querySelectorAll('svg,svg *').forEach((el,i)=>{
+    const style=getComputedStyle(originals[i]);
+    for(const prop of ['fill','stroke','color','font-family','font-size','font-weight','stop-color']){
+      const value=style.getPropertyValue(prop);
+      if(value&&!value.includes('url('))el.style.setProperty(prop,value);
+    }
+    if(el.tagName.toLowerCase()==='svg'){
+      el.style.width=style.width;el.style.height=style.height;el.style.maxWidth='none';el.style.maxHeight='none';
+    }
+  });
+  shell.appendChild(frame);frame.appendChild(copy);document.body.appendChild(shell);
+  try{
+    await loadRasterizer();
+    const cv=await htmlToImage.toCanvas(frame,{pixelRatio:Math.min(2,IMG_MAX/Math.max(width,height)),
+      fontEmbedCSS:await docFontCss(copy),backgroundColor});
+    const blob=await encodeCanvas(cv);return {blob,type:blob.type,w:cv.width,h:cv.height};
+  }finally{shell.remove()}
+}
 async function shotDocRegion(body,r){
-  await loadScript(HTML_TO_IMAGE);
+  await loadRasterizer();
   const b=body.getBoundingClientRect(),T_=b.top+r.y,B_=T_+r.h,L=b.left+r.x,R_=L+r.w;
   const hit=(q)=>q.bottom>=T_&&q.top<=B_&&q.right>=L&&q.left<=R_;
   const kids=[...body.children].filter(c=>!c.classList.contains('snipbox')&&hit(c.getBoundingClientRect()));
@@ -1569,7 +1612,7 @@ window.addEventListener('message',async e=>{
     sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
     revealDocAnchor, linkPages, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
-    docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDocRegion,
+    docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
     docBoxText, docImageRec, ingestClip,
   };
 }

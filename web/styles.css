@@ -868,6 +868,8 @@ img.dg-node{-webkit-user-drag:none}
 .wg-stage .w-note{margin:6px 0;color:var(--muted);font-size:12.5px}
 .wg-stage .w-accent{color:var(--accent);fill:var(--accent);stroke:var(--accent)}
 .wg-bar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 2px;margin:4px -8px 0 0;user-select:none;-webkit-user-select:none}
+.wg-ask{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;min-height:32px}
+.wg-wait .wg-ask,.wg-bad .wg-ask{display:none}
 .wg-bar>*{flex:none}
 .wg-bar .ib{border:0;background:none;cursor:pointer;padding:0;width:26px;height:26px}
 .wg-bar .i{width:15px;height:15px}
