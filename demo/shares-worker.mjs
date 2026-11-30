@@ -20,6 +20,11 @@ export default {
         return Response.json({ id, expires: expiration * 1000 }, { status: 201 });
       }
       const id = path.slice('/shares/'.length);
+      if (request.method === 'DELETE' && shareId.test(id)) {
+        if (!env.UPLOAD_SECRET || request.headers.get('Authorization') !== 'Bearer ' + env.UPLOAD_SECRET) return error('Unauthorized', 401);
+        await env.SHARES.delete(id);
+        return new Response(null, { status: 204 });
+      }
       if (request.method !== 'GET' || !shareId.test(id)) return error('Unknown snapshot', 404);
       const { value, metadata } = await env.SHARES.getWithMetadata(id, 'arrayBuffer');
       if (!value || !metadata || metadata.expires <= Date.now()) return error('Snapshot unavailable or expired', 404);

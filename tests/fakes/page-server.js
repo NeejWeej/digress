@@ -80,7 +80,23 @@
     const method = (init.method || 'GET').toUpperCase();
     const p = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
     if (p[1] === 'health') { const ok = !!(await waitForModel()); return json({ app: 'digress', sharing: window.fakeSharing, llm: ok, provider: 'fake', providers: ok ? ['fake'] : [], web: true, tools: !!window.fakeTools, why: 'No fake model in this test.' }); }
-    if (p[1] === 'share' && method === 'POST' && window.fakeSharing?.publish) return json(await window.fakeShareUpload(init.body), 201);
+    if (p[1] === 'share') {
+      if (!window.fakeSharing?.publish) return json({error:'Hosted sharing is disabled.'}, 503);
+      const receipts = JSON.parse(localStorage.getItem('fakesrv:shares') || '{}');
+      if (method === 'GET') return json(Object.values(receipts).filter(s => s.expires > Date.now()));
+      if (method === 'POST') {
+        const receipt = await window.fakeShareUpload(init.body);
+        receipts[receipt.id] = {...receipt, bytes:init.body.size, title:decodeURIComponent(init.headers['X-Share-Title'])};
+        localStorage.setItem('fakesrv:shares', JSON.stringify(receipts));
+        return json(receipt, 201);
+      }
+      if (method === 'DELETE' && receipts[p[2]]) {
+        delete receipts[p[2]];
+        localStorage.setItem('fakesrv:shares', JSON.stringify(receipts));
+        return json({ok:true});
+      }
+      return json({error:'Unknown snapshot.'}, 404);
+    }
     // Connections: Claude Code on; a Gemini key can be added (gemini-test-key-0000000000 is the one Google "accepts")
     const conn = window.__fakeConn || (window.__fakeConn = { gemini: null });
     const gemModels = [['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']];

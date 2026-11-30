@@ -383,6 +383,7 @@ await test('encrypted snapshots authenticate contents and expire in storage', as
   const env = { UPLOAD_SECRET: 'unit-test', SHARES: {
     put(id, value, options) { stored = { id, value, ...options }; },
     getWithMetadata(id) { return stored?.id === id ? stored : {}; },
+    delete(id) { if (stored?.id === id) stored = undefined; },
   } };
   const root = 'https://example.org/shares';
   const upload = (body, token) => worker.fetch(new Request(root, { method: 'POST', body,
@@ -402,6 +403,14 @@ await test('encrypted snapshots authenticate contents and expire in storage', as
   await assert.rejects(openSnapshot(bytes, key), /damaged/);
   stored.metadata.expires = Date.now() - 1;
   assert.equal((await read()).status, 404);
+  const retire = token => worker.fetch(new Request(root + '/' + receipt.id, {
+    method: 'DELETE', headers: {Authorization:'Bearer ' + token},
+  }), env);
+  assert.equal((await retire('wrong')).status, 401);
+  assert.ok(stored);
+  assert.equal((await retire('unit-test')).status, 204);
+  assert.equal(stored, undefined);
+  assert.equal((await retire('unit-test')).status, 204);
   env.SHARES.put = () => { throw new Error('quota'); };
   assert.equal((await upload(body, 'unit-test')).status, 503);
 });

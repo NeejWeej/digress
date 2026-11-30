@@ -129,6 +129,10 @@ export function openDb(dataDir) {
     CREATE INDEX IF NOT EXISTS idx_docs_coll ON docs(coll);
     CREATE INDEX IF NOT EXISTS idx_docs_conv ON docs(coll, conv_id) WHERE conv_id != '';
 
+    CREATE TABLE IF NOT EXISTS hosted_shares (
+      host TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+      bytes INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(host, id)
+    );
     CREATE TABLE IF NOT EXISTS layouts (
       conv_id TEXT PRIMARY KEY,
       data TEXT NOT NULL
@@ -626,6 +630,19 @@ export function openDb(dataDir) {
     db,
     dbPath,
     migratedCount,
+    recordShare(host, id, title, bytes, expires) {
+      db.prepare('INSERT INTO hosted_shares VALUES (?, ?, ?, ?, ?)').run(host, id, title, bytes, expires);
+    },
+    listShares(host) {
+      db.prepare('DELETE FROM hosted_shares WHERE expires <= ?').run(Date.now());
+      return db.prepare('SELECT id,title,bytes,expires FROM hosted_shares WHERE host=? ORDER BY expires DESC, rowid DESC').all(host);
+    },
+    hasShare(host, id) {
+      return !!db.prepare('SELECT 1 FROM hosted_shares WHERE host=? AND id=?').get(host, id);
+    },
+    forgetShare(host, id) {
+      db.prepare('DELETE FROM hosted_shares WHERE host=? AND id=?').run(host, id);
+    },
     listConvMeta,
     listDocs,
     readDoc,
