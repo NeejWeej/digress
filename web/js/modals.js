@@ -539,14 +539,48 @@ function isQueryFreeUrl(src){
   if(typeof src!=='string'||!/^https?:\/\//i.test(src))return false;
   try{const u=new URL(src);return !u.search&&!u.hash&&!u.username&&!u.password}catch(_){return false}
 }
-function showHostedLink(url,expires,caption,manual=false){
+async function openSharedLinks(){
+  askConfirm('Shared links','<div id="shareList" aria-live="polite">Loading…</div>',()=>{},{ok:'Done',kind:'primary',wide:true});
+  const list=$('#shareList');
+  const refresh=async()=>{
+    try{
+      const shares=await io.sharing.list();
+      if(!list.isConnected)return;
+      if(!shares.length){list.textContent='No active shares tracked on this server.';return}
+      const size=n=>n>=1048576?(n/1048576).toFixed(1)+' MiB':formatBytes(n);
+      list.innerHTML='<p>Total for listed shares: '+size(shares.reduce((sum,s)=>sum+s.bytes,0))+'</p>';
+      for(const share of shares){
+        const row=document.createElement('div');row.className='share-entry';
+        row.innerHTML='<div><strong>'+esc(share.title)+'</strong><small>'+size(share.bytes)+' · Expires '+esc(new Date(share.expires).toLocaleString())+'</small></div><button class="mbtn">Retire link</button>';
+        const button=row.querySelector('button');
+        button.onclick=()=>{
+          row.innerHTML='<div>Stop future downloads of <strong>'+esc(share.title)+'</strong>? Anyone who already imported it keeps their copy.<small>Snapshot ID: <code>'+esc(share.id)+'</code></small></div><div><button class="mbtn">Cancel</button> <button class="mbtn danger">Retire link</button></div>';
+          const [cancel,confirm]=row.querySelectorAll('button');
+          cancel.focus();
+          cancel.onclick=refresh;
+          confirm.onclick=async()=>{
+            cancel.disabled=confirm.disabled=true;
+            try{await io.sharing.retire(share.id);await refresh();toast('Link retired.')}
+            catch(e){cancel.disabled=confirm.disabled=false;toast(e.message||'Could not retire the link.')}
+          };
+        };
+        list.append(row);
+      }
+    }catch(e){list.textContent=e.message||'Could not load shared links.'}
+  };
+  await refresh();
+}
+
+function showHostedLink(url,expires,caption,tracked,manual=false){
   const until=new Date(expires).toLocaleString();
   const message=caption?caption+'\n'+url:url;
   askConfirm('Hosted link ready',`<p>Available until ${esc(until)}.</p>
+    ${tracked===false?'<p>This link works, but the server could not save it in Shared links. Keep a copy here.</p>':''}
     ${manual?'<p>Select and copy the message below.</p>':''}
-    <textarea id="hostedUrl" aria-label="Hosted link to copy" readonly rows="${caption?2:1}" style="width:100%">${esc(message)}</textarea>`,
-    manual?()=>{}:()=>copyText(message).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,caption,true)),
+    <textarea id="hostedUrl" aria-label="Hosted link to copy" readonly rows="${caption?2:1}" style="width:100%">${esc(message)}</textarea><button class="elink" id="manageShares">Manage shared links</button>`,
+    manual?()=>{}:()=>copyText(message).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,caption,tracked,true)),
     {ok:manual?'Done':caption?'Copy title and link':'Copy link',cancel:'Close',kind:'primary'});
+  $('#manageShares').onclick=openSharedLinks;
   $('#hostedUrl').select();
 }
 async function openExport(id,branch){
@@ -585,10 +619,10 @@ async function openExport(id,branch){
       else if(f==='hosted'){
         if(!sealed)throw new Error('Snapshot is not ready.');
         setStatus('Uploading snapshot…');
-        const {id:share,expires}=await io.sharing.publish(sealed.body);
+        const {id:share,expires,tracked}=await io.sharing.publish(sealed.body,branch && m.title ? m.title+' · '+title : title);
         const url=publicBase+'#snapshot='+share+'.'+sealed.key;
         setStatus('Snapshot ready');
-        showHostedLink(url,expires,caption);
+        showHostedLink(url,expires,caption,tracked);
       }else if(f==='link'){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
         const p=copyText(caption?caption+'\n'+linkUrl:linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
@@ -926,6 +960,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }

@@ -858,6 +858,9 @@ async function route(req, res) {
   if (url.pathname === '/api/share' && req.method === 'POST') {
     if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
     if (req.headers['content-type'] !== 'application/octet-stream') return fail(res, 415, 'Expected encrypted bytes.');
+    let title;
+    try { title = decodeURIComponent(req.headers['x-share-title'] || '').trim().slice(0, 300) || 'Untitled snapshot'; }
+    catch { return fail(res, 400, 'Invalid snapshot title.'); }
     const body = await readBody(req, HOSTED_LIMIT);
     if (body.length <= 28) return fail(res, 400, 'Empty snapshot.');
     try {
@@ -866,8 +869,25 @@ async function route(req, res) {
       if (!reply.ok) { await reply.body?.cancel(); return fail(res, 502, 'Snapshot host refused the upload (' + reply.status + ').'); }
       const receipt = JSON.parse(new TextDecoder().decode(await boundedBytes(reply.body, 1024)));
       if (!shareId.test(receipt.id) || !Number.isSafeInteger(receipt.expires) || receipt.expires <= Date.now() || receipt.expires > 8.64e15) throw new Error();
+      // A completed upload still needs to give the publisher their link if the local disk is full.
+      try { db.recordShare(uploadUrl, receipt.id, title, body.length, receipt.expires); }
+      catch { return send(res, 201, { id: receipt.id, expires: receipt.expires, tracked: false }); }
       return send(res, 201, { id: receipt.id, expires: receipt.expires });
     } catch { return fail(res, 502, 'Snapshot host did not confirm the upload.'); }
+  }
+  if (parts[1] === 'share' && (req.method === 'GET' || req.method === 'DELETE')) {
+    if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
+    if (req.method === 'GET' && parts.length === 2) return send(res, 200, db.listShares(uploadUrl));
+    const id = parts[2];
+    if (req.method !== 'DELETE' || parts.length !== 3 || !shareId.test(id) || !db.hasShare(uploadUrl, id)) return fail(res, 404, 'Unknown snapshot.');
+    try {
+      const reply = await fetch(uploadUrl.replace(/\/$/, '') + '/' + id, { method: 'DELETE', redirect: 'error',
+        signal: AbortSignal.timeout(15000), headers: { Authorization: 'Bearer ' + uploadSecret } });
+      await reply.body?.cancel();
+      if (reply.status !== 204) return fail(res, 502, 'Snapshot host did not confirm retirement (' + reply.status + ').');
+    } catch { return fail(res, 502, 'Snapshot host could not be reached.'); }
+    db.forgetShare(uploadUrl, id);
+    return send(res, 200, { ok: true });
   }
   if (parts[1] === 'models' && req.method === 'GET') {
     const models = await listModels(), def = await defaultModel();

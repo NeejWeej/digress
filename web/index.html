@@ -144,11 +144,12 @@ window.applyTheme=function(id){
   <div class="sgrip" id="sgrip" title="Drag to resize the sidebar. Double-click to reset."></div>
   <aside class="side" id="side">
     <label class="sbox" title="Search every conversation, highlight, takeaway and document"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input id="sboxIn" placeholder="Search" autocomplete="off"><kbd class="k"><span class="kmod">⌘</span>K</kbd></label>
-    <button class="newbtn" id="newConv" title="Start a fresh conversation. This one stays saved in the list below."></button>
-    <button class="newbtn" id="newDoc" title="Start from a PDF, Markdown or text file: read it side by side with a chat about it, and highlight any passage to branch."></button>
+    <div class="create-row"><button class="newbtn" id="newConv" title="Start a fresh conversation. This one stays saved in the list below."></button>
+    <button class="newbtn" id="newDoc" title="Start from a PDF, Markdown or text file: read it side by side with a chat about it, and highlight any passage to branch."></button></div>
     <button class="newbtn" id="reviewBtn" style="display:none" title="Review your flashcards"></button>
     <div class="sbrow"><button class="newbtn" id="actBtn" title="Your activity: what you did each day, what you remember, where you dug deepest"></button>
     <button class="newbtn" id="promptsBtn" aria-label="Prompts, skills and tools" title="Prompts, skills &amp; tools: what Digress tells the model, your own system prompt and quick questions, skills to turn on in a conversation, and the tools the model can use"></button></div>
+    <button class="newbtn" id="sharedLinks" style="display:none">Shared links</button>
     <div id="pinWrap" class="sfoldw" data-fold="pins" style="display:none"><div class="sh"><button class="sfold" title="Fold or unfold the pinned conversations"><span class="chev"></span>Pinned</button></div><div class="clist" id="plist"></div></div>
     <div id="foldWrap" class="sfoldw" data-fold="folders"><div class="sh"><button class="sfold" title="Fold or unfold your folders"><span class="chev"></span>Folders</button></div><div id="flist"></div><button class="fnewrow" id="newFolder" title="New folder: name it and choose what goes in it"></button></div>
     <div id="convWrap" class="sfoldw" data-fold="convs"><div class="sh"><button class="sfold" title="Fold or unfold the conversations"><span class="chev"></span>Conversations</button><span class="cfilt" id="cFilt" title="Show all conversations, only those with a document, or only plain chats"><button data-cf="all">All</button><button data-cf="doc">Docs</button><button data-cf="chat">Chats</button></span></div>

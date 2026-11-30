@@ -198,3 +198,5 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 | `DIGRESS_SHARE_UPLOAD_URL` | unset | HTTPS endpoint for publishing encrypted snapshots |
 | `DIGRESS_SHARE_UPLOAD_SECRET` | unset | Private bearer credential for that endpoint. Both upload settings are required to enable publishing. |
 | `MAX_UPLOAD_MB` | `50` | Largest document, uploaded or from a link |
+
+Publishing servers keep a local SQLite receipt for each new hosted snapshot. Open **Shared links** in the sidebar for titles, encrypted sizes, expiration dates and the total for listed shares. The list starts with uploads made after tracking was enabled. To retire a link, the snapshot host must accept an authenticated `DELETE` at the upload URL followed by `/ID` and return HTTP 204, including when the snapshot is already gone. Deploy the updated sharing Worker to enable retirement. Imported copies remain available.

@@ -54,6 +54,7 @@ window.__digress = { get conv() { return conv; }, get sync() { return (conv && s
 async function initConnectors(){
   const srv=await findServer();
   io.sharing=shareConnector(srv?.sharing);
+  $('#sharedLinks').style.display=io.sharing.list?'':'none';
   if(srv){
     io.llm=serverLlm(srv);io.store=toldWindows(serverStore('convs','Saved'));io.layout=serverLayout();
     io.index=srv.search?Object.assign(serverStore('index'),{
@@ -101,7 +102,7 @@ const {
 const {
   openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
-  isDigressFile, convMarkdown, openExport, importDigress, importShareHash,
+  isDigressFile, convMarkdown, openExport, openSharedLinks, importDigress, importShareHash,
   connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
 
@@ -1141,7 +1142,8 @@ for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
-$('#newConv').innerHTML=ic('plus')+'New conversation';$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune');$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'New from a document';$('#newDoc').onclick=openDocModal;
+$('#newConv').innerHTML=ic('plus')+'New chat';$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune');$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
+$('#sharedLinks').insertAdjacentHTML('afterbegin',ic('link'));$('#sharedLinks').onclick=openSharedLinks;
 ['cols','rows','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
 MODELS.forEach(([v,l])=>mSel.add(new Option(l,v)));EFFORTS.forEach(([v,l])=>eSel.add(new Option(l,v)));

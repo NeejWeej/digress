@@ -29,6 +29,13 @@ async def main():
           };
         """ % (pdf, viewer))
         await goto_app(sender); await booted(sender)
+        chat = sender.get_by_role('button', name='New chat', exact=True)
+        doc = sender.get_by_role('button', name='Chat with a document', exact=True)
+        await sender.evaluate('document.fonts.ready')
+        assert (await chat.bounding_box())['y'] == (await doc.bounding_box())['y']
+        await sender.locator('#app').evaluate("el=>el.style.setProperty('--sidew','200px')")
+        assert (await chat.bounding_box())['y'] < (await doc.bounding_box())['y']
+        await sender.locator('#app').evaluate("el=>el.style.removeProperty('--sidew')")
         await sender.locator('.pane[data-tid=main] [data-act=export]').click()
         await sender.locator('[value=link][name=xfmt]').check()
         assert viewer in await sender.locator('#xLPub').locator('..').inner_text()
@@ -44,6 +51,18 @@ async def main():
         ciphertext = bytes(await sender.evaluate('Array.from(new Uint8Array(window.published))'))
         assert len(ciphertext) > 28
 
+        await sender.get_by_role('button', name='Manage shared links').click()
+        entry = sender.locator('.share-entry')
+        assert caption in await entry.inner_text()
+        await entry.get_by_text('Retire link').click()
+        assert share_id in await entry.inner_text()
+        await entry.get_by_text('Cancel').click()
+        await sender.locator('#mOk').click()
+        await sender.locator('#sharedLinks').click()
+        await entry.get_by_text('Retire link').click()
+        await entry.get_by_role('button', name='Retire link').click()
+        await sender.get_by_text('No active shares tracked on this server.').wait_for()
+
         common.APP_URL = viewer
         recipient = await browser.new_page()
         await recipient.add_init_script(FAKE)
@@ -51,6 +70,7 @@ async def main():
         await recipient.route(path, lambda r: r.fulfill(body=ciphertext, content_type='application/octet-stream',
                                                         headers={'X-Share-Expires': '2000000000000'}))
         await goto_app(recipient); await booted(recipient)
+        assert not await recipient.locator('#sharedLinks').is_visible()
         await recipient.evaluate('hash=>history.replaceState(null,"","#"+hash)', urlsplit(url).fragment)
         await recipient.reload()
         await recipient.get_by_text('Open shared conversation?', exact=True).wait_for()

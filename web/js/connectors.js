@@ -4,8 +4,11 @@ import { PUBLIC_DEMO_URL } from './share.js';
 export function shareConnector(config = {}) {
   return {
     viewerUrl: config.viewerUrl || PUBLIC_DEMO_URL,
-    publish: config.publish && globalThis.crypto?.subtle ? async body =>
-      (await okOrThrow(await fetch('api/share', { method: 'POST', body }))).json() : null,
+    publish: config.publish && globalThis.crypto?.subtle ? async (body, title) =>
+      (await okOrThrow(await fetch('api/share', { method: 'POST', body,
+        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')) } }))).json() : null,
+    list: config.publish ? async () => (await okOrThrow(await fetch('api/share', { cache: 'no-store' }))).json() : null,
+    retire: config.publish ? async id => okOrThrow(await fetch('api/share/' + encodeURIComponent(id), { method: 'DELETE' })) : null,
     async read(id) {
       if (!shareId.test(id)) throw new Error('Invalid snapshot ID.');
       const response = await fetch('shares/' + id, { cache: 'no-store', redirect: 'error', credentials: 'omit' });
