@@ -79,14 +79,11 @@ jobs:
           fs.writeFileSync(file, JSON.stringify(config));
           JS
       - uses: cloudflare/wrangler-action@v3
-        env:
-          UPLOAD_SECRET: ${{ secrets.DIGRESS_SHARE_UPLOAD_SECRET }}
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           workingDirectory: demo
-          secrets: ${{ vars.DIGRESS_SHARE_KV_ID && 'UPLOAD_SECRET' || '' }}
           command: deploy
       - run: |
           mkdir -p _redirect
