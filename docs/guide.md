@@ -5,6 +5,7 @@ Everything Digress does, in detail. For installation and model connections see [
 ## Branching & takeaways
 
 - **Highlight → branch:** select any text in a reply or document and type a question, or pick a quick question (*Explain simpler*, *Example*, *Why?*, *Go deeper*, *Quiz me*). The answer opens in a new pane beside its parent.
+- **Ask about diagram** opens a branch from an interactive diagram in a reply. Its preview freezes the diagram when you tap, including on a phone or tablet. Choose **Remove snapshot** to ask about the diagram in general. **Show in source** takes you back to the live diagram.
 - **Markers & navigation:** a numbered marker in the parent shows where each branch starts. Click it to open the branch; **Show in source** in the branch jumps back to the exact words and flashes them.
 - **Nested branches:** branches can branch again as deep as needed. The sidebar shows the whole tree, and each pane's header shows how many branches come off it—click that number for a nested list of just those branches.
 - **Sorting the tree:** once a conversation has a few branches, the **Branches** heading in the sidebar offers **By place** (where each branch starts: its page in the document, or its message in the parent thread) or **By time** (when it was made), and an arrow to reverse the order. The document's main thread always stays at the top. This device remembers your choice.

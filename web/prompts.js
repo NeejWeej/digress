@@ -61,6 +61,7 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
     docPassage: (quote, page, last) => `[Side question about this passage from the document${page ? (last > page ? ` (pp. ${page}–${last})` : ` (p. ${page})`) : ''}:]\n${quote}\n\n`,
     docPage: (page) => `[Side question about page ${page} of the document, shown in this image of the page:]\n`,
     docImage: (alt, whole) => `[Side question about ${whole ? 'an image' : 'this part of an image'} in the document${alt ? ` ("${alt}")` : ''}, shown in this image:]\n`,
+    diagram: (n, text) => `[Side question about interactive diagram ${n} in the originating reply.${text ? ' Visible at capture: '+text : ''}]\n\n`,
     docShot: (text) => `[Side question about this part of the document, shown in this image${text ? `. Text found inside it: "${text}"` : ''}:]\n`,
     docSnip: (page, text) => `[Side question about this area of the document (p. ${page}), shown in this image${text ? `. Text found inside it: "${text}"` : ''}:]\n`,
     clip: (quote, title, url, hasImages) => `[Side question about this clipped ${title ? `item (“${title}”)` : 'passage'}${url ? ` from ${url}` : ''}${hasImages ? ', with the attached image(s)' : ''}:]\n${quote}\n\n`,

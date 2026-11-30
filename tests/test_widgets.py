@@ -23,7 +23,7 @@ function median(a){ const b=[...a].sort((x,y)=>x-y); return b[2]; }
 const X=(v)=>20+v*5.6;
 function view(s){
   const m=mean(s.xs), md=median(s.xs);
-  let o='<svg viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+  let o='<svg aria-label="Dot plot ' + (s.phase || 'initial') + '" viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
   o+='<line x1="20" y1="100" x2="580" y2="100" stroke="var(--line)" stroke-width="2" marker-end="url(#tip)"/>';
   o+=`<line x1="${X(m)}" y1="40" x2="${X(m)}" y2="100" style="stroke:var(--c1)" stroke-width="3"/>`;
   s.xs.forEach((x,i)=>{ o+=`<circle data-drag="p${i}" cx="${X(x)}" cy="100" r="11" style="fill:var(--accent)"/>`; });
@@ -34,7 +34,7 @@ function view(s){
 function update(s,e){
   if(e.type==='click'&&e.id==='more') s.clicks++;
   if(e.type==='input'&&e.id==='k') s.k=e.value;
-  if(e.type==='drag'){ const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
+  if(e.type==='drag'){ s.phase=e.phase; const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
 }
 """
 
@@ -158,7 +158,8 @@ async def main():
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down()
         for i in range(1, 11): await pg.mouse.move(bb['x'] + bb['width'] / 2 + 25 * i, bb['y'] + bb['height'] / 2)
         await pg.mouse.up()
-        await soon(pg, "b=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b').textContent!==b", before)
+        # Worker events are queued. An intermediate move can change the mean before the final draw.
+        await good.locator('svg[aria-label="Dot plot end"]').wait_for()
         after = await mean()
         check('dragging the right-most dot moves the mean', float(after) > float(before) + 5, (before, after))
         check('…and not the median', await good.locator('[id$="-median"] b').inner_text() == '21')

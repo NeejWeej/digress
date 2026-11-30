@@ -203,7 +203,7 @@ const {
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
   sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
   revealDocAnchor, linkPages, runDocTool, trailText,
-  docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDocRegion,
+  docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip,
 } = DOC_MOD;
 
@@ -791,9 +791,52 @@ function openDocShotPop(body,r,anchorEl){
   showPopAt(anchorEl.getBoundingClientRect());
   if(!matchMedia('(hover:none)').matches)popIn.focus();
 }
-function hidePop(){pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
+function openDiagramPop(box,button){
+  const stage=box.querySelector('.wg-stage'),diagram=Number(box.dataset.diagram);
+  const values=[...stage.querySelectorAll('input,select')].filter(el=>el.getClientRects().length).map(el=>{
+    const label=el.getAttribute('aria-label')||el.closest('label')?.innerText||el.dataset.input||el.type;
+    return label.trim()+': '+(el.type==='checkbox'?el.checked:el.value);
+  });
+  hidePop();
+  const st=popState={cid:conv.id,mid:box.dataset.sourceMid,diagram,text:'Interactive diagram '+diagram,shot:true,
+    regionText:[stage.innerText.trim(),...values].filter(Boolean).join('\n').slice(0,2500)};
+  const rect=button.getBoundingClientRect(),q=$('#popQ');
+  q.innerHTML='<div class="pimgcap">View when you asked · <button type="button" class="tb">Remove snapshot</button></div><img class="pimg" alt="View when you asked">';
+  const im=q.querySelector('img');
+  q.querySelector('button').onclick=()=>{
+    st.shot=false;st.regionText='';q.textContent=st.text;
+    $('#popHint').textContent='Ask about this diagram in general.';
+  };
+  $('#popHint').textContent='This branch includes the diagram as it looks now.';
+  popIn.value='';popIn.style.height='';pop.style.setProperty('--c',PALETTE[conv.nextColor%PALETTE.length]);
+  st.imgP=shotDiagram(box).then(shot=>{
+    if(popState!==st||!st.shot)return;
+    st.shotImg=shot;st.preview=URL.createObjectURL(shot.blob);im.src=st.preview;
+    im.onload=()=>{if(popState===st&&st.shot)showPopAt(rect)};
+  }).catch(()=>{
+    if(popState!==st||!st.shot)return;
+    im.hidden=true;
+    $('#popHint').textContent='The snapshot could not be drawn. Remove it to ask about the diagram in general.';
+  });
+  showPopAt(rect);
+  if(!matchMedia('(hover:none)').matches)popIn.focus();
+}
+function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
 async function popSubmit(q,chip){
   if(!popState)return;const st=popState,{mid,text,range,doc,page,region,regionText:rt,image,imgP,shot,near}=st;
+  if(st.diagram){
+    if(st.sending)return;
+    st.sending=true;
+    try{
+      if(st.shot)await imgP;
+      if(popState!==st||conv?.id!==st.cid||!conv.msgs[mid])return;
+      if(st.shot&&!st.shotImg)return;
+      const kept=st.shot?(await storeImages([st.shotImg]))[0]:null;
+      if(popState!==st||conv?.id!==st.cid||!conv.msgs[mid])return;
+      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,shot:st.shot?kept:null,regionText:st.regionText});
+    }catch(e){toast('Could not save the diagram snapshot: '+e.message)}finally{st.sending=false}
+    return;
+  }
   if(imgP){try{await imgP}catch(e){toast('That image couldn’t be loaded, so there’s nothing to ask about yet. '+((e&&e.message)||''));return}}
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
@@ -1493,7 +1536,7 @@ Object.assign(app, {
   trashLeft, openConv, restoreConv, dockCard, openDocPane, goToPage, focusCard,
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
-  updateComposer, hidePop, openImagePop, openDocImgPop, openDocShotPop,
+  updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack,
   originRO, paneZoom, rememberSpot, renderMermaid,

@@ -85,6 +85,11 @@ export function branchParts(env, t, tools) {
       ...imgs.map((ref, k) => ({ type: 'image', ref, label: `clipped image ${k + 1}` })),
       ...(imgs.length ? [{ type: 'text', text: '\n\n' }] : [])];
   }
+  if (t.anchorDiagram) {
+    const parts = [{ type: 'text', text: prompts.branch.diagram(t.anchorDiagram, t.anchorShot ? t.regionText : '') }];
+    if (t.anchorShot) parts.push({ type: 'image', ref: shotRef(t), label: 'diagram when the question was asked' });
+    return parts;
+  }
   if (tools && isDocBranch(t) && docTooLong(docState, budget) && Number.isInteger(t.anchorPage)) return [...branchParts(env, t, false), ...aroundParts(docState, t, prompts)];
   if (isDocBranch(t) && t.anchorShot) {
     return [{ type: 'text', text: prompts.branch.docShot(t.regionText) }, { type: 'image', ref: shotRef(t), label: 'the snip of the document' }, { type: 'text', text: '\n\n' }];

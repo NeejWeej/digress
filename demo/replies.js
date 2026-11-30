@@ -122,6 +122,13 @@ flowchart LR
 
 This is the rule of thumb on [p. 2]: from a small prior, even a ×10 test leaves you small. You need either a much bigger ratio or a few independent results.`,
 
+    'why do 98 people test positive instead of 99': `The diagram counts **9 true positives + 89 false positives = 98**. The two rates apply to different groups:
+
+- Of the **10 ill** people, 90% test positive: **9**. One is missed.
+- Of the **990 healthy** people, 9% test positive: **89.1** on average. The diagram rounds that to **89** people.
+
+So the expected count is 98.1, drawn as 98 whole people. If you counted all 10 ill people as positive, you’d get 10 + 89 = 99. Try raising **Catches** to 100% with the other sliders unchanged: that’s the configuration where the diagram shows 99.`,
+
     // an interactive diagram (```widget, web/js/widget.js): the reading's 1,000 people, counted step by step with Play
     'can i play with these numbers myself': `Yes: here are the reading's 1,000 people [p. 1]. Press **Play** to count them a step at a time, then move the sliders and watch how few of the positives are ill while the disease is rare, however good the test is.
 
