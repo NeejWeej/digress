@@ -2,7 +2,7 @@
 import { esc, trunc } from './text.js';
 import { isDocBranch } from './context.js';
 import {
-  state, app, io, CUSTOM, defaultSys, paneEls, streaming,
+  state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming,
   PALETTE, $, ic, T, color, hiddenNow, isCollapsed, newConv,
 } from './state.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -94,12 +94,6 @@ function branchPlaceKey(b,parentTid){
   if(isDocBranch(b)){
     const doc=state.docState?.key===state.conv.id?state.docState:null;
     const offset=b.anchorRange?.s??Infinity;
-    if(state.conv.doc?.kind!=='pdf'){
-      const edge=b.anchorBox?.top;
-      if(Number.isFinite(edge?.offset))return [edge.offset,edge.index+edge.fraction];
-      if(Number.isFinite(b.anchorImg?.offset))return [b.anchorImg.offset,b.anchorImg.y];
-      return doc?.textPlaces?.get(b.id)??[offset,Infinity];
-    }
     const page=b.anchorPage??Infinity;
     const y=b.anchorRegion?.y??doc?.pdfTextY?.get(b.id);
     const length=doc?.pages?.[page]?.length;
@@ -117,6 +111,7 @@ function sortBranches(list,parentTid){
   const mul=branchDir==='desc'?-1:1;
   rest.sort((a,b)=>{
     if(branchSort==='place'){
+      if(isDocBranch(a)&&isDocBranch(b)&&state.conv.doc?.kind!=='pdf')return compareMarkdownPlace(a,b)*mul;
       const ka=branchPlaceKey(a,parentTid),kb=branchPlaceKey(b,parentTid);
       if(ka[0]!==kb[0])return (ka[0]-kb[0])*mul;
       if(ka[1]!==kb[1])return (ka[1]-kb[1])*mul;
@@ -179,8 +174,13 @@ function renderMap(){
   const any=fold.length>0,ta=$('#treeAll'),ts=$('#treeSort'),td=$('#treeDir'),has=nThreads>1,canSort=nThreads>2;
   if(ts){ts.style.display=canSort?'':'none';ts.textContent=branchSort==='place'?'By place':'By time';
     ts.title=branchSort==='place'?'Sorted by position in the document or thread. Click to sort by time created.':'Sorted by time created. Click to sort by position in the document or thread.'}
-  if(td){td.style.display=canSort?'':'none';td.textContent=branchDir==='asc'?'↑':'↓';
-    td.title=branchSort==='time'?(branchDir==='asc'?'Oldest first. Click for newest first.':'Newest first. Click for oldest first.'):(branchDir==='asc'?'Start to end. Click for end to start.':'End to start. Click for start to end.')}
+  if(td){
+    const forward=branchDir==='asc';
+    const [first,last]=branchSort==='time'?['Oldest first','Newest first']:['From start','From end'];
+    td.style.display=canSort?'':'none';
+    td.textContent=forward?'↓ '+first:'↑ '+last;
+    td.title=(forward?first:last)+'. Switch to '+(forward?last:first).toLowerCase()+'.';
+  }
   ta.style.visibility=has?'':'hidden';ta.textContent=any?'Expand all':'Collapse all';
   ta.title=any?'Show every branch':'Collapse every thread to its top level, so the tree is easier to scan';
 }

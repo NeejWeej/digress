@@ -195,6 +195,18 @@ export function isDesc(a, b) {
 export const EMPTY_ARR = Object.freeze([]);
 let _tidx = null, _tidxQueued = false;
 export function resetThreadIdx() { _tidx = null; }
+// Markdown footnotes and the sidebar's By place sort use the same coordinates.
+function markdownPlace(t) {
+  const edge = t.anchorBox?.top;
+  if (Number.isFinite(edge?.offset)) return [edge.offset, edge.index + edge.fraction];
+  if (Number.isFinite(t.anchorImg?.offset)) return [t.anchorImg.offset, t.anchorImg.y];
+  const doc = state.docState;
+  return (doc?.key === state.conv.id && doc.textPlaces?.get(t.id)) || [t.anchorRange?.s ?? Infinity, Infinity];
+}
+export function compareMarkdownPlace(a, b) {
+  const [ax, ay] = markdownPlace(a), [bx, by] = markdownPlace(b);
+  return ax - bx || ay - by || (a.created || 0) - (b.created || 0) || a.id.localeCompare(b.id);
+}
 export function threadIdx() {
   const conv = state.conv;
   if (_tidx && _tidx.conv === conv) return _tidx;
@@ -212,6 +224,10 @@ export function threadIdx() {
       l.push(t);
       numOf.set(t.id, l.length);
     }
+  }
+  const docBranches = byAnchor.get('DOC');
+  if (docBranches && conv.doc && conv.doc.kind !== 'pdf') {
+    [...docBranches].sort(compareMarkdownPlace).forEach((t, i) => numOf.set(t.id, i + 1));
   }
   _tidx = { conv, byParent, byAnchor, numOf };
   if (!_tidxQueued) {

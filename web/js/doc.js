@@ -10,7 +10,7 @@ import {
 import { normalizePageIndex } from './share.js';
 import {
   state, app, io, paneEls, $, ic, rid, memoSet,
-  color, hiddenNow, branchNum, newConv,
+  color, hiddenNow, branchNum, resetThreadIdx, newConv,
 } from './state.js';
 import {
   IMG_MAX, encodeCanvas, imageBlob, imageURL, blobB64,
@@ -563,7 +563,8 @@ function renderPdfPage(i,force){
   });
   docView.rendered.set(i,entry);return entry.job;
 }
-function docMarker(t){const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',color(t));s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s}
+function docMarker(t){const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',color(t));setDocMarkerLabel(s,t);return s}
+function setDocMarkerLabel(marker,t){const n=branchNum(t);marker.textContent=n;marker.title=`Open branch ${n}: ${t.title||''}`}
 function applyDocAnchorsPdf(pg,tl,pageIdx){
   const used=[], passages=new Map();delete pg.dataset.cont;
   let placesChanged=false;
@@ -621,17 +622,24 @@ function textBranchPlaces(root,branches){
 }
 function applyDocAnchorsText(root){
   const branches=docBranches(), opts={passages:new Map()};
+  const legacy=branches.filter(t=>!t.anchorRange&&(t.anchorBox||t.anchorAt||t.anchorImg)
+    &&!Number.isFinite(t.anchorBox?.top?.offset)&&!Number.isFinite(t.anchorImg?.offset));
+  if(legacy.length){
+    docState.textPlaces=textBranchPlaces(root,legacy);
+    resetThreadIdx();
+    // Image markers are already in the document so older image anchors can be located.
+    for(const marker of root.querySelectorAll('.dimg sup.fn')){
+      const t=state.conv.threads[marker.dataset.tid];
+      setDocMarkerLabel(marker,t);
+    }
+    for(const tid of paneEls.keys())if(state.conv.threads[tid]?.anchorMsg==='DOC')updateHeader(tid);
+    invalidate('map');
+  }else delete docState.textPlaces;
   for(const t of branches){
     if(t.anchorShot){
       if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t,opts);
     }else if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t,opts);
   }
-  const legacy=branches.filter(t=>!t.anchorRange&&(t.anchorBox||t.anchorAt||t.anchorImg)
-    &&!Number.isFinite(t.anchorBox?.top?.offset)&&!Number.isFinite(t.anchorImg?.offset));
-  if(legacy.length){
-    docState.textPlaces=textBranchPlaces(root,legacy);
-    invalidate('map');
-  }else delete docState.textPlaces;
   return drawSnipBoxes(root,branches,docMarker);
 }
 async function refreshDocAnchors(page){
