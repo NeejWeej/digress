@@ -58,6 +58,20 @@ async def main():
             a_pos = await pos(A, tid)
             check(a_pos is not None, 'A moved the branch card', a_pos)
 
+            # The overview follows the selected branch and is independent of the work surface.
+            before = await A.evaluate("JSON.stringify(__digress.conv.ui.cv)")
+            camera = await A.locator('#world').get_attribute('style')
+            await A.locator('#zViews').click()
+            await A.get_by_role('button', name='Tree overview').click()
+            tree = A.locator('dialog.tree-overview')
+            root = tree.locator('[data-thread=main]')
+            selected = tree.locator('[aria-current]')
+            assert await selected.get_attribute('data-thread') == tid
+            assert (await selected.bounding_box())['y'] > (await root.bounding_box())['y']
+            assert await tree.locator('path.trail').count() == 1
+            await A.keyboard.press('Escape'); await tree.wait_for(state='detached')
+            assert await A.evaluate("JSON.stringify(__digress.conv.ui.cv)") == before
+            assert await A.locator('#world').get_attribute('style') == camera
             # B, without views: its own canvas; moving cards there doesn't move A's
             B = await device()
             await B.locator(f'[data-conv="{cid}"]').first.click(); await B.wait_for_function('id=>__digress.conv.id===id', arg=cid)
@@ -113,6 +127,40 @@ async def main():
             check(stored(cid)['views'][vid]['name'] == 'Deep dive', 'rename')
             await menu(A).locator(f'[data-vdel="{vid}"]').click(); await A.locator('#mOk').click(); await saved(A)
             check(not stored(cid).get('views') and 'Views' in await A.locator('#zViews').inner_text(), 'delete')
+            await A.locator('#zViews').click()
+            await A.get_by_role('button', name='Tree overview').click()
+            await root.click()
+            assert 'Explain gradients' in await tree.locator('.tree-preview').inner_text()
+            assert await root.get_attribute('aria-pressed') == 'true'
+            assert await tree.is_visible()
+            await tree.get_by_role('button', name='Open card').click()
+            await A.locator('#cv .cnode.picked[data-ctid=main]').wait_for()
+            assert await pos(A, tid) == upd
+
+            # A wide, shallow tree must be browsable with an ordinary vertical mouse wheel.
+            wide = stored(cid)
+            wide.update(id='wide-tree', title='Wide tree')
+            for n in range(30):
+                key = f'sibling{n}'
+                wide['threads'][key] = {**wide['threads'][tid], 'id': key, 'title': f'Sibling {n}'}
+                wide['order'][key] = []
+            assert req(base, 'PUT', '/api/store/convs/wide-tree', wide)[0] == 200
+            C = await device()
+            await C.locator('[data-conv="wide-tree"]').first.click()
+            await C.wait_for_function("__digress.conv?.id==='wide-tree'")
+            await canvas(C); await C.locator('#zViews').click()
+            await C.get_by_role('button', name='Tree overview').click()
+            area = C.locator('.tree-scroll')
+            assert await C.locator('.tree-node').count() == 32
+            before_scroll = await area.evaluate('el=>el.scrollLeft')
+            await area.hover()
+            await C.mouse.wheel(0, 240)
+            await C.wait_for_function("x=>document.querySelector('.tree-scroll').scrollLeft>x",arg=before_scroll)
+            await C.get_by_role('button',name='Sibling 29',exact=True).click()
+            assert 'Sibling 29' in await C.locator('.tree-preview').inner_text()
+            await C.keyboard.press('Escape')
+            await C.locator('.tree-overview').wait_for(state='detached')
+
             check(not errs, 'no page errors', errs[:3])
             await b.close()
     finally:

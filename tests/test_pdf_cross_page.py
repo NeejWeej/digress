@@ -155,6 +155,19 @@ async def main():
         }""")
         branches = await pg2.locator('#tree .mnode[data-map]').evaluate_all("els=>els.map(el=>el.dataset.map)")
         check('By place puts the upper PDF region before the lower text passage', branches[-1] == t['id'], branches)
+        await pg2.locator('#viewSeg [data-v=canvas]').click()
+        await pg2.locator('#zViews').click()
+        await pg2.get_by_role('button', name='Tree overview').click()
+        await pg2.locator(f'.tree-node[data-thread="{t["id"]}"]').click()
+        await pg2.get_by_role('button', name='Pages 1–2', exact=True).click()
+        start = pg2.locator(f'#dock .dpage[data-page="1"] .anchor[data-tid="{t["id"]}"]').first
+        await start.wait_for()
+        await pg2.wait_for_function("""id=>{
+          const pane=document.querySelector('#dock .docpane .pb'), mark=pane?.querySelector('.anchor[data-tid="'+id+'"]');
+          if(!mark)return false;
+          const p=pane.getBoundingClientRect(), m=mark.getBoundingClientRect();
+          return m.top>=p.top && m.bottom<=p.bottom;
+        }""",arg=t['id'])
         await pg2.close()
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()

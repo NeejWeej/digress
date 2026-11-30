@@ -1561,3 +1561,32 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
   .dg-adjust .dg-sgrip{display:none}
   .app.dgside:has(.dg-adjust) .stage{margin-right:0}
 }
+
+.tree-overview { width:min(1120px,94vw); height:min(780px,90dvh); max-height:94dvh; margin:auto; padding:0; color:var(--ink); background:var(--bg); border:1px solid var(--line2); border-radius:14px; box-shadow:var(--shadow) }
+.tree-overview[open] { display:flex; flex-direction:column }
+.tree-overview::backdrop { background:color-mix(in srgb,var(--ink) 26%,transparent) }
+.tree-overview header,.tree-tools { display:flex; align-items:center; gap:12px }
+.tree-overview header { padding:14px 18px; justify-content:space-between; border-bottom:1px solid var(--line) }
+.tree-overview header small { color:var(--muted) }
+.tree-overview h2 { margin:2px 0 0; font-size:18px; overflow-wrap:anywhere }
+.tree-tools { flex:none }
+.tree-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; background:radial-gradient(var(--line) 1px,transparent 1px) 0 0 / 20px 20px }
+.tree-board { position:relative; margin:0 auto }
+.tree-board svg { position:absolute; inset:0; width:100%; height:100%; fill:none; stroke:var(--line2); stroke-width:1.5 }
+.tree-board path.trail { stroke:var(--accent); stroke-width:2 }
+.tree-node { position:absolute; display:grid; align-content:center; padding:5px 10px; color:var(--ink); background:var(--panel); border:1px solid var(--line2); border-radius:8px; font:500 14px/1.3 var(--sans) }
+.tree-node span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere }
+.tree-node.trail,.tree-node:hover { border-color:var(--accent) }
+.tree-node[aria-current] { background:var(--user-bg); outline:2px solid var(--accent); outline-offset:2px }
+.original-image { display:inline-flex; align-items:center; gap:4px; color:var(--accent) }
+.original-image::before { content:attr(data-label) }
+.tree-tools [hidden] { display:none }
+
+.tree-node[aria-pressed=true] { border-color:var(--accent); background:var(--user-bg) }
+.tree-preview { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:12px 18px; max-height:30%; overflow:auto; border-top:1px solid var(--line); color:var(--ink); background:var(--panel); font-size:14px; overflow-wrap:anywhere }
+.tree-preview blockquote { margin:6px 0; padding-left:10px; border-left:2px solid var(--line2); color:var(--muted) }
+.tree-preview p { margin:4px 0 0; line-height:1.45 }
+.tree-preview .tb { flex:none }
+
+.tree-source { margin-top:5px; font-size:13px; color:var(--muted) }
+.tree-source button { color:var(--accent); text-align:left; text-decoration:underline; text-underline-offset:2px }
