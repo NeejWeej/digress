@@ -86,6 +86,64 @@ async def ask(pg, q):
     await pg.locator('#popIn').fill(q); await pg.keyboard.press('Enter')
     await soon(pg, f"!!window.__chatBodies && {ASKED}.length > {n}", timeout=15000)
 
+async def check_reflow(browser, errs):
+    pg = await browser.new_page(viewport={'width': 1400, 'height': 900})
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    await pg.add_init_script(SEED + FAKE)
+    await goto_app(pg); await booted(pg)
+    # Drag a real box around a centered equation. Opening a branch can
+    # already resize the pane. Compare the cover against the ink itself.
+    formula = pg.locator(f'{DOC} .math.display .katex-base').first
+    await formula.scroll_into_view_if_needed()
+    await pg.evaluate('document.fonts.ready')
+    ink = await formula.bounding_box()
+    await drag(pg, ink['x'] - 4, ink['y'] - 3,
+               ink['x'] + ink['width'] + 7, ink['y'] + ink['height'] + 3)
+    await ask(pg, 'This equation?')
+    await quiet(pg)
+    tid = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+    overlay = pg.locator(f'{DOC} .text-snip[data-tid="{tid}"]')
+    docbody = pg.locator(f'{DOC} .docbody')
+    def alignment():
+        return overlay.evaluate("""box=>{
+            const cover=box.getBoundingClientRect();
+            const ink=box.parentElement.querySelector('.math.display .katex-base').getBoundingClientRect();
+            return [cover.x-ink.x,cover.width-ink.width];
+        }""")
+    for width in [350, 580]:
+        await docbody.evaluate("(el,w)=>{el.style.width=w+'px';el.style.maxWidth='none'}", width)
+        await frames(pg, 2)
+        left, extra = await alignment()
+        assert abs(left + 4) < 3 and abs(extra - 11) < 3, (width, left, extra)
+    # Previously saved, uncapped snapshots carry the same size information.
+    await pg.evaluate("""async id=>{
+      const {state,app}=await import('./js/state.js');
+      delete state.conv.threads[id].anchorBox.captureWidth;
+      app.renderDocPane(true);
+    }""", tid)
+    await docbody.evaluate("el=>el.style.width='350px'")
+    await frames(pg, 2)
+    assert abs((await alignment())[0] + 4) < 3
+
+    paragraph = pg.locator(f'{DOC} p', has_text='A paragraph with enough words')
+    await paragraph.scroll_into_view_if_needed()
+    word = await paragraph.evaluate("""p=>{
+      const r=document.createRange(), t=p.firstChild, i=t.textContent.indexOf('enough words');
+      r.setStart(t,i);r.setEnd(t,i+12);return r.getBoundingClientRect().toJSON()
+    }""")
+    await drag(pg, word['left']-1, word['top'], word['right']+1, word['bottom'])
+    await ask(pg, 'These words?')
+    await quiet(pg)
+    text_id = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+    text_box = pg.locator(f'{DOC} .text-snip[data-tid="{text_id}"]')
+    original = await pg.evaluate("id=>__digress.conv.threads[id].anchorBox.captureWidth", text_id)
+    await docbody.evaluate("el=>el.style.width='230px'")
+    await text_box.wait_for(state='hidden')
+    assert 'enough words' in await pg.locator(f'{DOC} .anchor[data-tid="{text_id}"]').first.inner_text()
+    await docbody.evaluate("(el,w)=>el.style.width=w+'px'", original)
+    await text_box.wait_for(state='visible')
+    await pg.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(**launch_args())
@@ -224,51 +282,8 @@ async def main():
         }""", empty['id'])
         assert not await pg.locator(f'{DOC} sup.fn[data-tid="{empty["id"]}"]').count()
         assert await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg img').count() == 1
-        # Drag a real box around a centered equation. Opening a branch can
-        # already resize the pane. Compare the cover against the ink itself.
-        formula = pg.locator(f'{DOC} .math.display .katex-base').first
-        await formula.scroll_into_view_if_needed()
-        ink = await formula.bounding_box()
-        await drag(pg, ink['x'] - 4, ink['y'] - 3,
-                   ink['x'] + ink['width'] + 7, ink['y'] + ink['height'] + 3)
-        await ask(pg, 'This equation?')
-        await quiet(pg)
-        tid = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
-        overlay = pg.locator(f'{DOC} .text-snip[data-tid="{tid}"]')
-        docbody = pg.locator(f'{DOC} .docbody')
-        for width in [350, 580]:
-            await docbody.evaluate("(el,w)=>{el.style.width=w+'px';el.style.maxWidth='none'}", width)
-            await frames(pg, 2)
-            cover, now = await overlay.bounding_box(), await formula.bounding_box()
-            assert abs(cover['x'] - (now['x'] - 4)) < 3, (width, cover, now)
-            assert abs(cover['width'] - (ink['width'] + 11)) < 3
-        # Previously saved, uncapped snapshots carry the same size information.
-        await pg.evaluate("""async id=>{
-          const {state,app}=await import('./js/state.js');
-          delete state.conv.threads[id].anchorBox.captureWidth;
-          app.renderDocPane(true);
-        }""", tid)
-        await docbody.evaluate("el=>el.style.width='350px'")
-        await frames(pg, 2)
-        assert abs((await overlay.bounding_box())['x'] - ((await formula.bounding_box())['x'] - 4)) < 3
-
-        paragraph = pg.locator(f'{DOC} p', has_text='A paragraph with enough words')
-        await paragraph.scroll_into_view_if_needed()
-        word = await paragraph.evaluate("""p=>{
-          const r=document.createRange(), t=p.firstChild, i=t.textContent.indexOf('enough words');
-          r.setStart(t,i);r.setEnd(t,i+12);return r.getBoundingClientRect().toJSON()
-        }""")
-        await drag(pg, word['left']-1, word['top'], word['right']+1, word['bottom'])
-        await ask(pg, 'These words?')
-        await quiet(pg)
-        text_id = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
-        text_box = pg.locator(f'{DOC} .text-snip[data-tid="{text_id}"]')
-        original = await pg.evaluate("id=>__digress.conv.threads[id].anchorBox.captureWidth", text_id)
-        await docbody.evaluate("el=>el.style.width='230px'")
-        await text_box.wait_for(state='hidden')
-        assert 'enough words' in await pg.locator(f'{DOC} .anchor[data-tid="{text_id}"]').first.inner_text()
-        await docbody.evaluate("(el,w)=>el.style.width=w+'px'", original)
-        await text_box.wait_for(state='visible')
+        await pg.close()
+        await check_reflow(b, errs)
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
