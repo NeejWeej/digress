@@ -23,11 +23,25 @@ async def main():
                 large = pg.locator('.wg-over .wg-box')
                 await large.locator('[data-wga=next]').tap()
                 await pg.wait_for_function("()=>document.querySelector('.wg-over .w-note')?.textContent.startsWith('Some are ill')")
+                fill = await large.locator('.wg-stage svg rect').first.evaluate('r=>getComputedStyle(r).fill')
                 await large.locator('[data-wga=ask]').tap()
                 # Advance the source after capture; the new branch must keep the earlier moment.
                 await box.locator('[data-wga=next]').evaluate('b=>b.click()')
                 await pg.wait_for_function("()=>document.querySelector('.pane[data-tid=main] .w-note')?.textContent.startsWith('Everyone is tested')")
                 await pg.wait_for_function("()=>document.querySelector('#popQ .pimg')?.naturalWidth>0")
+                # html-to-image deep-copies nested SVG. A decodable PNG can still lose its theme
+                # colors or be blank in WebKit; verify the frozen, colored squares survived rasterization.
+                assert await pg.locator('#popQ .pimg').evaluate("""(im,fill)=>{
+                  const ctx=document.createElement('canvas').getContext('2d');
+                  ctx.canvas.width=im.naturalWidth;ctx.canvas.height=im.naturalHeight;
+                  ctx.fillStyle=fill;ctx.fillRect(0,0,1,1);
+                  const [r,g,b]=ctx.getImageData(0,0,1,1).data;
+                  ctx.clearRect(0,0,1,1);
+                  ctx.drawImage(im,0,0);
+                  const data=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height).data;
+                  for(let i=0;i<data.length;i+=4)if(data[i]===r&&data[i+1]===g&&data[i+2]===b&&data[i+3]===255)return true;
+                  return false;
+                }""", fill)
                 if not keep:
                     await pg.get_by_role('button', name='Remove snapshot').tap()
                 await pg.locator('#popIn').fill('Why does this step look like this?')
