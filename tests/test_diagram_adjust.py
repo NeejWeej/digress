@@ -19,6 +19,10 @@ async def main():
               io.llm = {...io.llm, defaultModel:'trial', complete: async ({messages}) => {
                 const {question, currentDiagram} = JSON.parse(messages.at(-1).content);
                 const source = question === 'why?' ? null : question === 'broken' ? 'throw Error("invalid preview")'
+                  : question === 'unwired' ? `function view(){return '<button onclick="toggle()">Toggle</button>'}`
+                  : question === 'abandoned' ? `function init(){return {clicked:false}}
+                    function update(s,e){if(e.type==='click' && e.id==='toggle') s.clicked=!s.clicked}
+                    function view(s){return '<button data-click="toggle">'+(s.clicked?'changed':'abandoned')+'</button>'}`
                   : 'function view(){return "<p>'+question+'</p>"}';
                 return {text:JSON.stringify({source, explanation:'workshop-only '+question+' '+currentDiagram.length})};
               }};
@@ -37,6 +41,14 @@ async def main():
             await expect(editor.get_by_text('Use this version')).to_be_disabled()
             await ask('abandoned')
             await expect(stage).to_have_text('abandoned')
+            toggle = stage.get_by_role('button')
+            await toggle.tap()
+            await expect(toggle).to_have_text('changed')
+            await toggle.tap()
+            await expect(toggle).to_have_text('abandoned')
+            await ask('unwired')
+            await expect(editor.get_by_role('status')).to_contain_text('button without a click action')
+            await expect(toggle).to_have_text('abandoned')
             await ask('broken')
             await expect(editor.get_by_role('status')).to_contain_text('invalid preview')
             await expect(stage).to_have_text('abandoned')

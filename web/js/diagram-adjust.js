@@ -108,6 +108,11 @@ export function createDiagramEditor({ openSide, closeSide, mountPreview, sweep, 
           await ready;
           if (candidate.classList.contains('wg-bad')) throw new Error(candidate.dataset.err);
           if (!root.isConnected || !message()) return;
+          // Inline DOM listeners are removed by the sandbox. A drawing can succeed with inert buttons.
+          const buttons = candidate.querySelectorAll('.wg-stage button:enabled');
+          if ([...buttons].some(button => !button.closest('[data-click],[data-drag]'))) {
+            throw new Error('The revised diagram has a button without a click action. Ask for buttons wired with data-click.');
+          }
           draft.versions.splice(draft.at + 1, Infinity, next);
           draft.at++;
           candidate.hidden = false;
