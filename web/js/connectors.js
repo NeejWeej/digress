@@ -1,3 +1,22 @@
+import { HOSTED_LIMIT, boundedBytes, shareId } from './hosted-share.js';
+import { PUBLIC_DEMO_URL } from './share.js';
+
+export function shareConnector(config = {}) {
+  return {
+    viewerUrl: config.viewerUrl || PUBLIC_DEMO_URL,
+    publish: config.publish && globalThis.crypto?.subtle ? async body =>
+      (await okOrThrow(await fetch('api/share', { method: 'POST', body }))).json() : null,
+    async read(id) {
+      if (!shareId.test(id)) throw new Error('Invalid snapshot ID.');
+      const response = await fetch('shares/' + id, { cache: 'no-store', redirect: 'error', credentials: 'omit' });
+      if (!response.ok) throw new Error(response.status === 404 ? 'Snapshot unavailable or expired.' : 'Could not download snapshot.');
+      const expires = Number(response.headers.get('X-Share-Expires'));
+      if (!Number.isSafeInteger(expires) || expires <= Date.now()) throw new Error('Snapshot unavailable or expired.');
+      return { bytes: await boundedBytes(response.body, HOSTED_LIMIT), expires };
+    },
+  };
+}
+
 // Storage, layout, file, and LLM connectors for Digress (self-hosted server, offline flashcards, and in-memory fallback).
 // Kept pure of UI/DOM state so app.js only wires them into `io = { llm, store, layout, index, files, cards, ready }`.
 

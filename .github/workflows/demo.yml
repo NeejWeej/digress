@@ -62,12 +62,29 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts   # the libraries, so the demo serves its own copies (lib/); no install scripts in a job that can publish
       - run: node demo/build.mjs _site
+      - name: Bind optional snapshot storage
+        if: vars.DIGRESS_SHARE_KV_ID != ''
+        env:
+          KV_ID: ${{ vars.DIGRESS_SHARE_KV_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const file = 'demo/wrangler.jsonc';
+          const config = JSON.parse(fs.readFileSync(file));
+          if (!/^[0-9a-f]{32}$/.test(process.env.KV_ID)) throw new Error('Invalid namespace ID');
+          config.main = 'shares-worker.mjs';
+          config.assets.binding = 'ASSETS';
+          config.assets.run_worker_first = ['/shares', '/shares/*'];
+          config.kv_namespaces = [{ binding: 'SHARES', id: process.env.KV_ID }];
+          fs.writeFileSync(file, JSON.stringify(config));
+          JS
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
-          command: deploy --config demo/wrangler.jsonc
+          workingDirectory: demo
+          command: deploy
       - run: |
           mkdir -p _redirect
           cp demo/redirect.html _redirect/index.html

@@ -27,3 +27,5 @@ Server contract:
 - **The server only answers its own page.** `requestAllowed()` refuses requests whose Host isn't localhost/loopback/the `HOST` address/`ALLOWED_HOSTS` (default `.ts.net`; leading dot = suffix) (DNS rebinding) or whose Origin is another site (cross-site POSTs). Keep that check first in `route()`.
 
 `list_sources` follows the same browser tool-call protocol as document tools. The server advertises it only if named by the page; legacy `tools: true` continues to mean just the three document tools. It consumes one reading-tool call. The lookup and scope rules are in [model-context.md](model-context.md).
+
+Hosted sharing is optional. Health reports only the viewer URL and publishing capability. The private server accepts bounded ciphertext at POST /api/share and uses its configured HTTPS endpoint, with redirects disabled. The demo serves public reads through its optional KV Worker. Encryption and decryption are in web/js/hosted-share.js; imports use the ordinary preview and file-size limits.

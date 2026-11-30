@@ -79,7 +79,8 @@
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = (init.method || 'GET').toUpperCase();
     const p = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
-    if (p[1] === 'health') { const ok = !!(await waitForModel()); return json({ app: 'digress', llm: ok, provider: 'fake', providers: ok ? ['fake'] : [], web: true, tools: !!window.fakeTools, why: 'No fake model in this test.' }); }
+    if (p[1] === 'health') { const ok = !!(await waitForModel()); return json({ app: 'digress', sharing: window.fakeSharing, llm: ok, provider: 'fake', providers: ok ? ['fake'] : [], web: true, tools: !!window.fakeTools, why: 'No fake model in this test.' }); }
+    if (p[1] === 'share' && method === 'POST' && window.fakeSharing?.publish) return json(await window.fakeShareUpload(init.body), 201);
     // Connections: Claude Code on; a Gemini key can be added (gemini-test-key-0000000000 is the one Google "accepts")
     const conn = window.__fakeConn || (window.__fakeConn = { gemini: null });
     const gemModels = [['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']];

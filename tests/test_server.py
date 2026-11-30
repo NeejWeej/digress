@@ -528,6 +528,26 @@ def main():
         procs.append(proc4)
         h = json.loads(req(base4, 'GET', '/api/health')[1])
         check(not h['llm'] and 'Claude Code CLI' in h['why'], 'missing CLI explained')
+        # Test the actual publishing route. Only the remote storage host is faked.
+        stub = os.path.join(tmp, 'snapshot-host.mjs')
+        with open(stub, 'w') as f:
+            f.write("""globalThis.fetch = async (url, opts) => {
+              if (url !== 'https://storage.example/publish' ||
+                  opts.headers.Authorization !== 'Bearer server-only-test' || opts.redirect !== 'error' ||
+                  opts.body.toString() !== 'opaque'.repeat(12)) throw new Error('unexpected request');
+              return Response.json({id:'a'.repeat(32), expires:Date.now()+60000, extra:'host-private'});
+            };""")
+        proc5, base5 = start({'DATA_DIR': os.path.join(tmp, 'data5'), 'NODE_OPTIONS': '--import=' + stub,
+                              'DIGRESS_PUBLIC_URL': 'https://viewer.example/reader/',
+                              'DIGRESS_SHARE_UPLOAD_URL': 'https://storage.example/publish',
+                              'DIGRESS_SHARE_UPLOAD_SECRET': 'server-only-test'})
+        procs.append(proc5)
+        health = req(base5, 'GET', '/api/health')[1]
+        check(json.loads(health)['sharing'] == {'viewerUrl': 'https://viewer.example/reader/', 'publish': True}
+              and b'server-only-test' not in health, 'health advertises only the public sharing settings')
+        st, receipt = req(base5, 'POST', '/api/share', raw=b'opaque'*12, ctype='application/octet-stream')
+        check(st == 201 and set(json.loads(receipt)) == {'id','expires'}, 'opaque upload returns a bounded public receipt')
+        check(req(base5, 'POST', '/api/share', raw=b'x'*40)[0] == 415, 'upload requires an explicit binary body')
         chatgpt_checks(tmp, fake_claude, log, procs)
         print(f'\nall {passed} checks passed')
     finally:

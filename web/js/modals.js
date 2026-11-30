@@ -1,8 +1,9 @@
 // Modals & secondary panels: Activity, Prompts & skills, Export/Import/Share, and Connections/Model picker.
+import { hostedParts, sealSnapshot, openSnapshot } from './hosted-share.js';
 import { DAY, fsrsNext } from './fsrs.js';
 import { esc, trunc, plain, stripCiteQuotes } from './text.js';
 import {
-  PUBLIC_DEMO_URL, FILE_MAX_DECODED, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
+  formatBytes, FILE_MAX_DECODED, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
   buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   normalizePageIndex, parseInlineImageDataUrl,
 } from './share.js';
@@ -538,26 +539,36 @@ function isQueryFreeUrl(src){
   if(typeof src!=='string'||!/^https?:\/\//i.test(src))return false;
   try{const u=new URL(src);return !u.search&&!u.hash&&!u.username&&!u.password}catch(_){return false}
 }
+function showHostedLink(url,expires,manual=false){
+  const until=new Date(expires).toLocaleString();
+  askConfirm('Hosted link ready',`<p>Available until ${esc(until)}.</p>
+    ${manual?'<p>Select and copy the link below.</p>':''}
+    <input id="hostedUrl" aria-label="Hosted link" readonly style="width:100%" value="${esc(url)}">`,
+    manual?()=>{}:()=>copyText(url).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,true)),
+    {ok:manual?'Done':'Copy link',cancel:'Close',kind:'primary'});
+  $('#hostedUrl').select();
+}
 async function openExport(id,branch){
   const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,scope=null,title=m.title||'this conversation';
   try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');if(branch&&scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
   try{await loadCards();nCards=[...app.CARDS.values()].filter(k=>k.conv===id&&!k.fix&&(!branch||cardInScope(k,scope))).length}catch(e){}
   const kept=[...app.CARDS.values()].filter(k=>k.conv===id&&k.status!=='inbox'&&(!branch||cardInScope(k,scope))).length;
-  const curBase=location.origin+location.pathname,onPublic=curBase===PUBLIC_DEMO_URL;
+  const curBase=location.origin+location.pathname,publicBase=io.sharing.viewerUrl,onPublic=curBase===publicBase;
   const defaultDocSrc=isQueryFreeUrl(docSource);
   let docSrcHost='';try{docSrcHost=docSource?new URL(docSource).hostname:''}catch(_){}
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
-  let linkUrl='',linkOk=false,linkSeq=0;
+  let linkUrl='',linkOk=false,linkSeq=0,sealed=null;
   askConfirm(`${branch?'Export branch':'Export'} “${trunc(title,60)}”`,`<div class="xopts">
     <label class="xopt"><input type="radio" name="xfmt" value="digress" checked><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':'Everything: every branch, highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.'}</small></span></label>
     <div class="xsub" id="xFileSub">${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
     <label class="xopt"><input type="radio" name="xfmt" value="link"><span><span><b>Shareable link</b> <i class="xext">#share=…</i></span><small>Paste in a message to share with one click. The conversation lives in the URL’s <code>#</code> fragment, which browsers never send to any server.</small></span></label>
+    ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires.</small></span></label>':''}
     <div class="xsub off" id="xLinkSub">
       ${hasDoc?`<label><input type="checkbox" id="xLDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}${isPdf?' (PDFs are usually too large for a link)':''}. Without it, whoever opens the link attaches their own copy.</small></span></label>`:''}
       ${hasDoc&&docSource?`<label id="xLDocSrcRow"><input type="checkbox" id="xLDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}
       ${hasImgs?`<label><input type="checkbox" id="xLImg"><span>Include images <small>Pasted screenshots and snips make links much longer.</small></span></label>`:''}
       ${nCards?`<label><input type="checkbox" id="xLCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}
-      ${onPublic?'':`<label><input type="checkbox" id="xLPub"><span>Use public Digress link <small>Links to <code>digress.neejweej.workers.dev</code> instead of this address, so someone outside your network can open it.</small></span></label>`}
+      ${onPublic?'':`<label><input type="checkbox" id="xLPub"><span>Use public Digress link <small>Links to <code>${esc(publicBase)}</code> instead of this address, so someone outside your network can open it.</small></span></label>`}
       <div class="xsize" id="xLSize">Select Shareable link to estimate size.</div>
     </div>
     <label class="xopt"><input type="radio" name="xfmt" value="md"><span><span><b>Markdown</b> <i class="xext">.md</i></span><small>To read in another app: each branch a section, under the passage it came from.</small></span></label>
@@ -567,44 +578,61 @@ async function openExport(id,branch){
     try{
       if(f==='md'){await exportMarkdown(id,branch);setStatus('Exported')}
       else if(f==='anki'){await exportAnki(id,branch);setStatus('Exported')}
-      else if(f==='link'){
+      else if(f==='hosted'){
+        if(!sealed)throw new Error('Snapshot is not ready.');
+        setStatus('Uploading snapshot…');
+        const {id:share,expires}=await io.sharing.publish(sealed.body);
+        const url=publicBase+'#snapshot='+share+'.'+sealed.key;
+        setStatus('Snapshot ready');
+        showHostedLink(url,expires);
+      }else if(f==='link'){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
         const p=copyText(linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
       }else{
         const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked;
         await exportDigress(id,{doc,docSource,cards,branch});setStatus('Exported');
       }
-    }catch(e){console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
+    }catch(e){setStatus('Export failed');console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
   const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk');
-  const estimateLink=async()=>{
-    const seq=++linkSeq;linkUrl='';linkOk=false;
-    if(sizeEl){sizeEl.className='xsize';sizeEl.textContent='Estimating link size…'}
+  const estimateLink=async(hosted)=>{
+    const seq=++linkSeq;linkUrl='';linkOk=false;sealed=null;
+    if(sizeEl){sizeEl.className='xsize';sizeEl.textContent=hosted?'Preparing encrypted snapshot…':'Estimating link size…'}
     if(okBtn)okBtn.disabled=true;
     try{
       const doc=!!($('#xLDoc')||{}).checked,docSource=!!($('#xLDocSrc')||{}).checked,images=!!($('#xLImg')||{}).checked,cards=!!($('#xLCards')||{}).checked;
       const pub=!!($('#xLPub')||{}).checked;
       const {file}=await digressFile(id,{doc,docSource,images,cards,branch,inlineText:true});
+      if(hosted){
+        const snapshot=await sealSnapshot(file);
+        if(seq!==linkSeq||!sizeEl.isConnected)return;
+        sealed=snapshot;okBtn.disabled=false;
+        sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(doc?' · includes the full document':'');
+        return;
+      }
       const {token}=await encodeSharePayload(file);
-      if(seq!==linkSeq)return;
-      const url=buildShareUrl(token,pub?PUBLIC_DEMO_URL:curBase);
+      if(seq!==linkSeq||!sizeEl.isConnected)return;
+      const url=buildShareUrl(token,pub?publicBase:curBase);
       const st=shareSizeStatus(url.length);
       linkUrl=url;linkOk=st.ok;
       if(sizeEl){sizeEl.className='xsize '+st.level;sizeEl.textContent=st.text}
       if(okBtn&&document.querySelector('[name=xfmt]:checked')?.value==='link')okBtn.disabled=!st.ok;
     }catch(e){
-      if(seq!==linkSeq)return;
+      if(seq!==linkSeq||!sizeEl.isConnected)return;
       if(sizeEl){sizeEl.className='xsize over';sizeEl.textContent=(e&&e.message)||'Could not build share link.'}
     }
   };
   const syncFmt=()=>{
     const v=(document.querySelector('[name=xfmt]:checked')||{}).value;
     if(fileSub)fileSub.classList.toggle('off',v!=='digress');
-    if(linkSub)linkSub.classList.toggle('off',v!=='link');
-    if(okBtn){okBtn.textContent=v==='link'?'Copy link':'Export';okBtn.disabled=v==='link'&&!linkOk}
-    if(v==='link')estimateLink();
+    const hosted=v==='hosted',link=hosted||v==='link';
+    if(linkSub)linkSub.classList.toggle('off',!link);
+    if($('#xLPub'))$('#xLPub').closest('label').style.display=hosted?'none':'';
+    $('#mBody .xnote').style.display=hosted?'none':'';
+    if(okBtn){okBtn.textContent=hosted?'Create hosted link':v==='link'?'Copy link':'Export';okBtn.disabled=v==='link'&&!linkOk}
+    if(link)estimateLink(hosted);else ++linkSeq;
   };
   document.querySelectorAll('#mBody [name=xfmt]').forEach(r=>r.addEventListener('change',syncFmt));
-  if(linkSub)linkSub.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.addEventListener('change',()=>{if(document.querySelector('[name=xfmt]:checked')?.value==='link')estimateLink()}));
+  if(linkSub)linkSub.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.addEventListener('change',syncFmt));
 }
 // --- import ---
 function fresh(c){
@@ -674,11 +702,17 @@ async function importDigress(file){
   await importDigressData(d,'file');
 }
 async function importShareHash(hash){
-  const token=parseShareHash(hash);if(!token)return false;
+  const hosted=hostedParts(hash),token=parseShareHash(hash);if(!hosted&&!token)return false;
   // Clear #share= from the address bar immediately so reloading never prompts a second time.
   try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
-  let d;
-  try{d=await decodeSharePayload(token)}catch(e){toast((e&&e.message)||'That share link couldn’t be read.');return false}
+  let d,expires;
+  try{
+    if(hosted){
+      await io.ready;
+      const snapshot=await io.sharing.read(hosted[1]);
+      d=await openSnapshot(snapshot.bytes,hosted[2]);expires=snapshot.expires;
+    }else d=await decodeSharePayload(token);
+  }catch(e){toast((e&&e.message)||'That share link couldn’t be read.');return false}
   if(!d||d.digress!==DIGRESS_V||!Array.isArray(d.conversations)||!d.conversations.length){toast(d&&d.digress>DIGRESS_V?'That link is from a newer Digress. Update this one to open it.':'That isn’t a Digress link.');return false}
   const c0=d.conversations[0];
   if(!c0||fresh(c0).length){toast('That share link is damaged and couldn’t be opened.');return false}
@@ -686,18 +720,20 @@ async function importShareHash(hash){
   const nMsgs=Object.keys(c0.msgs||{}).length;
   const nBranches=Object.values(c0.threads||{}).filter(t=>t&&t.parent&&!t.alt).length;
   const nCards=Array.isArray(d.cards)?d.cards.length:0;
+  const days=expires?Math.max(1,Math.ceil((expires-Date.now())/86400000)):0;
+  const expiryNote=expires?`Link expires ${new Date(expires).toLocaleString()} (within ${days} day${days===1?'':'s'}). Opening saves a separate copy.`:'Nothing was uploaded; opening adds a local copy to your Digress.';
   const parts=[`${nMsgs} message${nMsgs===1?'':'s'}`];
   if(nBranches)parts.push(`${nBranches} branch${nBranches===1?'':'es'}`);
   if(c0.doc&&!c0.doc.left)parts.push('with document');
   if(nCards)parts.push(`${nCards} flashcard${nCards===1?'':'s'}`);
   return new Promise((resolve)=>{
     askConfirm('Open shared conversation?',
-      `<p><b>${esc(trunc(title,80))}</b></p><p style="color:var(--muted);font-size:13px;margin-top:4px">${esc(parts.join(' · '))}. Nothing was uploaded; opening adds a local copy to your Digress.</p>`,
+      `<p><b>${esc(trunc(title,80))}</b></p><p style="color:var(--muted);font-size:13px;margin-top:4px">${esc(parts.join(' · '))}. ${esc(expiryNote)}</p>`,
       async()=>{resolve(await importDigressData(d,'link'))},
       {ok:'Open',kind:'primary',onCancel:()=>resolve(false)});
   });
 }
-window.addEventListener('hashchange',()=>{if(parseShareHash(location.hash))importShareHash(location.hash)});
+window.addEventListener('hashchange',()=>{if(hostedParts(location.hash)||parseShareHash(location.hash))importShareHash(location.hash)});
 // a .digress file dropped anywhere (outside a question box) opens as its conversation
 document.addEventListener('dragover',e=>{if(e.dataTransfer&&[...(e.dataTransfer.items||[])].some(i=>i.kind==='file'))e.preventDefault()});
 document.addEventListener('drop',e=>{const f=e.dataTransfer&&[...e.dataTransfer.files].find(isDigressFile);if(!f||e.target.closest('#docDrop'))return;e.preventDefault();importDigress(f)});

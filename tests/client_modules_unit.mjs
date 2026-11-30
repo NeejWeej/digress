@@ -1,5 +1,7 @@
 // Direct Node unit tests for pure client ES modules (web/js/fsrs.js, web/js/text.js, web/js/share.js).
 // Runs in milliseconds with no browser; invoked by tests/test_client_modules.py.
+import worker from '../demo/shares-worker.mjs';
+import { sealSnapshot, openSnapshot, HOSTED_LIMIT } from '../web/js/hosted-share.js';
 import assert from 'node:assert/strict';
 import { DAY, MIN, fsrsNext, ivlText } from '../web/js/fsrs.js';
 import { esc, trunc, texText, stripCiteQuotes, plain, pdfTitleOk, passages, indexEntries, idxPages, sigOf } from '../web/js/text.js';
@@ -372,6 +374,36 @@ await test('connectors.js: two offlineCards tabs sharing localStorage never roll
   } finally {
     globalThis.localStorage = prevLS;
   }
+});
+
+await test('encrypted snapshots authenticate contents and expire in storage', async () => {
+  const file = { privateText: 'an immutable snapshot' };
+  const { body, key } = await sealSnapshot(file);
+  let stored;
+  const env = { UPLOAD_SECRET: 'unit-test', SHARES: {
+    put(id, value, options) { stored = { id, value, ...options }; },
+    getWithMetadata(id) { return stored?.id === id ? stored : {}; },
+  } };
+  const root = 'https://example.org/shares';
+  const upload = (body, token) => worker.fetch(new Request(root, { method: 'POST', body,
+    headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + token } }), env);
+  assert.equal((await upload(body, 'wrong')).status, 401);
+  assert.equal(stored, undefined);
+  assert.equal((await upload(new Uint8Array(15 * 1024 * 1024), 'unit-test')).status, 201);
+  assert.equal((await upload(new Uint8Array(HOSTED_LIMIT + 1), 'unit-test')).status, 413);
+  const response = await upload(body, 'unit-test');
+  const receipt = await response.json();
+  assert.equal(receipt.expires, stored.expiration * 1000);
+  const read = () => worker.fetch(new Request(root + '/' + receipt.id), env);
+  const bytes = new Uint8Array(await (await read()).arrayBuffer());
+  assert.deepEqual(await openSnapshot(bytes, key), file);
+  await assert.rejects(openSnapshot(bytes, (await sealSnapshot(file)).key), /damaged/);
+  bytes[bytes.length - 1] ^= 1;
+  await assert.rejects(openSnapshot(bytes, key), /damaged/);
+  stored.metadata.expires = Date.now() - 1;
+  assert.equal((await read()).status, 404);
+  env.SHARES.put = () => { throw new Error('quota'); };
+  assert.equal((await upload(body, 'unit-test')).status, 503);
 });
 
 console.log(`\nall passed (${passed} tests)`);

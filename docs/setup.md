@@ -194,4 +194,7 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 | `HOST` | `127.0.0.1` | Address to listen on |
 | `ALLOWED_HOSTS` | `.ts.net` | Extra names the server answers to (see above) |
 | `DATA_DIR` | `./data` | Where conversations and documents are kept |
+| `DIGRESS_PUBLIC_URL` | `https://digress.neejweej.workers.dev/` | Public viewer for self-contained and hosted links |
+| `DIGRESS_SHARE_UPLOAD_URL` | unset | HTTPS endpoint for publishing encrypted snapshots |
+| `DIGRESS_SHARE_UPLOAD_SECRET` | unset | Private bearer credential for that endpoint. Both upload settings are required to enable publishing. |
 | `MAX_UPLOAD_MB` | `50` | Largest document, uploaded or from a link |
