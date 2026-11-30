@@ -28,7 +28,7 @@ function view(s){
   o+=`<line x1="${X(m)}" y1="40" x2="${X(m)}" y2="100" style="stroke:var(--c1)" stroke-width="3"/>`;
   s.xs.forEach((x,i)=>{ o+=`<circle data-drag="p${i}" cx="${X(x)}" cy="100" r="11" style="fill:var(--accent)"/>`; });
   return o+'</svg><div class="w-row"><span class="w-stat" id="mean"><b>'+m.toFixed(1)+'</b>mean</span><span class="w-stat" id="median"><b>'+md+'</b>median</span>'+
-    '<label for="k">k</label><input id="k" type="range" min="1" max="9" step="1" value="'+s.k+'" data-input="k"><span id="kv">'+s.k+'</span>'+
+    '<label for="k">k</label><input id="k" type="range" min="1" max="9" step="0.25" value="'+s.k+'" data-input="k"><span id="kv">'+s.k+'</span>'+
     '<button data-click="more">clicked '+s.clicks+'</button></div>';
 }
 function update(s,e){
@@ -80,7 +80,7 @@ SLOWINIT = BUSY + "function init(){ busy(600); return {n:0}; }\nfunction view(s)
 SLOWUPD = BUSY + "function init(){ return {n:0}; }\nfunction view(s){ return '<button data-click=\"go\">slow '+s.n+'</button>'; }\nfunction update(s,e){ busy(300); s.n++; }\n"
 SLOW = 'Slow ones:\n\n' + ''.join('```widget\n' + SLOWINIT + '```\n\n' for _ in range(3)) + '```widget\n' + SLOWUPD + '```\n'
 KEYED = """function init(){ return {v:0, n:0}; }
-function view(s){ return (s.v > 0 ? '<p id="note">moved to '+s.v+'</p>' : '') + '<input type="range" data-input="r" min="0" max="10" step="1" value="'+s.v+'"><span id="n">'+s.n+'</span>'; }
+function view(s){ return (s.v > 0 ? '<p id="note">moved to '+s.v+'</p>' : '') + '<input type="range" data-input="r" min="0" max="10" value="'+s.v+'"><span id="n">'+s.n+'</span>'; }
 function update(s,e){ s.v = e.value; s.n++; }
 """
 STEPTICK = "function init(){ return {i:0, t:0}; }\nfunction step(s){ if (s.i >= 1000) return false; s.i++; }\nfunction tick(s,dt){ s.t++; }\nfunction view(s){ return '<p id=\"st\">'+s.i+' '+s.t+'</p>'; }\n"
@@ -166,9 +166,9 @@ async def main():
         await good.locator('button[data-click=more]').click()
         await soon(pg, "()=>/clicked 1/.test(document.querySelector('.pane[data-tid=main] .wg-box button[data-click=more]').textContent)")
         check('a button sends a click', True)
-        await good.locator('input[data-input=k]').fill('7')
-        await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-kv\"]').textContent==='7'")
-        check('a slider sends its value as a number', True)
+        await good.locator('input[data-input=k]').fill('7.25')
+        await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-kv\"]').textContent==='7.25'")
+        check('a slider with an explicit fractional step sends the fractional value', True)
 
         # ---- the hostile one finds nothing and reaches nothing
         r = json.loads(await bad.locator('pre[id$="-out"]').inner_text())
@@ -362,6 +362,14 @@ async def main():
         await pg.keyboard.press('ArrowRight')
         await soon(pg, "()=>/moved to 2/.test(document.querySelector('.pane[data-tid=main] .wg-box')?.textContent||'')")
         check('…so the next key still moves it', await mb.nth(0).locator('[id$="-n"]').inner_text() == '2')
+        # Click between integer ticks and check the value that made the round trip through update().
+        bounds = await sl.bounding_box()
+        await sl.click(position={'x': int(bounds['width'] * 0.67), 'y': int(bounds['height'] / 2)})
+        picked = await sl.input_value()
+        await mb.nth(0).get_by_text('moved to ' + picked, exact=True).wait_for()
+        check('a slider with no declared step picks a whole count between its endpoints',
+              2 < float(picked) < 10 and float(picked).is_integer(), picked)
+
         st = lambda: mb.nth(1).locator('[id$="-st"]').inner_text()
         await frames(pg, 20)
         check('a widget with step() and tick() doesn’t animate before Play', (await st()).split()[1] == '0', await st())
