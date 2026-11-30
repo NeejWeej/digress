@@ -63,6 +63,9 @@ async def main():
             return path, d.suggested_filename
 
         await pg.evaluate("document.querySelector('[data-expconv=cx1]').click()"); await pg.wait_for_selector('#modal.show')
+        assert await pg.locator('#mOk').is_disabled() and not await pg.locator('.xsub:visible').count()
+        await pg.locator('[name=xfmt][value=digress]').check()
+        assert await pg.locator('#xFileSub').is_visible() and not await pg.locator('#xLinkSub').is_visible()
         check('the export dialog offers Digress, Shareable link, Markdown and Anki', await pg.locator('[name=xfmt]').count() == 4)
         check('…the document and the cards are left out unless ticked', not await pg.locator('#xDoc').is_checked() and not await pg.locator('#xCards').is_checked())
         check('…and it says nothing is uploaded', 'Nothing is uploaded' in await pg.locator('#mBody').inner_text())
@@ -157,12 +160,13 @@ async def main():
         # toggling "Use public Digress link" switches base URL to digress.neejweej.workers.dev
         await pg.evaluate("window.__copied = null; document.querySelector('[data-expconv=cx1]').click()"); await pg.wait_for_selector('#modal.show')
         await pg.locator('[name=xfmt][value=link]').check()
+        await pg.locator('#xCopyTitle').check()
         await pg.locator('#xLPub').check()
         await soon(pg, "() => /link/.test((document.querySelector('#xLSize')||{}).textContent||'') && !document.querySelector('#mOk').disabled")
         await pg.locator('#mOk').click()
         await soon(pg, "() => !!window.__copied")
         pub_link = await pg.evaluate("window.__copied")
-        check('toggling public link uses digress.neejweej.workers.dev', pub_link.startswith('https://digress.neejweej.workers.dev/#share='), pub_link[:80])
+        check('toggling public link uses digress.neejweej.workers.dev', pub_link.startswith('Backprop, explained\nhttps://digress.neejweej.workers.dev/#share='), pub_link[:80])
 
         # opening the #share= link asks to confirm first; Cancel leaves sidebar untouched, Open imports a fresh copy
         before_share = await pg.evaluate("__digress.convList.length")
@@ -222,6 +226,7 @@ async def main():
               await bpane.locator('[data-act=back]').count() == 0 and await bpane.locator('[data-act=export]').count() == 1)
         await bpane.locator('[data-act=export]').click(); await pg.wait_for_selector('#modal.show')
         check('branch export dialog names the branch', 'Export branch “Why the gradient”' in await pg.locator('#mTitle').inner_text())
+        await pg.locator('[name=xfmt][value=digress]').check()
         async with pg.expect_download() as bdl:
             await pg.locator('#mOk').click()
         bpath = os.path.join(tmp, 'branch.digress'); await (await bdl.value).save_as(bpath)

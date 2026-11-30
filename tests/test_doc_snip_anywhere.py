@@ -262,7 +262,7 @@ async def main():
         await ask(pg, 'Empty part of the line?')
         await quiet(pg)
         empty = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorShot&&!t.anchorRange&&!t.anchorAt)")
-        assert empty and empty.get('anchorBox')
+        assert empty and empty['anchorBox']['top']['offset'] > 0
         await pg.reload(); await booted(pg)
         badge = pg.locator(f'{DOC} .text-snip sup.fn[data-tid="{empty["id"]}"]')
         await badge.click()

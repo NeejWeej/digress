@@ -1,13 +1,15 @@
 // Markdown flows as the reader resizes the pane. Locate the top and bottom of a snip
 // relative to the rendered blocks they touch, independently of the saved screenshot.
+import { charPos, flatLen } from './anchors.js';
 import { IMG_MAX } from './media.js';
 import { color } from './state.js';
 
 export const snipBlocks = body => [...body.children].filter(el => !el.matches('.snipbox,.dmark,.dregion,sup.fn'));
 
-export function captureSnipBox(body, rect) {
+export function captureSnipBox(body, rect, wordless) {
   const bounds = body.getBoundingClientRect();
-  const blocks = snipBlocks(body).map(el => el.getBoundingClientRect());
+  const elements = snipBlocks(body);
+  const blocks = elements.map(el => el.getBoundingClientRect());
   function edgeAt(y) {
     let distance = Infinity, edge;
     blocks.forEach((b, index) => {
@@ -20,6 +22,10 @@ export function captureSnipBox(body, rect) {
     return edge;
   }
   const top = edgeAt(bounds.top + rect.y), bottom = edgeAt(bounds.top + rect.y + rect.h);
+  if (wordless && top) {
+    const block = elements[top.index];
+    top.offset = charPos(body, block, 0) + flatLen(block) * Math.max(0, Math.min(1, top.fraction));
+  }
   if (top && bottom && bounds.width) return { captureWidth: body.offsetWidth, x: rect.x / bounds.width, w: rect.w / bounds.width, top, bottom };
 }
 

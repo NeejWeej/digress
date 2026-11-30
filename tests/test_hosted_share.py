@@ -33,11 +33,13 @@ async def main():
         await sender.locator('[value=link][name=xfmt]').check()
         assert viewer in await sender.locator('#xLPub').locator('..').inner_text()
         await sender.locator('[value=hosted][name=xfmt]').check()
+        await sender.locator('#xCopyTitle').check()
         await sender.locator('#xLDoc').check()
         await soon(sender, "document.querySelector('#xLSize').textContent.includes('full document') && !document.querySelector('#mOk').disabled")
         assert not await sender.evaluate('!!window.published')
         await sender.locator('#mOk').click()
-        url = await sender.locator('#hostedUrl').input_value()
+        caption, url = (await sender.locator('#hostedUrl').input_value()).splitlines()
+        assert caption == 'Backprop, explained'
         assert url.startswith(viewer + '#snapshot=' + share_id + '.')
         ciphertext = bytes(await sender.evaluate('Array.from(new Uint8Array(window.published))'))
         assert len(ciphertext) > 28

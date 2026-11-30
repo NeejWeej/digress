@@ -775,7 +775,7 @@ function openImagePop(pageNo,reg,anchorEl){
 function openDocImgPop(w,reg,anchorEl){
   const whole=isWholePage(reg),alt=docImgAlt(w);
   const label=(whole?'Image':'Snip of an image')+(alt?`: ${trunc(alt,60)}`:'');
-  const st=popState={doc:true,page:0,image:{key:w.dataset.key,n:+w.dataset.n,...reg},text:label};
+  const st=popState={doc:true,page:0,image:{key:w.dataset.key,n:+w.dataset.n,offset:charPos(w.closest('.docbody'),w,0),...reg},text:label};
   const q=$('#popQ');q.innerHTML='<img class="pimg" alt=""><div class="pimgcap"></div>';const cap=q.querySelector('.pimgcap');
   cap.textContent=(whole?'The whole image':'Part of the image')+(alt?` · “${trunc(alt,80)}”`:'');
   const im=q.querySelector('img');im.alt=label;
@@ -791,7 +791,7 @@ function openDocImgPop(w,reg,anchorEl){
 function openDocShotPop(body,r,anchorEl){
   const b=body.getBoundingClientRect(),found=docBoxText(body,b.left+r.x,b.top+r.y,b.left+r.x+r.w,b.top+r.y+r.h);
   const label='Snip of the document'+(found.text?`: ${trunc(found.text,60)}`:'');
-  const st=popState={doc:true,page:0,shot:true,regionText:found.text,range:found.range,near:found.near,box:captureSnipBox(body,r),text:label};
+  const st=popState={doc:true,page:0,shot:true,regionText:found.text,range:found.range,near:found.near,box:captureSnipBox(body,r,!found.range),text:label};
   const q=$('#popQ');q.innerHTML='<img class="pimg" alt=""><div class="pimgcap"></div>';const cap=q.querySelector('.pimgcap');
   cap.textContent='From the document'+(found.text?` · “${trunc(found.text,80)}”`:'');
   const im=q.querySelector('img');im.alt=label;

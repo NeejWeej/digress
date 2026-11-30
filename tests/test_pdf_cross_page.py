@@ -148,6 +148,13 @@ async def main():
         hl = await pg2.evaluate("[1,2].map(n=>[...document.querySelectorAll(`.dpage[data-page=\"${n}\"] .anchor`)].map(a=>a.textContent).join('').replace(/\\s+/g,''))")
         check('page 1 highlights the body lines only (not the callout or the footer)', hl[0] == 'epsilonzetaetathetaiotakappalambdamunuxiomicronpi', repr(hl[0]))
         check('page 2 highlights from its first body words, not its header', hl[1] == 'Pagetwobegins', repr(hl[1]))
+        # A box above the selected body text must sort first, even though it was created later.
+        await pg2.evaluate("""async () => {
+          const {app}=await import('./js/state.js');
+          app.createBranch('DOC','Upper figure','','Upper figure',null,0,{region:{x:.2,y:.2,w:.1,h:.1}});
+        }""")
+        branches = await pg2.locator('#tree .mnode[data-map]').evaluate_all("els=>els.map(el=>el.dataset.map)")
+        check('By place puts the upper PDF region before the lower text passage', branches[-1] == t['id'], branches)
         await pg2.close()
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()

@@ -165,6 +165,7 @@ async def main():
             sent = []; pg.on('request', lambda r: sent.append((r.method, r.url)) if r.method != 'GET' else None)
             cid = await pg.evaluate("__digress.conv.id"); n_list = await pg.evaluate("__digress.convList.length")
             await pg.evaluate("id => document.querySelector(`[data-expconv='${id}']`).click()", cid); await pg.wait_for_selector('#modal.show')
+            await pg.locator('[name=xfmt][value=digress]').check()
             await pg.locator('#xDoc').check()
             async with pg.expect_download() as dl:
                 await pg.locator('#mOk').click()

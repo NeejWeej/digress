@@ -297,12 +297,14 @@ async def run_browser_tests():
 
                 # --- Test 4: Export "Include the original link" checkbox defaults & stripping ---
                 await pg.locator('[data-expconv="c_doc_clean"]').click(force=True)
+                await pg.locator('[name=xfmt][value=digress]').check()
                 await pg.locator('#xDocSrc').wait_for(state='visible')
                 clean_checked = await pg.locator('#xDocSrc').is_checked()
                 await pg.locator('#mCancel').click()
                 check('export original-link checkbox is checked by default for query-free URLs', clean_checked)
 
                 await pg.locator('[data-expconv="c_doc_tok"]').click(force=True)
+                await pg.locator('[name=xfmt][value=digress]').check()
                 await pg.locator('#xDocSrc').wait_for(state='visible')
                 tok_checked = await pg.locator('#xDocSrc').is_checked()
                 # Switch to shareable link, check "Include the document", and verify "Include the original link" stays visible & unchecked and token is omitted

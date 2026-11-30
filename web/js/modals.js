@@ -539,18 +539,19 @@ function isQueryFreeUrl(src){
   if(typeof src!=='string'||!/^https?:\/\//i.test(src))return false;
   try{const u=new URL(src);return !u.search&&!u.hash&&!u.username&&!u.password}catch(_){return false}
 }
-function showHostedLink(url,expires,manual=false){
+function showHostedLink(url,expires,caption,manual=false){
   const until=new Date(expires).toLocaleString();
+  const message=caption?caption+'\n'+url:url;
   askConfirm('Hosted link ready',`<p>Available until ${esc(until)}.</p>
-    ${manual?'<p>Select and copy the link below.</p>':''}
-    <input id="hostedUrl" aria-label="Hosted link" readonly style="width:100%" value="${esc(url)}">`,
-    manual?()=>{}:()=>copyText(url).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,true)),
-    {ok:manual?'Done':'Copy link',cancel:'Close',kind:'primary'});
+    ${manual?'<p>Select and copy the message below.</p>':''}
+    <textarea id="hostedUrl" aria-label="Hosted link to copy" readonly rows="${caption?2:1}" style="width:100%">${esc(message)}</textarea>`,
+    manual?()=>{}:()=>copyText(message).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,caption,true)),
+    {ok:manual?'Done':caption?'Copy title and link':'Copy link',cancel:'Close',kind:'primary'});
   $('#hostedUrl').select();
 }
 async function openExport(id,branch){
   const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,scope=null,title=m.title||'this conversation';
-  try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');if(branch&&scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
+  try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
   try{await loadCards();nCards=[...app.CARDS.values()].filter(k=>k.conv===id&&!k.fix&&(!branch||cardInScope(k,scope))).length}catch(e){}
   const kept=[...app.CARDS.values()].filter(k=>k.conv===id&&k.status!=='inbox'&&(!branch||cardInScope(k,scope))).length;
   const curBase=location.origin+location.pathname,publicBase=io.sharing.viewerUrl,onPublic=curBase===publicBase;
@@ -559,8 +560,8 @@ async function openExport(id,branch){
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
   let linkUrl='',linkOk=false,linkSeq=0,sealed=null;
   askConfirm(`${branch?'Export branch':'Export'} “${trunc(title,60)}”`,`<div class="xopts">
-    <label class="xopt"><input type="radio" name="xfmt" value="digress" checked><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':'Everything: every branch, highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.'}</small></span></label>
-    <div class="xsub" id="xFileSub">${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
+    <label class="xopt"><input type="radio" name="xfmt" value="digress"><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':'Everything: every branch, highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.'}</small></span></label>
+    <div class="xsub off" id="xFileSub">${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
     <label class="xopt"><input type="radio" name="xfmt" value="link"><span><span><b>Shareable link</b> <i class="xext">#share=…</i></span><small>Paste in a message to share with one click. The conversation lives in the URL’s <code>#</code> fragment, which browsers never send to any server.</small></span></label>
     ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires.</small></span></label>':''}
     <div class="xsub off" id="xLinkSub">
@@ -569,12 +570,15 @@ async function openExport(id,branch){
       ${hasImgs?`<label><input type="checkbox" id="xLImg"><span>Include images <small>Pasted screenshots and snips make links much longer.</small></span></label>`:''}
       ${nCards?`<label><input type="checkbox" id="xLCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}
       ${onPublic?'':`<label><input type="checkbox" id="xLPub"><span>Use public Digress link <small>Links to <code>${esc(publicBase)}</code> instead of this address, so someone outside your network can open it.</small></span></label>`}
+      <label><input type="checkbox" id="xCopyTitle"><span>Copy title above the link</span></label>
       <div class="xsize" id="xLSize">Select Shareable link to estimate size.</div>
     </div>
     <label class="xopt"><input type="radio" name="xfmt" value="md"><span><span><b>Markdown</b> <i class="xext">.md</i></span><small>To read in another app: each branch a section, under the passage it came from.</small></span></label>
     ${kept?`<label class="xopt"><input type="radio" name="xfmt" value="anki"><span><span><b>Flashcards for Anki</b> <i class="xext">.csv</i></span><small>Your ${kept} kept card${kept>1?'s':''}, with the sentence each came from. In Anki: File → Import.</small></span></label>`:''}
     <div class="xnote">${ic('check')}Made in your browser and saved to this device. Nothing is uploaded.</div></div>`,
-  async()=>{const f=(document.querySelector('[name=xfmt]:checked')||{}).value;
+  async()=>{const f=document.querySelector('[name=xfmt]:checked')?.value;
+    if(!f)return;
+    const caption=$('#xCopyTitle').checked?title.replace(/\s+/g,' ').trim():'';
     try{
       if(f==='md'){await exportMarkdown(id,branch);setStatus('Exported')}
       else if(f==='anki'){await exportAnki(id,branch);setStatus('Exported')}
@@ -584,16 +588,18 @@ async function openExport(id,branch){
         const {id:share,expires}=await io.sharing.publish(sealed.body);
         const url=publicBase+'#snapshot='+share+'.'+sealed.key;
         setStatus('Snapshot ready');
-        showHostedLink(url,expires);
+        showHostedLink(url,expires,caption);
       }else if(f==='link'){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
-        const p=copyText(linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
+        const p=copyText(caption?caption+'\n'+linkUrl:linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
       }else{
         const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked;
         await exportDigress(id,{doc,docSource,cards,branch});setStatus('Exported');
       }
     }catch(e){setStatus('Export failed');console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
   const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk');
+  okBtn.disabled=true;
+  document.querySelector('#mBody [name=xfmt]').focus();
   const estimateLink=async(hosted)=>{
     const seq=++linkSeq;linkUrl='';linkOk=false;sealed=null;
     if(sizeEl){sizeEl.className='xsize';sizeEl.textContent=hosted?'Preparing encrypted snapshot…':'Estimating link size…'}
@@ -625,14 +631,16 @@ async function openExport(id,branch){
     const v=(document.querySelector('[name=xfmt]:checked')||{}).value;
     if(fileSub)fileSub.classList.toggle('off',v!=='digress');
     const hosted=v==='hosted',link=hosted||v==='link';
-    if(linkSub)linkSub.classList.toggle('off',!link);
+    linkSub.classList.toggle('off',!link);
+    if(link)document.querySelector('[name=xfmt]:checked').closest('label').after(linkSub);
     if($('#xLPub'))$('#xLPub').closest('label').style.display=hosted?'none':'';
     $('#mBody .xnote').style.display=hosted?'none':'';
-    if(okBtn){okBtn.textContent=hosted?'Create hosted link':v==='link'?'Copy link':'Export';okBtn.disabled=v==='link'&&!linkOk}
+    if(okBtn){okBtn.textContent=hosted?'Create hosted link':v==='link'?($('#xCopyTitle').checked?'Copy title and link':'Copy link'):'Export';okBtn.disabled=v==='link'&&!linkOk}
     if(link)estimateLink(hosted);else ++linkSeq;
   };
   document.querySelectorAll('#mBody [name=xfmt]').forEach(r=>r.addEventListener('change',syncFmt));
-  if(linkSub)linkSub.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.addEventListener('change',syncFmt));
+  linkSub.querySelectorAll('input[type=checkbox]:not(#xCopyTitle)').forEach(cb=>cb.addEventListener('change',syncFmt));
+  $('#xCopyTitle').onchange=e=>{if(document.querySelector('[name=xfmt]:checked')?.value==='link')okBtn.textContent=e.target.checked?'Copy title and link':'Copy link'};
 }
 // --- import ---
 function fresh(c){

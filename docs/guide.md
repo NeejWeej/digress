@@ -113,6 +113,6 @@ Open **Prompts, skills & tools** (the sliders button beside Activity in the side
 
 ### Hosted snapshots
 
-Use the download button in the main pane for a whole conversation or in a branch pane for that branch and its descendants. In **Hosted link**, choose whether to include the full document, images and flashcards. The size shown is the encrypted upload size. **Create hosted link** publishes one immutable snapshot and shows its expiry and a link to copy.
+Use the download button in the main pane for a whole conversation or in a branch pane for that branch and its descendants. Select an export format to reveal its options. Both link formats offer **Copy title above the link**, which puts the title on its own line when you paste into a message. In **Hosted link**, choose whether to include the full document, images and flashcards. The size shown is the encrypted upload size. **Create hosted link** publishes one immutable snapshot and shows its expiry and a link to copy.
 
 Anyone with the complete link can preview and import the snapshot before expiry. The key travels in the URL fragment. The snapshot host receives only encrypted bytes. The public viewer runs the decryption code, so use a viewer you trust. After import, the demo keeps a separate copy in that browser even after the link expires. Clearing site data removes that copy.

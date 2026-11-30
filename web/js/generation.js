@@ -591,7 +591,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(isDoc&&range&&img&&img.end&&img.end.page>t.anchorPage)t.anchorEnd={page:img.end.page,e:img.end.e,...(img.end.s>0?{s:img.end.s}:{})};   // runs on to a later page (from s on it, when a header comes first)
   const r4=(v)=>Math.round(v*1e4)/1e4;
   if(isDoc&&img&&img.region){const g=img.region;t.anchorRegion={x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)};if(img.regionText)t.regionText=img.regionText}
-  if(isDoc&&img&&img.image){const g=img.image;t.anchorImg={key:g.key,n:g.n,x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)}}
+  if(isDoc&&img&&img.image){const g=img.image;t.anchorImg={key:g.key,n:g.n,offset:g.offset,x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)}}
   if(img?.diagram){t.anchorDiagram=img.diagram;if(img.diagramEdits)t.anchorDiagramEdits=img.diagramEdits;if(img.shot){t.anchorShot=img.shot;t.regionText=img.regionText}}
   if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near;if(img.box)t.anchorBox=img.box}
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(anchorText,40):'Side question';t.autoTitle=!anchorText}
