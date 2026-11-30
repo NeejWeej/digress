@@ -10,6 +10,11 @@
 // are in server/doctools.mjs, and what those tools return is written in runDocTool in index.html.
 
 const PROMPTS = {
+  adjust: {
+    system: 'Help the reader workshop one interactive diagram. Explain questions using its current code. Discuss tentative suggestions without editing. Only for an explicit edit request, return complete replacement JavaScript following the same sealed init/view/update and optional step/tick widget contract and theme. Respond with one JSON object with explanation (concise text) and source (null for discussion, otherwise code without fences). Never put the editing conversation in the code.',
+    ask: (question, source, state) => JSON.stringify({ currentDiagram: source, currentState: state, question }),
+    kept: (index, source) => '\n\n[Current accepted source for interactive diagram ' + index + ']\n' + source,
+  },
   // The system prompt for every reply, branch, takeaway and flashcard draft.
   // The system prompt for every reply, branch, takeaway and flashcard draft has two parts:
   //  - `system`: who the tutor is and how it writes. The reader can replace it (their default, or one conversation's

@@ -1535,3 +1535,16 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
 @media (hover:none){.dmark .mx{opacity:1}.zenx{opacity:.85;height:20px;line-height:18px}.msg.user .uact{opacity:1}.mnode .macts{position:static;opacity:1;pointer-events:auto;background:none;padding:0}.mnode .mpin{display:none}}
 @media (hover:none){.citem .pmark{display:none}}   /* the pin button, always shown here, already says it's pinned */
 @media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.tipbox{display:none !important}}
+
+.diagram-editor{display:grid;gap:12px}
+.diagram-editor textarea{box-sizing:border-box;width:100%;font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
+.de-history{max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.de-history:empty,.de-status:empty{display:none}
+.de-history p{margin:0 0 8px}
+.de-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.de-preview [data-wga=side],.de-preview [data-wga=full]{display:none}
+@media(max-width:759px){
+  .dg-side.dg-adjust{inset:0;width:auto;z-index:80}
+  .dg-adjust .dg-sgrip{display:none}
+  .app.dgside:has(.dg-adjust) .stage{margin-right:0}
+}

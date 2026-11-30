@@ -798,7 +798,7 @@ function openDiagramPop(box,button){
     return label.trim()+': '+(el.type==='checkbox'?el.checked:el.value);
   });
   hidePop();
-  const st=popState={cid:conv.id,mid:box.dataset.sourceMid,diagram,text:'Interactive diagram '+diagram,shot:true,
+  const st=popState={cid:conv.id,mid:box.dataset.sourceMid,diagram,diagramEdits:conv.msgs[box.dataset.sourceMid].diagramEdits && {...conv.msgs[box.dataset.sourceMid].diagramEdits},text:'Interactive diagram '+diagram,shot:true,
     regionText:[stage.innerText.trim(),...values].filter(Boolean).join('\n').slice(0,2500)};
   const rect=button.getBoundingClientRect(),q=$('#popQ');
   q.innerHTML='<div class="pimgcap">View when you asked · <button type="button" class="tb">Remove snapshot</button></div><img class="pimg" alt="View when you asked">';
@@ -833,7 +833,7 @@ async function popSubmit(q,chip){
       if(st.shot&&!st.shotImg)return;
       const kept=st.shot?(await storeImages([st.shotImg]))[0]:null;
       if(popState!==st||conv?.id!==st.cid||!conv.msgs[mid])return;
-      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,shot:st.shot?kept:null,regionText:st.regionText});
+      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,diagramEdits:st.diagramEdits,shot:st.shot?kept:null,regionText:st.regionText});
     }catch(e){toast('Could not save the diagram snapshot: '+e.message)}finally{st.sending=false}
     return;
   }

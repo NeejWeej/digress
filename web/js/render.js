@@ -781,10 +781,10 @@ export function createRenderer() {
     if (f.mid && app.revealMsg) app.revealMsg(f.tid, f.mid);
   }
   function openSide({ el, title, kind, src, onClose }) {
-    const from = whereFrom(el || src);
+    const from = whereFrom(src || el);
     closeSide();
     const p = document.createElement('aside');
-    p.className = 'dg-side';
+    p.className = kind === 'adjust' ? 'dg-side dg-adjust' : 'dg-side';
     p.setAttribute('aria-label', title + ', beside the conversation');
     p.innerHTML = `<div class="dg-sgrip" title="Drag to resize · double-click for the default width"></div><div class="dg-shead">${from ? `<button type="button" class="dg-from" data-dg="back" title="Back to the reply it came from">${ic('back')}<span></span></button>` : ''}<span class="dg-stitle"></span>${kind === 'copy' ? ZOOM_BAR('') + `<button type="button" data-dg="full" title="Full screen">${ic('expand')}</button>` : ''}<button type="button" data-dg="x" title="Close: put it back in the reply (Esc)">${ic('x')}</button></div><div class="dg-sbody"></div>`;
     p.querySelector('.dg-stitle').textContent = title;
@@ -844,7 +844,7 @@ export function createRenderer() {
   }
   // it belongs to one conversation, and needs room beside the panes
   setInterval(() => { if (side && (!state.conv || state.conv.id !== side.conv)) closeSide(); }, 500);
-  addEventListener('resize', () => { if (side && innerWidth < 760) closeSide(); else if (side) setSideW(side.p.getBoundingClientRect().width); });
+  addEventListener('resize', () => { if (side && innerWidth < 760 && !side.p.classList.contains('dg-adjust')) closeSide(); else if (side) setSideW(side.p.getBoundingClientRect().width); });
   addEventListener('keydown', (e) => {
     if (!side || document.querySelector('.dg-over,.wg-over,.lightbox')) return;
     if (!e.target.closest || !e.target.closest('.dg-side')) return;
