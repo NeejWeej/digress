@@ -1,5 +1,5 @@
 // Markdown, MathJax, Mermaid, remote-content sanitization, diagram/image zoom, and code-copy rendering for Digress.
-import { esc, trunc } from './text.js';
+import { CITE_Q_RE, esc, mathSource, trunc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
 import { sandboxWorker, libText } from './sandbox.js';
@@ -126,6 +126,24 @@ export function copyText(text) {
 
 export function createRenderer() {
   marked.setOptions({ gfm: true, breaks: false });
+  // Keep quoted references in one text node until linkPages can turn them into
+  // links. Otherwise Markdown emphasis or a typeset variable splits the syntax.
+  const quotedRef = new RegExp('^' + CITE_Q_RE.source, 'i');
+  const replyMarkdown = new marked.Marked({ gfm: true, breaks: false, extensions: [{
+    name: 'quotedReference', level: 'inline',
+    start(src) { return src.search(CITE_Q_RE); },
+    tokenizer(src) {
+      const match = quotedRef.exec(src);
+      if (!match || ['(', '['].includes(src[match[0].length])) return;
+      const doc = state.conv?.doc;
+      if (!/^earlier$/i.test(match[1]) && (!doc || /^p(?:p?\.|ages?)/i.test(match[1]) !== (doc.kind === 'pdf'))) return;
+      return { type: 'quotedReference', raw: match[0] };
+    },
+    renderer(token) {
+      return esc(token.raw.replace(/@@M(\d+)@@/g, (key, i) => this.parser.options.citationMaths[i]?.raw ?? key));
+    },
+  }] });
+
 
   // a stylesheet (by its CDN address, a key of LIBS): this server's copy, else the CDN's, both checked against its hash
   function loadCss(cdn) {
@@ -460,7 +478,7 @@ export function createRenderer() {
     let src = md || '';
     if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
     const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
-    let html = marker ? markedParts(src, maths, o.partStarts, marker) : marked.parse(protectMath(src, maths));
+    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
     html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
     html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
     el.innerHTML = html;
@@ -470,6 +488,7 @@ export function createRenderer() {
     el.querySelectorAll('span.math').forEach((s) => {
       const m = maths[+s.dataset.i];
       if (!m) return;
+      mathSource.set(s, m.raw);
       if (mReady) {
         const h = texHtml(m.t, m.d);
         if (h != null) { s.innerHTML = h; return; }

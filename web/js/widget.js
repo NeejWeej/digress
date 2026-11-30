@@ -371,7 +371,6 @@ export function createWidgets(host = {}) {
       n.name = 'digress-radio-' + wgMode.ns + n.getAttribute('data-input');
     }
     if (tag === 'button') n.setAttribute('type', 'button');
-    if (tag === 'input' && n.getAttribute('type') === 'range' && !n.hasAttribute('step')) n.setAttribute('step', 'any');
     if ((n.hasAttribute('data-click') || n.hasAttribute('data-drag')) && !n.hasAttribute('tabindex') && !/^(button|input|select)$/.test(tag)) {
       n.setAttribute('tabindex', '0');
       if (n.hasAttribute('data-click') && !n.hasAttribute('role')) n.setAttribute('role', 'button');

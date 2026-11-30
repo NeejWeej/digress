@@ -78,6 +78,9 @@ export function idxPages(d) {
 // every third, so a one-letter edit could keep the signature and leave search stale), in two 32-bit hashes
 export function sigOf(E) { const s = JSON.stringify(E); let h = 0, g = 0x811c9dc5; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h = (h * 31 + c) | 0; g = Math.imul(g ^ c, 16777619); } return s.length + ':' + (h >>> 0).toString(36) + (g >>> 0).toString(36); }
 
+// The original formula for each rendered math span, including its delimiters.
+export const mathSource = new WeakMap();
+
 /* The text of root as one string, with each text node's offset in it, for finding a quote and putting a Range on
    it. A PDF's text layer is a span per line with a <br> between them and no space at the line's end, so read
    naively "the failure⏎message" is "the failuremessage" and a quote across a line never matches. A <br> becomes a
@@ -85,13 +88,20 @@ export function sigOf(E) { const s = JSON.stringify(E); let h = 0, g = 0x811c9dc
    hyphens, a line ending in a letter and "-" keeps its hyphen but as a soft hyphen (U+00AD, the same length, so
    offsets don't move), which quoteRe lets sit inside a word: "be-⏎cause" matches both "because" and "be-cause".
    skip(el): leave that element's text out. */
-export function linedText(root, skip, hyphens) {
-  const nodes = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => (n.nodeType === 1 ? (skip && skip(n) ? NodeFilter.FILTER_REJECT : n.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : (skip && skip(n.parentElement) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)) });
+export function linedText(root, skip, hyphens, sourceMath = false) {
+  const nodes = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode(n) {
+      if (sourceMath && mathSource.has(n.parentNode)) return NodeFilter.FILTER_REJECT;
+      if (skip?.(n.nodeType === 1 ? n : n.parentElement)) return NodeFilter.FILTER_REJECT;
+      if (n.nodeType === 3 || n.tagName === 'BR' || (sourceMath && mathSource.has(n))) return NodeFilter.FILTER_ACCEPT;
+      return NodeFilter.FILTER_SKIP;
+    },
+  });
   let text = '', n, br = false;
   while ((n = w.nextNode())) {
-    if (n.nodeType === 1) { br = true; continue; }
+    if (n.tagName === 'BR') { br = true; continue; }
     if (br && text) { if (hyphens && /\p{L}-$/u.test(text)) text = text.slice(0, -1) + '\u00AD'; else if (!/\s$/.test(text)) text += ' '; }
-    br = false; nodes.push([n, text.length]); text += n.data;
+    br = false; nodes.push([n, text.length]); text += n.nodeType === 3 ? n.data : mathSource.get(n);
   }
   return { nodes, text };
 }

@@ -925,7 +925,7 @@ function labelPartLink(link){
   // gives a bare citation a useful label without drawing the whole document.
   const preview=cite||info?.preview||(doc?.pages?.[i]&&plain(doc.pages[i].trimStart().split('\n',1)[0]));
 
-  const label=cite?'“'+trunc(cite,44)+'”':trunc(info?.heading||preview,44);
+  const label=cite?'“'+trunc(plain(cite),44)+'”':trunc(info?.heading||preview,44);
   if(!label)return;
   // CSS supplies the visible label; stored message selections still count "[part N]".
   link.dataset.label=label;

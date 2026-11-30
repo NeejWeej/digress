@@ -24,7 +24,7 @@ FAKE_LLM = """window.fakeLLM = {
     if (txt.includes('CITE_PDF')) {
       reply = 'Exact [p. 1 "differentiable dictionary lookup"] and missing [p. 1 "nonexistent phantom phrase"].';
     } else if (txt.includes('CITE_MD')) {
-      reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here. General context [part 2].';
+      reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here. General context [part 2]. Two claims [part 2 "use the **same order** each time"] [part 2 "the verdict can flip as $T$ grows"]. Loss [part 2 "The loss function $\\\\ell$ used to pretrain language models is **cross-entropy**"].';
     } else if (txt.includes('SEED_MAIN')) {
       reply = 'Remember the epistemic boundary between source and tutor when studying.';
     } else if (txt.includes('CITE_EARLIER')) {
@@ -116,14 +116,14 @@ async def main():
         # list number nor its LaTeX command is rendered as ordinary prose.
         md_doc = ("# First section\n\n" + "Filler sentence. " * 232
                   + "\n\n1. Initialize $\\theta_0$ with a fixed random seed.\n2. Continue learning."
-                  + "\n\n# Second section\n\nParticles cross the quantum tunnel barrier exponentially.\n\n" + "Trailing paragraph. " * 140)
+                  + "\n\n# Second section\n\nParticles cross the quantum tunnel barrier exponentially. We use the **same order** each time. But the verdict can flip as $T$ grows. The loss function $\\ell$ used to pretrain language models is **cross-entropy**.\n\n" + "Trailing paragraph. " * 140)
         await pg.locator('#docPaste').fill(md_doc)
         await pg.locator('#docName').fill('Notes')
         await pg.locator('#docGo').click()
         await soon(pg, "() => !!document.querySelector('.docpane .docbody')")
         await pg.locator('.pane[data-tid="main"] textarea').fill('CITE_MD')
         await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
-        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 2")
+        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 5")
         cited = pg.locator('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')
         assert await cited.nth(0).get_attribute('data-label') == '“quantum tunnel barrier”'
         assert await cited.nth(1).get_attribute('data-label') == 'First section'
@@ -136,6 +136,27 @@ async def main():
         await soon(pg, "() => CSS.highlights.has('digress-hit')")
         check('Markdown [part N "…"] citation highlights exact passage in .docbody', True)
         await pg.keyboard.press('Escape'); await frames(pg)
+
+        # Markdown formatting inside a source quote must not leak the raw citation
+        # into the reply or merge two independent destinations from the same part.
+        for index, label, words in [(2, '“use the same order each time”', 'same order'),
+                                    (3, '“the verdict can flip as T grows”', 'verdict can flip')]:
+            link = cited.nth(index)
+            assert await link.text_content() == '[part 2]' and await link.get_attribute('data-label') == label
+            await link.click()
+            await pg.wait_for_function("words => [...(CSS.highlights.get('digress-hit') || [])].some(r=>r.toString().includes(words))", arg=words)
+            await pg.keyboard.press('Escape')
+
+        # The model quotes the TeX source, but the reader sees a typeset script ell.
+        formula = pg.locator('.docbody p').filter(has_text='The loss function').locator('.katex').last
+        await formula.wait_for()
+        loss = cited.nth(4)
+        assert r'$\ell$' in await loss.get_attribute('data-cite')
+        await loss.click()
+        await pg.wait_for_function("""() => [...(CSS.highlights.get('digress-hit') || [])].some(range =>
+          range.toString().startsWith('The loss function ') && range.toString().endsWith('cross-entropy')
+          && range.cloneContents().querySelector('.katex'))""")
+        await pg.keyboard.press('Escape')
 
         # 4. Earlier-message citation across a branch chain + Back chip
         await pg.locator('#newConv').click(); await frames(pg)
