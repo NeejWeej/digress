@@ -150,9 +150,9 @@ ${docs.map((d) => `<doc name="${d.name}" file="${d.file}">\n${d.text}\n</doc>`).
   doc: {
     notLoaded: (name) => `[The learner is reading a document titled "${name}", but its text couldn't be loaded right now.]`,
     head: (name, n, unit, source) => `The learner is reading a document titled "${name}" (${n} ${unit}${source ? `, from ${source}` : ''}). Keep what the document says apart from what you add from your own knowledge, and say so when you think it's wrong, unclear or out of date.`,
-    cite: (pdf) => 'Put each citation immediately after the sentence or clause it supports. When two claims draw on different passages in the same part or page, give each its own citation at that claim; avoid collecting them at the end of the paragraph. For a specific claim, definition or comparison, prefer a passage the learner can jump to: '
-      + (pdf ? '[p. N "exact phrase"]. ' : '[part N "exact phrase"]. ')
-      + 'Replace N with the source number and copy 5 to 12 consecutive, distinctive words verbatim from that passage. Choose words the learner can find in the prose; keep your own paraphrase outside the quotes. '
+    cite: (pdf) => 'Attach a citation as soon as you state the claim it supports, even in a bullet or midway through a sentence. Split a dense summary into short sentences if that makes the evidence clearer. '
+      + `For example: The sample shrank [${pdf ? 'p.' : 'part'} 2 "only twelve samples survived the winter"], but its average age increased [${pdf ? 'p.' : 'part'} 3 "the remaining samples were older on average"]. Never stack citations for different claims at the end. `
+      + 'Use the actual source number and copy 5 to 12 consecutive, distinctive words verbatim from that passage. Choose words the learner can find in the prose; keep your own paraphrase outside the quotes. '
       + (pdf ? 'A plain [p. N] is useful for a whole page, figure or table, or when the extracted wording is unreliable.'
         : 'Markdown parts are arbitrary chunks that can cross headings. For a claim drawn from several parts, cite the strongest supporting passage; add another quoted passage when it supports a different point. Reserve bare [part N] for a broad reference or material without a suitable text quote.'),
 
