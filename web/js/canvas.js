@@ -3,7 +3,7 @@ import { esc, trunc, plain } from './text.js';
 import { isDocBranch } from './context.js';
 import {
   state, app, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
-  T, color, children, branchesOn, hiddenNow, branchNum, isCollapsed,
+  T, takeawaySource, color, children, branchesOn, hiddenNow, branchNum, isCollapsed,
   resetThreadIdx,
 } from './state.js';
 import { getPending, takePending, renderPending, userMsgBody } from './media.js';
@@ -75,7 +75,7 @@ function canvasMsgEl(m){
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);if(!m.pending)cvMsgCache.set(m.id,{key,el});return el}
   if(m.role==='note'){
-    const src=T(m.fromThread);el.style.setProperty('--c',src?color(src):'var(--faint)');
+    const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Go to the last reply this takeaway saw, in its branch"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error&&!m.pending?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}</div><div class="body"></div>`;
     if(src)el.querySelector('.nl').textContent=src.title;
   }else el.innerHTML='<div class="body"></div>';

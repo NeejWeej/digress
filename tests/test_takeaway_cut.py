@@ -18,6 +18,7 @@ MAP = {
     'mermaid.min.js': ROOT + 'mermaid/dist/mermaid.min.js',
 }
 FAKE = r"""window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{const q=input[input.length-1].content;
+  if(window.holdTakeaway && /takeaway/i.test(q)) await new Promise(resolve=>{window.finishTakeaway=resolve});
   const out=/takeaway/i.test(q)?'- The weights come from a softmax.\n- Scaling keeps it from saturating.':('A reply with a few sentences in it. '.repeat(14)+'\n\n').repeat(3);
   opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};"""
 fails = []
@@ -53,7 +54,16 @@ async def main():
         await ask(bt, 'And the scaling?')
         last = await pg.evaluate(f"__digress.conv.order['{bt}'].at(-1)")
         br = pg.locator(f'.pane[data-tid="{bt}"]')
-        await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click())
+        await pg.evaluate('window.holdTakeaway=true')
+        await br.locator('.ph [data-act=take]').click()
+        await br.locator('.tk .go').click()
+        await pg.wait_for_function('typeof window.finishTakeaway==="function"')
+        # Switch back into the source while the takeaway for its parent is still being written.
+        await br.locator('.composer textarea').click()
+        await pg.evaluate('window.holdTakeaway=false;window.finishTakeaway()')
+        await pg.wait_for_function("Object.values(__digress.conv.msgs).some(m=>m.role==='note'&&!m.pending)")
+        check('changing the active pane during generation keeps the takeaway in the parent',
+              await pg.locator('.pane[data-tid=main] .msg.note').count() == 1 and await br.locator('.msg.note').count() == 0)
         note = await pg.evaluate("Object.values(__digress.conv.msgs).find(m=>m.role==='note')")
         check('a takeaway records the last message of its branch it saw', note['upTo'] == last, [note.get('upTo'), last])
         check('while nothing has come after it, the branch shows no divider', await br.locator('.tkcut').count() == 0)
@@ -102,6 +112,16 @@ async def main():
         await pg.evaluate(f"document.querySelector('{card} .tkcut').click()"); await settle(pg, 800)
         seen = await pg.evaluate(SEEN, [mcard, note['id']])
         check('…and the divider goes to the takeaway, in the parent’s card', seen and all(seen), seen)
+        # Put back the modern source checkpoint after the legacy fixture above.
+        await pg.evaluate("([id,mid])=>__digress.conv.msgs[id].upTo=mid", [note['id'], last])
+        await pg.evaluate("document.querySelector('#viewSeg [data-v=cols]').click()")
+        await answered(pg, br.locator(f'.msg[data-mid="{last}"] [data-act=redo]').click())
+        other = pg.locator('.pane', has=pg.locator('[data-usev]')).last
+        other_id = await other.get_attribute('data-tid')
+        await other.locator('[data-usev]').click()
+        await pg.locator(f'#panes .msg.note[data-mid="{note["id"]}"] .nl').click()
+        await pg.locator(f'.pane[data-tid="{other_id}"] .msg.flash[data-mid="{last}"]').wait_for()
+        check('using another version keeps the takeaway linked to the reply it summarized', True)
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

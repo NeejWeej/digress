@@ -8,7 +8,7 @@ import {
 import { runId } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv,
-  $, ic, rid, qid, T, color, isDesc, branchesOn, hiddenNow, isCollapsed,
+  $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed,
   } from './state.js';
 import { imageBlob, blobB64, storeImages } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -312,6 +312,7 @@ async function newVersion(qid,text){
   state.conv.threads[x.id]=x;state.conv.order[x.id]=[];
   addMsg(x.id,'user',text,q.images&&q.images.length?{images:q.images}:undefined);
   const am=addMsg(x.id,'assistant','');am.pending=true;
+  if(!x.alt)refreshAnchorsFor(x.id);
   q.ver++;renderPane(q.thread);openThread(x.id,q.thread);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(x.id))S.open.push(x.id);invalidate('canvas');focusCard(x.id)}
   await docReady();
@@ -486,21 +487,21 @@ function startEdit(el,qid){
    ones are worked out from the times (the last message from before the takeaway). The branch shows a divider there
    once it has gone on past it (anything below isn't in the takeaway), and the takeaway's header links to it. */
 function takeawayCut(n){
-  const o=(state.conv.order[n.fromThread]||[]).filter(id=>state.conv.msgs[id]);
+  const o=(state.conv.order[takeawaySource(n)]||[]).filter(id=>state.conv.msgs[id]);
   if(n.upTo&&o.includes(n.upTo))return n.upTo;
   let cut=null;for(const id of o)if((state.conv.msgs[id].ts||0)<=(n.ts||0))cut=id;return cut;
 }
 function takeawayCuts(tid){   // message id -> the takeaways that stop after it, only where the branch goes on below
   const out=new Map(),o=(state.conv.order[tid]||[]).filter(id=>state.conv.msgs[id]);if(!o.length)return out;
   for(const n of Object.values(state.conv.msgs)){
-    if(n.role!=='note'||n.fromThread!==tid||n.pending||!T(n.thread))continue;
+    if(n.role!=='note'||takeawaySource(n)!==tid||n.pending||!T(n.thread))continue;
     const c=takeawayCut(n);if(!c||c===o[o.length-1])continue;
     if(!out.has(c))out.set(c,[]);out.get(c).push(n);
   }
   return out;
 }
 function tkcutEl(n){
-  const d=document.createElement('div');d.className='tkcut';d.dataset.tknote=n.id;d.style.setProperty('--c',color(T(n.fromThread)));
+  const d=document.createElement('div');d.className='tkcut';d.dataset.tknote=n.id;d.style.setProperty('--c',color(T(takeawaySource(n))));
   const p=T(n.thread);d.title='Go to this takeaway. Everything below this line came after it, so it isn’t in the takeaway.';
   d.innerHTML='<span></span>';d.firstChild.textContent='Takeaway carried back to '+(p&&p.parent?'“'+trunc(p.title||'branch',40)+'”':'the main thread');
   return d;
@@ -511,9 +512,9 @@ function goToTakeaway(noteId){   // from a branch's divider to the takeaway in i
   openThread(n.thread);revealMsg(n.thread,n.id);
 }
 function goToTakeawaySource(noteId){   // from a takeaway's header to the last reply it saw, in its branch
-  const n=state.conv.msgs[noteId];if(!n||!T(n.fromThread))return;const cut=takeawayCut(n);
-  if(state.conv.ui.view==='canvas'){focusCard(n.fromThread,cut||undefined);if(cut)flashMsgIn(n.fromThread,cut);return}
-  openThread(n.fromThread);if(cut)revealMsg(n.fromThread,cut);
+  const n=state.conv.msgs[noteId],tid=n&&takeawaySource(n);if(!T(tid))return;const cut=takeawayCut(n);
+  if(state.conv.ui.view==='canvas'){focusCard(tid,cut||undefined);if(cut)flashMsgIn(tid,cut);return}
+  openThread(tid);if(cut)revealMsg(tid,cut);
 }
 function flashMsgIn(tid,mid){   // on the canvas, once focusCard has opened the card and scrolled it
   requestAnimationFrame(()=>{const m=$('#cv').querySelector(`.cnode[data-ctid="${tid}"] .cfull .msg[data-mid="${mid}"]`);if(!m)return;
@@ -592,7 +593,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(isDoc&&img&&img.region){const g=img.region;t.anchorRegion={x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)};if(img.regionText)t.regionText=img.regionText}
   if(isDoc&&img&&img.image){const g=img.image;t.anchorImg={key:g.key,n:g.n,x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)}}
   if(img?.diagram){t.anchorDiagram=img.diagram;if(img.diagramEdits)t.anchorDiagramEdits=img.diagramEdits;if(img.shot){t.anchorShot=img.shot;t.regionText=img.regionText}}
-  if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near}
+  if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near;if(img.box)t.anchorBox=img.box}
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(anchorText,40):'Side question';t.autoTitle=!anchorText}
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];
   if(isDoc)refreshDocAnchors(t.anchorPage);else{m.ver++;renderPane(parent)}

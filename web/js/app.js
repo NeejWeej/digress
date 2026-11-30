@@ -1,3 +1,4 @@
+import { captureSnipBox } from './doc-snip-box.js';
 import { esc, trunc, plain } from './text.js';
 import { textWalker, charPos } from './anchors.js';
 import { isDocBranch, isWholePage, cropRef } from './context.js';
@@ -150,6 +151,11 @@ function wrapText(root,needle,t,opts){
     if(opts&&opts.noMarker)return null;
     const last=root.lastElementChild||root;last.appendChild(marker());return null;
   }
+  const key=idx+':'+len, shared=opts?.passages?.get(key);
+  if(shared){
+    if(!opts.noMarker){const next=marker();shared.tail.after(next);shared.tail=next}
+    return shared.first;
+  }
   const segs=new Map();
   for(let k=idx;k<idx+len;k++){const [node,off]=map[k];const s=segs.get(node);if(s){s.to=off+1}else segs.set(node,{from:off,to:off+1})}
   let first=true,lastSpan=null,firstSpan=null;
@@ -160,7 +166,11 @@ function wrapText(root,needle,t,opts){
     sp.title='Open branch: '+(t.title||'');if(first){sp.dataset.first='1';first=false}
     try{r.surroundContents(sp);lastSpan=sp;if(!firstSpan)firstSpan=sp}catch(e){}
   }
-  if(lastSpan&&!(opts&&opts.noMarker))lastSpan.after(marker());
+  if(lastSpan){
+    let tail=lastSpan;
+    if(!opts?.noMarker){tail=marker();lastSpan.after(tail)}
+    opts?.passages?.set(key,{first:firstSpan,tail});
+  }
   return firstSpan;
 }
 
@@ -779,7 +789,7 @@ function openDocImgPop(w,reg,anchorEl){
 function openDocShotPop(body,r,anchorEl){
   const b=body.getBoundingClientRect(),found=docBoxText(body,b.left+r.x,b.top+r.y,b.left+r.x+r.w,b.top+r.y+r.h);
   const label='Snip of the document'+(found.text?`: ${trunc(found.text,60)}`:'');
-  const st=popState={doc:true,page:0,shot:true,regionText:found.text,range:found.range,near:found.near,text:label};
+  const st=popState={doc:true,page:0,shot:true,regionText:found.text,range:found.range,near:found.near,box:captureSnipBox(body,r),text:label};
   const q=$('#popQ');q.innerHTML='<img class="pimg" alt=""><div class="pimgcap"></div>';const cap=q.querySelector('.pimgcap');
   cap.textContent='From the document'+(found.text?` · “${trunc(found.text,80)}”`:'');
   const im=q.querySelector('img');im.alt=label;
@@ -841,7 +851,7 @@ async function popSubmit(q,chip){
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
   if(shot){try{[kept]=await storeImages([st.shotImg])}catch(e){toast('The picture couldn’t be saved: '+((e&&e.message)||e));return}}
-  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(text,40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near}:st.end&&range?{end:st.end}:null);
+  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(text,40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:null);
 }
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{

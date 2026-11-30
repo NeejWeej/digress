@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, base64, json, struct, sys, zlib
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, frames, quiet, soon, OUT
+from common import launch_args, goto_app, booted, frames, quiet, soon, OUT, answered
 
 fails = []
 def check(name, ok, detail=''):
@@ -122,6 +122,17 @@ async def main():
         if shot:
             check('the box’s text is marked in the document', 'Alpha bravo' in (await pg.evaluate(f"[...document.querySelectorAll('{DOC} .anchor[data-tid={shot['id']}]')].map(a => a.textContent).join(' ')")))
 
+        assert shot
+        snippet = pg.locator(f'{DOC} .docbody > .dregion[data-tid="{shot["id"]}"]')
+        check('Markdown snips retain a translucent region at their source', await snippet.count() == 1)
+        # Redo the first question about the snip. Both versions have precisely the same passage.
+        await answered(pg, pg.locator(f'.pane[data-tid="{shot["id"]}"] .msg.assistant [data-act=redo]').click())
+        siblings = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).map(t=>t.id)")
+        assert len(siblings) == 2
+        for tid in siblings:
+            check('each version gets its own inline footnote immediately', await pg.locator(f'{DOC} sup.fn[data-tid="{tid}"]').count() == 1)
+        check('one underline for both versions', await pg.locator(f'{DOC} .anchor .anchor').count() == 0)
+
         # 2. a box over the table
         await pg.locator(f'{DOC} table').scroll_into_view_if_needed()
         tb = await rect(pg, f'{DOC} table')
@@ -180,6 +191,21 @@ async def main():
         check('…with its words', 'Target xray yankee zulu' in await pg.evaluate(LAST_TEXT))
         sent = await pg.evaluate(ASKED + ".at(-1).messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(p => p.type === 'image').data")
         open(OUT + '/doc_snip_anywhere_zoomed.png', 'wb').write(base64.b64decode(sent))
+        # A short box in the blank end of a text line captures no word centers.
+        # The saved box alone must still give it a clickable source after reload.
+        await target.scroll_into_view_if_needed()
+        tp = await target.bounding_box()
+        x = tp['x'] + tp['width'] - 24
+        await drag(pg, x, tp['y'] + 2, x + 16, tp['y'] + 18)
+        await ask(pg, 'Empty part of the line?')
+        await quiet(pg)
+        empty = await pg.evaluate("Object.values(__digress.conv.threads).find(t=>t.anchorShot&&!t.anchorRange&&!t.anchorAt)")
+        assert empty and empty.get('anchorBox')
+        await pg.reload(); await booted(pg)
+        badge = pg.locator(f'{DOC} .text-snip sup.fn[data-tid="{empty["id"]}"]')
+        await badge.click()
+        check('a wordless snip still opens from its document marker after reload',
+              await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg').is_visible())
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

@@ -176,6 +176,9 @@ export function newConv() {
 }
 
 export const T = (id) => state.conv.threads[id];
+// A version swap can move the summarized reply. Follow it for navigation; keep the
+// recorded fromThread for the historical conversation context and older takeaways.
+export const takeawaySource = note => note.upTo ? state.conv.msgs[note.upTo]?.thread : note.fromThread;
 export const color = (t) => (t && t.parent ? PALETTE[t.colorIdx % PALETTE.length] : 'var(--faint)');
 export function ancestors(tid) {
   const p = [];
