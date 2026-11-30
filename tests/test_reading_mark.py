@@ -100,6 +100,7 @@ async def main():
         # a text document: the mark stays on its character when the text reflows
         await pg.locator('#newDoc').click()
         text = '\n\n'.join(f'Paragraph {i}. ' + ('The quick brown fox jumps over the lazy dog. ' * 6) for i in range(1, 61))
+        text = '[Paragraph](' + 'https://example.org/' + 'x'*20000 + ')\n\n' + text
         await pg.locator('#docPaste').fill(text); await pg.locator('#docGo').click()
         await pg.wait_for_function("!!document.querySelector('.docpane .docbody p')")
         await pg.evaluate("""(()=>{const pb=document.querySelector('.docpane .pb'),p=[...document.querySelectorAll('.docbody p')].find(e=>e.textContent.startsWith('Paragraph 30.'));
@@ -107,6 +108,8 @@ async def main():
         await jm.click(); await frames(pg)
         m = await pg.evaluate(MARK)
         check('in a text document the mark is a character offset', m and m[0] == 'o' and m[1] > 100, m)
+        label = await jm.get_attribute('title')
+        assert any(f'({pct}% in)' in label for pct in (48,49,50)), label
         where = "(()=>{const d=document.querySelector('.docpane .dmark'),p=[...document.querySelectorAll('.docbody p')].find(e=>e.textContent.startsWith('Paragraph 30.'));return d&&p?d.getBoundingClientRect().top-p.getBoundingClientRect().top:null})()"
         d0 = await pg.evaluate(where)
         check('…drawn at the start of that paragraph', d0 is not None and abs(d0) < 14, d0)

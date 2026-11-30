@@ -2,7 +2,7 @@
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
 import { esc, trunc, pdfTitleOk, plain } from './text.js';
 import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
-import { textWalker, nonWs, flatLen, charPos, charAt } from './anchors.js';
+import { textWalker, flatLen, charPos, charAt } from './anchors.js';
 import {
   isDocBranch, isWholePage, docImgRefOf, pageText as pageTextOf,
   docTooLong as docTooLongOf,
@@ -566,6 +566,7 @@ function renderPdfPage(i,force){
 function docMarker(t){const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',color(t));s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s}
 function applyDocAnchorsPdf(pg,tl,pageIdx){
   const used=[], passages=new Map();delete pg.dataset.cont;
+  let placesChanged=false;
   // the rest of a passage that started on an earlier page: highlighted here, its marker stays where it starts
   for(const t of docBranches().filter(t=>t.anchorEnd&&t.anchorPage<pageIdx&&t.anchorEnd.page>=pageIdx)){
     const lastPg=t.anchorEnd.page===pageIdx,e=lastPg?t.anchorEnd.e:flatLen(tl),s0=lastPg&&t.anchorEnd.s>0?t.anchorEnd.s:0;
@@ -576,10 +577,47 @@ function applyDocAnchorsPdf(pg,tl,pageIdx){
     if(t.anchorRegion){
       const r=t.anchorRegion;
       if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion'+(t.resolved?' res':'');d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
-    }else{const first=wrapText(tl,t.anchorText,t,{noMarker:true,passages});if(first)y=first.getBoundingClientRect().top-pg.getBoundingClientRect().top}
+    }else{
+      const first=wrapText(tl,t.anchorText,t,{noMarker:true,passages});
+      if(first){
+        const page=pg.getBoundingClientRect(),start=first.getClientRects()[0];
+        if(start&&page.height){
+          y=start.top-page.top;
+          const fraction=Math.round(10000*y/page.height)/10000;
+          const places=docState.pdfTextY??=new Map();
+          if(places.get(t.id)!==fraction){places.set(t.id,fraction);placesChanged=true}
+        }
+      }
+    }
     while(used.some(u=>Math.abs(u-y)<18))y+=18;used.push(y);
     const m=docMarker(t);m.style.top=Math.max(0,y)+'px';m.dataset.y1=Math.max(0,y)/docView.scale;pg.appendChild(m);
   }
+  if(placesChanged)invalidate('map');
+}
+// Express non-text Markdown anchors in the same character coordinates as highlights.
+function textBranchPlaces(root,branches){
+  const places=new Map();
+  const blocks=snipBlocks(root);
+  let offset=0;
+  const bounds=blocks.map(block=>{
+    const start=offset;offset+=flatLen(block);
+    return {start,end:offset};
+  });
+  const images=new Map();
+  for(const badge of root.querySelectorAll('.dimg sup.fn'))images.set(badge.dataset.tid,badge.closest('.dimg'));
+  for(const t of branches){
+    const edge=t.anchorBox?.top, block=bounds[edge?.index];
+    if(block&&Number.isFinite(edge.fraction)){
+      const f=Math.max(0,Math.min(1,edge.fraction));
+      places.set(t.id,[block.start+(block.end-block.start)*f,edge.index+f]);
+    }else if(images.has(t.id)){
+      const image=images.get(t.id);
+      const pos=charPos(root,image,0);
+      let child=image;while(child.parentElement!==root)child=child.parentElement;
+      places.set(t.id,[pos,blocks.indexOf(child)+(t.anchorImg?.y||0)]);
+    }
+  }
+  return places;
 }
 function applyDocAnchorsText(root){
   const branches=docBranches(), opts={passages:new Map()};
@@ -588,6 +626,12 @@ function applyDocAnchorsText(root){
       if(t.anchorRange&&t.regionText)wrapText(root,t.regionText,t,opts);
     }else if(t.anchorText&&!t.anchorImg)wrapText(root,t.anchorText,t,opts);
   }
+  const legacy=branches.filter(t=>!t.anchorRange&&(t.anchorBox||t.anchorAt||t.anchorImg)
+    &&!Number.isFinite(t.anchorBox?.top?.offset)&&!Number.isFinite(t.anchorImg?.offset));
+  if(legacy.length){
+    docState.textPlaces=textBranchPlaces(root,legacy);
+    invalidate('map');
+  }else delete docState.textPlaces;
   return drawSnipBoxes(root,branches,docMarker);
 }
 async function refreshDocAnchors(page){
@@ -628,7 +672,11 @@ async function scrollDocToPage(n,flash=true){
    across the page is drawn in the margin and never touches the text. */
 const READ_LINE=0.15;   // the mark goes, and is brought back to, this far down the pane
 const docMark=()=>{const m=state.conv&&state.conv.doc&&state.conv.doc.mark;return Array.isArray(m)&&(m[0]==='p'&&m[1]>=1||m[0]==='o'&&m[1]>=0)?m:null};
-const markLabel=(m)=>{if(m[0]==='p')return `p. ${m[1]}`;const n=docState&&docState.text?nonWs(docState.text):0;return n?`${Math.min(99,Math.round(m[1]/n*100))}% in`:'in the text'};
+function markLabel(m){
+  if(m[0]==='p')return `p. ${m[1]}`;
+  const body=docBodyEl(),length=body&&flatLen(body);
+  return length?`${Math.min(100,Math.round(m[1]/length*100))}% in`:'in the text';
+}
 function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.docbody')}
 // the text node and offset at nonWs character k of root (k past the end: the end)
 /* Where you are in the document, kept as you scroll (as a mark: page and how far down it, or a character), so the

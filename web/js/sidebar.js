@@ -60,7 +60,7 @@ function fillBrList(){
   if(!kids.length&&tid!=='doc'){closeBrList();return}
   const n=tid==='doc'?kids.reduce((n,b)=>n+1+descendants(b.id).length,0):descendants(tid).length;
   const h=document.createElement('div');h.className='brhead';h.textContent=`${n} branch${n===1?'':'es'} off ${tid==='doc'?'the document':tid==='main'?'the main thread':'“'+trunc(T(tid).title,40)+'”'}`;
-  const ul=document.createElement('ul');ul.className='brtop';kids.forEach(c=>ul.appendChild(mapNode(c.id,{lite:true})));
+  const ul=document.createElement('ul');ul.className='brtop';sortBranches(kids,tid).forEach(c=>ul.appendChild(mapNode(c.id,{lite:true})));
   // the document's list starts with the main thread (the chat about the whole document): the other head of the
   // conversation, one tap from the document even when its pane is closed. Just its row, not its branches.
   const top=[];if(tid==='doc'){const li=mapNode('main',{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();li.firstChild.title='Open the main thread: the chat about the whole document';
@@ -92,14 +92,23 @@ try{const s=localStorage.getItem('digress:bsort');if(s==='place'||s==='time')bra
 try{const d=localStorage.getItem('digress:bdir');if(d==='asc'||d==='desc')branchDir=d}catch(_){}
 function branchPlaceKey(b,parentTid){
   if(isDocBranch(b)){
-    const p=typeof b.anchorPage==='number'?b.anchorPage:Infinity;
-    const s=b.anchorRange&&typeof b.anchorRange.s==='number'?b.anchorRange.s:(b.anchorRegion&&typeof b.anchorRegion.y==='number'?b.anchorRegion.y*1e6:Infinity);
-    return [p,s];
+    const doc=state.docState?.key===state.conv.id?state.docState:null;
+    const offset=b.anchorRange?.s??Infinity;
+    if(state.conv.doc?.kind!=='pdf'){
+      const edge=b.anchorBox?.top;
+      if(Number.isFinite(edge?.offset))return [edge.offset,edge.index+edge.fraction];
+      if(Number.isFinite(b.anchorImg?.offset))return [b.anchorImg.offset,b.anchorImg.y];
+      return doc?.textPlaces?.get(b.id)??[offset,Infinity];
+    }
+    const page=b.anchorPage??Infinity;
+    const y=b.anchorRegion?.y??doc?.pdfTextY?.get(b.id);
+    const length=doc?.pages?.[page]?.length;
+    return [page,y??(length?offset/length:offset),offset];
   }
   const ord=state.conv&&state.conv.order&&state.conv.order[parentTid]||[];
   const idx=b.anchorMsg==='START'?-1:ord.indexOf(b.anchorMsg);
   const s=b.anchorRange&&typeof b.anchorRange.s==='number'?b.anchorRange.s:Infinity;
-  return [idx>=0?idx:Infinity,s];
+  return [b.anchorMsg==='START'?-1:idx>=0?idx:Infinity,s];
 }
 function sortBranches(list,parentTid){
   if(!list||list.length<2)return list||[];
@@ -111,6 +120,7 @@ function sortBranches(list,parentTid){
       const ka=branchPlaceKey(a,parentTid),kb=branchPlaceKey(b,parentTid);
       if(ka[0]!==kb[0])return (ka[0]-kb[0])*mul;
       if(ka[1]!==kb[1])return (ka[1]-kb[1])*mul;
+      if(ka[2]!==kb[2])return (ka[2]-kb[2])*mul;
     }
     const ta=a.created||0,tb=b.created||0;
     if(ta!==tb)return (ta-tb)*mul;

@@ -15,12 +15,12 @@ if (!sessionStorage.getItem('seeded')) {
   sessionStorage.setItem('seeded', '1');
   localStorage.setItem('fakesrv:convs/c_sort', JSON.stringify({
     id: 'c_sort', title: 'Sort & Stack', titleKept: true, created: 100, updated: 100, rev: 1,
-    doc: { kind: 'text', name: 'paper.md', text: 'Page 1 alpha\n\nPage 2 beta\n\nPage 3 gamma' },
+    doc: { kind: 'text', name: 'paper.md', text: 'First passage.\n\n$$x^2$$\n\nFifth passage.' },
     threads: {
       main: { id: 'main', parent: null, title: 'Main', created: 100 },
-      b_p5: { id: 'b_p5', parent: 'main', anchorMsg: 'DOC', anchorPage: 4, anchorRange: { s: 10, e: 20 }, anchorText: 'Fifth', title: 'Page 5 branch', colorIdx: 0, created: 200 },
-      b_p1: { id: 'b_p1', parent: 'main', anchorMsg: 'DOC', anchorPage: 0, anchorRange: { s: 5, e: 12 }, anchorText: 'First', title: 'Page 1 branch', colorIdx: 1, created: 300 },
-      b_p3: { id: 'b_p3', parent: 'main', anchorMsg: 'DOC', anchorPage: 2, anchorRange: { s: 8, e: 15 }, anchorText: 'Third', title: 'Page 3 branch', colorIdx: 2, created: 400 },
+      b_p5: { id: 'b_p5', parent: 'main', anchorMsg: 'DOC', anchorPage: 0, anchorRange: { s: 13, e: 18 }, anchorText: 'Fifth', title: 'Page 5 branch', colorIdx: 0, created: 200 },
+      b_p1: { id: 'b_p1', parent: 'main', anchorMsg: 'DOC', anchorPage: 0, anchorRange: { s: 0, e: 5 }, anchorText: 'First', title: 'Page 1 branch', colorIdx: 1, created: 300 },
+      b_p3: { id: 'b_p3', parent: 'main', anchorMsg: 'DOC', anchorPage: 0, anchorShot: {w: 80, h: 40}, anchorBox: {x: 0.3, w: 0.4, top: {index: 1, fraction: 0}, bottom: {index: 1, fraction: 1}}, title: 'Page 3 branch', colorIdx: 2, created: 400 },
     },
     order: { main: ['u1', 'a1'], b_p5: ['u2'], b_p1: ['u3'], b_p3: ['u4'] },
     msgs: {
@@ -32,7 +32,7 @@ if (!sessionStorage.getItem('seeded')) {
     },
   }));
   localStorage.setItem('fakesrv:layout/c_sort', JSON.stringify({
-    devices: { other: { at: 100, ui: { open: ['main', 'b_p5', 'b_p1', 'b_p3'], collapsed: [], layout: 'cols', view: 'panes', sizes: {} } } },
+    devices: { other: { at: 100, ui: { open: ['doc', 'main', 'b_p5', 'b_p1', 'b_p3'], collapsed: [], layout: 'cols', view: 'panes', sizes: {} } } },
   }));
 }
 """
@@ -49,6 +49,8 @@ async def main():
         await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c_sort'")
 
         tree_ids = lambda: pg.evaluate("[...document.querySelectorAll('#tree .mnode[data-map]')].map(n => n.dataset.map)")
+
+        await pg.locator('.docbody .text-snip').wait_for(state="attached")
 
         # --- 1. Sidebar branch sort & direction ---
         check('default sort is By place ascending with Main first',
@@ -85,6 +87,7 @@ async def main():
               and await tree_ids() == ['main', 'b_p5', 'b_p1', 'b_p3'],
               await tree_ids())
 
+        await pg.locator('.pane[data-tid=doc] [data-act=close]').click()
         # --- 2. Auto-stacking adjacent collapsed rails ---
         # Collapse b_p5 only -> stays a single .pane.rail
         await pg.locator('.pane[data-tid="b_p5"] [data-act="collapse"]').click(); await frames(pg)
