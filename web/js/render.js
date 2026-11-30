@@ -1,5 +1,5 @@
 // Markdown, MathJax, Mermaid, remote-content sanitization, diagram/image zoom, and code-copy rendering for Digress.
-import { esc } from './text.js';
+import { esc, trunc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
 import { sandboxWorker, libText } from './sandbox.js';
@@ -41,17 +41,67 @@ self.onmessage = (e) => {
 `;
 const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js', MERMAID_V = '11.17.2';
 
-export function protectMath(md, maths) {
+export function protectMath(md, maths, onReplace) {
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
+  let offset = 0;
   return parts.map((p, i) => {
+    const start = offset; offset += p.length;
     if (i % 2) return p;
-    return p.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?!\d)/g, (raw, a, b, c, d) => {
+    return p.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?!\d)/g, (raw, a, b, c, d, at) => {
       const disp = a != null || b != null;
       maths.push({ t: (a ?? b ?? c ?? d).trim(), d: disp, raw });
       const k = `@@M${maths.length - 1}@@`;
-      return disp ? `\n\n${k}\n\n` : k;
+      const replacement = disp ? `\n\n${k}\n\n` : k;
+      onReplace?.(start + at, raw.length, replacement.length);
+      return replacement;
     });
   }).join('');
+}
+
+// Insert temporary part markers between complete Markdown blocks. Parsing the whole
+// token stream preserves lists, code fences and reference links across a chunk boundary.
+function markedParts(src, maths, starts, marker) {
+  let part = 0, delta = 0;
+  const offsets = [];
+  const protectedText = protectMath(src.replace(/\r\n?/g, '\n'), maths, (at, length, replacement) => {
+    while (part < starts.length && starts[part] < at + length) {
+      offsets.push(Math.min(starts[part++], at) + delta);
+    }
+    delta += replacement - length;
+  });
+  while (part < starts.length) offsets.push(starts[part++] + delta);
+  const tokens = marked.lexer(protectedText), annotated = [];
+  let cursor = 0;
+  part = 0;
+  for (const token of tokens) {
+    const start = protectedText.indexOf(token.raw, cursor);
+    if (start >= 0) cursor = start + token.raw.length;
+    if (token.type !== 'space' && part < offsets.length && offsets[part] < cursor) {
+      const first = part;
+      while (part < offsets.length && offsets[part] < cursor) part++;
+      annotated.push({type:'html',text:`<span data-cite-marker="${marker}" data-first="${first}" data-end="${part}"></span>\n`});
+    }
+    annotated.push(token);
+  }
+  annotated.links = tokens.links;
+  return marked.parser(annotated);
+}
+
+function collectPartTargets(root, marker) {
+  const parts = [];
+  let heading = '';
+  for (const el of [...root.children]) {
+    if (/^H[1-6]$/.test(el.tagName)) heading = el.textContent.trim();
+    if (el.dataset.citeMarker !== marker) continue;
+    const target = el.nextElementSibling;
+    if (target) {
+      const title = /^H[1-6]$/.test(target.tagName) ? target.textContent.trim() : heading;
+      const preview = trunc(target.textContent.replace(/\s+/g, ' ').trim(), 90);
+      for (let i = Number(el.dataset.first); i < Number(el.dataset.end); i++) parts[i] = {target, heading: title, preview};
+    }
+    el.remove();
+  }
+  return parts;
 }
 
 // The clipboard API exists only on https or localhost; over plain http (a tailnet address)
@@ -409,7 +459,8 @@ export function createRenderer() {
     const cpys = [...el.querySelectorAll('.cbx>.cpy')];
     let src = md || '';
     if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
-    let html = marked.parse(protectMath(src, maths));
+    const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
+    let html = marker ? markedParts(src, maths, o.partStarts, marker) : marked.parse(protectMath(src, maths));
     html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
     html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
     el.innerHTML = html;
@@ -460,6 +511,7 @@ export function createRenderer() {
       }
     });
     el.querySelectorAll('a').forEach((a) => { if (a.namespaceURI === 'http://www.w3.org/1999/xhtml') { a.target = '_blank'; a.rel = 'noopener'; } });   // an svg <a> has no settable target: setting it threw and stopped the whole pane drawing
+    if (marker) return collectPartTargets(el, marker);
     if (!o.doc && !el.classList.contains('docbody')) app.linkPages(el, { doc: state.conv && state.conv.doc });
   }
 

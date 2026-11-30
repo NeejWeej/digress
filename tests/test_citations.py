@@ -24,7 +24,7 @@ FAKE_LLM = """window.fakeLLM = {
     if (txt.includes('CITE_PDF')) {
       reply = 'Exact [p. 1 "differentiable dictionary lookup"] and missing [p. 1 "nonexistent phantom phrase"].';
     } else if (txt.includes('CITE_MD')) {
-      reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here.';
+      reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here. General context [part 2].';
     } else if (txt.includes('SEED_MAIN')) {
       reply = 'Remember the epistemic boundary between source and tutor when studying.';
     } else if (txt.includes('CITE_EARLIER')) {
@@ -112,15 +112,27 @@ async def main():
 
         # 3. Markdown document exact-passage jump ([part N "…"])
         await pg.locator('#newDoc').click()
-        md_doc = "# First section\n\nIntroductory paragraph.\n\n" + ("Filler sentence. " * 200) + "\n\n# Second section\n\nParticles cross the quantum tunnel barrier exponentially.\n"
+        # The second part starts with an ordered list and math: neither the raw
+        # list number nor its LaTeX command is rendered as ordinary prose.
+        md_doc = ("# First section\n\n" + "Filler sentence. " * 232
+                  + "\n\n1. Initialize $\\theta_0$ with a fixed random seed.\n2. Continue learning."
+                  + "\n\n# Second section\n\nParticles cross the quantum tunnel barrier exponentially.\n\n" + "Trailing paragraph. " * 140)
         await pg.locator('#docPaste').fill(md_doc)
         await pg.locator('#docName').fill('Notes')
         await pg.locator('#docGo').click()
         await soon(pg, "() => !!document.querySelector('.docpane .docbody')")
         await pg.locator('.pane[data-tid="main"] textarea').fill('CITE_MD')
         await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
-        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 1")
-        await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref[data-part]').click()
+        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 2")
+        cited = pg.locator('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')
+        assert await cited.nth(0).get_attribute('data-label') == '“quantum tunnel barrier”'
+        assert await cited.nth(1).get_attribute('data-label') == 'First section'
+        assert await cited.nth(1).text_content() == '[part 2]'
+        await cited.nth(1).click()
+        await pg.wait_for_function('''()=>{const body=document.querySelector('.docbody'),pb=body.closest('.pb');
+          return Math.abs(body.querySelector('ol').getBoundingClientRect().top -
+            pb.getBoundingClientRect().top - pb.clientHeight*.15)<8}''')
+        await cited.nth(0).click()
         await soon(pg, "() => CSS.highlights.has('digress-hit')")
         check('Markdown [part N "…"] citation highlights exact passage in .docbody', True)
         await pg.keyboard.press('Escape'); await frames(pg)

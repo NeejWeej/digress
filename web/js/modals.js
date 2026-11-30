@@ -1,9 +1,9 @@
 // Modals & secondary panels: Activity, Prompts & skills, Export/Import/Share, and Connections/Model picker.
 import { hostedParts, sealSnapshot, openSnapshot } from './hosted-share.js';
 import { DAY, fsrsNext } from './fsrs.js';
-import { esc, trunc, plain, stripCiteQuotes } from './text.js';
+import { esc, trunc, plain, sigOf, stripCiteQuotes } from './text.js';
 import {
-  formatBytes, FILE_MAX_DECODED, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
+  formatBytes, FILE_MAX_DECODED, SHARE_MAX_LEN, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
   buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   normalizePageIndex, parseInlineImageDataUrl,
 } from './share.js';
@@ -648,7 +648,7 @@ function fresh(c){
   for(const m of Object.values(c.msgs)){if(!m||!['user','assistant','note'].includes(m.role))bad.push('a message of an unknown kind');else for(const k of ['content','text'])if(m[k]!=null&&typeof m[k]!=='string')bad.push('a message that isn’t text')}
   return bad.concat(ThreadOps.check(c));
 }
-async function importDigressData(d,kind='file'){
+async function importDigressData(d,kind='file',linkId=null){
   if(!d||d.digress!==DIGRESS_V||!Array.isArray(d.conversations)||!d.conversations.length){toast(d&&d.digress>DIGRESS_V?`That ${kind} is from a newer Digress. Update this one to open it.`:`That isn’t a Digress ${kind}.`);return false}
   await io.ready;if(!io.store){toast('Nothing can be saved here, so it can’t be imported.');return false}
   const files=d.files&&typeof d.files==='object'?d.files:{},made=new Map();
@@ -658,10 +658,11 @@ async function importDigressData(d,kind='file'){
       const r=made.get(old);if(r.asset)rec.asset=r.asset;else rec.data=r.data;return}
     if(rec.data!=null){try{parseInlineImageDataUrl(rec.data)}catch(_){delete rec.data}}};
   let first=null,n=0,nc=0;
-  for(const src of d.conversations){
+  for(const [i,src] of d.conversations.entries()){
     const c=JSON.parse(JSON.stringify(src)),problems=fresh(c);
     if(problems.length){console.warn('import: skipped a conversation',problems);toast(`Part of that ${kind} is damaged, so it was left out.`);continue}
-    const old=c.id,id='c'+Date.now().toString(36)+rid().slice(0,4);
+    const old=c.id;
+    const id=linkId?(i===0?linkId:linkId+'-'+i):'c'+Date.now().toString(36)+rid().slice(0,4);
     for(const k of ['rev','ui','trashed','archived','pinned','folder','dropCards','cards'])delete c[k];
     const {tMap,mMap}=remapConvIds(c,(p)=>p+rid());
     c.id=id;c.title=typeof c.title==='string'&&c.title?c.title:'Shared conversation';c.created=+c.created||Date.now();c.updated=Date.now();c.nextColor=+c.nextColor||0;
@@ -687,7 +688,7 @@ async function importDigressData(d,kind='file'){
       }
       for(const im of t.anchorImages||[])await restore(im);
     }
-    try{const r=await io.store.save(id,c,0);if(!r||!r.rev)throw new Error('not saved')}catch(e){console.warn(e);toast('Couldn’t save the imported conversation.');continue}
+    try{const r=await io.store.save(id,c,0);if(linkId&&r?.current){toast('This link has already been imported.');continue}if(!r||!r.rev)throw new Error('not saved')}catch(e){console.warn(e);toast('Couldn’t save the imported conversation.');continue}
     n++;first=first||{id,title:c.title};
     for(const k of Array.isArray(d.cards)?d.cards:[]){
       if(!k||typeof k.front!=='string'||typeof k.back!=='string'||!k.front.trim()||(k.conv&&k.conv!==old))continue;
@@ -713,10 +714,27 @@ async function importShareHash(hash){
   const hosted=hostedParts(hash),token=parseShareHash(hash);if(!hosted&&!token)return false;
   // Clear #share= from the address bar immediately so reloading never prompts a second time.
   try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
-  let d,expires;
+  let d,expires,linkId;
   try{
+    await io.ready;
+    // Use the entire fragment (including the hosted key) without storing that key.
+    // Inline links also work on plain HTTP, where WebCrypto is unavailable.
+    if(token&&token.length>SHARE_MAX_LEN*2)throw new Error('This share link is too large to open.');
+    const fragment=hosted?hash:'#share='+token;
+    const fingerprint=globalThis.crypto?.subtle
+      ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fragment))),b=>b.toString(16).padStart(2,'0')).join('')
+      : !hosted && sigOf(token).replace(':','-');
+    linkId=fingerprint?'cshare-'+fingerprint:null;
+    const existing=linkId&&await io.store.get(linkId);
+    if(existing){
+      const title=esc(trunc(existing.title||'Shared conversation',80));
+      return new Promise(resolve=>askConfirm('Already imported',existing.trashed
+        ? `<p>Your copy of “${title}” is in Trash. Restore it to continue reading.</p>`
+        : `<p>You already have “${title}” in your library.</p>`,
+        async()=>{if(existing.trashed)await app.restoreConv(linkId);await openConv(linkId);resolve(true)},
+        {ok:existing.trashed?'Restore and open':'Open existing copy',kind:'primary',onCancel:()=>resolve(false)}));
+    }
     if(hosted){
-      await io.ready;
       const snapshot=await io.sharing.read(hosted[1]);
       d=await openSnapshot(snapshot.bytes,hosted[2]);expires=snapshot.expires;
     }else d=await decodeSharePayload(token);
@@ -737,7 +755,7 @@ async function importShareHash(hash){
   return new Promise((resolve)=>{
     askConfirm('Open shared conversation?',
       `<p><b>${esc(trunc(title,80))}</b></p><p style="color:var(--muted);font-size:13px;margin-top:4px">${esc(parts.join(' · '))}. ${esc(expiryNote)}</p>`,
-      async()=>{resolve(await importDigressData(d,'link'))},
+      async()=>{resolve(await importDigressData(d,'link',linkId))},
       {ok:'Open',kind:'primary',onCancel:()=>resolve(false)});
   });
 }
