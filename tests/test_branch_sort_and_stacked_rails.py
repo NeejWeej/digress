@@ -75,15 +75,23 @@ async def main():
         pop_ids = await pg.locator('.brtop:not(.brmain) [data-map]').evaluate_all('els => els.map(el => el.dataset.map)')
         check('document header lists branches in the same order as the visible footnotes',
               pop_ids == [tid for tid, _ in expected], pop_ids)
-        await pg.keyboard.press('Escape')
-
-        await pg.locator('#treeDir').click(); await frames(pg)
+        pop = pg.locator('.brpop')
+        direction = pop.get_by_role('button', name='↓ From start')
+        await direction.press('Enter')
+        pop_order = await pop.locator('[data-map]').evaluate_all('els => els.map(el => el.dataset.map)')
+        check('sorting inside the document list keeps it open and preserves keyboard focus',
+              pop_order == ['main', 'b_p5', 'b_p3', 'b_p1']
+              and await pop.get_by_role('button', name='↑ From end').evaluate('el => el === document.activeElement'))
         check('descending By place reverses document branches while keeping Main first',
               await pg.locator('#treeDir').inner_text() == '↑ From end'
               and await tree_ids() == ['main', 'b_p5', 'b_p3', 'b_p1'],
               await tree_ids())
 
-        await pg.locator('#treeSort').click(); await frames(pg)
+        await pop.get_by_role('button', name='By place').click()
+        check('the document list reorders by time in place',
+              await pop.locator('[data-map]').evaluate_all('els => els.map(el => el.dataset.map)')
+              == ['main', 'b_p3', 'b_p1', 'b_p5'])
+        await pg.keyboard.press('Escape')
         check('switching to By time (descending) puts newest created branch first',
               await pg.locator('#treeDir').inner_text() == '↑ Newest first' and
               await pg.locator('#treeSort').inner_text() == 'By time'

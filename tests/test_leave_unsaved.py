@@ -87,7 +87,11 @@ async def main():
                         if u.endswith(k): return await r.fulfill(path=v, content_type='application/javascript', headers=CORS)
                     if 'fonts.g' in u: return await r.fulfill(body='', content_type='text/css')
                     await r.continue_()
-                await pg.route('**/*', route); await pg.add_init_script(BOOT_WATCH)
+                # The save and reload must go directly to the real server. Pausing the
+                # outgoing PUT in Playwright makes its delivery depend on the test runner.
+                for origin in ('https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'):
+                    await pg.route(origin + '/**', route)
+                await pg.add_init_script(BOOT_WATCH)
                 await pg.goto(base); return pg
             async def open_demo(ctx):
                 pg = await ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e)))
