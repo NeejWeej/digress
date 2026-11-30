@@ -37,6 +37,10 @@ Foxtrot golf hotel india.
 
 Kilo lima mike.
 
+$$a^2 + b^2 = c^2$$
+
+A paragraph with enough words to wrap across lines when its pane becomes narrow.
+
 Filler paragraph 0 with words to make the document long.\n\nFiller paragraph 1 with words to make the document long.\n\nFiller paragraph 2 with words to make the document long.\n\nFiller paragraph 3 with words to make the document long.\n\nFiller paragraph 4 with words to make the document long.\n\nFiller paragraph 5 with words to make the document long.\n\nFiller paragraph 6 with words to make the document long.\n\nFiller paragraph 7 with words to make the document long.\n\nFiller paragraph 8 with words to make the document long.\n\nFiller paragraph 9 with words to make the document long.\n\nFiller paragraph 10 with words to make the document long.\n\nFiller paragraph 11 with words to make the document long.\n\nFiller paragraph 12 with words to make the document long.\n\nFiller paragraph 13 with words to make the document long.\n\nFiller paragraph 14 with words to make the document long.\n\nFiller paragraph 15 with words to make the document long.\n\nFiller paragraph 16 with words to make the document long.\n\nFiller paragraph 17 with words to make the document long.\n\nFiller paragraph 18 with words to make the document long.\n\nFiller paragraph 19 with words to make the document long.\n\nFiller paragraph 20 with words to make the document long.\n\nFiller paragraph 21 with words to make the document long.\n\nFiller paragraph 22 with words to make the document long.\n\nFiller paragraph 23 with words to make the document long.\n\nFiller paragraph 24 with words to make the document long.\n\nFiller paragraph 25 with words to make the document long.\n\nFiller paragraph 26 with words to make the document long.\n\nFiller paragraph 27 with words to make the document long.\n\nFiller paragraph 28 with words to make the document long.\n\nFiller paragraph 29 with words to make the document long.\n\nFiller paragraph 30 with words to make the document long.\n\nFiller paragraph 31 with words to make the document long.\n\nFiller paragraph 32 with words to make the document long.\n\nFiller paragraph 33 with words to make the document long.\n\nFiller paragraph 34 with words to make the document long.\n\nFiller paragraph 35 with words to make the document long.\n\nFiller paragraph 36 with words to make the document long.\n\nFiller paragraph 37 with words to make the document long.\n\nFiller paragraph 38 with words to make the document long.\n\nFiller paragraph 39 with words to make the document long.\n\nFiller paragraph 40 with words to make the document long.\n\nFiller paragraph 41 with words to make the document long.\n\nFiller paragraph 42 with words to make the document long.\n\nFiller paragraph 43 with words to make the document long.\n\nFiller paragraph 44 with words to make the document long.\n\nFiller paragraph 45 with words to make the document long.\n\nFiller paragraph 46 with words to make the document long.\n\nFiller paragraph 47 with words to make the document long.\n\nFiller paragraph 48 with words to make the document long.\n\nFiller paragraph 49 with words to make the document long.\n\nFiller paragraph 50 with words to make the document long.\n\nFiller paragraph 51 with words to make the document long.\n\nFiller paragraph 52 with words to make the document long.\n\nFiller paragraph 53 with words to make the document long.\n\nFiller paragraph 54 with words to make the document long.\n\nFiller paragraph 55 with words to make the document long.\n\nFiller paragraph 56 with words to make the document long.\n\nFiller paragraph 57 with words to make the document long.\n\nFiller paragraph 58 with words to make the document long.\n\nFiller paragraph 59 with words to make the document long.
 
 Target xray yankee zulu.
@@ -220,6 +224,51 @@ async def main():
         }""", empty['id'])
         assert not await pg.locator(f'{DOC} sup.fn[data-tid="{empty["id"]}"]').count()
         assert await pg.locator(f'.pane[data-tid="{empty["id"]}"] .oimg img').count() == 1
+        # Drag a real box around a centered equation. Opening a branch can
+        # already resize the pane. Compare the cover against the ink itself.
+        formula = pg.locator(f'{DOC} .math.display .katex-base').first
+        await formula.scroll_into_view_if_needed()
+        ink = await formula.bounding_box()
+        await drag(pg, ink['x'] - 4, ink['y'] - 3,
+                   ink['x'] + ink['width'] + 7, ink['y'] + ink['height'] + 3)
+        await ask(pg, 'This equation?')
+        await quiet(pg)
+        tid = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+        overlay = pg.locator(f'{DOC} .text-snip[data-tid="{tid}"]')
+        docbody = pg.locator(f'{DOC} .docbody')
+        for width in [350, 580]:
+            await docbody.evaluate("(el,w)=>{el.style.width=w+'px';el.style.maxWidth='none'}", width)
+            await frames(pg, 2)
+            cover, now = await overlay.bounding_box(), await formula.bounding_box()
+            assert abs(cover['x'] - (now['x'] - 4)) < 3, (width, cover, now)
+            assert abs(cover['width'] - (ink['width'] + 11)) < 3
+        # Previously saved, uncapped snapshots carry the same size information.
+        await pg.evaluate("""async id=>{
+          const {state,app}=await import('./js/state.js');
+          delete state.conv.threads[id].anchorBox.captureWidth;
+          app.renderDocPane(true);
+        }""", tid)
+        await docbody.evaluate("el=>el.style.width='350px'")
+        await frames(pg, 2)
+        assert abs((await overlay.bounding_box())['x'] - ((await formula.bounding_box())['x'] - 4)) < 3
+
+        paragraph = pg.locator(f'{DOC} p', has_text='A paragraph with enough words')
+        await paragraph.scroll_into_view_if_needed()
+        word = await paragraph.evaluate("""p=>{
+          const r=document.createRange(), t=p.firstChild, i=t.textContent.indexOf('enough words');
+          r.setStart(t,i);r.setEnd(t,i+12);return r.getBoundingClientRect().toJSON()
+        }""")
+        await drag(pg, word['left']-1, word['top'], word['right']+1, word['bottom'])
+        await ask(pg, 'These words?')
+        await quiet(pg)
+        text_id = await pg.evaluate("Object.values(__digress.conv.threads).filter(t=>t.anchorShot).at(-1).id")
+        text_box = pg.locator(f'{DOC} .text-snip[data-tid="{text_id}"]')
+        original = await pg.evaluate("id=>__digress.conv.threads[id].anchorBox.captureWidth", text_id)
+        await docbody.evaluate("el=>el.style.width='230px'")
+        await text_box.wait_for(state='hidden')
+        assert 'enough words' in await pg.locator(f'{DOC} .anchor[data-tid="{text_id}"]').first.inner_text()
+        await docbody.evaluate("(el,w)=>el.style.width=w+'px'", original)
+        await text_box.wait_for(state='visible')
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

@@ -1,5 +1,6 @@
 // Markdown flows as the reader resizes the pane. Locate the top and bottom of a snip
 // relative to the rendered blocks they touch, independently of the saved screenshot.
+import { IMG_MAX } from './media.js';
 import { color } from './state.js';
 
 export const snipBlocks = body => [...body.children].filter(el => !el.matches('.snipbox,.dmark,.dregion,sup.fn'));
@@ -19,7 +20,22 @@ export function captureSnipBox(body, rect) {
     return edge;
   }
   const top = edgeAt(bounds.top + rect.y), bottom = edgeAt(bounds.top + rect.y + rect.h);
-  if (top && bottom && bounds.width) return { x: rect.x / bounds.width, w: rect.w / bounds.width, top, bottom };
+  if (top && bottom && bounds.width) return { captureWidth: body.offsetWidth, x: rect.x / bounds.width, w: rect.w / bounds.width, top, bottom };
+}
+
+// The rasterizer samples at 2x until IMG_MAX. An uncapped older shot therefore
+// tells us its original CSS width even though its box only stored fractions.
+function captureWidth(box, shot) {
+  if (Number.isFinite(box.captureWidth) && box.captureWidth > 0) return box.captureWidth;
+  if (box.w > 0 && shot.w > 0 && shot.h > 0 && Math.max(shot.w, shot.h) < IMG_MAX) {
+    return shot.w / (2 * box.w);
+  }
+}
+
+function enclosedBlock(blocks, box) {
+  const first = box.top.index + (box.top.fraction >= 1 ? 1 : 0);
+  const last = box.bottom.index - (box.bottom.fraction <= 0 ? 1 : 0);
+  return first === last ? blocks[first] : null;
 }
 
 export function drawSnipBoxes(body, branches, marker) {
@@ -45,7 +61,22 @@ export function drawSnipBoxes(body, branches, marker) {
       el.style.width = (100 * box.w) + '%';
       body.append(el);
       byBox.set(key, el);
-      regions.push({ el, box });
+      const block = enclosedBlock(blocks, box);
+      const width = captureWidth(box, t.anchorShot);
+      const equation = block?.matches('p') && block.childElementCount === 1
+        && block.firstElementChild.matches('.math.display') && [...block.childNodes].every(
+          n => n === block.firstElementChild || !n.textContent.trim());
+      if (equation && width) {
+        // Display math stays centered at its typeset width. Clip the original
+        // horizontal crop at the pane edges when the reader narrows the pane.
+        const inset = fraction => `clamp(0px, calc(50% + ${(fraction - 0.5) * width}px), 100%)`;
+        el.style.left = inset(box.x);
+        el.style.right = inset(1 - box.x - box.w);
+        el.style.width = 'auto';
+      }
+      const textWidth = width && t.anchorRange && badge && block?.matches('p,h1,h2,h3,h4,h5,h6')
+        && !block.querySelector('.math,img,svg') ? width : null;
+      regions.push({ el, box, textWidth });
     }
     if (!badge) el.append(marker(t));
   }
@@ -58,7 +89,14 @@ export function drawSnipBoxes(body, branches, marker) {
       const r = blocks[edge.index].getBoundingClientRect();
       return (r.top - b.top + edge.fraction * r.height) / scale - body.clientTop;
     };
-    for (const { el, box } of regions) {
+    const width = body.offsetWidth;
+    for (const { el, box, textWidth } of regions) {
+      // The existing clickable text highlight follows individual line fragments
+      // during reflow. A single rectangle would cover unrelated words.
+      if (textWidth) {
+        const hidden = Math.abs(width - textWidth) > 2;
+        if (el.hidden !== hidden) el.hidden = hidden;
+      }
       const top = edgeY(box.top);
       el.style.top = top + 'px';
       el.style.height = Math.max(1, edgeY(box.bottom) - top) + 'px';
