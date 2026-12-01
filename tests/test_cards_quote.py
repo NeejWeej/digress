@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from common import launch_args, goto_app, booted, answered, soon, frames, OUT, CORS
+from common import pane_menu
 from test_pane_zoom import MAP
 
 FAKE = r"""
@@ -56,15 +57,15 @@ async def main():
         bt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         bta = pg.locator(f'.pane[data-tid="{bt}"] textarea'); await bta.fill('Why scale?'); await answered(pg, bta.press('Enter'))
         # flashcards on for this conversation
-        await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
+        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.keyboard.press('Escape'); await frames(pg)
 
         # the branch's Cards button, while drafting
         btn = pg.locator(f'.pane[data-tid="{bt}"] [data-act=mkcards]')
         await pg.evaluate("window.__gate = new Promise(r => window.__open = r); 0")
-        await btn.click(); await soon(pg, f"() => document.querySelector('.pane[data-tid=\"{bt}\"] [data-act=mkcards]').classList.contains('busy')")
+        await pane_menu(pg, bt); await btn.click(); await soon(pg, f"() => document.querySelector('.pane[data-tid=\"{bt}\"] [data-act=mkcards]').classList.contains('busy')")
         st = await btn.evaluate("b=>[b.disabled,b.textContent,b.offsetWidth,b.closest('.pane').offsetWidth]")
-        check('drafting: the branch’s Cards button says so and can’t be pressed again', st[0] and 'Drafting' in st[1], st)
+        check('drafting: the branch’s Draft flashcards row says so and can’t be pressed again', st[0] and 'Drafting' in st[1], st)
         check('…and so does Review in the sidebar', 'drafting' in await pg.locator('#reviewBtn').inner_text())
         await pg.evaluate("window.__open()")
         await soon(pg, f"() => {CARDS}.length === 2")
@@ -75,11 +76,11 @@ async def main():
         check('a quote that’s in the reply is kept, with the reply it’s in', real.get('quote', {}).get('msg') and 'square root' in real['quote']['text'], real.get('quote'))
         check('…one that isn’t anywhere is dropped', 'quote' not in fake, fake.get('quote'))
         await soon(pg, f"() => !document.querySelector('.pane[data-tid=\"{bt}\"] [data-act=mkcards]').disabled")
-        check('…and the button now counts the branch’s cards', 'Cards · 2' in await btn.text_content(), await btn.text_content())
+        check('…and the row now counts the branch’s cards', 'This branch’s cards · 2' in await btn.text_content(), await btn.text_content())
 
         # again, nothing new: no draft, its cards open instead
         n0 = await pg.evaluate(DRAFTS)
-        await btn.click(); await pg.locator('#cardsModal.show').wait_for(); await frames(pg)
+        await pane_menu(pg, bt); await btn.click(); await pg.locator('#cardsModal.show').wait_for(); await frames(pg)
         check('pressed again with nothing new: no new draft', await pg.evaluate(DRAFTS) == n0)
         check('…it opens this branch’s cards (a chip names the branch)', await pg.locator('#cardsModal .kbranch').count() == 1 and await pg.locator('#cardsModal .kitem').count() == 2)
         await pg.locator('#cardsModal [data-kact=draftmore]').click(); await soon(pg, f"() => {CARDS}.length === 4")
@@ -88,7 +89,7 @@ async def main():
 
         # a new reply in the branch: drafts again, only what's new
         await bta.fill('And the variance?'); await answered(pg, bta.press('Enter'))
-        await btn.click(); await soon(pg, f"() => {DRAFTS} === {n0 + 2}")
+        await pane_menu(pg, bt); await btn.click(); await soon(pg, f"() => {DRAFTS} === {n0 + 2}")
         ask = await pg.evaluate("window.__calls.filter(c=>c.includes('[Flashcards]')).at(-1)")
         check('after a new reply it drafts from what’s new only', 'only from what comes from the learner' in ask and 'And the variance?' in ask, ask[-400:])
         await soon(pg, f"() => {CARDS}.length === 6")

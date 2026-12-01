@@ -8,6 +8,7 @@ Asserts and exits non-zero."""
 import asyncio, sys, json
 from playwright.async_api import async_playwright
 from common import launch_args, goto_app, booted, answered, soon, frames, OUT, CORS
+from common import pane_menu
 from test_pane_zoom import MAP
 
 FAKE = r"""
@@ -48,7 +49,7 @@ async def main():
         await pg.route('**/*', route); await pg.add_init_script(FAKE)
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
-        await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
+        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.locator('#cardsModal [data-kact=make]').click(); await soon(pg, f"() => {CARDS}.length === 3")
         await pg.locator('#cardsModal .ktabs [data-ktab=inbox]').click(); await pg.locator('#cardsModal [data-kact=keepall]').click()
         await soon(pg, f"() => {CARDS}.every(c=>c.status==='active')")

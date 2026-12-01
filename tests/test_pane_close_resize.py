@@ -67,16 +67,16 @@ async def main():
         toast = pg.locator('#toast.show')
         check('a toast says the branch under it is still open', await toast.count() == 1 and 'still open' in await toast.inner_text(), await pg.locator('#toast').inner_text())
         await pg.screenshot(path=OUT + '/close_toast.png')
-        await toast.locator('.tact').click(); await calm(pg)
+        await toast.locator('.tact').first.click(); await calm(pg)   # "Close them too" comes first, then Undo
         o = await opened()
         check('"Close them too" closes it as well', b1a not in o and o == ['main'], o)
         check('…and the toast goes away', not await pg.locator('#toast.show').count())
 
-        # closing a pane with nothing open under it: no toast with a button
+        # closing a pane with nothing open under it: a toast with only Undo
         await pg.evaluate(f"__digress.conv.ui.open.push('{b1}')"); await relayout(); await soon(pg, f"!!document.querySelector('.pane[data-tid=\"{b1}\"]')")
         await calm(pg)
         await pg.locator(f'.pane[data-tid="{b1}"] [data-act=close]').click(); await calm(pg)
-        check('no "Close them too" when nothing is open under it', not await pg.locator('#toast.show .tact').count())
+        check('no "Close them too" when nothing is open under it (just Undo)', await pg.locator('#toast.show .tact').count() == 1 and await pg.locator('#toast.show .tact').inner_text() == 'Undo', await pg.locator('#toast').inner_text())
 
         # ✕ only closes: the parent stays where you'd scrolled it, even far from where the branch came from (that's Back)
         for i in range(8): await ask('main', f'And then what happens, part {i + 1}?')

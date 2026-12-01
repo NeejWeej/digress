@@ -18,6 +18,7 @@ import {
   fileToImage, storeImages, screenScale, addPending,
 } from './media.js';
 import { quoteWords, quoteRe } from './cards.js';
+import { paneMenu, paneWin, pmi } from './panemenu.js';
 import { invalidate } from './redraw.js';
 
 export function createDoc() {
@@ -287,7 +288,9 @@ async function docReady(){if(state.conv&&state.conv.doc&&docState)await docState
 function docPaneEl(){
   const el=document.createElement('section');el.className='pane docpane';el.dataset.tid='doc';
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span><span class="docico">${ic('doc')}</span><div class="ph-main"><div class="ph-title"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button class="ib" data-act="newfromdoc" title="New conversation from this document: a fresh conversation on the same file. This one stays as it is.">${ic('docnew')}</button><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div><button class="ib" data-act="collapse" title="Collapse this pane to a thin strip. Click the strip to expand it. (⌘\\ / Ctrl+\\ for the pane you’re in)">${ic('collapse')}</button><button class="ib" data-act="focus"></button><button class="ib" data-act="close" title="Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source). (⌘⇧\\ / Ctrl+Shift+\\ for the pane you’re in)">${ic('x')}</button></div></div>
+    <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div>${paneMenu(
+      pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.'))}</div>
+    ${paneWin('Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source).')}</div>
     <div class="pb"><div class="docwrap"></div></div>
     <div class="jumpw"><div class="jump"><button class="ib js" data-act="jsearch" title="Search this document">${ic('search')}</button><button class="ib jm" data-act="jmark" title="Mark where you got up to">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button></div></div>
     <div class="rail-label"><span class="docico">${ic('doc')}</span><span class="rl"></span></div>`;

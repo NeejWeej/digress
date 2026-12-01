@@ -9,6 +9,7 @@ Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames, calm, CORS, settle
+from common import pane_menu
 
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -55,7 +56,7 @@ async def main():
         last = await pg.evaluate(f"__digress.conv.order['{bt}'].at(-1)")
         br = pg.locator(f'.pane[data-tid="{bt}"]')
         await pg.evaluate('window.holdTakeaway=true')
-        await br.locator('.ph [data-act=take]').click()
+        await pane_menu(pg, br); await br.locator('.ph [data-act=take]').click()
         await br.locator('.tk .go').click()
         await pg.wait_for_function('typeof window.finishTakeaway==="function"')
         # Switch back into the source while the takeaway for its parent is still being written.

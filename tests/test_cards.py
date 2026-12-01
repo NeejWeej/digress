@@ -4,6 +4,7 @@ reloads; any card can be edited, suspended or deleted. Asserts and exits non-zer
 import asyncio, json, sys
 from playwright.async_api import async_playwright
 from common import OUT, FIX, launch_args, goto_app, booted, answered, soon, frames, calm, new_conv
+from common import pane_menu
 from common import CORS
 from test_pane_zoom import MAP
 
@@ -59,18 +60,22 @@ async def main():
         # off by default: nothing about cards anywhere, highlights make no cards
         await select('main', 'soft dictionary lookup'); await pg.locator('#popIn').fill('Why soft?'); await answered(pg, pg.locator('#popIn').press('Enter'))
         await pg.wait_for_timeout(300)   # deliberate: cards are off, so nothing should be drafted after the reply; give it the chance
-        check('off by default: no Review button, no Cards button in branches, no cards drafted',
+        await pane_menu(pg, pg.locator('.pane:not([data-tid=main])').first)   # open ⋯ so a row that exists would be visible
+        check('off by default: no Review button, no Draft flashcards row in branches, no cards drafted',
               not await pg.locator('#reviewBtn').is_visible() and not await pg.locator('.pane:not([data-tid=main]) [data-act=mkcards]').is_visible() and await stored() == []
               and not any('[Flashcards]' in c['last'] for c in await pg.evaluate('window.__calls')))
+        await pg.keyboard.press('Escape')
 
         # turn on for this conversation
-        await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show')")
+        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show')")
         check('the cards icon opens the panel, explaining it is off', await pg.locator('#cardsModal.show').count() == 1 and 'off for this conversation' in await pg.locator('#cardsModal .kbody').text_content())
         await pg.locator('[data-kact=on]').click(); await soon(pg, "() => document.querySelector('[data-kact=make]').textContent.includes('Make cards · 2 new')")
         check('turned on: "Make cards" offers the 2 threads already answered', 'Make cards · 2 new' in await pg.locator('[data-kact=make]').text_content())
         await pg.screenshot(path=OUT + '/cards_on.png')
         await pg.keyboard.press('Escape')
-        check('branches now have a Cards button', await pg.locator('.pane:not([data-tid=main]) [data-act=mkcards]').first.is_visible())
+        await pane_menu(pg, pg.locator('.pane:not([data-tid=main])').first)
+        check('branches now have a Draft flashcards row in their ⋯ menu', await pg.locator('.pane:not([data-tid=main]) [data-act=mkcards]').first.is_visible())
+        await pg.keyboard.press('Escape')
 
         # a new highlight branch is drafted automatically, into the inbox
         await select('main', 'square root'); await pg.locator('#popIn').fill('Why the square root?'); await answered(pg, pg.locator('#popIn').press('Enter'))
@@ -83,13 +88,13 @@ async def main():
 
         # a takeaway becomes cards too
         br = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last
-        await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click())
+        await pane_menu(pg, br); await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click())
         await soon(pg, "() => { const cards = Object.keys(localStorage).filter(k=>k.startsWith('fakesrv:cards/')).map(k=>JSON.parse(localStorage.getItem(k))); return cards.some(c => c.src === 'takeaway') }")
         cards = await stored()
         check('a takeaway is drafted into cards', any(c['src'] == 'takeaway' for c in cards), str(len(cards)))
 
         # Make cards: the remaining 2 threads (main + the first branch); then nothing new
-        await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show [data-kact=make]')")
+        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show [data-kact=make]')")
         check('Make cards counts only what is new', 'Make cards · 2 new' in await pg.locator('[data-kact=make]').text_content(), await pg.locator('[data-kact=make]').text_content())
         await pg.evaluate("window.pauseDrafts = true")
         await pg.locator('[data-kact=make]').click()
@@ -159,7 +164,7 @@ async def main():
         due = [c for c in await stored() if c['status'] == 'active' and c['due'] <= __import__('time').time() * 1000]
         if not due:
             await pg.evaluate("(async()=>{for(const c of CARDS.values())if(c.status==='active'){c.due=Date.now()-1;await putCard(c);break}})()")
-        await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
+        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
         await pg.locator('.ktabs [data-ktab=review]').click(); await frames(pg)
         await pg.keyboard.press('Space'); await frames(pg)
         front = await pg.locator('#cardsModal .kfront').text_content()

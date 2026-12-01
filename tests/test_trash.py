@@ -13,6 +13,7 @@ Asserts and exits non-zero."""
 import asyncio, json, os, sys, tempfile, time
 from playwright.async_api import async_playwright
 from common import ROOT, OUT, launch_args, goto_app, booted, answered, saved, frames, new_conv, soon, settle
+from common import pane_menu
 from common import CORS
 from test_server import start, req
 
@@ -96,7 +97,7 @@ async def page_part(p):
     await pg.locator('#newDoc').click(); await pg.locator('#docPaste').fill('# Priors\n\nA prior is what you believe before the evidence.')
     await pg.locator('#docGo').click(); await pg.locator('.pane[data-tid=doc]').wait_for(); await saved(pg)
     did, asset = await pg.evaluate(f"[{C}.id,{C}.doc.assetId]")
-    await pg.locator('.pane[data-tid=doc] .ph [data-act=newfromdoc]').click(); await soon(pg, f"() => __digress.conv.id !== '{did}'"); await saved(pg)
+    await pane_menu(pg, 'doc'); await pg.locator('.pane[data-tid=doc] .ph [data-act=newfromdoc]').click(); await soon(pg, f"() => __digress.conv.id !== '{did}'"); await saved(pg)
     async def trash_and_ask(cid):
         await pg.evaluate("document.getElementById('toast').textContent=''")
         await pg.locator(f'.citem[data-conv="{cid}"]').first.hover(); await pg.locator(f'.citem[data-conv="{cid}"] [data-del]').first.click()

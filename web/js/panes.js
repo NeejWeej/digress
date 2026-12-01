@@ -9,6 +9,7 @@ import {
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
+import { paneMenu, paneWin, pmi, pmiBody, pmSep } from './panemenu.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -243,8 +244,17 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${isMain?'':`<button class="tb" data-act="take" title="Add a short takeaway from this branch to its parent">${ic('take')}<span class="tl">Takeaway</span></button><button class="tb kmk" data-act="mkcards" title="Have the model draft flashcards from this branch into your inbox">${ic('cards')}<span class="tl">Cards</span></button>`}${isMain?`<button class="ib kicon" data-act="cards" title="Flashcards for this conversation">${ic('cards')}</button><button class="ib" data-act="restart" title="Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.">${ic('restart')}</button>`:''}<button class="ib" data-act="export" title="Export or share this ${isMain?'conversation':'branch'}">${ic('dl')}</button>
-    <button class="ib" data-act="pin"></button><button class="ib" data-act="collapse" title="Collapse this pane to a thin strip. Click the strip to expand it. (⌘\\ / Ctrl+\\ for the pane you’re in)">${ic('collapse')}</button><button class="ib" data-act="focus"></button>${isMain?`<button class="ib" data-act="close" title="Close the main thread’s pane. Main thread, under Branches in the sidebar, brings it back. (⌘⇧\\ / Ctrl+Shift+\\ for the pane you’re in)">${ic('x')}</button>`:`<button class="ib dz" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button><button class="ib" data-act="close" title="Close this pane. Branches open under it stay open; the branch stays saved. (⌘⇧\\ / Ctrl+Shift+\\ for the pane you’re in)">${ic('x')}</button>`}</div></div>
+    <div class="ph-act"><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
+      ?pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
+        +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
+        +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
+        +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
+      :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
+        +pmi('data-act="mkcards"','cards','Draft flashcards','From this branch, into your inbox','Have the model draft flashcards from this branch into your inbox','kmk')
+        +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this branch')
+        +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
+        +pmSep+pmi(`data-delb="${esc(tid)}"`,'trash','Delete branch','With everything branched from it','Delete this branch and everything branched from it','dz'))}</div>
+    ${paneWin(isMain?'Close the main thread’s pane. Main thread, under Branches in the sidebar, brings it back.':'Close this pane. Branches open under it stay open; the branch stays saved.')}</div>
     <div class="pb"><div class="msgs"></div></div>
     <div class="jumpw"><div class="jback"><button class="jb-go" data-act="jback" title="Return to where you were reading before you jumped here">${ic('jprev')}Back to where you were</button><button class="jb-x" data-act="jbackx" title="Dismiss">${ic('x')}</button></div><div class="jump"><button class="ib js" data-act="jsearch" title="Search this thread">${ic('search')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
     ${isMain?'':`<div class="tk"><div class="tkb"><span class="tkl">Takeaway to parent</span><input placeholder="Optional: what to focus on" autocomplete="off"><button class="go" title="Generate 2–4 takeaway bullets and add them to the end of the parent thread">Add</button><button class="ib" data-act="take" title="Cancel">${ic('x')}</button></div></div>`}
@@ -510,7 +520,7 @@ function updateHeader(tid){
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(t.anchorText,70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}`;
   }else o.innerHTML=brCount(tid,nb);
-  const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=ic('pin');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
+  const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
   const f=el.querySelector('[data-act="focus"]');const on=isFocused(tid);f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=tid==='main'?'Main':t.title;
   const sd=el.querySelector('.sdot');if(sd){sd.classList.toggle('res',!!t.resolved);sd.title=t.resolved?'Resolved. Click to mark as still open.':'Open. Click to mark as resolved once you\'ve got it.'}
@@ -944,7 +954,7 @@ const PANE_HOLD_MS=380;   // how long a finger rests on a pane's header before t
     // by touch, a long press anywhere on a pane's header (not its buttons or a title being renamed) picks it up too:
     // the grip alone is a thin strip at the edge, and a press that missed it selected the title instead
     const h=!g&&e.pointerType==='touch'&&e.target.closest('.panes>.pane>.ph');
-    if(h&&!e.target.closest('button,a,input,textarea,select,[contenteditable=true],.sdot,.dot')){
+    if(h&&!e.target.closest('button,a,input,textarea,select,[contenteditable=true],.sdot,.dot,.pmenu')){
       if(state.conv.ui.open.length<2)return;
       st={tid:h.parentElement.dataset.tid,pane:h.parentElement,x:e.clientX,y:e.clientY,id:e.pointerId,touch:true,on:false,timer:0};
       st.timer=setTimeout(()=>{if(st&&st.touch&&!st.on)begin()},PANE_HOLD_MS);return}
@@ -1002,7 +1012,7 @@ function startDrag(e,g){
   const tg=gutTarget(g);if(!tg)return;const {tid,el,sign}=tg;
   const cols=state.conv.ui.layout==='cols';const r=el.getBoundingClientRect();
   drag={tid,el,cols,sign,start:cols?e.clientX:e.clientY,size:cols?r.width:r.height,g,at:cols?e.clientX:e.clientY,raf:0,t:0};g.classList.add('drag');(()=>{try{g.setPointerCapture(e.pointerId)}catch(_){}})();
-  drag.el.classList.add('sized');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
+  drag.el.classList.add('sized');$('#panes').classList.add('resizing');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
   const d0=drag,box=$('#panes');
   const raw=()=>Math.max(min,d0.size+(d0.at-d0.start)*d0.sign);   // where the pointer puts the handle
   const set=s=>{d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);wiresSoon();return s};
@@ -1047,7 +1057,7 @@ function startDrag(e,g){
   const edge=()=>{if(!d0.raf&&d0.sign===1&&edgeDist()<EDGE_ZONE){d0.t=0;d0.in=0;d0.go=0;d0.raf=requestAnimationFrame(tick)}};
   d0.y=d0.cols?e.clientY:e.clientX;
   g.onpointermove=ev=>{d0.at=d0.cols?ev.clientX:ev.clientY;d0.y=d0.cols?ev.clientY:ev.clientX;set(size());edge()};
-  g.onpointerup=g.onpointercancel=()=>{cancelAnimationFrame(d0.raf);d0.raf=0;mark(false);g.classList.remove('drag');g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;save()};
+  g.onpointerup=g.onpointercancel=()=>{cancelAnimationFrame(d0.raf);d0.raf=0;mark(false);g.classList.remove('drag');$('#panes').classList.remove('resizing');g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;save()};
   edge();
 }
 

@@ -2,6 +2,7 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 from common import ROOT, PAGE, OUT, FIX, CHROME, launch_args, goto_app, booted, answered, drawn, frames, changed
+from common import pane_menu
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -87,6 +88,7 @@ async def main():
         await answered(pg, pg.locator('#popChips .chip').first.click()); await drawn(pg)
         assert await pg.locator('.pane').count() == 3
         # tooltip on the pane delete button
+        await pane_menu(pg, pg.locator('.pane').nth(1))   # Delete branch lives in the pane's ⋯ menu
         btn = pg.locator('.pane').nth(1).locator('.ph [data-delb]')
         await btn.hover(); await pg.locator('#tipbox.show').wait_for()   # after the 380 ms delay
         assert 'Delete' in (await pg.locator('#tipbox.show').text_content() or '')

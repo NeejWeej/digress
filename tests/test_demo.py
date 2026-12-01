@@ -12,6 +12,7 @@ Asserts and exits non-zero."""
 import asyncio, re, json, os, sys, tempfile
 from playwright.async_api import async_playwright
 from common import OUT, launch_args, build_site, goto_site, booted, answered, soon, frames, PDF_DRAWN_JS, settle
+from common import pane_menu
 
 fails = []
 def check(name, ok, detail=''):
@@ -93,7 +94,7 @@ async def main():
             # a takeaway of that branch carries the excerpts it found, not the "closest to your question" header
             bt = await pg.evaluate("(()=>{const m=Object.values(__digress.conv.msgs).filter(m=>m.role==='assistant'&&m.thread!=='main'&&/This is the demo/.test(m.content||'')).at(-1);return m?m.thread:null})()")
             br = pg.locator(f'.pane[data-tid="{bt}"]')
-            await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click())
+            await pane_menu(pg, br); await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click())
             tk = await pg.evaluate("(()=>{const n=Object.values(__digress.conv.msgs).filter(m=>m.role==='note').at(-1);return n?n.content:''})()")
             bullets = [l for l in tk.split('\n') if l.startswith('- ') and 'A demo takeaway' not in l]
             check('a takeaway made in the demo is shaped like a real one: 2 or 3 one-sentence bullets from what the branch found, with their pages, and says it is a stand-in',
@@ -116,7 +117,7 @@ async def main():
             await pg.keyboard.press('Escape')
 
             # turning flashcards on drafts the sample's cards into the inbox
-            await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
+            await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
             await pg.locator('[data-kact=on]').click(); await soon(pg, "()=>/new/.test(document.querySelector('[data-kact=make]').textContent)")
             await pg.locator('[data-kact=make]').click()
             await soon(pg, "()=>document.querySelector('[data-kact=make]').textContent.includes('Up to date')", timeout=20000)

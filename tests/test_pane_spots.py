@@ -14,6 +14,7 @@ Asserts and exits non-zero."""
 import asyncio, json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from common import soon, frames, settle, quiet, saved
+from common import pane_menu
 from sync_common import setup, check, fails
 from test_server import req
 
@@ -166,7 +167,7 @@ async def main():
         await A.evaluate(SCROLL, ['t1', 0.4]); await soon(A, NOTED, 't1'); mA = await A.evaluate(MARK, 'main')
         await open_(A, 'cSHORT'); await quiet(A)
         check('t1' in json.dumps(json.loads(req(s.base, 'GET', '/api/layout/cLONG')[1])), '(window 1 left with a spot in the branch)')
-        await B.locator('.pane[data-tid=t1] [data-delb]').first.click(); await B.locator('#mOk').click()
+        await pane_menu(B, 't1'); await B.locator('.pane[data-tid=t1] [data-delb]').first.click(); await B.locator('#mOk').click()
         await soon(B, "!__digress.conv.threads.t1"); await saved(B)
         await open_(A, 'cLONG'); await held(A)
         ui = await A.evaluate("({open:__digress.conv.ui.open,pspot:__digress.conv.ui.pspot||{}})")

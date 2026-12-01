@@ -2,6 +2,7 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 from common import ROOT, PAGE, OUT, FIX, CHROME, launch_args, goto_app, booted, answered, saved, frames, calm, changed, new_conv
+from common import pane_menu
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -83,7 +84,7 @@ async def main():
         await pg.evaluate(SEL, ['.pane[data-tid=main] .msg.assistant .body','soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup?'); await answered(pg, pg.locator('#popIn').press('Enter'))
         # --- branch pin from pane header
-        await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
+        await pane_menu(pg, pg.locator('.pane').nth(1)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
         print('pinned section items:', await pg.evaluate("[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent.trim())"))
         # --- second conversation, then pin the first conversation from the sidebar and archive the second
         await new_conv(pg)
@@ -172,7 +173,7 @@ async def main():
         tb = pg.locator('.pane[data-tid="main"] textarea'); await tb.fill('Third topic'); await answered(pg, tb.press('Enter')); await saved(pg)
         await pg.evaluate(SEL, ['.pane[data-tid=main] .msg.assistant .body', 'soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup again?'); await answered(pg, pg.locator('#popIn').press('Enter'))
-        await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
+        await pane_menu(pg, pg.locator('.pane').nth(1)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
         ROWS = """[...document.querySelectorAll('#plist .citem')].map(c=>({cls:c.className.replace(/ ?cur/,''),t:c.querySelector('.t').firstChild.textContent.trim(),small:c.querySelector('small')?c.querySelector('small').textContent:null}))"""
         rows = await pg.evaluate(ROWS)
         print('pinned rows:', rows)
