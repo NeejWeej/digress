@@ -114,6 +114,7 @@ async def main():
             # scrolls the clipped line to bring all of it into view first, after which its hit check lands on the line
             qb = await pg.locator(f'{pane} [data-back]').first.bounding_box()
             check('the quote is what a click at its start hits', await pg.evaluate("([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-back]')", [qb['x'] + 12, qb['y'] + qb['height'] / 2]))
+            await pg.evaluate("document.querySelectorAll('.dregion.flash').forEach(e => e.classList.remove('flash'))")   # still flashing from when it was made
             await pg.mouse.click(qb['x'] + 12, qb['y'] + qb['height'] / 2)
             await soon(pg, f"!!document.querySelector('{doc} .dregion.flash[data-tid={snip['id']}]')")
             check('Show in source flashes the box on the image', True)

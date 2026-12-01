@@ -94,4 +94,7 @@ async def main():
         await browser.close()
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    finally:
+        common.APP_URL = 'http://digress.test/'   # a worker runs the next test in this process

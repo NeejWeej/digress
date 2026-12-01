@@ -584,6 +584,9 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
    Per page, not saved. */
 .ph-orow{display:flex;align-items:flex-start;gap:2px;min-width:0}
 .ph-orow .ph-origin{flex:1;min-width:0}
+/* a line ending in a quote is cut plainly, not with …: WebKit drops a button (the quote) that doesn't fit whole and
+   shows only … where it was, so nothing of it can be seen or clicked. The ⌄ beside it already says there's more. */
+.ph-origin:has(.oqt){text-overflow:clip}
 .pox{display:none;flex:none;width:16px;height:16px;margin-top:1px;border-radius:4px;color:var(--faint);align-items:center;justify-content:center}
 .pox .i{width:12px;height:12px;transition:transform .15s}
 .pox:hover{color:var(--ink);background:var(--user-bg)}

@@ -125,6 +125,7 @@ def main():
             t0 = time.time()
             buf = io.StringIO()
             env0 = dict(os.environ)
+            app_url0 = common.APP_URL
             argv0 = list(sys.argv)
             code = 0
             test_path = os.path.join(HERE, name)
@@ -153,6 +154,7 @@ def main():
                     if k not in env0:
                         del os.environ[k]
                 os.environ.update(env0)
+                common.APP_URL = app_url0   # a test that serves the app at another origin must not move the next one
                 # Ensure no leftover contexts remain open on the shared browser
                 b = state.get('browser')
                 if b is not None:
