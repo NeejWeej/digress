@@ -219,6 +219,15 @@ async def frames(pg, n=2):
     await pg.evaluate("n => new Promise(r => { const f = () => --n > 0 ? requestAnimationFrame(f) : r(); requestAnimationFrame(f) })", n)
 
 
+async def pane_menu(pg, tid):
+    """Open a pane's ⋯ menu (Takeaway, Export, Pin, Delete branch, … live in it) and wait until it is showing.
+    `tid` is a thread id ('main', 'doc', a branch id) or a Locator for the pane."""
+    pane = pg.locator(f'.pane[data-tid="{tid}"]') if isinstance(tid, str) else tid
+    await pane.locator('.ph [data-act=pmenu]').first.click()
+    await pane.locator('.ph .pmenu.open').first.wait_for(state='visible')
+    return pane.locator('.ph .pmenu').first
+
+
 async def poll(fn, timeout=15, every=0.1):
     """Call fn until it returns something truthy (or the time is up); returns its last value."""
     end = time.time() + timeout

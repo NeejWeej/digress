@@ -634,14 +634,20 @@ function closeThread(tid,o={}){
   const t=T(tid),ui=state.conv.ui;if(!ui.open.includes(tid))return;
   if(ui.open.length<2){if(tid==='main'&&isBlank(state.conv)){discardBlank();return}toast('At least one pane stays open');return}
   const kids=tid==='main'||tid==='doc'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
+  const before={open:[...ui.open],collapsed:[...ui.collapsed]};
   ui.open=ui.open.filter(x=>x!==tid);ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
   if(!ui.open.some(x=>!isCollapsed(x)))ui.collapsed=[];   // never leave only strips
   invalidate('panes');invalidate('map');save();   // only closes: no scrolling to where it came from (that's Back, in the branch)
-  if(!kids.length||o.quiet)return;
-  const c0=state.conv,name=(t.title||'branch').length>40?(t.title.slice(0,38)+'…'):(t.title||'branch');
-  toast(`Closed “${name}”, ${kids.length} branch${kids.length>1?'es':''} under it still open`,
-    {label:'Close them too',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;u.open=u.open.filter(x=>!kids.includes(x));u.collapsed=u.collapsed.filter(x=>u.open.includes(x));
-      if(!u.open.length)u.open=['main'];invalidate('panes');invalidate('map');save()}});
+  if(o.quiet)return;
+  // Undo puts the panes back as they were: a ✕ tapped by mistake (or a pane closed without knowing how to reopen it)
+  const c0=state.conv,name=tid==='doc'?'the document':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
+  const undo={label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
+    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    invalidate('panes');invalidate('map');app.revealPane(tid);save()}};
+  if(!kids.length){toast(`Closed ${name}.`,undo);return}
+  toast(`Closed ${name}, ${kids.length} branch${kids.length>1?'es':''} under it still open`,
+    [{label:'Close them too',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;u.open=u.open.filter(x=>!kids.includes(x));u.collapsed=u.collapsed.filter(x=>u.open.includes(x));
+      if(!u.open.length)u.open=['main'];invalidate('panes');invalidate('map');save()}},undo]);
 }
 /* Is this thread's conversation showing? Columns/Rows: its pane is open and not a strip. Canvas: its card is open. */
 function seenNow(tid){

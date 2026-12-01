@@ -6,7 +6,7 @@ where you don't turn them on looks and behaves exactly as if the feature didn't 
 
 ## Turning them on
 
-Open the cards panel with the cards button in the main pane's header and choose **Turn on for this conversation**. It applies
+Open the cards panel with **Flashcards** in the main pane's ⋯ menu and choose **Turn on for this conversation**. It applies
 to that conversation only. **Turn off for this conversation** (at the bottom of the panel) stops new
 drafts; cards you already have stay.
 
@@ -19,7 +19,7 @@ the panel, decide how cards come without your asking. Both are on by default:
 - **Let the model suggest cards**: the model is offered `suggest_card` while it answers. Off, it isn't, and a
   suggestion from a reply already under way is turned down.
 
-Asking always works while cards are on (**Cards** on a branch, **Make cards**, **Draft more**), and review, the
+Asking always works while cards are on (**Draft flashcards** on a branch, **Make cards**, **Draft more**), and review, the
 inbox and Fix… are the same either way.
 
 ## Where cards come from
@@ -39,7 +39,7 @@ Once they're on, the model drafts cards on its own from the moments that show wh
 
 You can also ask:
 
-- **Cards** in a branch's header drafts from that branch: the first time from all of it, after that only from
+- **Draft flashcards** in a branch's ⋯ menu drafts from that branch: the first time from all of it, after that only from
   what's new since its cards were last drafted. While it works the button says **Drafting…** (and can't be
   pressed twice); a toast says when the cards are in, with **Open**. With nothing new, the button (which then
   counts the branch's cards) opens that branch's cards instead, where **Draft more** asks for more on purpose.

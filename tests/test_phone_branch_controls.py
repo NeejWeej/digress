@@ -8,6 +8,7 @@ Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from common import launch_args, goto_app, booted, frames, settle, soon, OUT
+from common import pane_menu
 
 fails = []
 def check(name, ok, detail=''):
@@ -53,14 +54,14 @@ async def main():
         # the takeaway bar: its ✕ isn't covered, and a swipe puts it away
         await pg.evaluate("document.querySelector('.pane[data-tid=b1]').scrollIntoView()"); await settle(pg, 100)
         tk = pg.locator('.pane[data-tid=b1] .tk')
-        await pg.locator('.pane[data-tid=b1] .ph [data-act=take]').tap(); await frames(pg, 3)
+        await pane_menu(pg, 'b1'); await pg.locator('.pane[data-tid=b1] .ph [data-act=take]').tap(); await frames(pg, 3)
         x = pg.locator('.pane[data-tid=b1] .tk [data-act=take]'); bb = await x.bounding_box()
         top = await pg.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e && !!e.closest('.tk [data-act=take]') }", [bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2])
         check('the takeaway bar’s ✕ is on top, not under the floating search button', top)
         await pg.screenshot(path=OUT + '/takeaway_bar_phone.png')
         await x.tap(); await frames(pg, 3)
         check('…and tapping it puts the bar away', not await tk.evaluate("e => e.classList.contains('show')"))
-        await pg.locator('.pane[data-tid=b1] .ph [data-act=take]').tap(); await frames(pg, 3)
+        await pane_menu(pg, 'b1'); await pg.locator('.pane[data-tid=b1] .ph [data-act=take]').tap(); await frames(pg, 3)
         lab = await pg.locator('.pane[data-tid=b1] .tk .tkl').bounding_box()
         cdp = await pg.context.new_cdp_session(pg) if __import__('common').BROWSER == 'chromium' else None
         if cdp:   # a real swipe, through touch events

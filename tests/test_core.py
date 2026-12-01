@@ -2,6 +2,7 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 from common import ROOT, PAGE, OUT, FIX, CHROME, launch_args, goto_app, booted, answered, drawn, frames, calm
+from common import pane_menu
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -87,7 +88,7 @@ async def main():
         await pg.screenshot(path=OUT + '/v1.png')
         # takeaway from last branch
         last = pg.locator('.pane').nth(2)
-        await last.locator('[data-act=take]').first.click(); await last.locator('.tk input').fill('the key idea'); await answered(pg, last.locator('.tk .go').click())
+        await pane_menu(pg, last); await last.locator('[data-act=take]').first.click(); await last.locator('.tk input').fill('the key idea'); await answered(pg, last.locator('.tk .go').click())
         assert await pg.locator('.pane[data-tid=main] .msg.note').count() == 1
         ctx = await pg.evaluate("JSON.stringify(window.__calls[window.__calls.length-1].slice(-1))")
         assert 'the key idea' in ctx, ctx[-260:]

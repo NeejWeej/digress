@@ -8,6 +8,7 @@ Saved with the conversation. Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from common import OUT, launch_args, goto_app, booted, answered, soon, frames, quiet
+from common import pane_menu
 
 FAKE = r"""
 window.fakeTools = true; window.__calls = [];
@@ -63,7 +64,7 @@ async def main():
         async def ask(q):
             await main_ta.fill(q); await answered(pg, main_ta.press('Enter')); await frames(pg)
         async def open_panel(foot=True):
-            await pg.locator('.pane[data-tid=main] [data-act=cards]').click()
+            await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click()
             await soon(pg, "(f) => !!document.querySelector(f ? '#cardsModal.show .kfoot' : '#cardsModal.show .kpre')", foot)
         async def close_panel():
             await pg.keyboard.press('Escape'); await soon(pg, "() => !document.querySelector('#cardsModal.show')")
@@ -75,10 +76,10 @@ async def main():
             await close_panel()
         async def last_branch_take():
             br = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last
-            await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click()); await frames(pg)
+            await pane_menu(pg, br); await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click()); await frames(pg)
         async def last_branch_cards(word):
             n0 = len(await cards()); d0 = await drafts()
-            await pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last.locator('[data-act=mkcards]').click()
+            bp = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last; await pane_menu(pg, bp); await bp.locator('[data-act=mkcards]').click()
             await soon(pg, "n => Object.keys(localStorage).filter(k => k.startsWith('fakesrv:cards/')).length > n", n0)
             return any(c['status'] == 'inbox' and word in c['front'] for c in await cards()) and await drafts() == d0 + 1
 

@@ -39,7 +39,7 @@ Digress keeps them apart. Every question about a passage becomes a **branch** an
 
 - **Branch from any passage:** select text in a reply or document and ask (or pick a quick chip like *Explain simpler*, *Example*, *Why?*, *Go deeper*, *Quiz me*). The model gets the conversation up to the fork plus your highlight—never sibling branches or later main-thread messages.
 - **Jump back and forth:** numbered markers mark where each branch starts; **Show in source** flashes the exact words it came from.
-- **Takeaways:** click **Takeaway** in a branch to distill 2–4 bullets back into the parent thread so your main discussion builds on what you learned.
+- **Takeaways:** choose **Takeaway** from a branch's ⋯ menu to distill 2–4 bullets back into the parent thread so your main discussion builds on what you learned.
 - **Non-destructive editing & rewinding:** **Redo**, **Edit**, **Start over**, and **Move what follows into a branch** never overwrite answers—they create another version beside the original so you can compare and switch with **Use this version**.
 
 ### Read with PDFs, Markdown & web articles

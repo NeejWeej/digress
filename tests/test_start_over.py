@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
 from common import ROOT, FIX, OUT, launch_args, goto_app, booted, answered, saved, frames, PDF_DRAWN_JS
+from common import pane_menu
 from common import CORS
 
 MAP = {
@@ -46,10 +47,10 @@ async def main():
         await pg.route('**/*', route); await pg.add_init_script(FAKE)
         await goto_app(pg); await booted(pg)
         restart = pg.locator('.pane[data-tid=main] .ph [data-act=restart]')
-        await new_chat_check(pg, restart)
+        await pane_menu(pg, 'main'); await new_chat_check(pg, restart); await pg.keyboard.press('Escape')
         await pg.locator('#newDoc').click(); await pg.set_input_files('#docFile', FIX + '/paper.pdf')
         await pg.locator('#docGo').click(); await pg.wait_for_function(PDF_DRAWN_JS)
-        check('no Start over while main is empty', not await restart.is_visible())
+        await pane_menu(pg, 'main'); check('no Start over while main is empty', not await restart.is_visible()); await pg.keyboard.press('Escape')
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('What does it argue?'); await answered(pg, ta.press('Enter'))
         await ta.fill('And the weights?'); await answered(pg, ta.press('Enter'))
@@ -77,7 +78,7 @@ async def main():
         alt1 = await pg.evaluate(f"Object.values({C}.threads).find(t=>t.alt).id")
 
         # Start over
-        check('Start over shows in a document conversation with messages in main', await restart.is_visible())
+        await pane_menu(pg, 'main'); check('Start over shows in a document conversation with messages in main', await restart.is_visible())
         await restart.click(); await frames(pg)
         main_now = await pg.evaluate(f"[...{C}.order.main]")
         v = await pg.evaluate(f"Object.values({C}.threads).find(t=>t.alt&&t.parent==='main'&&t.anchorMsg==='START'&&t.id!=='{alt1}')")
@@ -91,7 +92,7 @@ async def main():
         check('Undo puts main back', await pg.evaluate(f"[...{C}.order.main]") == old and await pg.evaluate(f"!{C}.threads['{v['id']}']") and await pg.evaluate(f"{C}.threads['{bt}'].parent") == 'main')
         check('…and the title', await pg.evaluate(f"{C}.title") == title)
 
-        await restart.click(); await frames(pg)
+        await pane_menu(pg, 'main'); await restart.click(); await frames(pg)
         v = await pg.evaluate(f"Object.values({C}.threads).find(t=>t.alt&&t.parent==='main'&&t.anchorMsg==='START'&&{C}.order[t.id].length===4)")
         await ta.fill('Start fresh: what is the method?'); await answered(pg, ta.press('Enter'))
         ctx = await pg.evaluate("JSON.stringify(window.__ctx.messages||window.__ctx)")
@@ -103,7 +104,7 @@ async def main():
 
         # New conversation from this document
         cid, asset = await pg.evaluate(f"[{C}.id,{C}.doc.assetId]")
-        await pg.locator('.pane[data-tid=doc] .ph [data-act=newfromdoc]').click()
+        await pane_menu(pg, 'doc'); await pg.locator('.pane[data-tid=doc] .ph [data-act=newfromdoc]').click()
         await pg.wait_for_function(PDF_DRAWN_JS); await saved(pg)
         nid, nasset, nmain = await pg.evaluate(f"[{C}.id,{C}.doc.assetId,{C}.order.main.length]")
         check('New conversation from this document: a new conversation, the same file, nothing in it', nid != cid and nasset == asset and nmain == 0, [nid, cid, nasset, asset])

@@ -5,6 +5,7 @@ import { esc, trunc, plain, linedText } from './text.js';
 import { listSources, isWholePage, shotRef, appendText, cardsAuto, cardsSuggest } from './context.js';
 import { state, app, $, ic, io, paneEls, settings, T, color, isCollapsed, fullSys, rid } from './state.js';
 import { invalidate } from './redraw.js';
+import { pmiBody } from './panemenu.js';
 
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const quoteWords = (q) => String(q || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -203,7 +204,10 @@ export function createCards() {
       const fresh = lastReply(tid) && done[tid] === lastReply(tid);
       b.classList.toggle('busy', busy);
       b.disabled = busy;
-      b.querySelector('.tl').textContent = busy ? 'Drafting…' : n && fresh ? `Cards · ${n}` : 'Cards';
+      // a row of the pane's ⋯ menu: its title and the line under it say what a click does now
+      b.innerHTML = pmiBody('cards',
+        busy ? 'Drafting flashcards…' : fresh ? (n ? `This branch’s cards · ${n}` : 'Draft more flashcards') : 'Draft flashcards',
+        busy ? 'They go to your inbox' : fresh ? (n ? 'Review or edit them' : 'None came from it last time') : done[tid] ? 'From what’s new since last time' : 'From this branch, into your inbox');
       b.title = busy
         ? 'Drafting flashcards from this branch…'
         : fresh

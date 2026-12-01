@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, os, sys, tempfile
 from playwright.async_api import async_playwright
 from common import FIX, launch_args, goto_app, booted, frames, pdf_drawn, pdf_fitted, settle
+from common import pane_menu
 from common import CORS
 from test_pane_zoom import MAP
 
@@ -111,10 +112,10 @@ async def main():
         await pg.wait_for_function("""document.querySelectorAll('.dpage[data-page="1"] > sup.fn').length===2""")
         assert await pg.locator('.dpage .anchor .anchor').count() == 0
         sibling = await pg.evaluate("id=>Object.values(__digress.conv.threads).find(t=>t.anchorMsg==='DOC'&&t.id!==id).id", t['id'])
-        await pg.locator(f'.pane[data-tid="{sibling}"] [data-delb]').click()
+        await pane_menu(pg, sibling); await pg.locator(f'.pane[data-tid="{sibling}"] [data-delb]').click()
         await pg.locator('#mOk').click()
         # delete the branch: both pages lose the highlight
-        await pg.locator('.pane:not([data-tid=doc]):not([data-tid=main]) [data-delb]').first.click(); await pg.locator('#mOk').click()
+        bp = pg.locator('.pane:not([data-tid=doc]):not([data-tid=main])').first; await pane_menu(pg, bp); await bp.locator('[data-delb]').first.click(); await pg.locator('#mOk').click()
         await pg.wait_for_function("!document.querySelector('.dpage .anchor')", timeout=5000)
         check('deleting the branch clears both pages', True)
 

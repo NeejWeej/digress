@@ -1,6 +1,7 @@
 import asyncio, json
 from playwright.async_api import async_playwright
 from common import ROOT, PAGE, OUT, FIX, CHROME, launch_args, goto_app, booted, answered, drawn, frames, calm, PDF_DRAWN_JS, pdf_fitted
+from common import pane_menu
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -95,7 +96,7 @@ async def main():
         # 6. resolve + delete the doc branch
         await pg.locator('.pane').nth(2).locator('.ph .sdot').click(); await frames(pg)
         print('resolved marker in pdf:', await pg.locator('.dpage > sup.fn.res').count())
-        await pg.locator('.pane').nth(2).locator('.ph [data-delb]').click(); await pg.locator('#mOk').click(); await pg.wait_for_function("document.querySelectorAll('.pane').length===2"); await pdf_fitted(pg); await calm(pg)
+        await pane_menu(pg, pg.locator('.pane').nth(2)); await pg.locator('.pane').nth(2).locator('.ph [data-delb]').click(); await pg.locator('#mOk').click(); await pg.wait_for_function("document.querySelectorAll('.pane').length===2"); await pdf_fitted(pg); await calm(pg)
         print('after delete: markers', await pg.locator('.dpage > sup.fn').count(), 'anchors', await pg.locator('.dpage .anchor').count(), 'panes', await pg.locator('.pane').count())
         # 7. pasted text document
         await pg.locator('#newDoc').click()

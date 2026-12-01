@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, gzip, json, os, sys, tempfile
 from playwright.async_api import async_playwright
 from common import launch_args, goto_app, booted, frames, soon, OUT, settle
+from common import pane_menu
 
 fails = []
 def check(name, ok, detail=''):
@@ -245,7 +246,7 @@ async def main():
         bpane = pg.locator('.pane[data-tid=b1]')
         check('branch header replaced Back with an Export icon button',
               await bpane.locator('[data-act=back]').count() == 0 and await bpane.locator('[data-act=export]').count() == 1)
-        await bpane.locator('[data-act=export]').click(); await pg.wait_for_selector('#modal.show')
+        await pane_menu(pg, bpane); await bpane.locator('[data-act=export]').click(); await pg.wait_for_selector('#modal.show')
         check('branch export dialog names the branch', 'Export branch “Why the gradient”' in await pg.locator('#mTitle').inner_text())
         await pg.locator('[name=xfmt][value=digress]').check()
         async with pg.expect_download() as bdl:

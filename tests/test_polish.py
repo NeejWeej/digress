@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
 from common import ROOT, OUT, launch_args, goto_app, booted, answered, soon, frames, calm
+from common import pane_menu
 from common import CORS
 
 MAP = {
@@ -76,7 +77,7 @@ async def main():
         check('6. …a line between neighbours is not', cross[1] is None, cross)
 
         # 7a: takeaway header stays on one line in a narrow pane
-        await pg.locator(f'.pane[data-tid="{b1}"] .ph [data-act=take]').click(); await answered(pg, pg.locator(f'.pane[data-tid="{b1}"] .tk .go').click()); await calm(pg)
+        await pane_menu(pg, b1); await pg.locator(f'.pane[data-tid="{b1}"] .ph [data-act=take]').click(); await answered(pg, pg.locator(f'.pane[data-tid="{b1}"] .tk .go').click()); await calm(pg)
         nh = pg.locator('.pane[data-tid="main"] .msg.note .nh').first
         # wrapped = some of its text starts below where the first line ends (the title is a button, whose text can sit
         # a few pixels off the plain text with some fonts, so don't compare tops exactly)

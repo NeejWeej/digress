@@ -556,6 +556,11 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .stage{position:relative;min-width:0;min-height:0;background:var(--wash,none)}   /* a theme's backdrop behind the panes (optional) */
 .panes{position:absolute;inset:0;display:flex;padding:12px;overflow:auto}
 .panes.rows{flex-direction:column;padding-left:22px}
+/* a phone, in Columns: a sideways swipe that ends near a pane's edge settles with that pane lined up with the screen;
+   one that ends well between two stays there (proximity, not mandatory: you can still rest halfway to see both).
+   Not on wider screens, where a resize handle grows a pane and scrolls the row as it goes */
+@media (max-width:760px){.panes:not(.rows){scroll-snap-type:x proximity;scroll-padding-inline:8px}.panes:not(.rows)>.pane:not(.rail){scroll-snap-align:start}}
+.panes.reordering,.panes.resizing{scroll-snap-type:none !important}   /* those drags scroll the row themselves (at the edge, or as a pane narrows): snapping pulled it back */
 #wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;overflow:visible}
 .stage.canvas .panes,.stage.canvas #wires{display:none}
 
@@ -579,6 +584,9 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
    Per page, not saved. */
 .ph-orow{display:flex;align-items:flex-start;gap:2px;min-width:0}
 .ph-orow .ph-origin{flex:1;min-width:0}
+/* a line ending in a quote is cut plainly, not with …: WebKit drops a button (the quote) that doesn't fit whole and
+   shows only … where it was, so nothing of it can be seen or clicked. The ⌄ beside it already says there's more. */
+.ph-origin:has(.oqt){text-overflow:clip}
 .pox{display:none;flex:none;width:16px;height:16px;margin-top:1px;border-radius:4px;color:var(--faint);align-items:center;justify-content:center}
 .pox .i{width:12px;height:12px;transition:transform .15s}
 .pox:hover{color:var(--ink);background:var(--user-bg)}
@@ -617,7 +625,30 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .pane>.ph>.ph-main{flex:1 1 150px}
 .pane>.ph>.ph-act{margin-left:auto}
 .pane{container-type:inline-size}
-@container (max-width:600px){.ph-act .tl{display:none}.ph-act .tb{padding:0 6px}}
+/* the header's end: the tools (zoom, the document's snip, ⋯) then the window controls (collapse, collapse others, close),
+   set apart by a line, since they act on the pane as a box. A narrow pane (a phone) keeps the window controls on the
+   title's row and puts the tools on the row under it */
+.pane>.ph>.ph-act{order:2}
+.pane>.ph>.ph-win{order:3;display:flex;align-items:center;flex:none;padding-left:4px;margin-left:2px;border-left:1px solid var(--line)}
+@container (max-width:420px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-win{margin-left:auto}}
+@container (max-width:560px){.docpane>.ph>.ph-act{order:4;flex-basis:100%}.docpane>.ph>.ph-win{margin-left:auto}}   /* the document's tools are wider (snip, fit) */
+.ph-more{position:relative;display:inline-flex}
+.ph:has(.pmenu.open){z-index:20}   /* over the pane's body and its floating buttons */
+.pmenu{position:absolute;top:calc(100% + 4px);right:0;z-index:30;width:max-content;min-width:230px;max-width:min(320px,calc(100cqw - 16px));padding:6px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:none;text-align:left;cursor:default}
+.pmenu.open{display:block}
+.pmi{display:flex;align-items:flex-start;gap:10px;width:100%;padding:7px 9px;border-radius:8px;text-align:left;color:var(--ink);font:13px/1.3 var(--sans)}
+.pmi>.i{flex:none;margin-top:1px;color:var(--muted)}
+.pmi .pmt{display:flex;flex-direction:column;gap:1px;min-width:0}
+.pmi .pmt b{font-weight:600}
+.pmi .pmt small{font-size:11.5px;color:var(--faint)}
+.pmi:hover,.pmi:focus-visible{background:var(--user-bg);outline:none}
+.pmi.dz,.pmi.dz>.i{color:var(--danger)}
+.pmi.dz:hover,.pmi.dz:focus-visible{background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.pmi:disabled{cursor:default;opacity:.6}.pmi:disabled:hover{background:none}
+.pmi.pinned>.i{color:var(--accent)}
+.pmsep{height:1px;margin:5px 4px;background:var(--line)}
+.ph-more:has(.kmk.busy)>.pmore svg{animation:kpulse 1s ease-in-out infinite}   /* drafting cards, with the menu shut */
+@media (pointer:coarse){.pmi{min-height:44px;align-items:center}}
 .pb{flex:1;overflow-y:auto;padding:8px 22px 10px}
 .msgs{max-width:760px;margin:0 auto}
 .rail-label{display:none}
@@ -1500,6 +1531,13 @@ sup.fn.res{background:transparent;color:var(--c);box-shadow:inset 0 0 0 1.3px va
 :root{--imgico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='3' y='4' width='18' height='16' rx='2'/%3E%3Ccircle cx='9' cy='10' r='2'/%3E%3Cpath d='M21 16l-5-5-9 9'/%3E%3C/svg%3E")}
 .docbody{position:relative;max-width:760px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 28px 18px;font-family:var(--serif);font-size:16px;line-height:1.66;width:100%;overflow-wrap:break-word}
 .docload,.docerr{color:var(--muted);padding:40px 10px;text-align:center;line-height:1.6}
+/* anything wider than the page (a wide table, a long code line, a block with its own fixed width) scrolls inside its own
+   box, as in a reply, so the document's pane never scrolls sideways itself: on a phone that swipe moves between panes, and
+   one wide block once made the whole document scroll sideways (a PDF zoomed past the pane's width still does, on purpose) */
+.docbody pre{overflow-x:auto;max-width:100%}
+.docbody table{display:block;overflow-x:auto;max-width:100%}
+.docbody :is(div,section,figure,blockquote,details,iframe){max-width:100%}
+.docbody :is(img,video){max-width:100%;height:auto}
 .docerr input{margin-top:10px}
 a.pref{color:var(--accent);cursor:pointer;text-decoration:none;border-bottom:1px dotted currentColor;font-family:var(--sans);font-size:.86em;white-space:nowrap}
 a.pref[data-label]{display:inline-block;max-width:100%;font-size:0;white-space:normal}

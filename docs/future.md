@@ -107,6 +107,36 @@ map of everything you've worked out about it, in one place.
 - **UI:** code views with line anchors (branch from a line range like from a highlight), file and symbol
   navigation, and a canvas that can lay branches out alongside the structure of the code.
 
+## Folders as projects
+
+Like a project in Claude or ChatGPT: a folder gives every conversation in it some shared background, and,
+later, its other documents and chats as sources. It builds on folders as they are (a folder's prompt for new
+chats is already copied into each one it starts).
+
+- **A preamble (first):** a short text in the folder's settings, beside its prompt for new chats: what the
+  project is and what to keep in mind ("studying for the MCAT; this is the cardio unit; I know basic
+  chemistry"). It's *added* to the system prompt (after the tutor's prompt, how Digress works and skills,
+  before the document), never replacing it. **Linked, not copied:** a conversation only records its
+  folder (`conv.folder`, as now), and each question reads the folder's current text, so editing it changes
+  every chat in the folder from its next question on; moving a chat out of the folder drops it. It's the same
+  for every question in a conversation, so the prompt cache holds until it's edited. Folders are personal, so
+  an export leaves it behind. It's instructions, not material: short (the box warns past a few thousand
+  characters), sent whole every time, never cited or branched from; reference material is the next part.
+- **The folder's documents and chats as sources (later, a switch in the same settings):** the model can read
+  the folder's other documents and conversations, the way it reads this one's document now. A `folder` tool
+  lists what's there (documents, chat titles); `search` and `read_pages` take an optional `source` (left out,
+  it's this conversation's document, as today). A chat is read as its main thread's text, not its tree.
+  - **A strict boundary:** other conversations are read-only sources, never part of this one's structure.
+    Branches, anchors, the reading mark, takeaways and cards stay per conversation; you branch only from text
+    in this one. A citation of another source is a link that opens it (its conversation, or its document at
+    that page), never an anchor here.
+  - **Safe to switch off:** the tools stop being offered; old replies keep links that still open their
+    source, or read as plain text once it's gone. Nothing depends on it.
+  - **To work out:** tools run in the browser, which has only this conversation's document open, so another
+    document's text has to come from the store; that changes the server contract (`agents/server.md`, the
+    demo and the fake server too). Design it with the codebase-as-source item above, which wants the same
+    `source` idea.
+
 ## Sharing a conversation as a standalone `.html` file
 
 Exporting and importing `.digress` archives (with optional document and flashcards), Markdown (`.md`), and Anki (`.csv`) is already built, and anyone without Digress can open a `.digress` file directly on the demo site (see [done.md](done.md)). What isn't built yet is a **self-contained single `.html` viewer** that works completely offline from `file://` without visiting the demo site:

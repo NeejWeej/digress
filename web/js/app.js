@@ -20,6 +20,7 @@ import { createCards } from './cards.js';
 import { regionRef, imageBlob, imageURL, clearImgMemo, storeImages, lightbox, setSnip, regionText, initMediaListeners } from './media.js';
 import { createDoc } from './doc.js';
 import { createPanes } from './panes.js';
+import { togglePaneMenu, closePaneMenu } from './panemenu.js';
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
@@ -701,10 +702,11 @@ addEventListener('hashchange',()=>{const id=urlConv();if(!id||(conv&&conv.id===i
 function setStatus(s){const el=$('#status');el.textContent=s;el.style.visibility='';if(s)requestAnimationFrame(()=>{if(el.scrollWidth>el.clientWidth+1)el.style.visibility='hidden'});   // whole or not at all, never "Sa…"
 clearTimeout(setStatus.t);setStatus.t=setTimeout(()=>el.textContent='',2500)}
 // toast(text) shows a note for 3 s; toast(text,{label,fn}) adds a button and stays 6 s (the button hides it)
-function toast(s,act){const el=$('#toast');el.textContent=s;el.classList.toggle('act',!!act);
-  if(act){const b=document.createElement('button');b.className='tact';b.textContent=act.label;
-    b.onclick=()=>{el.classList.remove('show');clearTimeout(toast.t);act.fn()};el.append(' · ',b)}
-  el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),act?6000:3000)}
+// act: one {label,fn} or a list of them, each a button after the message
+function toast(s,act){const el=$('#toast'),acts=act?[].concat(act):[];el.textContent=s;el.classList.toggle('act',acts.length>0);
+  for(const a of acts){const b=document.createElement('button');b.className='tact';b.textContent=a.label;
+    b.onclick=()=>{el.classList.remove('show');clearTimeout(toast.t);a.fn()};el.append(' · ',b)}
+  el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),acts.length?6000:3000)}
 
 /* ---------- selection popover ---------- */
 const pop=$('#pop'),popIn=$('#popIn');
@@ -976,6 +978,7 @@ document.addEventListener('click',e=>{
   if(act){
     const pane=act.closest('.pane'),tid=pane&&pane.dataset.tid,msg=act.closest('.msg'),mid=msg&&msg.dataset.mid;
     switch(act.dataset.act){
+      case 'pmenu':togglePaneMenu(act);break;
       case 'focus':toggleFocus(tid);break;
       case 'oexp':{const ph=act.closest('.ph'),on=ph.classList.toggle('oexp');act.title=on?'Back to one line':'Show the whole line';fitOrigin(pane);wiresSoon();break}
       case 'pin':if(tid==='main')setConvFlag(conv.id,{pinned:!conv.pinned});else toggleBranchPin(tid);break;
@@ -1191,6 +1194,7 @@ function closeTopmost(){
   const vw=$('#cvViews');if(vw&&vw.classList.contains('open')){closeViews();return true}
   if(SIDEBAR_MOD.brPop){closeBrList();return true}
   if(closeRailStack())return true;
+  if(closePaneMenu())return true;
   if(closeReplyMenu())return true;
   if(closeUsage())return true;
   if(closeFolderMenu())return true;

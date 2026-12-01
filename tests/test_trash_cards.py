@@ -10,6 +10,7 @@ Asserts and exits non-zero."""
 import asyncio, json, os, sys, tempfile, time
 from playwright.async_api import async_playwright
 from common import ROOT, OUT, launch_args, goto_app, booted, answered, saved, frames, new_conv, soon, settle
+from common import pane_menu
 from common import CORS
 from test_server import start, req
 
@@ -147,7 +148,7 @@ async def page_part(p):
     await pg.locator('#popIn').fill('Why the likelihood?'); await answered(pg, pg.locator('#popIn').press('Enter')); await saved(pg)
     bt = await pg.evaluate(f"Object.keys({C}.threads).find(t=>t!=='main')")
     await seed_cards(pg, [card(0, D, bt), card(1, D, bt), card(2, D)])
-    await pg.locator(f'.pane[data-tid="{bt}"] [data-delb]').click(); await pg.locator('#modal.show').wait_for()
+    await pane_menu(pg, bt); await pg.locator(f'.pane[data-tid="{bt}"] [data-delb]').click(); await pg.locator('#modal.show').wait_for()
     check('deleting a branch offers to delete its cards too', 'Also delete its 2 flashcards' in await pg.locator('#mBody').inner_text(), await pg.locator('#mBody').inner_text())
     check('…and the OK button says Delete', await pg.locator('#mOk').inner_text() == 'Delete')
     await pg.locator('#kdDrop').check(); await pg.locator('#mOk').click()

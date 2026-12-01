@@ -63,10 +63,11 @@ async def main():
         await pg.wait_for_timeout(500)   # deliberate: past the hold time, to see that nothing starts late
         await touch('touchEnd')
         check('a swipe that moves before the hold ends reorders nothing', await order(pg) == o0 and await pg.locator('.pdrag').count() == 0, str(await order(pg)))
-        # a short tap: nothing
+        # a short tap: nothing (the swipe may have scrolled the panes, so find the title again)
+        x, y = await spot('Why soft?')
         await touch('touchStart', x, y); await pg.wait_for_timeout(80); await touch('touchEnd')   # deliberate: shorter than the hold
         await pg.wait_for_timeout(500)   # deliberate: nothing should start after the finger left
-        check('a short tap picks nothing up', await order(pg) == o0 and await pg.locator('.pdrag').count() == 0)
+        check('a short tap picks nothing up', await order(pg) == o0 and await pg.locator('.pdrag').count() == 0, str(await order(pg)))
 
         # long press on the second pane's title, drag right past the third
         x, y = await spot('Why soft?')
