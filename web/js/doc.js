@@ -1,6 +1,7 @@
 // Document mode: PDF.js rendering, Markdown/article reader, reading mark, document tools,
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
 import { esc, trunc, pdfTitleOk, plain } from './text.js';
+import { articleDefinitions, protectArticleTex } from './article-math.js';
 import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
 import { textWalker, flatLen, charPos, charAt } from './anchors.js';
 import {
@@ -216,6 +217,7 @@ function startDoc(){
   if(docView.obs)docView.obs.disconnect();
   clearPdfRendered();docView.visible=new Set();docView.current=1;docView.width=0;docView.stale=false;docView.built=null;docView.laid=null;
   const st=docState={key,kind:d.kind,name:d.name,pages:null,n:d.pages||0,error:null,loaded:false,pdfReady:false,progress:0};
+  st.mathDefs=articleDefinitions(d.mathDefinitions);
   st.ready=(async()=>{
     try{
       let data=docBlobCache.get(key);
@@ -356,7 +358,7 @@ function renderDocPane(force){
   else{
     const st=el.querySelector('.pb').scrollTop;
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
-    const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts});
+    const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs});
     docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
     b.__parts=parts;
     for(const link of document.querySelectorAll('a.pref[data-part]'))labelPartLink(link);
@@ -1239,6 +1241,7 @@ async function articleToMarkdown(html,url){
   await loadArticleLibs();
   const doc=new DOMParser().parseFromString(html,'text/html');
   const base=doc.createElement('base');base.href=url;doc.head.prepend(base);   // so relative links and images resolve against the page
+  const tex=protectArticleTex(doc);
   const a=new Readability(doc,{charThreshold:300,classesToPreserve:MATH_CLASSES}).parse();
   if(!a||!a.content||(a.textContent||'').trim().length<200)throw {message:'Couldn’t find an article on that page. If it needs a login or is an app rather than an article, copy the text and paste it instead.'};
   const abs=(u)=>{try{return new URL(u,url).href}catch(e){return ''}},safe=(u)=>u.replace(/[()\s<>]/g,c=>encodeURIComponent(c));
@@ -1271,7 +1274,8 @@ async function articleToMarkdown(html,url){
   const meta=[a.byline,a.siteName,date].map(x=>String(x||'').replace(/\s+/g,' ').trim()).filter(Boolean).filter((x,i,l)=>l.indexOf(x)===i);
   let body=td.turndown(a.content).replace(/\n{3,}/g,'\n\n').trim();
   if(title&&body.startsWith('# '+title))body=body.slice(title.length+2).trim();
-  return {md:`${title?`# ${title}\n\n`:''}${meta.length?`*${meta.join(' · ')}*\n\n`:''}${body}\n`,title};
+  body=tex.restore(body);
+  return {mathDefinitions:tex.definitionsFor(body),md:`${title?`# ${title}\n\n`:''}${meta.length?`*${meta.join(' · ')}*\n\n`:''}${body}\n`,title};
 }
 // A note clipped with a web clipper (Obsidian Web Clipper and the like) starts with YAML front matter:
 // title, source, author, published... Read the simple top-level fields, drop the block, and start the text
@@ -1550,7 +1554,7 @@ async function startFromDoc(){
   const c=newConv();c.title=name;c.doc={kind,name};
   // a typed title stays; otherwise a PDF may swap in its own title once pdf.js reads it (startDoc)
   if(typed||(article&&article.title)||(clip&&clip.title))c.titleKept=true;else if(kind==='pdf')c.autoTitle=name;if(source)c.doc.source=source;c.ui.open=['doc','main'];
-  if(article){c.doc.article=true;c.doc.images={}}
+  if(article){c.doc.article=true;c.doc.images={};if(article.mathDefinitions)c.doc.mathDefinitions=article.mathDefinitions}
   const stored=await storeDocFile(c,kind,blob,text);
   cacheDocBlob(c.id,kind==='pdf'?await blob.arrayBuffer():text);
   closeDocModal();setConv(c);state.dirty=true;save();
@@ -1594,7 +1598,7 @@ async function ingestClip(p){
     if(!name)name=trunc(text.split('\n').find(l=>l.trim())||'Clipped page',60).replace(/^#+\s*/,'');
     const c=newConv();c.title=name;c.titleKept=true;c.doc={kind,name};
     if(safeUrl)c.doc.source=safeUrl;
-    if(article){c.doc.article=true;c.doc.images={}}
+    if(article){c.doc.article=true;c.doc.images={};if(article.mathDefinitions)c.doc.mathDefinitions=article.mathDefinitions}
     c.ui.open=['doc','main'];
     await storeDocFile(c,kind,null,text);
     cacheDocBlob(c.id,text);

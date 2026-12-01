@@ -1,4 +1,5 @@
 // Markdown, MathJax, Mermaid, remote-content sanitization, diagram/image zoom, and code-copy rendering for Digress.
+import { formulaDefinitions, TEX_DELIMITERS } from './article-math.js';
 import { CITE_Q_RE, esc, mathSource, trunc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
@@ -31,9 +32,15 @@ self.onmessage = (e) => {
   MathJax.startup.promise.then(() => {
     self.postMessage('up');
     PORT.onmessage = async (ev) => {
-      const { id, t, d } = ev.data || {};
-      try { const n = await MathJax.tex2svgPromise(String(t), { display: !!d }); PORT.postMessage({ id, svg: MathJax.startup.adaptor.outerHTML(n) }); }
-      catch (err) { PORT.postMessage({ id, error: String(err && err.message || err).slice(0, 300) }); }
+      const { id, t, d, scoped } = ev.data || {};
+      try {
+        // A fresh input jax keeps imported definitions out of other formulas and conversations.
+        const engine = MathJax._.mathjax.mathjax, startup = MathJax.startup;
+        const doc = scoped && engine.document('', {InputJax: startup.getInputJax(), OutputJax: startup.output});
+        const n = scoped ? await engine.handleRetriesFor(() => doc.convert(String(t), {format:'TeX', display:!!d}))
+          : await MathJax.tex2svgPromise(String(t), { display: !!d });
+        PORT.postMessage({ id, svg: startup.adaptor.outerHTML(n) });
+      } catch (err) { PORT.postMessage({ id, error: String(err && err.message || err).slice(0, 300) }); }
     };
     PORT.postMessage({ ready: true });
   }, (err) => PORT.postMessage({ failed: String(err && err.message || err) }));
@@ -47,7 +54,7 @@ export function protectMath(md, maths, onReplace) {
   return parts.map((p, i) => {
     const start = offset; offset += p.length;
     if (i % 2) return p;
-    return p.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?!\d)/g, (raw, a, b, c, d, at) => {
+    return p.replace(TEX_DELIMITERS, (raw, a, b, c, d, at) => {
       const disp = a != null || b != null;
       maths.push({ t: (a ?? b ?? c ?? d).trim(), d: disp, raw });
       const k = `@@M${maths.length - 1}@@`;
@@ -243,8 +250,8 @@ export function createRenderer() {
     mjIdle = setTimeout(() => { if (!mjPend.size) mjStop('idle'); }, 60000);
   }
   // a formula drawn by MathJax, as cleaned markup: from memory, else this device's cache, else the worker
-  function mjSvg(t, d) {
-    const k = (d ? 'D' : 'I') + t;
+  function mjSvg(t, d, scoped = false) {
+    const k = (scoped ? 'article|' : '') + (d ? 'D' : 'I') + t;
     if (MJP.has(k)) return MJP.get(k);
     const p = (async () => {
       const ck = `mj|${MJ_V}|${k}`;
@@ -256,7 +263,7 @@ export function createRenderer() {
           // a formula that never finishes (pathological macros) ends the worker; the next one starts it again
           const t2 = setTimeout(() => { mjPend.delete(id); no(new Error('MathJax took too long.')); mjStop('too long'); }, 10000);
           mjPend.set(id, { ok, no, t: t2 });
-          w.postMessage({ id, t, d });
+          w.postMessage({ id, t, d, scoped });
         });
         svg = cleanMathString(svg);
         if (svg) cacheSet(ck, svg);
@@ -490,12 +497,14 @@ export function createRenderer() {
       if (!m) return;
       mathSource.set(s, m.raw);
       if (mReady) {
-        const h = texHtml(m.t, m.d);
+        const preamble = formulaDefinitions(m.t, o.mathDefs);
+        const tex = preamble ? preamble.prefix + m.t : m.t;
+        const h = preamble?.optionalDefault ? null : texHtml(tex, m.d);
         if (h != null) { s.innerHTML = h; return; }
-        const k = (m.d ? 'D' : 'I') + m.t, done = MJC.get(k);
+        const k = (preamble ? 'article|' : '') + (m.d ? 'D' : 'I') + tex, done = MJC.get(k);
         if (done) { s.innerHTML = done; return; }
         // KaTeX can't: shown as written until MathJax (in the sandbox) has drawn it
-        mjSvg(m.t, m.d).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
+        mjSvg(tex, m.d, !!preamble).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
       }
       s.classList.add('raw');
       s.textContent = m.raw;
