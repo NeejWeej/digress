@@ -1,6 +1,6 @@
 // Preserve raw TeX before Readability and Turndown normalize whitespace and escape punctuation.
 // The random placeholders exist only during this import; the saved article contains the original math.
-export const TEX_DELIMITERS = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?![\s$])((?:\\[^\n]|[^$\\\n])+?)(?<!\s)\$(?![\d$])/g;
+export const TEX_DELIMITERS = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$(?![\s$])((?:\\[^\n]|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
 const DECLARATION = /^\\(?:newcommand|renewcommand|DeclareMathOperator|DeclarePairedDelimiters(?:X|XPP)?)\*?\s*(?:\{(\\[A-Za-z]+)\}|(\\[A-Za-z]+))/;
 const LIMIT = 32768;
 

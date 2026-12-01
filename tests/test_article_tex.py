@@ -40,7 +40,7 @@ async def main():
                 await pg.goto(base)
                 await booted(pg)
                 first = article(f'<p>{KEY}</p>{TRANSPOSE}<p>Costs $5 or $10.</p>'
-                                r'<p>Escaped dollar: $x + \$5$.</p><pre><code>$k_i \in K$</code></pre>')
+                                r'<p>Escaped dollar: $x + \$5$. Adjacent: $a$$b$.</p><pre><code>$k_i \in K$</code></pre>')
                 await pg.route('**/api/fetch-doc', lambda r: r.fulfill(
                     body=first, content_type='text/html', headers={'x-doc-kind': 'html', 'x-doc-url': URL}))
                 await pg.locator('#newDoc').click()
@@ -51,7 +51,7 @@ async def main():
                 md = await pg.evaluate('__digress.docState.text')
                 assert KEY in md and TRANSPOSE in md and 'newcommand' not in md
                 assert (await pg.locator('.docbody code').inner_text()).rstrip('\n') == r'$k_i \in K$'
-                assert await pg.locator('.docbody .math').count() == 3
+                assert await pg.locator('.docbody .math').count() == 5
                 assert not any('mathjax@' in url for url in requests)
                 # A successful parse of an escaped underscore would still be wrong. Compare the typeset output.
                 async def equivalent(index, expected):
@@ -62,6 +62,7 @@ async def main():
                 assert await equivalent(1, r'W = \sum_{i=1}^{M} v_i k_i{}^\top = V{}^\top K')
 
                 assert await equivalent(2, r'x + \$5')
+                assert await equivalent(3, 'a') and await equivalent(4, 'b')
 
                 for letter, left, right in [('S', '(', ')'), ('T', '[', ']')]:
                     # Same source, different author definitions in each document, including a built-in name.
