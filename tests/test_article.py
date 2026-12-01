@@ -47,13 +47,13 @@ ARTICLE = f'''<!doctype html><html><head><meta charset="utf-8"><title>Why attent
 </article><footer>Copyright footer junk, cookie settings</footer></body></html>'''.encode()
 
 
-def fake_site():
+def fake_site(article=ARTICLE):
     hits = {}
     class H(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def do_GET(self):
             hits[self.path] = hits.get(self.path, 0) + 1
-            routes = {'/post': ('text/html; charset=utf-8', ARTICLE), '/fig1.png': ('image/png', PNG), '/fig2.png': ('image/png', PNG),
+            routes = {'/post': ('text/html; charset=utf-8', article), '/fig1.png': ('image/png', PNG), '/fig2.png': ('image/png', PNG),
                       '/logo.svg': ('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg"/>')}
             ct, body = routes.get(self.path, ('text/plain', b'nope'))
             self.send_response(200 if self.path in routes else 404); self.send_header('content-type', ct); self.send_header('content-length', str(len(body))); self.end_headers()
@@ -180,4 +180,5 @@ async def main():
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
     sys.exit(1 if fails else 0)
 
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(main())

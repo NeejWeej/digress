@@ -6,9 +6,9 @@ import tempfile
 from playwright.async_api import async_playwright
 
 from common import BOOT_WATCH, booted, drawn, launch_args, quiet
+from test_article import fake_site
 from test_server import start
 
-URL = 'https://example.org/associative-memory/'
 KEY = r'$k_i \in \reals^{d_k}$'
 TRANSPOSE = r'$$W = \sum_{i=1}^{M} v_i k_i\transpose = V\transpose K$$'
 DEFS = r"""
@@ -29,7 +29,10 @@ def article(body, defs=DEFS):
 
 async def main():
     with tempfile.TemporaryDirectory() as tmp:
-        proc, base = start({'DATA_DIR': tmp})
+        first = article(f'<p>{KEY}</p>{TRANSPOSE}<p>Costs $5 or $10.</p>'
+                r'<p>Escaped dollar: $x + \$5$. Adjacent: $a$$b$.</p><pre><code>$k_i \in K$</code></pre>')
+        server, host, _ = fake_site(first.encode())
+        proc, base = start({'DATA_DIR': tmp, 'DOC_FETCH_TEST_ALLOW': host})
         try:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(**launch_args())
@@ -39,13 +42,10 @@ async def main():
                 await pg.add_init_script(BOOT_WATCH)
                 await pg.goto(base)
                 await booted(pg)
-                first = article(f'<p>{KEY}</p>{TRANSPOSE}<p>Costs $5 or $10.</p>'
-                                r'<p>Escaped dollar: $x + \$5$. Adjacent: $a$$b$.</p><pre><code>$k_i \in K$</code></pre>')
-                await pg.route('**/api/fetch-doc', lambda r: r.fulfill(
-                    body=first, content_type='text/html', headers={'x-doc-kind': 'html', 'x-doc-url': URL}))
                 await pg.locator('#newDoc').click()
-                await pg.locator('#docPaste').fill(URL)
+                await pg.locator('#docPaste').fill(f'http://{host}/post')
                 await pg.locator('#docGo').click()
+                await pg.get_by_role('button', name='Open anyway').click()
                 await pg.wait_for_selector('.docbody .katex')
                 await drawn(pg)
                 md = await pg.evaluate('__digress.docState.text')
@@ -87,6 +87,8 @@ async def main():
         finally:
             proc.terminate()
             proc.wait()
+            server.shutdown()
+            server.server_close()
 
 
 asyncio.run(main())
