@@ -3,6 +3,7 @@ import { FILE_MAX_DECODED, fromBase64Url, gzipBytes, gunzipBytesCapped, toBase64
 
 export const HOSTED_LIMIT = 15 * 1024 * 1024;
 export const shareId = /^[a-f0-9]{32}$/;
+export const shareKey = /^[A-Za-z0-9_-]{43}$/;
 export function hostedParts(hash) {
   return /^#snapshot=([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(hash);
 }

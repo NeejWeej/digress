@@ -27,7 +27,7 @@
 //   POST /api/files?type=...           raw body -> {id}
 //   GET|DELETE /api/files/:id
 
-import { boundedBytes, HOSTED_LIMIT, shareId } from '../web/js/hosted-share.js';
+import { boundedBytes, HOSTED_LIMIT, shareId, shareKey } from '../web/js/hosted-share.js';
 import http from 'node:http';
 import { promises as fs, createReadStream, readFileSync, existsSync, watch } from 'node:fs';
 import path from 'node:path';
@@ -998,6 +998,8 @@ async function route(req, res) {
     let title;
     try { title = decodeURIComponent(req.headers['x-share-title'] || '').trim().slice(0, 300) || 'Untitled snapshot'; }
     catch { return fail(res, 400, 'Invalid snapshot title.'); }
+    const key = String(req.headers['x-share-key'] || '').trim();
+    if (key && !shareKey.test(key)) return fail(res, 400, 'Invalid snapshot key.');
     const body = await readBody(req, HOSTED_LIMIT);
     if (body.length <= 28) return fail(res, 400, 'Empty snapshot.');
     try {
@@ -1007,7 +1009,7 @@ async function route(req, res) {
       const receipt = JSON.parse(new TextDecoder().decode(await boundedBytes(reply.body, 1024)));
       if (!shareId.test(receipt.id) || !Number.isSafeInteger(receipt.expires) || receipt.expires <= Date.now() || receipt.expires > 8.64e15) throw new Error();
       // A completed upload still needs to give the publisher their link if the local disk is full.
-      try { db.recordShare(uploadUrl, receipt.id, title, body.length, receipt.expires); }
+      try { db.recordShare(uploadUrl, receipt.id, title, body.length, receipt.expires, key); }
       catch { return send(res, 201, { id: receipt.id, expires: receipt.expires, tracked: false }); }
       return send(res, 201, { id: receipt.id, expires: receipt.expires });
     } catch { return fail(res, 502, 'Snapshot host did not confirm the upload.'); }

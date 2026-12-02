@@ -4,9 +4,9 @@ import { PUBLIC_DEMO_URL } from './share.js';
 export function shareConnector(config = {}) {
   return {
     viewerUrl: config.viewerUrl || PUBLIC_DEMO_URL,
-    publish: config.publish && globalThis.crypto?.subtle ? async (body, title) =>
+    publish: config.publish && globalThis.crypto?.subtle ? async (body, title, key) =>
       (await okOrThrow(await fetch('api/share', { method: 'POST', body,
-        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')) } }))).json() : null,
+        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')), ...(key ? { 'X-Share-Key': key } : {}) } }))).json() : null,
     list: config.publish ? async () => (await okOrThrow(await fetch('api/share', { cache: 'no-store' }))).json() : null,
     retire: config.publish ? async id => okOrThrow(await fetch('api/share/' + encodeURIComponent(id), { method: 'DELETE' })) : null,
     async read(id) {

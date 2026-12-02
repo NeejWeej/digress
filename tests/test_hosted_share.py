@@ -24,6 +24,8 @@ async def main():
           c.doc.kind='pdf';c.doc.name='notes.pdf';localStorage.setItem('fakesrv:convs/cx1',JSON.stringify(c));
           localStorage.setItem('fakesrv:file/docf',JSON.stringify({type:'application/pdf',data:'%s'}));
           window.fakeSharing={viewerUrl:'%s',publish:true};
+          window.copiedText=null;
+          Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>{window.copiedText=t}},configurable:true});
           window.fakeShareUpload=async blob=>{
             window.published=await blob.arrayBuffer();
             return {id:'a'.repeat(32),expires:Date.now()+86400000};
@@ -53,13 +55,27 @@ async def main():
         assert len(ciphertext) > 28
 
         await sender.get_by_role('button', name='Manage shared links').click()
-        entry = sender.locator('.share-entry')
+        entry = sender.locator('.share-entry', has_text=caption)
         assert caption in await entry.inner_text()
+        await entry.get_by_role('button', name='Copy link').click()
+        await soon(sender, 'window.copiedText !== null')
+        assert await sender.evaluate('window.copiedText') == url
         await entry.get_by_text('Retire link').click()
         assert share_id in await entry.inner_text()
         await entry.get_by_text('Cancel').click()
         await sender.locator('#mOk').click()
+        # A legacy receipt without a saved key disables Copy link but still allows retiring.
+        await sender.evaluate("""()=>{
+          const r=JSON.parse(localStorage.getItem('fakesrv:shares')||'{}');
+          r['b'.repeat(32)]={id:'b'.repeat(32),title:'Older share',bytes:512,expires:Date.now()+86400000};
+          localStorage.setItem('fakesrv:shares',JSON.stringify(r));
+        }""")
         await sender.locator('#sharedLinks').click()
+        older = sender.locator('.share-entry', has_text='Older share')
+        assert await older.get_by_role('button', name='Copy link').is_disabled()
+        await older.get_by_text('Retire link').click()
+        await older.get_by_role('button', name='Retire link').click()
+        await older.wait_for(state='detached')
         await entry.get_by_text('Retire link').click()
         await entry.get_by_role('button', name='Retire link').click()
         await sender.get_by_text('No active shares tracked on this server.').wait_for()

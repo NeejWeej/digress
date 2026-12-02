@@ -405,7 +405,7 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 #activity,#promptsPage{position:fixed;inset:0;z-index:85;background:var(--bg);overflow-y:auto;display:none}#activity.show,#promptsPage.show{display:block}
 /* Prompts & skills */
 .create-row{display:flex;flex-wrap:wrap;column-gap:5px}.create-row .newbtn{width:auto;flex:1 0 auto;justify-content:center;padding-inline:3px;gap:3px;font-size:13px;white-space:nowrap}.create-row .i{width:14px;height:14px}
-.share-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}.share-entry>div{min-width:0}.share-entry code{overflow-wrap:anywhere}.share-entry button{white-space:nowrap}.share-entry strong{overflow-wrap:anywhere}.share-entry small{display:block;color:var(--muted)}
+.share-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}.share-entry>div{min-width:0}.share-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}.share-entry code{overflow-wrap:anywhere}.share-entry button{white-space:nowrap}.share-entry strong{overflow-wrap:anywhere}.share-entry small{display:block;color:var(--muted)}
 #modal:has(#shareList) #mCancel{display:none}
 .sbrow{display:flex;gap:6px}.sbrow #actBtn{flex:1;min-width:0}.sbrow #promptsBtn{flex:none;width:auto;padding-left:10px;padding-right:10px}
 .ppnote{color:var(--muted);font-size:13px;line-height:1.5;margin:-4px 0 12px}.ppnote code{font-size:12px}
