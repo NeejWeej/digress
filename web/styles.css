@@ -1668,3 +1668,19 @@ a.pref.fref:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
   .dg-peek .dg-sgrip{display:none}
   .app.dgside:has(.dg-peek) .stage{margin-right:0}
 }
+
+/* Multiple named keys in Connections & inline route switcher in Model menu */
+.cnkeys{display:flex;flex-direction:column;gap:6px;margin:8px 0 6px}
+.cnkrow{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);font-size:12.5px}
+.cnkrow.on{border-color:var(--accent)}
+.cnkname{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnkl4{font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-right:auto}
+.cnkact{font-size:11.5px;font-weight:600;color:var(--accent);padding:2px 6px;border-radius:6px;background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.cnkbtn{padding:3px 8px;font-size:12px}
+.cnname{width:130px;flex:0 1 130px;padding:6px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--panel-2);color:var(--ink);font:13px var(--sans);outline:none}
+.cnname:focus{border-color:var(--accent)}
+.mroutes{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 10px 4px;border-bottom:1px solid var(--line)}
+.mrlbl{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-right:2px}
+.mrchip{font:500 11.5px var(--sans);padding:2px 8px;border-radius:999px;border:1px solid var(--line2);background:var(--panel-2);color:var(--muted);cursor:pointer}
+.mrchip:hover{border-color:var(--accent);color:var(--ink)}
+.mrchip.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}

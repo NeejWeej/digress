@@ -39,6 +39,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import * as chatgpt from './chatgpt.mjs';
 import * as gemini from './gemini.mjs';
+import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
 import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImage, sourcesLine } from './content.mjs';
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
@@ -170,14 +171,73 @@ async function writeAtomic(file, data, mode) {
   await fs.rename(tmp, file);
 }
 const KEYS_FILE = path.join(DATA, 'keys.json');
-let appKeys = {};
-try { appKeys = JSON.parse(readFileSync(KEYS_FILE, 'utf8')); } catch { /* none yet */ }
-const apiKey = (k) => ENV_KEYS[k] || appKeys[k] || '';
-async function setAppKey(k, v) {
-  return withLock(KEYS_FILE, async () => {   // one change at a time (two keys added at once mustn't lose one)
-    const next = { ...appKeys }; if (v) next[k] = v; else delete next[k];
-    await fs.mkdir(DATA, { recursive: true }); await writeAtomic(KEYS_FILE, JSON.stringify(next), 0o600); await fs.chmod(KEYS_FILE, 0o600).catch(() => {});
-    appKeys = next;
+let appKeys = { keys: {}, active: {} };
+function normalizeKeys(raw) {
+  const out = { keys: {}, active: {} };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const p of ['anthropic', 'gemini']) {
+    const arr = Array.isArray(raw.keys && raw.keys[p])
+      ? raw.keys[p].filter((x) => x && typeof x.key === 'string' && x.key.trim()).map((x) => ({
+          id: String(x.id || crypto.randomBytes(6).toString('hex')),
+          name: String(x.name || 'Default').trim().slice(0, 40) || 'Default',
+          key: x.key.trim(),
+        }))
+      : (typeof raw[p] === 'string' && raw[p].trim() ? [{ id: 'default', name: 'Default', key: raw[p].trim() }] : []);
+    if (arr.length) {
+      out.keys[p] = arr;
+      const act = raw.active && raw.active[p];
+      out.active[p] = arr.some((x) => x.id === act) ? act : arr[0].id;
+      out[p] = (arr.find((x) => x.id === out.active[p]) || arr[0]).key;
+    }
+  }
+  return out;
+}
+try { appKeys = normalizeKeys(JSON.parse(readFileSync(KEYS_FILE, 'utf8'))); } catch { /* none yet */ }
+const appKeyList = (k) => (appKeys.keys && appKeys.keys[k]) || [];
+const activeAppKeyEntry = (k) => { const list = appKeyList(k); return list.find((x) => x.id === (appKeys.active && appKeys.active[k])) || list[0] || null; };
+const apiKey = (k) => ENV_KEYS[k] || (activeAppKeyEntry(k) && activeAppKeyEntry(k).key) || '';
+async function writeKeys(next) {
+  const norm = normalizeKeys(next);
+  await fs.mkdir(DATA, { recursive: true });
+  await writeAtomic(KEYS_FILE, JSON.stringify(norm), 0o600);
+  await fs.chmod(KEYS_FILE, 0o600).catch(() => {});
+  appKeys = norm;
+}
+async function addAppKey(k, key, name) {
+  return withLock(KEYS_FILE, async () => {
+    const list = appKeyList(k).map((x) => ({ ...x }));
+    const cleanName = String(name || '').trim().slice(0, 40) || (list.length ? `Key ${list.length + 1}` : 'Default');
+    const id = 'k_' + crypto.randomBytes(6).toString('hex');
+    list.push({ id, name: cleanName, key });
+    const next = { keys: { ...appKeys.keys, [k]: list }, active: { ...appKeys.active, [k]: id } };
+    await writeKeys(next);
+    return id;
+  });
+}
+async function removeAppKey(k, keyId) {
+  return withLock(KEYS_FILE, async () => {
+    const list = keyId ? appKeyList(k).filter((x) => x.id !== keyId) : [];
+    const keys = { ...appKeys.keys }, active = { ...appKeys.active };
+    if (list.length) {
+      keys[k] = list;
+      if (!list.some((x) => x.id === active[k])) active[k] = list[0].id;
+    } else {
+      delete keys[k];
+      delete active[k];
+    }
+    await writeKeys({ keys, active });
+  });
+}
+async function updateAppKey(k, keyId, { name, active } = {}) {
+  return withLock(KEYS_FILE, async () => {
+    const list = appKeyList(k).map((x) => ({ ...x }));
+    const item = list.find((x) => x.id === keyId);
+    if (!item) return false;
+    if (typeof name === 'string') item.name = name.trim().slice(0, 40) || item.name;
+    const act = { ...appKeys.active };
+    if (active) act[k] = keyId;
+    await writeKeys({ keys: { ...appKeys.keys, [k]: list }, active: act });
+    return true;
   });
 }
 // one write at a time per file
@@ -271,17 +331,40 @@ const PROVIDERS = {
     chat: (payload, res) => gemini.chat(payload, resIo(res), apiKey('gemini')),
     why: 'The server has no Gemini API key. Add one in Connections (or GEMINI_API_KEY in .env).',
   },
+  antigravity: {
+    label: 'Antigravity CLI (your Google subscription)', web: true, tools: true, available: antigravity.available, models: antigravity.listModels,
+    chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null }),
+    why: antigravity.WHY,
+  },
   chatgpt: {
     label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels,
     chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail }),
   },
 };
 // LLM_PROVIDER picks the default (used when the picker says "Default"); the others still work when available.
-// Worked out per request, since keys can be added or removed in the app: the Claude side is the Anthropic API when it
-// has a key, else Claude Code (or whichever LLM_PROVIDER names)
+// Route preferences (prefs.json: routes.{google,claude}) let the reader switch between subscription CLI and API keys.
+const PREFS_FILE = path.join(DATA, 'prefs.json');
+let prefsCache = null;
+function readPrefsSync() {
+  if (!prefsCache) { try { prefsCache = JSON.parse(readFileSync(PREFS_FILE, 'utf8')); } catch { prefsCache = {}; } }
+  return prefsCache;
+}
+const routePref = (fam) => { const r = readPrefsSync().routes; return (r && typeof r[fam] === 'string') ? r[fam] : ''; };
 const primary = () => (process.env.LLM_PROVIDER || (apiKey('anthropic') ? 'anthropic' : 'claude-code')).toLowerCase();
-const claudeSide = () => { const p = primary(); return ['anthropic', 'claude-code'].includes(p) ? p : apiKey('anthropic') ? 'anthropic' : 'claude-code'; };
-const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', 'gemini'])].filter((k) => PROVIDERS[k]);
+const claudeSide = () => {
+  const rp = routePref('claude');
+  if (rp === 'claude-code' && PROVIDERS['claude-code'].available()) return 'claude-code';
+  if ((rp === 'anthropic' || rp.startsWith('anthropic:')) && apiKey('anthropic')) return 'anthropic';
+  const p = primary();
+  return ['anthropic', 'claude-code'].includes(p) ? p : apiKey('anthropic') ? 'anthropic' : 'claude-code';
+};
+const googleSide = () => {
+  const rp = routePref('google');
+  if (rp === 'antigravity' && antigravity.available()) return 'antigravity';
+  if ((rp === 'gemini' || rp.startsWith('gemini:')) && apiKey('gemini')) return 'gemini';
+  return antigravity.available() ? 'antigravity' : 'gemini';
+};
+const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide()])].filter((k) => PROVIDERS[k]);
 const enabled = () => candidates().filter((k) => PROVIDERS[k].available()); // checked per request: signing in or adding a key needs no restart
 const llmWhy = () => { const p = primary(); return PROVIDERS[p] ? PROVIDERS[p].why : `Unknown LLM_PROVIDER "${p}". Use ${Object.keys(PROVIDERS).join(', ')}.`; };
 const WEB_ALLOWED = !/^(0|false|no|off)$/i.test(process.env.WEB_SEARCH || '');
@@ -296,12 +379,9 @@ async function listModels() {
   for (const k of enabled()) for (const m of await PROVIDERS[k].models()) { owner.set(m[0], k); all.push(m); }
   return all;
 }
-// Preferences shared by every device (data/prefs.json): today just the default model, chosen in the app.
-const PREFS_FILE = path.join(DATA, 'prefs.json');
-let prefsCache = null;
+// Preferences shared by every device (data/prefs.json): defaultModel and per-family routes.
 async function getPrefs() {
-  if (!prefsCache) { try { prefsCache = JSON.parse(await fs.readFile(PREFS_FILE, 'utf8')); } catch { prefsCache = {}; } }
-  return prefsCache;
+  return readPrefsSync();
 }
 async function setPrefs(patch) {
   return withLock(PREFS_FILE, async () => {
@@ -322,6 +402,7 @@ async function builtinDefault() {
   const k = enabled()[0];
   if (k === 'chatgpt') { const m = await chatgpt.listModels(); if (m.length) return m[0][0]; }
   if (k === 'gemini') { const m = gemini.defaultModel(await gemini.listModels(apiKey('gemini'))); if (m) return m; }
+  if (k === 'antigravity') { const m = antigravity.defaultModel(await antigravity.listModels()); if (m) return m; }
   if (k === 'anthropic') { const m = await anthropicModels(); if (m.length) return m[0][0]; }
   return DEFAULT_MODEL;
 }
@@ -331,7 +412,7 @@ async function providerFor(model) {
   const k = owner.get(model);
   if (k && on.includes(k)) return k;
   // Known model families only route to their own provider; never silently send one provider's model to another.
-  if (/^gemini/i.test(model)) return on.includes('gemini') ? 'gemini' : null;
+  if (/^gemini/i.test(model)) return on.includes(googleSide()) ? googleSide() : null;
   if (/^claude/i.test(model)) return on.includes(claudeSide()) ? claudeSide() : null;
   if (/^(?:gpt|o\d|chatgpt)/i.test(model)) return on.includes('chatgpt') ? 'chatgpt' : null;
   return null;
@@ -346,16 +427,40 @@ const KEY_CHECKS = {
   },
   gemini: (key) => gemini.checkKey(key),
 };
-function resetModelLists() { anthropicCache = null; gemini.resetModels(); owner.clear(); }
-const keyInfo = (k) => { const v = apiKey(k); return v ? { from: ENV_KEYS[k] ? 'env' : 'app', last4: v.slice(-4) } : { from: null }; };
+function resetModelLists() { anthropicCache = null; gemini.resetModels(); antigravity.resetModels(); owner.clear(); }
+const keyInfo = (k) => {
+  const v = apiKey(k);
+  const envOnly = !!ENV_KEYS[k];
+  const act = activeAppKeyEntry(k);
+  const keys = envOnly ? [] : appKeyList(k).map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: !!(act && x.id === act.id) }));
+  return v ? { from: envOnly ? 'env' : 'app', last4: v.slice(-4), keyName: envOnly ? '.env' : (act ? act.name : 'Default'), keys } : { from: null, keys: [] };
+};
+function routeOptions() {
+  const mkKeyOpts = (p) => {
+    if (ENV_KEYS[p]) return [{ id: p, label: '.env key · …' + ENV_KEYS[p].slice(-4) }];
+    return appKeyList(p).map((x) => ({ id: `${p}:${x.id}`, label: `${x.name} · …${x.key.slice(-4)}` }));
+  };
+  const gOpts = [...(antigravity.available() ? [{ id: 'antigravity', label: 'Antigravity' }] : []), ...mkKeyOpts('gemini')];
+  const gSide = googleSide();
+  const gAct = gSide === 'antigravity' ? 'antigravity' : (ENV_KEYS.gemini ? 'gemini' : (activeAppKeyEntry('gemini') ? `gemini:${activeAppKeyEntry('gemini').id}` : 'gemini'));
+  const cOpts = [...(PROVIDERS['claude-code'].available() ? [{ id: 'claude-code', label: 'Claude Code' }] : []), ...mkKeyOpts('anthropic')];
+  const cSide = claudeSide();
+  const cAct = cSide === 'claude-code' ? 'claude-code' : (ENV_KEYS.anthropic ? 'anthropic' : (activeAppKeyEntry('anthropic') ? `anthropic:${activeAppKeyEntry('anthropic').id}` : 'anthropic'));
+  return {
+    google: { active: gOpts.some((o) => o.id === gAct) ? gAct : (gOpts[0] && gOpts[0].id) || null, options: gOpts },
+    claude: { active: cOpts.some((o) => o.id === cAct) ? cAct : (cOpts[0] && cOpts[0].id) || null, options: cOpts },
+  };
+}
 async function connections() {
   const on = enabled();
-  return [
-    { id: 'claude-code', name: 'Claude Code', kind: 'cli', on: on.includes('claude-code'), available: PROVIDERS['claude-code'].available(), note: on.includes('claude-code') ? 'Your Claude subscription, through the Claude Code CLI' : (apiKey('anthropic') ? 'Not used while an Anthropic API key is set' : PROVIDERS['claude-code'].why) },
-    { id: 'anthropic', name: 'Anthropic API', kind: 'key', on: on.includes('anthropic'), ...keyInfo('anthropic') },
-    { id: 'chatgpt', name: 'ChatGPT', kind: 'login', on: on.includes('chatgpt'), note: on.includes('chatgpt') ? 'Your ChatGPT plan' : chatgpt.WHY },
-    { id: 'gemini', name: 'Google Gemini', kind: 'key', on: on.includes('gemini'), ...keyInfo('gemini') },
+  const list = [
+    { id: 'claude-code', name: 'Claude Code', kind: 'cli', family: 'claude', on: on.includes('claude-code'), available: PROVIDERS['claude-code'].available(), note: on.includes('claude-code') ? 'Your Claude subscription, through the Claude Code CLI' : (apiKey('anthropic') ? 'Available (currently routed to Anthropic API key)' : PROVIDERS['claude-code'].why) },
+    { id: 'anthropic', name: 'Anthropic API', kind: 'key', family: 'claude', on: on.includes('anthropic'), ...keyInfo('anthropic') },
+    { id: 'chatgpt', name: 'ChatGPT', kind: 'login', family: 'gpt', on: on.includes('chatgpt'), note: on.includes('chatgpt') ? 'Your ChatGPT plan' : chatgpt.WHY },
+    ...(antigravity.available() ? [{ id: 'antigravity', name: 'Antigravity CLI', kind: 'cli', family: 'google', on: on.includes('antigravity'), available: true, note: on.includes('antigravity') ? 'Your Google subscription, through Antigravity CLI (ACP)' : 'Available (currently routed to Gemini API key)' }] : []),
+    { id: 'gemini', name: 'Google Gemini', kind: 'key', family: 'google', on: on.includes('gemini'), ...keyInfo('gemini') },
   ];
+  return list;
 }
 let anthropicCache = null;
 const apiWindows = new Map();   // model id -> context window (max_input_tokens, from the Models API)
@@ -893,7 +998,7 @@ async function route(req, res) {
   if (parts[1] === 'models' && req.method === 'GET') {
     const models = await listModels(), def = await defaultModel();
     const d = models.find((m) => m[0] === def);
-    return send(res, 200, { models, defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null });
+    return send(res, 200, { models, defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions() });
   }
   // GET /api/guide: Digress's own documentation, for "Ask about Digress" (the page puts it in a one-off chat's
   // system prompt). A fixed list of files from this repository, read fresh each time so it's as current as they are.
@@ -906,36 +1011,75 @@ async function route(req, res) {
   if (parts[1] === 'tools' && req.method === 'GET') {
     return send(res, 200, { tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS });
   }
-  // PUT /api/prefs {defaultModel: id | null}: the model "Default" means, on every device (null: back to the built-in one)
+  // PUT /api/prefs {defaultModel?: id | null, routes?: {google?, claude?}}
   if (parts[1] === 'prefs' && parts.length === 2) {
     if (req.method === 'GET') return send(res, 200, await getPrefs());
     if (req.method === 'PUT') {
-      const p = await readJson(req, 4096), m = p && p.defaultModel;
-      if (m != null) {
-        if (typeof m !== 'string' || m.length > 120) return fail(res, 400, 'Bad model');
-        if (!(await listModels()).some((x) => x[0] === m)) return fail(res, 400, 'No connected provider offers that model');
+      const p = await readJson(req, 4096) || {};
+      const patch = {};
+      if ('defaultModel' in p) {
+        const m = p.defaultModel;
+        if (m != null) {
+          if (typeof m !== 'string' || m.length > 120) return fail(res, 400, 'Bad model');
+          if (!(await listModels()).some((x) => x[0] === m)) return fail(res, 400, 'No connected provider offers that model');
+        }
+        patch.defaultModel = m || null;
       }
-      return send(res, 200, await setPrefs({ defaultModel: m || null }));
+      if (p.routes && typeof p.routes === 'object') {
+        const cur = { ...((await getPrefs()).routes || {}) };
+        for (const [fam, val] of Object.entries(p.routes)) {
+          if (fam !== 'google' && fam !== 'claude') continue;
+          if (!val) { delete cur[fam]; continue; }
+          const v = String(val);
+          const [prov, keyId] = v.split(':');
+          if (keyId && (prov === 'gemini' || prov === 'anthropic')) await updateAppKey(prov, keyId, { active: true });
+          cur[fam] = v;
+        }
+        patch.routes = Object.keys(cur).length ? cur : null;
+        resetModelLists();
+      }
+      return send(res, 200, await setPrefs(patch));
     }
     return fail(res, 405, 'Method not allowed');
   }
   // Connections: which providers are on, and API keys added or removed from the app (kept in data/keys.json, 0600).
-  // A key goes in, is checked with its provider, and never comes back out: only its source and last 4 characters.
+  // A key goes in, is checked with its provider, and never comes back out: only its source, name, and last 4 characters.
   if (parts[1] === 'connections') {
-    if (parts.length === 2 && req.method === 'GET') return send(res, 200, { providers: await connections() });
+    if (parts.length === 2 && req.method === 'GET') return send(res, 200, { providers: await connections(), routes: routeOptions() });
     const k = parts[2];
     if (parts.length !== 3 || !KEY_CHECKS[k]) return fail(res, 404, 'Not found');
     if (req.method === 'DELETE') {
       if (ENV_KEYS[k]) return fail(res, 409, 'This key is set in .env. Remove it there (and restart) to disconnect.');
-      await setAppKey(k, null); resetModelLists(); return send(res, 200, { providers: await connections() });
+      const keyId = url.searchParams.get('keyId') || '';
+      await removeAppKey(k, keyId || null);
+      resetModelLists();
+      return send(res, 200, { providers: await connections(), routes: routeOptions() });
+    }
+    if (req.method === 'PATCH') {
+      if (ENV_KEYS[k]) return fail(res, 409, 'This key is set in .env.');
+      const p = await readJson(req, 4096) || {};
+      const keyId = typeof p.keyId === 'string' ? p.keyId : '';
+      if (!keyId) return fail(res, 400, 'Missing keyId.');
+      const ok = await updateAppKey(k, keyId, { name: p.name, active: !!p.active });
+      if (!ok) return fail(res, 404, 'Key not found.');
+      if (p.active) {
+        const fam = k === 'gemini' ? 'google' : 'claude';
+        const cur = { ...((await getPrefs()).routes || {}), [fam]: `${k}:${keyId}` };
+        await setPrefs({ routes: cur });
+      }
+      resetModelLists();
+      return send(res, 200, { providers: await connections(), routes: routeOptions() });
     }
     if (req.method === 'PUT') {
       const p = await readJson(req, 4096), key = p && typeof p.key === 'string' ? p.key.trim() : '';
+      const name = p && typeof p.name === 'string' ? p.name.trim() : '';
       if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
       if (ENV_KEYS[k]) return fail(res, 409, 'A key for this is already set in .env, which takes precedence.');
       const ok = await KEY_CHECKS[k](key);
       if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
-      await setAppKey(k, key); resetModelLists(); return send(res, 200, { providers: await connections() });
+      await addAppKey(k, key, name);
+      resetModelLists();
+      return send(res, 200, { providers: await connections(), routes: routeOptions() });
     }
     return fail(res, 405, 'Method not allowed');
   }

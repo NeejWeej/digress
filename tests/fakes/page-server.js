@@ -97,30 +97,70 @@
       }
       return json({error:'Unknown snapshot.'}, 404);
     }
-    // Connections: Claude Code on; a Gemini key can be added (gemini-test-key-0000000000 is the one Google "accepts")
-    const conn = window.__fakeConn || (window.__fakeConn = { gemini: null });
+    // Connections: Claude Code on; Gemini keys can be added (gemini-test-key-* are accepted)
+    const conn = window.__fakeConn || (window.__fakeConn = { geminiKeys: [], geminiActive: null, antigravity: false, routeGoogle: null });
+    const activeGem = () => conn.geminiKeys.find((x) => x.id === conn.geminiActive) || conn.geminiKeys[0] || null;
     const gemModels = [['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']];
+    const fakeRoutes = () => {
+      const gOpts = [...(conn.antigravity ? [{ id: 'antigravity', label: 'Antigravity' }] : []), ...conn.geminiKeys.map((x) => ({ id: 'gemini:' + x.id, label: x.name + ' · …' + x.key.slice(-4) }))];
+      const act = conn.routeGoogle && gOpts.some((o) => o.id === conn.routeGoogle) ? conn.routeGoogle : (conn.antigravity ? 'antigravity' : (activeGem() ? 'gemini:' + activeGem().id : null));
+      return { google: { active: act, options: gOpts }, claude: { active: 'claude-code', options: [{ id: 'claude-code', label: 'Claude Code' }] } };
+    };
     if (p[1] === 'connections') {
-      const list = () => json({ providers: [
-        { id: 'claude-code', name: 'Claude Code', kind: 'cli', on: true, note: 'Your Claude subscription, through the Claude Code CLI' },
-        { id: 'anthropic', name: 'Anthropic API', kind: 'key', on: false, from: null },
-        { id: 'chatgpt', name: 'ChatGPT', kind: 'login', on: false, note: 'ChatGPT is not connected.' },
-        { id: 'gemini', name: 'Google Gemini', kind: 'key', on: !!conn.gemini, ...(conn.gemini ? { from: 'app', last4: conn.gemini.slice(-4) } : { from: null }) }] });
+      const list = () => {
+        const g = activeGem(), r = fakeRoutes();
+        const gOn = r.google.active && r.google.active.startsWith('gemini');
+        return json({
+          providers: [
+            { id: 'claude-code', name: 'Claude Code', kind: 'cli', family: 'claude', on: true, note: 'Your Claude subscription, through the Claude Code CLI' },
+            { id: 'anthropic', name: 'Anthropic API', kind: 'key', family: 'claude', on: false, from: null, keys: [] },
+            { id: 'chatgpt', name: 'ChatGPT', kind: 'login', family: 'gpt', on: false, note: 'ChatGPT is not connected.' },
+            ...(conn.antigravity ? [{ id: 'antigravity', name: 'Antigravity CLI', kind: 'cli', family: 'google', on: r.google.active === 'antigravity', available: true, note: 'Your Google subscription, through Antigravity CLI (ACP)' }] : []),
+            { id: 'gemini', name: 'Google Gemini', kind: 'key', family: 'google', on: !!gOn, ...(g ? { from: 'app', last4: g.key.slice(-4), keyName: g.name } : { from: null }), keys: conn.geminiKeys.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: !!(g && x.id === g.id) })) },
+          ],
+          routes: r,
+        });
+      };
       if (!p[2] && method === 'GET') return list();
-      if (p[2] === 'gemini' && method === 'PUT') { const k = JSON.parse(init.body).key; if (k !== 'gemini-test-key-0000000000') return json({ error: 'Google rejected the Gemini API key. Check it in Connections.' }, 400); conn.gemini = k; return list(); }
-      if (p[2] === 'gemini' && method === 'DELETE') { conn.gemini = null; return list(); }
+      if (p[2] === 'gemini' && method === 'PUT') {
+        const b = JSON.parse(init.body), k = String(b.key || '').trim();
+        if (!/^gemini-test-key-\d{10}$/.test(k)) return json({ error: 'Google rejected the Gemini API key. Check it in Connections.' }, 400);
+        const id = 'k_' + (conn.geminiKeys.length + 1);
+        const name = String(b.name || '').trim() || (conn.geminiKeys.length ? `Key ${conn.geminiKeys.length + 1}` : 'Default');
+        conn.geminiKeys.push({ id, name, key: k }); conn.geminiActive = id;
+        return list();
+      }
+      if (p[2] === 'gemini' && method === 'PATCH') {
+        const b = JSON.parse(init.body), item = conn.geminiKeys.find((x) => x.id === b.keyId);
+        if (!item) return json({ error: 'Key not found.' }, 404);
+        if (typeof b.name === 'string') item.name = b.name.trim() || item.name;
+        if (b.active) { conn.geminiActive = item.id; conn.routeGoogle = 'gemini:' + item.id; }
+        return list();
+      }
+      if (p[2] === 'gemini' && method === 'DELETE') {
+        const kid = url.searchParams.get('keyId') || '';
+        conn.geminiKeys = kid ? conn.geminiKeys.filter((x) => x.id !== kid) : [];
+        conn.geminiActive = conn.geminiKeys[0] ? conn.geminiKeys[0].id : null;
+        return list();
+      }
       return json({ error: 'Not found' }, 404);
     }
     const prefs = () => JSON.parse(localStorage.getItem(KEY + 'prefs') || '{}');
     if (p[1] === 'models') {   // default / chosen as the server: chosen is the saved default model, default is it if offered, else the first
-      const models = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(conn.gemini ? gemModels : [])];   // a test can list others (window.fakeModels)
+      const hasGoogle = !!(conn.antigravity || activeGem());
+      const models = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];   // a test can list others (window.fakeModels)
       const chosen = prefs().defaultModel || null, d = models.find((m) => m[0] === chosen);
-      return json({ models, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen });
+      return json({ models, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes() });
     }
     if (p[1] === 'prefs') {
       if (method === 'PUT') {
-        const m = JSON.parse(init.body).defaultModel, next = { ...prefs(), defaultModel: m || null };
-        if (!next.defaultModel) delete next.defaultModel;
+        const b = JSON.parse(init.body), next = { ...prefs() };
+        if ('defaultModel' in b) { next.defaultModel = b.defaultModel || null; if (!next.defaultModel) delete next.defaultModel; }
+        if (b.routes && typeof b.routes.google === 'string') {
+          conn.routeGoogle = b.routes.google;
+          if (b.routes.google.startsWith('gemini:')) conn.geminiActive = b.routes.google.slice(7);
+          next.routes = { ...(next.routes || {}), ...b.routes };
+        }
         localStorage.setItem(KEY + 'prefs', JSON.stringify(next)); return json(next);
       }
       return json(prefs());

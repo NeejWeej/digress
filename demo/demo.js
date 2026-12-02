@@ -145,26 +145,49 @@
   })());
 
   // ---- BYOK key state (private to this closure; never exposed on window or returned by /api/connections) ----
+  let keyList = [];              // [{ id, name, key }] decrypted Gemini API keys, kept in memory only
+  let activeKeyId = null;        // id of active key in keyList
   let activeKey = null;          // decrypted Gemini API key, kept in memory only
   let keyGen = 0;                // incremented on Lock / Forget / key change to invalidate in-flight runs & caches
   let credOp = 0;                // monotonic credential transition counter so an older Unlock/Connect cannot beat a newer Forget/Lock
   let savedMeta = null;          // { last4 } if an encrypted key exists in IndexedDB ('byok/gemini')
+  let savedPass = null;          // in-memory passphrase only while unlocked/saved in this session, so adding/renaming keys re-encrypts
   let pendingAction = null;      // { type: 'unlock'|'lock'|'forget', pass? } coordinated with #connModal
   const enc = new TextEncoder(), dec = new TextDecoder();
   const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); };
   const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const randKeyId = () => 'k_' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => x.toString(16).padStart(2, '0')).join('');
+  const syncActiveKey = () => {
+    const cur = keyList.find((x) => x.id === activeKeyId) || keyList[0] || null;
+    activeKeyId = cur ? cur.id : null;
+    setActiveKey(cur ? cur.key : null);
+  };
+  const demoRoutes = () => ({
+    google: {
+      active: activeKeyId ? `gemini:${activeKeyId}` : null,
+      options: keyList.map((x) => ({ id: `gemini:${x.id}`, label: `${x.name} · …${x.key.slice(-4)}` })),
+    },
+  });
+  async function persistEncryptedKeys(pass) {
+    if (!pass || !keyList.length) return;
+    const payload = JSON.stringify({ keys: keyList, active: activeKeyId });
+    const encRec = await encryptKey(payload, pass, (activeKey || keyList[0].key).slice(-4));
+    await kv.put('byok/gemini', encRec);
+    savedMeta = { last4: encRec.last4 };
+    savedPass = pass;
+  }
 
   async function deriveAes(passphrase, salt, iter, usage) {
     if (!crypto.subtle) throw new Error('Password encryption needs HTTPS (Web Crypto is unavailable here).');
     const base = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, [usage]);
   }
-  async function encryptKey(apiKey, passphrase) {
+  async function encryptKey(apiKey, passphrase, last4) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const aes = await deriveAes(passphrase, salt, PBKDF2_ITER, 'encrypt');
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, enc.encode(apiKey)));
-    return { v: 1, iter: PBKDF2_ITER, salt: b64(salt), iv: b64(iv), ct: b64(ct), last4: apiKey.slice(-4) };
+    return { v: 1, iter: PBKDF2_ITER, salt: b64(salt), iv: b64(iv), ct: b64(ct), last4: last4 || apiKey.slice(-4) };
   }
   async function decryptKey(rec, passphrase) {
     const aes = await deriveAes(passphrase, unb64(rec.salt), rec.iter || PBKDF2_ITER, 'decrypt');
@@ -315,15 +338,20 @@
   }
 
   function connectionPayload() {
+    const cur = keyList.find((x) => x.id === activeKeyId) || keyList[0] || null;
     return {
       providers: [{
         id: 'gemini',
         name: 'Google Gemini',
         kind: 'key',
+        family: 'google',
         on: !!activeKey,
         from: activeKey ? 'app' : undefined,
         last4: activeKey ? activeKey.slice(-4) : undefined,
+        keyName: cur ? cur.name : undefined,
+        keys: keyList.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: x.id === activeKeyId })),
       }],
+      routes: demoRoutes(),
     };
   }
 
@@ -346,17 +374,26 @@
     }
     if (p[0] === 'share') return json({ error: 'Hosted sharing is disabled.' }, 503);
     if (p[0] === 'models') {
-      if (!activeKey) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto' });
+      if (!activeKey) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
       const list = await listGeminiModels(activeKey);
       const prefs = (await kv.get('prefs')) || {};
-      if (!list.length) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto' });
+      if (!list.length) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
       const defId = (await shared()).G.defaultModel(list, prefs.defaultModel), chosen = prefs.defaultModel && prefs.defaultModel !== 'auto' && defId === prefs.defaultModel ? defId : 'auto';
-      return json({ models: list, defaultLabel: (list.find(([x]) => x === defId) || [defId, defId])[1], default: defId, chosen });
+      return json({ models: list, defaultLabel: (list.find(([x]) => x === defId) || [defId, defId])[1], default: defId, chosen, routes: demoRoutes() });
     }
     if (p[0] === 'prefs') {
       if (method === 'PUT') {
         const d = await body(), cur = (await kv.get('prefs')) || {};
-        const next = { ...cur, defaultModel: d.defaultModel || 'auto' };
+        const next = { ...cur };
+        if ('defaultModel' in d) next.defaultModel = d.defaultModel || 'auto';
+        if (d.routes && typeof d.routes.google === 'string' && d.routes.google.startsWith('gemini:')) {
+          const kid = d.routes.google.slice(7);
+          if (keyList.some((x) => x.id === kid)) {
+            activeKeyId = kid;
+            syncActiveKey();
+            if (savedPass) await persistEncryptedKeys(savedPass).catch(() => {});
+          }
+        }
         await kv.put('prefs', next);
         return json(next);
       }
@@ -366,6 +403,16 @@
     if (p[0] === 'connections') {
       if (method === 'GET') return json(connectionPayload());
       if (p[1] !== 'gemini') return json({ error: 'Only Google Gemini is supported in the browser demo.' }, 404);
+      if (method === 'PATCH') {
+        const d = await body() || {}, kid = String(d.keyId || '');
+        const item = keyList.find((x) => x.id === kid);
+        if (!item) return json({ error: 'Key not found.' }, 404);
+        if (typeof d.name === 'string') item.name = d.name.trim().slice(0, 40) || item.name;
+        if (d.active) { activeKeyId = kid; syncActiveKey(); }
+        if (savedPass) await persistEncryptedKeys(savedPass).catch(() => {});
+        syncDemoUi();
+        return json(connectionPayload());
+      }
       if (method === 'PUT') {
         const op = ++credOp;
         const act = pendingAction; pendingAction = null;
@@ -373,46 +420,65 @@
           const rec = await kv.get('byok/gemini');
           if (op !== credOp) return json(connectionPayload());
           if (!rec || !rec.ct) return json({ error: 'No saved key found in this browser.' }, 404);
-          let key;
-          try { key = await decryptKey(rec, act.pass); } catch (e) { return json({ error: e.message }, 400); }
+          let raw;
+          try { raw = await decryptKey(rec, act.pass); } catch (e) { return json({ error: e.message }, 400); }
           if (op !== credOp) return json(connectionPayload());
-          const chk = await checkGeminiKey(key);
+          let parsed = null;
+          try { const j = JSON.parse(raw); if (j && Array.isArray(j.keys) && j.keys.length) parsed = j; } catch { /* legacy single key */ }
+          const nextList = parsed ? parsed.keys : [{ id: 'default', name: 'Default', key: raw }];
+          const nextAct = parsed && nextList.some((x) => x.id === parsed.active) ? parsed.active : nextList[0].id;
+          const actKey = (nextList.find((x) => x.id === nextAct) || nextList[0]).key;
+          const chk = await checkGeminiKey(actKey);
           if (op !== credOp) return json(connectionPayload());
           if (!chk.ok) return json({ error: chk.error }, 400);
-          setActiveKey(key);
+          keyList = nextList; activeKeyId = nextAct; savedPass = act.pass;
+          syncActiveKey();
           dismissDemoNote(); syncDemoUi();
           return json(connectionPayload());
         }
         const d = await body(), key = String((d && d.key) || '').trim();
+        const name = String((d && d.name) || '').trim().slice(0, 40) || (keyList.length ? `Key ${keyList.length + 1}` : 'Default');
         if (!key) return json({ error: 'Paste a Gemini API key first.' }, 400);
         // read optional "Remember with password" controls from the modal
         const rem = document.querySelector('#connModal .demo-rem-cb');
         const passIn = document.querySelector('#connModal .demo-rem-pass');
-        const wantSave = !!(rem && rem.checked), pass = passIn ? passIn.value : '';
+        const wantSave = !!(rem && rem.checked), pass = (passIn && passIn.value) || savedPass || '';
         if (wantSave && pass.length < 4) return json({ error: 'Choose a password of at least 4 characters to encrypt the saved key (or uncheck Remember for session-only).' }, 400);
         const chk = await checkGeminiKey(key);
         if (op !== credOp) return json(connectionPayload());
         if (!chk.ok) return json({ error: chk.error }, 400);
-        if (wantSave) {
+        const kid = randKeyId();
+        keyList = [...keyList, { id: kid, name, key }];
+        activeKeyId = kid;
+        if (wantSave || savedPass) {
           try {
-            const encRec = await encryptKey(key, pass);
-            if (op !== credOp) return json(connectionPayload());
-            await kv.put('byok/gemini', encRec);
-            if (op !== credOp) { await kv.del('byok/gemini'); savedMeta = null; return json(connectionPayload()); }
-            savedMeta = { last4: encRec.last4 };
+            await persistEncryptedKeys(pass);
+            if (op !== credOp) { await kv.del('byok/gemini'); savedMeta = null; savedPass = null; return json(connectionPayload()); }
             if (passIn) passIn.value = '';
           } catch (e) { return json({ error: (e && e.message) || 'Could not encrypt key.' }, 400); }
         } else {
           await kv.del('byok/gemini'); savedMeta = null;
         }
         if (op !== credOp) return json(connectionPayload());
-        setActiveKey(key);
+        syncActiveKey();
         dismissDemoNote(); syncDemoUi();
         return json(connectionPayload());
       }
       if (method === 'DELETE') {
         credOp++;
         const act = pendingAction; pendingAction = null;
+        const kid = url.searchParams.get('keyId') || '';
+        if (kid && (!act || act.type !== 'lock')) {
+          keyList = keyList.filter((x) => x.id !== kid);
+          if (keyList.length) {
+            if (!keyList.some((x) => x.id === activeKeyId)) activeKeyId = keyList[0].id;
+            syncActiveKey();
+            if (savedPass) await persistEncryptedKeys(savedPass).catch(() => {});
+            syncDemoUi();
+            return json(connectionPayload());
+          }
+        }
+        keyList = []; activeKeyId = null; savedPass = null;
         setActiveKey(null);
         if (!act || act.type !== 'lock') {
           await kv.del('byok/gemini'); savedMeta = null;
@@ -574,7 +640,7 @@
       lockBtn.title = 'Clear the decrypted key from memory (keeps the password-encrypted copy in this browser)';
       lockBtn.addEventListener('click', () => {
         pendingAction = { type: 'lock' };
-        const rm = act.querySelector('[data-cx=remove]');
+        const rm = row.querySelector('[data-cx=remove]');
         if (rm) rm.click();
       });
       act.appendChild(lockBtn);
