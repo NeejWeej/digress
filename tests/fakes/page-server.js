@@ -86,7 +86,8 @@
       if (method === 'GET') return json(Object.values(receipts).filter(s => s.expires > Date.now()));
       if (method === 'POST') {
         const receipt = await window.fakeShareUpload(init.body);
-        receipts[receipt.id] = {...receipt, bytes:init.body.size, title:decodeURIComponent(init.headers['X-Share-Title'])};
+        const key = init.headers['X-Share-Key'] || '';
+        receipts[receipt.id] = {...receipt, bytes:init.body.size, title:decodeURIComponent(init.headers['X-Share-Title']), ...(key ? { key } : {})};
         localStorage.setItem('fakesrv:shares', JSON.stringify(receipts));
         return json(receipt, 201);
       }

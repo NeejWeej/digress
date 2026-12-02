@@ -618,10 +618,13 @@ async function openSharedLinks(){
       list.innerHTML='<p>Total for listed shares: '+size(shares.reduce((sum,s)=>sum+s.bytes,0))+'</p>';
       for(const share of shares){
         const row=document.createElement('div');row.className='share-entry';
-        row.innerHTML='<div><strong>'+esc(share.title)+'</strong><small>'+size(share.bytes)+' · Expires '+esc(new Date(share.expires).toLocaleString())+'</small></div><button class="mbtn">Retire link</button>';
-        const button=row.querySelector('button');
-        button.onclick=()=>{
-          row.innerHTML='<div>Stop future downloads of <strong>'+esc(share.title)+'</strong>? Anyone who already imported it keeps their copy.<small>Snapshot ID: <code>'+esc(share.id)+'</code></small></div><div><button class="mbtn">Cancel</button> <button class="mbtn danger">Retire link</button></div>';
+        const url=share.key?io.sharing.viewerUrl+'#snapshot='+share.id+'.'+share.key:'';
+        row.innerHTML='<div><strong>'+esc(share.title)+'</strong><small>'+size(share.bytes)+' · Expires '+esc(new Date(share.expires).toLocaleString())+'</small></div><div class="share-actions"><button class="mbtn" data-act="copy"'+(url?'':' disabled title="This older link was created before links could be copied here."')+'>Copy link</button><button class="mbtn" data-act="retire">Retire link</button></div>';
+        const copyBtn=row.querySelector('[data-act=copy]');
+        const retireBtn=row.querySelector('[data-act=retire]');
+        if(url)copyBtn.onclick=()=>copyText(url).then(()=>toast('Link copied.')).catch(()=>showHostedLink(url,share.expires,'',true,true));
+        retireBtn.onclick=()=>{
+          row.innerHTML='<div>Stop future downloads of <strong>'+esc(share.title)+'</strong>? Anyone who already imported it keeps their copy.<small>Snapshot ID: <code>'+esc(share.id)+'</code></small></div><div class="share-actions"><button class="mbtn">Cancel</button><button class="mbtn danger">Retire link</button></div>';
           const [cancel,confirm]=row.querySelectorAll('button');
           cancel.focus();
           cancel.onclick=refresh;
@@ -686,7 +689,7 @@ async function openExport(id,branch){
       else if(f==='hosted'){
         if(!sealed)throw new Error('Snapshot is not ready.');
         setStatus('Uploading snapshot…');
-        const {id:share,expires,tracked}=await io.sharing.publish(sealed.body,branch && m.title ? m.title+' · '+title : title);
+        const {id:share,expires,tracked}=await io.sharing.publish(sealed.body,branch && m.title ? m.title+' · '+title : title,sealed.key);
         const url=publicBase+'#snapshot='+share+'.'+sealed.key;
         setStatus('Snapshot ready');
         showHostedLink(url,expires,caption,tracked);

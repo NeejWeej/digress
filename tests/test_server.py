@@ -537,7 +537,7 @@ def main():
               if (opts.method === 'DELETE' && url === 'https://storage.example/publish/'+'a'.repeat(32)
                   && opts.headers.Authorization === 'Bearer server-only-test' && opts.redirect === 'error')
                 return new Response(null, {status: ++deletes === 1 ? 404 : 204});
-              if (Object.keys(opts.headers).some(k=>k.toLowerCase()==='x-share-title')) throw new Error('private title leaked');
+              if (Object.keys(opts.headers).some(k=>k.toLowerCase()==='x-share-title'||k.toLowerCase()==='x-share-key')) throw new Error('private metadata leaked');
               if (url !== 'https://storage.example/publish' ||
                   opts.headers.Authorization !== 'Bearer server-only-test' || opts.redirect !== 'error' ||
                   opts.body.toString() !== 'opaque'.repeat(12)) throw new Error('unexpected request');
@@ -551,12 +551,14 @@ def main():
         health = req(base5, 'GET', '/api/health')[1]
         check(json.loads(health)['sharing'] == {'viewerUrl': 'https://viewer.example/reader/', 'publish': True}
               and b'server-only-test' not in health, 'health advertises only the public sharing settings')
-        st, receipt = req(base5, 'POST', '/api/share', raw=b'opaque'*12, ctype='application/octet-stream', headers={'X-Share-Title':'Notes%20%E2%98%85'})
+        share_key = 'A' * 43
+        check(req(base5, 'POST', '/api/share', raw=b'opaque'*12, ctype='application/octet-stream', headers={'X-Share-Title':'Bad', 'X-Share-Key':'not-a-key'})[0] == 400, 'invalid share key is rejected')
+        st, receipt = req(base5, 'POST', '/api/share', raw=b'opaque'*12, ctype='application/octet-stream', headers={'X-Share-Title':'Notes%20%E2%98%85', 'X-Share-Key':share_key})
         check(st == 201 and set(json.loads(receipt)) == {'id','expires'}, 'opaque upload returns a bounded public receipt')
         check(req(base5, 'POST', '/api/share', raw=b'x'*40)[0] == 415, 'upload requires an explicit binary body')
         listing = lambda: json.loads(req(base5, 'GET', '/api/share')[1])
         snap = json.loads(receipt)
-        check(listing() == [{**snap, 'bytes':72, 'title':'Notes ★'}], 'private receipt records title and encrypted size')
+        check(listing() == [{**snap, 'bytes':72, 'title':'Notes ★', 'key':share_key}], 'private receipt records title, encrypted size and key')
         check(req(base5, 'DELETE', '/api/share/'+'b'*32)[0] == 404, 'only a locally tracked share can be retired')
         target = '/api/share/'+snap['id']
         check(req(base5, 'DELETE', target)[0] == 502 and listing(), 'unconfirmed retirement preserves receipt for retry')

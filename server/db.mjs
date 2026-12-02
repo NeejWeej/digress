@@ -131,7 +131,8 @@ export function openDb(dataDir) {
 
     CREATE TABLE IF NOT EXISTS hosted_shares (
       host TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
-      bytes INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(host, id)
+      bytes INTEGER NOT NULL, expires INTEGER NOT NULL, key TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(host, id)
     );
     CREATE TABLE IF NOT EXISTS layouts (
       conv_id TEXT PRIMARY KEY,
@@ -169,6 +170,9 @@ export function openDb(dataDir) {
       INSERT INTO passages_fts(passages_fts, rowid, x) VALUES ('delete', old.rowid, old.x);
     END;
   `);
+  if (!db.prepare('PRAGMA table_info(hosted_shares)').all().some((c) => c.name === 'key')) {
+    db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
+  }
 
   // Prepared statements
   const stListMeta = db.prepare(`
@@ -657,12 +661,13 @@ export function openDb(dataDir) {
     db,
     dbPath,
     migratedCount,
-    recordShare(host, id, title, bytes, expires) {
-      db.prepare('INSERT INTO hosted_shares VALUES (?, ?, ?, ?, ?)').run(host, id, title, bytes, expires);
+    recordShare(host, id, title, bytes, expires, key = '') {
+      db.prepare('INSERT INTO hosted_shares (host, id, title, bytes, expires, key) VALUES (?, ?, ?, ?, ?, ?)').run(host, id, title, bytes, expires, key || '');
     },
     listShares(host) {
       db.prepare('DELETE FROM hosted_shares WHERE expires <= ?').run(Date.now());
-      return db.prepare('SELECT id,title,bytes,expires FROM hosted_shares WHERE host=? ORDER BY expires DESC, rowid DESC').all(host);
+      return db.prepare('SELECT id,title,bytes,expires,key FROM hosted_shares WHERE host=? ORDER BY expires DESC, rowid DESC').all(host)
+        .map(({ id, title, bytes, expires, key }) => (key ? { id, title, bytes, expires, key } : { id, title, bytes, expires }));
     },
     hasShare(host, id) {
       return !!db.prepare('SELECT 1 FROM hosted_shares WHERE host=? AND id=?').get(host, id);
