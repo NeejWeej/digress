@@ -93,7 +93,26 @@ async def main():
         await pg.evaluate("document.querySelector('.pane[data-tid=b1]').style.flex = '0 0 480px'"); await frames(pg, 3)
         bx = await pg.evaluate(BOXES, 'b1')
         check('a 480px pane: the tools and the window controls are on one row', abs(bx['win']['cy'] - bx['act']['cy']) < 4, [bx['win']['cy'], bx['act']['cy']])
-        await pg.evaluate("document.querySelector('.pane[data-tid=b1]').style.flex = ''")
+        # across intermediate widths (with and without .hasprev), window controls stay pinned to the top-right of the title row
+        sweep = []
+        for has_prev in (False, True):
+            await pg.evaluate(f"document.querySelector('.pane[data-tid=b1]').classList.toggle('hasprev', {'true' if has_prev else 'false'})")
+            for w in (380, 425, 450, 470, 480, 520):
+                await pg.evaluate(f"document.querySelector('.pane[data-tid=b1]').style.flex = '0 0 {w}px'"); await frames(pg, 2)
+                b2 = await pg.evaluate(BOXES, 'b1')
+                on_title_row = b2['title']['y'] - 4 <= b2['win']['cy'] <= b2['title']['b'] + 4
+                at_right = abs(b2['pane']['r'] - b2['win']['r']) <= 16
+                above_or_same = b2['win']['cy'] <= b2['act']['cy'] + 4
+                if not (on_title_row and at_right and above_or_same):
+                    sweep.append((has_prev, w, b2))
+        await pg.evaluate("const p = document.querySelector('.pane[data-tid=b1]'); p.classList.remove('hasprev'); p.style.flex = ''"); await frames(pg, 2)
+        check('every pane width (380–520px, with/without hasprev) keeps window controls pinned top-right', not sweep, sweep[:2])
+        icons = await pg.evaluate("""() => { const p = document.querySelector('.pane[data-tid=b1]');
+          const c = p.querySelector('[data-act=collapse] path'), m = p.querySelector('[data-act=zout] path'), z = p.querySelector('.pzoom');
+          return {collapse: c && c.getAttribute('d'), minus: m && m.getAttribute('d'), border: parseFloat(getComputedStyle(z).borderTopWidth) || 0,
+            zSvg: p.querySelector('.pzoom .ib svg').getBoundingClientRect().width, winSvg: p.querySelector('.ph-win .ib svg').getBoundingClientRect().width} }""")
+        check('collapse icon differs from zoom minus, and zoom is a compact bordered pill',
+              icons['collapse'] and icons['minus'] and icons['collapse'] != icons['minus'] and icons['border'] > 0 and icons['zSvg'] < icons['winSvg'], icons)
         menu = await pane_menu(pg, 'b1')
         rows = await pg.evaluate(ROWS, 'b1')
         acts = [r['act'] or r['cls'] for r in rows]
