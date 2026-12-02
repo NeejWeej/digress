@@ -58,6 +58,7 @@ export function createDoc() {
   const save = (...a) => app.save(...a);
   const setConv = (...a) => app.setConv(...a);
   const setView = (...a) => app.setView(...a);
+  const matchQuote = (...a) => app.matchQuote(...a);
   const showQuote = (...a) => app.showQuote(...a);
   const toast = (...a) => app.toast(...a);
   const updateHeader = (...a) => app.updateHeader(...a);
@@ -288,14 +289,14 @@ async function docReady(){if(state.conv&&state.conv.doc&&docState)await docState
 function docPaneEl(){
   const el=document.createElement('section');el.className='pane docpane';el.dataset.tid='doc';
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span><span class="docico">${ic('doc')}</span><div class="ph-main"><div class="ph-title"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div>${paneMenu(
+    <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><button class="ib" data-act="jsearch" title="Search this document">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div>${paneMenu(
       pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.'))}</div>
     ${paneWin('Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source).')}</div>
     <div class="pb"><div class="docwrap"></div></div>
-    <div class="jumpw"><div class="jump"><button class="ib js" data-act="jsearch" title="Search this document">${ic('search')}</button><button class="ib jm" data-act="jmark" title="Mark where you got up to">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button></div></div>
+    <div class="jumpw"><div class="jump"><button class="ib jm" data-act="jmark" title="Mark where you got up to">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
     <div class="rail-label"><span class="docico">${ic('doc')}</span><span class="rl"></span></div>`;
   const pb=el.querySelector('.pb');
-  pb.addEventListener('scroll',()=>{invalidate('wires-soon');updateJump(el);trackDocPage();noteDocSpot()},{passive:true});
+  pb.addEventListener('scroll',()=>{invalidate('wires-soon');updateJump(el,true);trackDocPage();noteDocSpot()},{passive:true});
   if(docView.ro)docView.ro.disconnect();clearTimeout(docView.sharpT);docView.sharpT=0;
   docView.ro=new ResizeObserver(()=>{
     // a text document re-wraps the moment its width changes (another pane closed, the sidebar went): the same scroll
@@ -364,7 +365,9 @@ function renderDocPane(force){
     const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs});
     docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
     b.__parts=parts;
-    for(const link of document.querySelectorAll('a.pref[data-part]'))labelPartLink(link);
+    const sections=collectDocSections(b);
+    docState.sections=sections;b.__sections=sections;
+    for(const link of document.querySelectorAll('a.pref[data-part],a.pref[data-doccite]'))labelPartLink(link);
     articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
     articleBar(wrap,b);
     el.querySelector('.pb').scrollTop=st;
@@ -372,7 +375,7 @@ function renderDocPane(force){
     // the text reflows with the pane's width: put the mark back on its character
     let mt=0;new ResizeObserver(()=>{clearTimeout(mt);mt=setTimeout(()=>{if(b.isConnected&&docMark())placeMark()},150)}).observe(b);
   }
-  updateDocHeader();invalidate('wires-soon');
+  updateDocHeader();requestAnimationFrame(()=>updateJump(el));invalidate('wires-soon');
 }
 /* Laying the pages out at a new size (a zoom, a new width: focus, a neighbour collapsing, the window).
    The first time (a new document) the page boxes are made. After that they're resized where they are: each page's
@@ -887,30 +890,110 @@ async function goToPage(n,quote){
   }
   requestAnimationFrame(async()=>{await scrollDocToPage(n);revealPane('doc')});
 }
+function safeHttpUrl(u){
+  if(typeof u!=='string')return '';
+  const s=u.trim();
+  return /^https?:\/\//i.test(s)?s:'';
+}
+function headingInfo(h){
+  let url='';
+  const clone=h.cloneNode(true);
+  for(const a of [...clone.querySelectorAll('a[href]')]){
+    const tx=a.textContent.trim();
+    if(!url&&(tx==='#'||tx==='¶'||!tx))url=safeHttpUrl(a.getAttribute('href'));
+    if(tx==='#'||tx==='¶')a.remove();
+  }
+  return {title:clone.textContent.replace(/\s+/g,' ').trim(),url};
+}
+function collectDocSections(body){
+  const hs=[...body.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+  if(!hs.length)return [];
+  const skipFirstH1=hs.length>1&&hs[0].tagName==='H1'&&hs.slice(1).every(h=>h.tagName!=='H1');
+  let num=0;
+  return hs.map((el,i)=>{
+    const {title,url}=headingInfo(el);
+    return {el,num:skipFirstH1&&i===0?0:++num,title,url};
+  });
+}
+function partBounds(body,part){
+  const parts=body?.__parts;
+  const start=parts?.[part-1]?.target;
+  if(!start?.isConnected)return null;
+  let end=null;
+  for(let i=part;i<parts.length;i++){
+    const t=parts[i]?.target;
+    if(t?.isConnected&&t!==start){end=t;break}
+  }
+  return [start,end];
+}
+function sectionForNode(sections,node){
+  if(!sections?.length||!node)return null;
+  let found=null;
+  for(const sec of sections){
+    if(sec.el===node||(sec.el.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING))found=sec;
+    else break;
+  }
+  return found;
+}
+function resolveDocCite(part,cite){
+  const doc=docState?.key===state.conv?.id?docState:null;
+  const body=paneEls.get('doc')?.querySelector('.docbody');
+  const sections=body?.__sections||doc?.sections||[];
+  let node=null;
+  if(body&&cite){
+    const bounds=part?partBounds(body,part):null;
+    const r=(bounds&&matchQuote(body,cite,{exact:true,unique:true,within:bounds}))
+      ||matchQuote(body,cite,{exact:true,unique:true});
+    if(r)node=r.startContainer;
+  }
+  if(!node&&body&&part)node=body.__parts?.[part-1]?.target||null;
+  const sec=node?sectionForNode(sections,node):null;
+  const partInfo=part?doc?.partLabels?.[part-1]:null;
+  const preview=!cite&&part?(partInfo?.preview||(doc?.pages?.[part-1]&&plain(doc.pages[part-1].trimStart().split('\n',1)[0]))):'';
+  const docUrl=safeHttpUrl(state.conv?.doc?.source);
+  if(sec){
+    if(sec.num>0)return {label:`§ ${sec.num}`,loc:sec.title?`§ ${sec.num} · ${sec.title}`:`§ ${sec.num}`,url:sec.url||docUrl,quote:cite||'',preview:preview||''};
+    return {label:'doc',loc:sec.title||state.conv?.doc?.name||'Document',url:sec.url||docUrl,quote:cite||'',preview:preview||''};
+  }
+  if(part){
+    const heading=partInfo?.heading||'';
+    return {label:`§ ${part}`,loc:heading?`§ ${part} · ${heading}`:`Part ${part}`,url:docUrl,quote:cite||'',preview:preview||''};
+  }
+  return {label:'doc',loc:state.conv?.doc?.name||'Document',url:docUrl,quote:cite||'',preview:''};
+}
 async function goToDocPart(part,quote){
   openDocPane();await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el)return;
   revealPane('doc');
   const body=el.querySelector('.docbody'),pb=el.querySelector('.pb');if(!body||!pb)return;
   rememberSpot(el);
+  if(quote&&part){
+    const bounds=partBounds(body,part);
+    if(bounds&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE,within:bounds}))return;
+  }
   if(quote&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
   const target=body.__parts?.[part-1]?.target;
   if(target?.isConnected){
     pb.scrollBy({top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/screenScale(body)-pb.clientHeight*READ_LINE,behavior:'smooth'});
   }else toast('Couldn’t locate this passage in the document.');
 }
+function findEarlierHit(fromMid,quote){
+  if(!state.conv||!quote||!fromMid)return null;
+  const from=state.conv.msgs[fromMid];if(!from)return null;
+  const prior=[];let stop=false;
+  ThreadOps.walk(state.conv,from.thread,m=>{if(stop)return;if(m.id===fromMid){stop=true;return}prior.push(m)});
+  const ws=quoteWords(quote);if(ws.length<2)return null;
+  const re=quoteRe(ws);
+  for(const m of [...prior].reverse()){
+    if(m.role!=='assistant'&&m.role!=='user'&&m.role!=='note')continue;
+    if(re.test(String(m.content||'').toLowerCase())||re.test(plain(m.content||'').toLowerCase()))return m;
+  }
+  return null;
+}
 function goToEarlier(fromMid,quote){
   if(!state.conv||!quote)return;
   const from=state.conv.msgs[fromMid];if(!from)return;
-  const prior=[];let stop=false;
-  ThreadOps.walk(state.conv,from.thread,m=>{if(stop)return;if(m.id===fromMid){stop=true;return}prior.push(m)});
-  const ws=quoteWords(quote);if(ws.length<2)return;
-  const re=quoteRe(ws);
-  let hit=null;
-  for(const m of [...prior].reverse()){
-    if(m.role!=='assistant'&&m.role!=='user'&&m.role!=='note')continue;
-    if(re.test(String(m.content||'').toLowerCase())||re.test(plain(m.content||'').toLowerCase())){hit=m;break}
-  }
+  const hit=findEarlierHit(fromMid,quote);
   if(!hit){toast('Couldn’t find that earlier passage.');return}
   const same=hit.thread===from.thread;
   if(state.conv.ui.view==='canvas'){markBack();
@@ -949,20 +1032,34 @@ async function revealDocAnchor(t,quiet){
   });
 }
 function labelPartLink(link){
-  const {part,cite}=link.dataset;
-  if(!part)return;
-  const doc=docState?.key===state.conv?.id?docState:null;
-  const i=Number(part)-1,info=doc?.partLabels?.[i];
-  // A closed document has no rendered blocks yet; its first source line still
-  // gives a bare citation a useful label without drawing the whole document.
-  const preview=cite||info?.preview||(doc?.pages?.[i]&&plain(doc.pages[i].trimStart().split('\n',1)[0]));
-
-  const label=cite?'“'+trunc(plain(cite),44)+'”':trunc(info?.heading||preview,44);
-  if(!label)return;
-  // CSS supplies the visible label; stored message selections still count "[part N]".
-  link.dataset.label=label;
-  const title=cite?'Show “'+cite+'”':(info?.heading?info.heading+' · ':'')+(preview||'');
-  link.title=title;link.setAttribute('aria-label',title);
+  const {part,doccite,cite}=link.dataset;
+  if(!part&&!doccite)return;
+  const info=resolveDocCite(+(part||0),cite||'');
+  if(!info.label)return;
+  // CSS supplies the visible label; stored message selections still count "[part N]" / "[doc]".
+  link.dataset.label=info.label;
+  const aria=cite?`${info.loc}: “${cite}”`:(info.preview?`${info.loc} · ${info.preview}`:info.loc);
+  link.removeAttribute('title');link.setAttribute('aria-label',aria);
+}
+function citeInfo(link){
+  if(!link)return null;
+  const {part,doccite,page,earlier,cite}=link.dataset;
+  if(earlier){
+    const msg=link.closest('.msg'),hit=msg&&findEarlierHit(msg.dataset.mid,cite||'');
+    const th=hit&&state.conv?.threads?.[hit.thread];
+    const loc=hit?(hit.thread==='main'?'Earlier in Main thread':`Earlier in ${th?.title||'earlier branch'}`):'Earlier in conversation';
+    return {loc,quote:cite||'',url:'',preview:''};
+  }
+  if(part||doccite)return resolveDocCite(+(part||0),cite||'');
+  if(page){
+    const n=+page,doc=docState?.key===state.conv?.id?docState:null;
+    let sec='';
+    if(doc?.outline?.length){
+      for(const item of doc.outline){if(item.page&&item.page<=n)sec=item.title;else if(item.page>n)break}
+    }
+    return {loc:sec?`p. ${n} · ${sec}`:`p. ${n}`,quote:cite||'',url:safeHttpUrl(state.conv?.doc?.source),preview:''};
+  }
+  return null;
 }
 function linkPages(root,opts){
   // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
@@ -986,7 +1083,7 @@ function linkPages(root,opts){
   const hits=[];let n;while((n=w.nextNode())){re.lastIndex=0;if(re.test(n.nodeValue))hits.push(n)}
   for(const node of hits){
     const s=node.nodeValue,frag=document.createDocumentFragment();let last=0,m;re.lastIndex=0;
-    const mk=(text,attrs,title)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.title=title;if(attrs.part)labelPartLink(a);return a};
+    const mk=(text,attrs,aria)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.setAttribute('aria-label',aria);if(attrs.part||attrs.doccite)labelPartLink(a);return a};
     while((m=re.exec(s))){
       frag.append(s.slice(last,m.index));
       const c=m[0];
@@ -1994,7 +2091,7 @@ window.addEventListener('message',async e=>{
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
+    sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,

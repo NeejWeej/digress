@@ -141,15 +141,16 @@ function buildFoot(f,m){
 }
 // a chip under a reply for each branch off it (the only way into a branch about the whole reply, which has no
 // highlight to click); the same in a pane and in a canvas card
+function makeBranchChip(t){
+  const b=document.createElement('span');b.className='bchip'+(t.resolved?' res':'');b.dataset.tid=t.id;b.style.setProperty('--c',color(t));
+  b.innerHTML=`<span class="n">${branchNum(t)}</span><span class="bt"></span><button class="bx" data-delb="${esc(t.id)}" title="Delete this branch and everything branched from it">${ic('trash')}</button>`;
+  b.querySelector('.bt').textContent=t.title;b.title=`Open branch ${branchNum(t)}`+(t.alt?', what followed this reply until it was moved out':t.anchorDiagram?', about this diagram':t.anchorText?`, from “${trunc(t.anchorText,120)}”`:', about the whole reply');
+  return b;
+}
 function branchChips(mid){
-  const bs=[...shownOn(mid),...movedOn(mid)];if(!bs.length)return null;
+  const bs=[...shownOn(mid).filter(t=>!t.anchorDiagram),...movedOn(mid)];if(!bs.length)return null;
   const wrap=document.createElement('div');wrap.className='bchips';
-  for(const t of bs){
-    const b=document.createElement('span');b.className='bchip'+(t.resolved?' res':'');b.dataset.tid=t.id;b.style.setProperty('--c',color(t));
-    b.innerHTML=`<span class="n">${branchNum(t)}</span><span class="bt"></span><button class="bx" data-delb="${esc(t.id)}" title="Delete this branch and everything branched from it">${ic('trash')}</button>`;
-    b.querySelector('.bt').textContent=t.title;b.title=`Open branch ${branchNum(t)}`+(t.alt?', what followed this reply until it was moved out':t.anchorText?`, from “${trunc(t.anchorText,120)}”`:', about the whole reply');
-    wrap.appendChild(b);
-  }
+  for(const t of bs)wrap.appendChild(makeBranchChip(t));
   return wrap;
 }
 // While a reply is being written: a shimmering line saying what it's doing now (with the time so far) and,
@@ -244,7 +245,7 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
+    <div class="ph-act"><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
       ?pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
@@ -256,7 +257,7 @@ function paneEl(tid){
         +pmSep+pmi(`data-delb="${esc(tid)}"`,'trash','Delete branch','With everything branched from it','Delete this branch and everything branched from it','dz'))}</div>
     ${paneWin(isMain?'Close the main thread’s pane. Main thread, under Branches in the sidebar, brings it back.':'Close this pane. Branches open under it stay open; the branch stays saved.')}</div>
     <div class="pb"><div class="msgs"></div></div>
-    <div class="jumpw"><div class="jback"><button class="jb-go" data-act="jback" title="Return to where you were reading before you jumped here">${ic('jprev')}Back to where you were</button><button class="jb-x" data-act="jbackx" title="Dismiss">${ic('x')}</button></div><div class="jump"><button class="ib js" data-act="jsearch" title="Search this thread">${ic('search')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
+    <div class="jumpw"><div class="jback"><button class="jb-go" data-act="jback" title="Return to where you were reading before you jumped here">${ic('jprev')}Back to where you were</button><button class="jb-x" data-act="jbackx" title="Dismiss">${ic('x')}</button></div></div>
     ${isMain?'':`<div class="tk"><div class="tkb"><span class="tkl">Takeaway to parent</span><input placeholder="Optional: what to focus on" autocomplete="off"><button class="go" title="Generate 2–4 takeaway bullets and add them to the end of the parent thread">Add</button><button class="ib" data-act="take" title="Cancel">${ic('x')}</button></div></div>`}
     <form class="composer"><div class="cbox"><textarea rows="1"></textarea><button class="sendb" type="submit"></button></div></form>
     <div class="rail-label"><span class="dot"></span><span class="rl"></span></div>`;
@@ -277,7 +278,12 @@ function paneEl(tid){
   title.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();title.blur()}});
   title.addEventListener('blur',()=>{if(title.contentEditable!=='true')return;title.contentEditable='false';const v=title.textContent.trim();if(v&&T(tid)){const ch=v!==T(tid).title;T(tid).title=v;if(ch)T(tid).titleKept=true;delete T(tid).autoTitle;refreshAnchorsFor(tid);invalidate('map');save()}});
   const pb=el.querySelector('.pb');
-  pb.addEventListener('scroll',()=>{wiresSoon();updateJump(el);notePaneSpot(el)},{passive:true});
+  const jb=el.querySelector('.jback');
+  if(jb){
+    jb.addEventListener('mouseenter',()=>clearTimeout(el.__pillT));
+    jb.addEventListener('mouseleave',()=>{if(el.classList.contains('backpill')){clearTimeout(el.__pillT);el.__pillT=setTimeout(()=>el.classList.remove('backpill'),1200)}});
+  }
+  pb.addEventListener('scroll',()=>{wiresSoon();updateJump(el,true);notePaneSpot(el)},{passive:true});
   paneRO.observe(pb);
   paneEls.set(tid,el);originRO.observe(el);return el;
 }
@@ -422,16 +428,17 @@ function holdPaneSpot(el,s,ms=1200){
 // a conversation just opened (its panes built afresh, at their ends): each pane back to where this window last was;
 // one with no spot kept is held at its end while it's laid out (math and diagrams render after it's built and would
 // otherwise leave it short of the end, the newest reply partly out of sight)
-function restorePaneSpots(){
+function restorePaneSpots(atTop){
   const u=state.conv&&state.conv.ui;if(!u||u.view!=='panes')return;
   const ps=u.pspot||{};
   for(const k of Object.keys(ps))if(!u.open.includes(k)||!ps[k]||!ps[k].mid)delete ps[k];
   for(const tid of u.open){
     const el=paneEls.get(tid);if(tid==='doc'||!el)continue;
-    if(isCollapsed(tid)){el.__wantSpot=ps[tid]||{bottom:true};continue}
+    if(isCollapsed(tid)){el.__wantSpot=ps[tid]||(atTop?null:{bottom:true});continue}
     if(ps[tid]&&holdPaneSpot(el,ps[tid]))continue;
-    delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end
-    holdPaneSpot(el,{bottom:true});
+    delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end (or top on fresh share/import)
+    if(atTop){const pb=el.querySelector('.pb');if(pb)pb.scrollTop=0;updateJump(el)}
+    else holdPaneSpot(el,{bottom:true});
   }
   if(u.pspot&&!Object.keys(u.pspot).length)delete u.pspot;
 }
@@ -446,15 +453,22 @@ const paneRO=new ResizeObserver(es=>{for(const e of es){
     if(sp.bottom||!now||(now.mid===sp.mid&&Math.abs(now.i-sp.i)<=3))putPaneSpot(el,sp)}
   pb.__tw=w;
 }});
-function updateJump(el){
+function updateJump(el,fromScroll){
   const pb=el.querySelector('.pb');if(!pb)return;
   el.classList.toggle('away',pb.scrollHeight-pb.scrollTop-pb.clientHeight>100);
+  el.classList.toggle('scrolled',pb.scrollTop>100);
+  if(fromScroll){el.classList.add('jshow');clearTimeout(el.__jshowT);el.__jshowT=setTimeout(()=>el.classList.remove('jshow'),2200)}
   if(el.__prev!=null&&Math.abs(pb.scrollTop-el.__prev)<40&&!el.__jumping){el.__prev=null;el.classList.remove('hasprev','backpill')}
 }
 // pill: also float a "Back to where you were" pill over the pane (a jump within the thread you're reading, which
 // would otherwise leave you only the small ↩ button to find your way back)
 function rememberSpot(pe,pill){
-  const pb=pe.querySelector('.pb');pe.__prev=pb.scrollTop;pe.classList.add('hasprev');if(pill)pe.classList.add('backpill');
+  const pb=pe.querySelector('.pb');pe.__prev=pb.scrollTop;pe.classList.add('hasprev');
+  clearTimeout(pe.__pillT);
+  if(pill){
+    pe.classList.add('backpill');
+    pe.__pillT=setTimeout(()=>{if(pe.isConnected&&!pe.querySelector('.jback:hover'))pe.classList.remove('backpill')},3000);
+  }
   // A quick return can finish scrolling while the initial jump is still guarded.
   clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},900);
 }
@@ -519,7 +533,7 @@ function updateHeader(tid){
       if(via===tid)return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where this branch starts in ${name}`)}">${label}</button>`;
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(t.anchorText,70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}`;
-  }else o.innerHTML=brCount(tid,nb);
+  }else o.innerHTML=brCount(tid,nb,tid==='main'&&!!state.conv.doc);
   const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
   const f=el.querySelector('[data-act="focus"]');const on=isFocused(tid);f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=tid==='main'?'Main':t.title;
@@ -1139,6 +1153,6 @@ function wires(){
 
 
   return {
-    msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

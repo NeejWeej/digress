@@ -81,7 +81,7 @@ async def main():
         spot = await follow()
         await pg.locator(sel + ' .jb-x').click()
         check('x hides the pill but leaves the small return button', not await pill.is_visible()
-              and await pg.locator(sel + ' .jump .jp').is_visible())
+              and await pg.locator(sel + ' .pjump .jp').is_visible())
         await pb.evaluate("(p,y)=>p.scrollTo({top:y,behavior:'instant'})", spot)
         await pg.wait_for_function("!document.querySelector('.pane[data-tid=main]').classList.contains('hasprev')")
 

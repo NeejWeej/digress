@@ -101,7 +101,7 @@ initMediaListeners();
 const {
   CARDS, KS, loadCards, putCard, dropCard, cardsSyncChanged, syncCardsUI, cardsOn,
   inInbox, convInfo, cardsChoice, cardsAfterReply, makeCardsFor, suggestCard,
-  openCards, closeCards, showQuote, renderCards, markCardButtons,
+  openCards, closeCards, showQuote, matchQuote, renderCards, markCardButtons,
 } = createCards();
 
 /* ---------- modals & panels (web/js/modals.js) ---------- */
@@ -130,7 +130,21 @@ const {
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
 function applyAnchors(root,m){
-  for(const t of shownOn(m.id))if(t.anchorText)wrapText(root,t.anchorText,t);
+  const byDiag=new Map();
+  for(const t of shownOn(m.id)){
+    if(t.anchorDiagram){let arr=byDiag.get(t.anchorDiagram);if(!arr){arr=[];byDiag.set(t.anchorDiagram,arr)}arr.push(t)}
+    else if(t.anchorText)wrapText(root,t.anchorText,t);
+  }
+  if(byDiag.size){
+    const boxes=root.querySelectorAll('.wg-box,.wg-away');
+    for(const [k,ts] of byDiag){
+      const box=boxes[k-1];if(!box)continue;
+      const old=box.querySelector(':scope>.wg-bchips');if(old)old.remove();
+      const wrap=document.createElement('div');wrap.className='bchips wg-bchips';
+      for(const t of ts)wrap.appendChild(makeBranchChip(t));
+      box.appendChild(wrap);
+    }
+  }
 }
 // Anchor offset measurement (textWalker, nonWs, flatLen, charPos) lives in ./anchors.js.
 function wrapText(root,needle,t,opts){
@@ -186,7 +200,7 @@ function wrapText(root,needle,t,opts){
 /* ---------- panes (web/js/panes.js) ---------- */
 const PANES_MOD = createPanes();
 const {
-  msgKey, openUsage, closeUsage, buildFoot, branchChips, streamInto,
+  msgKey, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
@@ -220,7 +234,7 @@ const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
-  sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
+  sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip,
@@ -601,7 +615,7 @@ async function leaveOk(){
   if(!j||!j.dirty||!j.failed||!conv||isBlank(conv))return true;
   return new Promise(ok=>askConfirm('This change isn’t saved yet','The last change to this conversation couldn’t be saved (no connection?). It’s still trying. If you leave now, the change is lost.',()=>ok(true),{ok:'Leave anyway',cancel:'Stay',onCancel:()=>ok(false)}));
 }
-async function openConv(id){
+async function openConv(id,o={}){
   if(conv&&conv.id===id)return;
   await io.ready;
   if(!await leaveOk())return;
@@ -636,7 +650,7 @@ async function openConv(id){
   }catch(e){console.warn('layout not loaded',e)}}
   if(conv&&conv.id===id)return;
   clearHit();
-  setConv(data);
+  setConv(data,o);
   if(conv.trashed)toast(`This conversation is in the trash: it’s deleted for good in ${trashLeft(conv)} day${trashLeft(conv)>1?'s':''}.`,{label:'Restore',fn:()=>restoreConv(id)});
 }
 async function flushNow(c=conv){
@@ -661,7 +675,7 @@ async function deleteConv(id){
 function setConv(c,o={}){
   const prev=conv;
   if(prev&&prev!==c){flushPaneSpots();flushDocSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
-  clearHere();   // "You were here" belongs to this conversation's canvas visit
+  clearHere();closeCitePop();   // "You were here" belongs to this conversation's canvas visit
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
   if(prev&&prev!==c){
@@ -690,7 +704,7 @@ function setConv(c,o={}){
   else jobOf(conv,true);
   closeViews();syncViewsUI();
   applyConvLlm();showInUrl();resumeRuns();syncSkillT();
-  restorePaneSpots();
+  restorePaneSpots(o.atTop);
 }
 // The address names the open conversation (#c=ID) once it's saved, so a window can be opened, reloaded or
 // bookmarked straight to it. replaceState: switching conversations doesn't add Back steps.
@@ -944,15 +958,20 @@ document.addEventListener('click',e=>{
       return;
     }
     e.preventDefault();
-    clearHit();   // the last citation's highlight goes, even when this one falls back to its page
-    if(pref.dataset.earlier){const msg=pref.closest('.msg');if(msg)goToEarlier(msg.dataset.mid,pref.dataset.cite||'')}
-    else if(pref.dataset.part||pref.dataset.doccite)goToDocPart(+(pref.dataset.part||0),pref.dataset.cite||'');
-    else goToPage(+pref.dataset.page,pref.dataset.cite||'');
+    if(citeSuppressClick===pref&&Date.now()-citeSuppressAt<600){citeSuppressClick=null;return}
+    jumpPref(pref);
     return;
   }
   if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
   const tf=e.target.closest('[data-tfold]');if(tf){e.stopPropagation();toggleTreeFold(tf.dataset.tfold);return}
-  const md=e.target.closest('[data-mapdoc]');if(md){if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();revealPane('doc')}return}
+  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();revealPane('doc')}return}
+  const ph=e.target.closest('.pane:not(.rail)>.ph');
+  if(ph&&matchMedia('(max-width:760px)').matches){
+    const pane=ph.parentElement;
+    if(pane.classList.contains('hfold')||(!e.target.closest('button,a,input,[contenteditable="true"],.sdot,.pgrip,.pmenu,.ph-act,.ph-win')&&!pane.classList.contains('dragging'))){
+      pane.classList.toggle('hfold');wiresSoon();return;
+    }
+  }
   const rs=e.target.closest('[data-resolve]');if(rs){e.stopPropagation();toggleResolved(rs.dataset.resolve);return}
   const mz=e.target.closest('.mm-bar [data-mmz]');if(mz){e.stopPropagation();mmAct(mz);return}
   let cnode=e.target.closest('.cnode');
@@ -999,10 +1018,11 @@ document.addEventListener('click',e=>{
       case 'newfromdoc':newFromDoc();break;
       case 'back':revealAnchor(tid);break;
       case 'export':openExport(conv.id,tid==='main'?undefined:tid);break;
-      case 'jend':{const pb=pane.querySelector('.pb');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
+      case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
+      case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
       case 'jsearch':openPalette('','thread',tid);break;
       case 'jmark':markButton(act);break;
-      case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m)pb.scrollTo({top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'});break}
+      case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m){rememberSpot(pane,true);pb.scrollTo({top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'})}break}
       case 'jprev':case 'jback':{const pb=pane.querySelector('.pb');if(pane.__prev!=null)pb.scrollTo({top:pane.__prev,behavior:'smooth'});pane.__prev=null;pane.classList.remove('hasprev','backpill');break}
       case 'jbackx':pane.classList.remove('backpill');break;
       case 'zin':stepPaneZoom(tid,1);break;
@@ -1104,6 +1124,7 @@ const tipbox=$('#tipbox');let tipFor=null,tipTimer=0;
 function hideTip(){clearTimeout(tipTimer);tipbox.classList.remove('show');tipFor=null}
 // the element whose tooltip applies at this point (converts title= to data-tip= so the browser's own tooltip stays away)
 function tipTarget(from){
+  if(from&&from.closest('a.pref:not([data-fcid])'))return null;   // citations have their own rich hover card
   const el=from&&from.closest('[title],[data-tip]');if(!el)return null;
   if(el.hasAttribute('title')){const t=el.getAttribute('title');el.removeAttribute('title');if(t)el.dataset.tip=t;else delete el.dataset.tip}
   if(!el.dataset.tip)return null;
@@ -1134,6 +1155,92 @@ for(const t of ['mousedown','pointerdown'])document.addEventListener(t,()=>{tipH
 for(const t of ['pointerup','pointercancel','mouseup'])addEventListener(t,()=>{tipHeld=false},true);
 document.addEventListener('scroll',hideTip,true);
 document.addEventListener('mouseleave',hideTip);
+
+/* ---------- citation hover card (desktop hover + touch long-press) ---------- */
+const citePop=document.createElement('div');citePop.className='citepop';citePop.id='citepop';citePop.setAttribute('role','tooltip');document.body.appendChild(citePop);
+const CITE_HOLD_MS=400;
+let citeFor=null,citePinned=false,citeShowT=0,citeHideT=0,citeHoldT=0,citeHoldPt=null,citeSuppressClick=null,citeSuppressAt=0;
+function closeCitePop(){
+  clearTimeout(citeShowT);clearTimeout(citeHideT);citeShowT=0;citeHideT=0;
+  const was=citePop.classList.contains('show');
+  citePop.classList.remove('show','pinned');citeFor=null;citePinned=false;
+  return was;
+}
+function jumpPref(pref){
+  closeCitePop();
+  clearHit();   // the last citation's highlight goes, even when this one falls back to its page
+  if(pref.dataset.earlier){const msg=pref.closest('.msg');if(msg)goToEarlier(msg.dataset.mid,pref.dataset.cite||'')}
+  else if(pref.dataset.part||pref.dataset.doccite)goToDocPart(+(pref.dataset.part||0),pref.dataset.cite||'');
+  else goToPage(+pref.dataset.page,pref.dataset.cite||'');
+}
+function showCitePop(el,pinned=false){
+  if(!el||!el.isConnected)return;
+  const info=citeInfo(el);if(!info)return;
+  clearTimeout(citeShowT);clearTimeout(citeHideT);citeShowT=0;citeHideT=0;hideTip();
+  citeFor=el;citePinned=pinned;
+  citePop.replaceChildren();
+  const head=document.createElement('div');head.className='cp-head';
+  const loc=document.createElement('span');loc.className='cp-loc';loc.textContent=info.loc;
+  head.appendChild(loc);
+  if(info.url){
+    const ext=document.createElement('a');ext.className='cp-ext';ext.href=info.url;
+    ext.target='_blank';ext.rel='noopener noreferrer';ext.textContent='↗';
+    ext.setAttribute('aria-label','Open source link');
+    head.appendChild(ext);
+  }
+  citePop.appendChild(head);
+  const bodyText=info.quote?`“${info.quote}”`:info.preview;
+  if(bodyText){
+    const q=document.createElement('div');q.className=info.quote?'cp-quote':'cp-prev';
+    q.textContent=bodyText;
+    citePop.appendChild(q);
+  }
+  citePop.classList.toggle('pinned',pinned);
+  citePop.classList.add('show');
+  const r=el.getBoundingClientRect(),w=citePop.offsetWidth,h=citePop.offsetHeight;
+  let top=r.bottom+8;if(top+h>innerHeight-8)top=r.top-h-8;
+  const left=Math.min(Math.max(8,r.left+r.width/2-w/2),innerWidth-w-8);
+  citePop.style.left=left+'px';citePop.style.top=Math.max(8,top)+'px';
+}
+document.addEventListener('mouseover',e=>{
+  if(tipHeld||e.buttons||citePinned)return;
+  if(e.target.closest('.citepop')){clearTimeout(citeHideT);citeHideT=0;return}
+  const pref=e.target.closest('a.pref:not([data-fcid])');
+  if(pref){
+    clearTimeout(citeHideT);citeHideT=0;
+    if(pref===citeFor&&citePop.classList.contains('show'))return;
+    clearTimeout(citeShowT);citeShowT=setTimeout(()=>showCitePop(pref,false),150);
+    return;
+  }
+  if(citeFor||citeShowT){
+    clearTimeout(citeShowT);citeShowT=0;
+    clearTimeout(citeHideT);citeHideT=setTimeout(()=>{if(!citePinned)closeCitePop()},180);
+  }
+});
+citePop.addEventListener('pointerenter',()=>{clearTimeout(citeHideT);citeHideT=0});
+citePop.addEventListener('pointerleave',()=>{if(!citePinned){clearTimeout(citeHideT);citeHideT=setTimeout(()=>{if(!citePinned)closeCitePop()},180)}});
+citePop.addEventListener('click',e=>{
+  if(e.target.closest('a.cp-ext')){e.stopPropagation();closeCitePop();return}
+  e.stopPropagation();
+  if(citeFor)jumpPref(citeFor);
+});
+document.addEventListener('pointerdown',e=>{
+  if(citePop.classList.contains('show')&&!e.target.closest('.citepop')&&!e.target.closest('a.pref:not([data-fcid])'))closeCitePop();
+  if(e.pointerType==='touch'){
+    const pref=e.target.closest('a.pref:not([data-fcid])');
+    if(pref){
+      clearTimeout(citeHoldT);citeHoldPt=[e.clientX,e.clientY];
+      citeHoldT=setTimeout(()=>{citeHoldT=0;citeSuppressClick=pref;citeSuppressAt=Date.now();showCitePop(pref,true)},CITE_HOLD_MS);
+    }
+  }
+},true);
+document.addEventListener('pointermove',e=>{
+  if(citeHoldT&&citeHoldPt&&Math.hypot(e.clientX-citeHoldPt[0],e.clientY-citeHoldPt[1])>8){clearTimeout(citeHoldT);citeHoldT=0;citeHoldPt=null}
+},true);
+for(const t of ['pointerup','pointercancel'])addEventListener(t,()=>{clearTimeout(citeHoldT);citeHoldT=0;citeHoldPt=null},true);
+document.addEventListener('scroll',e=>{if(citePop.classList.contains('show')&&!citePop.contains(e.target))closeCitePop()},true);
+document.addEventListener('mouseleave',()=>{if(!citePinned)closeCitePop()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&citePop.classList.contains('show')){closeCitePop();e.stopPropagation();e.preventDefault()}},true);
 
 /* ---------- top bar ---------- */
 $('#tSide').innerHTML=ic('side');$('#logo').innerHTML=`<svg class="i logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5C8 16 12 12 15 4.8"/><path class="a" d="M10.6 13.7c3-.4 5.7.3 8.9 2"/><path class="a" d="M15.2 14c1.1-1.6 2.7-2.6 5-3.1"/><circle class="fi" cx="15.2" cy="4.3" r="1.9"/><circle class="fa" cx="19.8" cy="15.9" r="1.7"/><circle class="fa" cx="20.4" cy="10.5" r="1.4"/></svg>`;   // the Digress mark (web/icon.svg)
@@ -1205,6 +1312,7 @@ function closeTopmost(){
   if(moreMenu.classList.contains('open')){closeMore();return true}
   const vw=$('#cvViews');if(vw&&vw.classList.contains('open')){closeViews();return true}
   if(SIDEBAR_MOD.brPop){closeBrList();return true}
+  if(closeCitePop())return true;
   if(closeRailStack())return true;
   if(closePaneMenu())return true;
   if(closeReplyMenu())return true;
@@ -1572,7 +1680,7 @@ Object.assign(app, {
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, rememberSpot, renderMermaid,
-  setConv, setView, showQuote, updateHeader, updateJump, wrapText,
+  setConv, setView, showQuote, matchQuote, citeInfo, updateHeader, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotNow, docThumbUrl, docView,

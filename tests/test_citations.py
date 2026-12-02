@@ -25,6 +25,8 @@ FAKE_LLM = """window.fakeLLM = {
       reply = 'Exact [p. 1 "differentiable dictionary lookup"] and missing [p. 1 "nonexistent phantom phrase"].';
     } else if (txt.includes('CITE_MD')) {
       reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here. General context [part 2]. Two claims [part 2 "use the **same order** each time"] [part 2 "the verdict can flip as $T$ grows"]. Loss [part 2 "The loss function $\\\\ell$ used to pretrain language models is **cross-entropy**"].';
+    } else if (txt.includes('CITE_DUP')) {
+      reply = 'Intro [part 1 "opening setup sentence"]. First copy [part 1 "shared interference phrase here"]. Second [part 2 "unique second section detail"].';
     } else if (txt.includes('SEED_MAIN')) {
       reply = 'Remember the epistemic boundary between source and tutor when studying.';
     } else if (txt.includes('CITE_EARLIER')) {
@@ -90,6 +92,15 @@ async def main():
         await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
         await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref').length === 2")
 
+        # Hover PDF citation -> rich hover card shows page + exact quote, no #tipbox
+        await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(0).hover()
+        await soon(pg, "() => document.querySelector('#citepop.show')")
+        pdf_pop = await pg.evaluate("() => ({ loc: document.querySelector('#citepop .cp-loc')?.textContent || '', quote: document.querySelector('#citepop .cp-quote')?.textContent || '', tip: document.querySelector('#tipbox')?.classList.contains('show') })")
+        check('PDF hover card shows page and exact quote without #tipbox',
+              pdf_pop['loc'].startswith('p. 1') and 'differentiable dictionary lookup' in pdf_pop['quote'] and not pdf_pop['tip'], pdf_pop)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        check('Esc closes citation hover card', not await pg.evaluate("document.querySelector('#citepop').classList.contains('show')"))
+
         # Click exact-match PDF citation
         await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(0).click()
         await soon(pg, "() => typeof CSS !== 'undefined' && CSS.highlights && CSS.highlights.has('digress-hit')")
@@ -125,8 +136,8 @@ async def main():
         await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
         await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 5")
         cited = pg.locator('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')
-        assert await cited.nth(0).get_attribute('data-label') == '“quantum tunnel barrier”'
-        assert await cited.nth(1).get_attribute('data-label') == 'First section'
+        assert await cited.nth(0).get_attribute('data-label') == '§ 2'
+        assert await cited.nth(1).get_attribute('data-label') == '§ 1'
         assert await cited.nth(1).text_content() == '[part 2]'
         await cited.nth(1).click()
         await pg.wait_for_function('''()=>{const body=document.querySelector('.docbody'),pb=body.closest('.pb');
@@ -139,8 +150,8 @@ async def main():
 
         # Markdown formatting inside a source quote must not leak the raw citation
         # into the reply or merge two independent destinations from the same part.
-        for index, label, words in [(2, '“use the same order each time”', 'same order'),
-                                    (3, '“the verdict can flip as T grows”', 'verdict can flip')]:
+        for index, label, words in [(2, '§ 2', 'same order'),
+                                    (3, '§ 2', 'verdict can flip')]:
             link = cited.nth(index)
             assert await link.text_content() == '[part 2]' and await link.get_attribute('data-label') == label
             await link.click()
@@ -158,6 +169,57 @@ async def main():
           && range.cloneContents().querySelector('.katex'))""")
         await pg.keyboard.press('Escape')
 
+        # 3b. Duplicate quote across parts (part-scoped matching), H1 title skipping, heading permalink & touch long-press
+        await pg.locator('#newDoc').click()
+        dup_doc = ("# Article Title\n\nThis is the opening setup sentence before any subsection.\n\n"
+                   "## First Topic[#](https://example.com/post#first)\n\n"
+                   "Here the shared interference phrase here appears once in part one.\n\n"
+                   + "Padding text for part one. " * 135
+                   + "\n\n## Second Topic[#](https://example.com/post#second)\n\n"
+                   "In part two the shared interference phrase here repeats once, and the shared interference phrase here repeats again, plus a unique second section detail.\n\n"
+                   + "Trailing text. " * 60)
+        await pg.locator('#docPaste').fill(dup_doc)
+        await pg.locator('#docName').fill('Dup Article')
+        await pg.locator('#docGo').click()
+        await soon(pg, "() => (document.querySelector('.docpane .docbody')?.textContent || '').includes('Article Title')")
+        await pg.locator('.pane[data-tid="main"] textarea').fill('CITE_DUP')
+        await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
+        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref[data-part]').length === 3")
+        dup_links = pg.locator('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')
+        labels = [await dup_links.nth(i).get_attribute('data-label') for i in range(3)]
+        check('H1 title skipped: intro is [doc], subsections are § 1 and § 2', labels == ['doc', '§ 1', '§ 2'], labels)
+        # Clicking the duplicate phrase cited in part 1 highlights the part 1 match
+        await dup_links.nth(1).click()
+        await soon(pg, "() => CSS.highlights.has('digress-hit')")
+        hit_text = await pg.evaluate("() => [...(CSS.highlights.get('digress-hit') || [])].map(r => r.toString()).join('')")
+        check('part-scoped quote highlights unique match in part 1 despite repeats in part 2',
+              'shared interference phrase here' in hit_text, hit_text)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        # Hovering shows section title, quote, and permalink
+        await pg.mouse.move(10, 10); await frames(pg)
+        await dup_links.nth(1).hover()
+        await soon(pg, "() => document.querySelector('#citepop.show')")
+        md_pop = await pg.evaluate("() => ({ loc: document.querySelector('#citepop .cp-loc')?.textContent || '', quote: document.querySelector('#citepop .cp-quote')?.textContent || '', href: document.querySelector('#citepop a.cp-ext')?.getAttribute('href') || '' })")
+        check('Markdown hover card shows § N · Heading, quote, and heading permalink',
+              md_pop['loc'] == '§ 1 · First Topic' and 'shared interference phrase here' in md_pop['quote'] and md_pop['href'] == 'https://example.com/post#first', md_pop)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        # Touch long-press opens pinned hover card without jumping
+        await pg.evaluate("""() => {
+          const a = document.querySelectorAll('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')[2];
+          const r = a.getBoundingClientRect();
+          a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 4, clientY: r.top + 4 }));
+        }""")
+        await soon(pg, "() => document.querySelector('#citepop.show.pinned')")
+        await pg.evaluate("""() => {
+          const a = document.querySelectorAll('.pane[data-tid="main"] .msg.assistant a.pref[data-part]')[2];
+          a.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+          a.click();
+        }""")
+        await frames(pg)
+        check('touch long-press opens pinned card and suppresses synthetic jump click',
+              await pg.evaluate("() => document.querySelector('#citepop').classList.contains('show') && !CSS.highlights.has('digress-hit')"))
+        await pg.keyboard.press('Escape'); await frames(pg)
+
         # 4. Earlier-message citation across a branch chain + Back chip
         await pg.locator('#newConv').click(); await frames(pg)
         await pg.locator('.pane[data-tid="main"] textarea').fill('SEED_MAIN')
@@ -170,6 +232,11 @@ async def main():
         await branch_pane.locator('textarea').fill('CITE_EARLIER')
         await branch_pane.locator('textarea').press('Enter')
         await soon(pg, "() => document.querySelectorAll('.pane:not([data-tid=\"main\"]) .msg.assistant a.pref[data-earlier]').length === 1")
+        await branch_pane.locator('.msg.assistant a.pref[data-earlier]').hover()
+        await soon(pg, "() => document.querySelector('#citepop.show')")
+        ear_pop = await pg.evaluate("() => ({ loc: document.querySelector('#citepop .cp-loc')?.textContent || '', quote: document.querySelector('#citepop .cp-quote')?.textContent || '' })")
+        check('[earlier] hover card shows thread name and quote',
+              'Main thread' in ear_pop['loc'] and 'epistemic boundary' in ear_pop['quote'], ear_pop)
         await branch_pane.locator('.msg.assistant a.pref[data-earlier]').click()
         await soon(pg, "() => CSS.highlights.has('digress-hit') && document.querySelector('#backChip').classList.contains('show')")
         check('[earlier "…"] jumps to ancestor message, highlights it, and shows Back chip', True)

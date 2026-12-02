@@ -368,24 +368,14 @@ export function createCards() {
     return null;
   }
 
-  function showQuote(root, scroller, quote, scale, opts = {}) {
-    if (!root || !scroller) return false;
+  function matchQuote(root, quote, opts = {}) {
+    if (!root || !quote) return null;
     // A verbatim source quote can contain TeX whose rendered glyphs have different text.
     const sourceMath = opts.exact && (quote.includes('$') || quote.includes('\\(') || quote.includes('\\['));
     const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg'), true, sourceMath);
+    if (!nodes.length) return null;
     const low = text.toLowerCase(), ws = quoteWords(quote);
-    if (ws.length < (opts.exact ? 2 : 3)) return false;
-    let from = -1, to = -1;
-    const re = new RegExp(quoteRe(ws).source, 'gu'), matches = [...low.matchAll(re)];
-    if (opts.exact) {
-      if (!matches.length || (opts.unique && matches.length !== 1)) return false;
-      from = matches[0].index; to = from + matches[0][0].length;
-    } else if (matches.length) {
-      from = matches[0].index; to = from + matches[0][0].length;
-    } else {
-      const k = Math.min(6, ws.length), a = low.match(quoteRe(ws.slice(0, k))), b = low.match(quoteRe(ws.slice(-k)));
-      if (a && b && b.index >= a.index) { from = a.index; to = b.index + b[0].length; } else return false;
-    }
+    if (ws.length < (opts.exact ? 2 : 3)) return null;
     const at = (o, end) => {
       let lo = 0, hi = nodes.length - 1;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nodes[mid][1] <= o) lo = mid; else hi = mid - 1; }
@@ -393,8 +383,36 @@ export function createCards() {
       // An endpoint inside source TeX selects the complete typeset expression.
       return [node, node.nodeType === 1 ? (end ? node.childNodes.length : 0) : o - start + (end ? 1 : 0)];
     };
+    const re = new RegExp(quoteRe(ws).source, 'gu');
+    let matches = [...low.matchAll(re)];
+    if (opts.within) {
+      const [startEl, endEl] = opts.within;
+      matches = matches.filter((m) => {
+        const [node] = at(m.index);
+        if (startEl && node !== startEl && !(startEl.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+        if (endEl && !(endEl.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING)) return false;
+        return true;
+      });
+    }
+    let from = -1, to = -1;
+    if (opts.exact) {
+      if (!matches.length || (opts.unique && matches.length !== 1)) return null;
+      from = matches[0].index; to = from + matches[0][0].length;
+    } else if (matches.length) {
+      from = matches[0].index; to = from + matches[0][0].length;
+    } else if (!opts.within) {
+      const k = Math.min(6, ws.length), a = low.match(quoteRe(ws.slice(0, k))), b = low.match(quoteRe(ws.slice(-k)));
+      if (a && b && b.index >= a.index) { from = a.index; to = b.index + b[0].length; } else return null;
+    } else return null;
     const r = document.createRange(), [a, ao] = at(from), [b, bo] = at(to - 1, true);
     r.setStart(a, ao); r.setEnd(b, bo);
+    return r;
+  }
+
+  function showQuote(root, scroller, quote, scale, opts = {}) {
+    if (!root || !scroller) return false;
+    const r = matchQuote(root, quote, opts);
+    if (!r) return false;
     const rr = r.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
     scroller.scrollBy({ top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
     clearHit();
@@ -882,6 +900,6 @@ export function createCards() {
   return {
     CARDS, KS, loadCards, putCard, dropCard, cardsSyncChanged, syncCardsUI, cardsOn, dueCards,
     inInbox, cardHeld, convInfo, cardsChoice, cardsAfterReply, makeCardsFor, suggestCard,
-    openCards, closeCards, hideBackToReview, showQuote, findQuote, renderCards, markCardButtons,
+    openCards, closeCards, hideBackToReview, showQuote, matchQuote, findQuote, renderCards, markCardButtons,
   };
 }
