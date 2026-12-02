@@ -91,7 +91,9 @@ const THINKING = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', ma
 export function requestBody({ system, contents, effort, web, session, final }, withEffort, withSearch) {
   const body = { contents, generationConfig: { maxOutputTokens: MAX_OUTPUT } };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
-  if (withEffort && THINKING[effort]) body.generationConfig.thinkingConfig = { thinkingLevel: THINKING[effort] };
+  // includeThoughts: true lets Google stream thought chunks right away instead of holding HTTP headers silent
+  // for the entire thinking phase (which otherwise trips WAIT_MS on deep reasoning models like Gemini 4 Neon).
+  if (withEffort) body.generationConfig.thinkingConfig = { includeThoughts: true, ...(THINKING[effort] ? { thinkingLevel: THINKING[effort] } : {}) };
   const tools = [...(session ? toolDecls(session) : []), ...(web && withSearch ? [{ googleSearch: {} }] : [])];
   if (tools.length) body.tools = tools;
   if (session) body.toolConfig = { functionCallingConfig: { mode: final ? 'NONE' : 'AUTO' } };   // the tool loop ran out of rounds: answer from what was read

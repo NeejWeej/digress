@@ -60,6 +60,10 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
     one: (s) => `<skill name="${s.name}">\n${s.body}\n</skill>`,
   },
 
+  // Linked folder background (v1) and folder-as-project sources instructions (v2).
+  folderPreamble: (folder, text) => `<folder-background name="${folder}">\nThe learner set this shared background for every conversation in the “${folder}” folder. Keep it in mind across your replies:\n\n${text}\n</folder-background>`,
+  folderSources: (folder) => `Folder sources: this conversation is in the “${folder}” folder, and the learner enabled access to its other conversations and documents as read-only references. You have list_folder, search_folder, and read_source (they share your reading-tool call budget). Use them when the learner asks about other material in this folder or when checking a related note or document helps; don't guess what another chat or document says. Every search_folder or read_source result gives you a link target (like #ref=...). When you rely on another conversation or document in this folder, cite it inline as a Markdown link using that exact link target, e.g. [Guyton Ch. 9, p. 12](#ref=...) or [Frank–Starling · Afterload](#ref=...).`,
+
   // Put before the first question of a branch, saying what it's about. `quote` is the passage as a
   // Markdown quote (each line starting with "> ").
   branch: {

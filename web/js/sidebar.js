@@ -263,7 +263,8 @@ function renderConvList(){
   for(const c of active)if(c.folder&&shown(c)){if(!byF.has(c.folder))byF.set(c.folder,[]);byF.get(c.folder).push(c)}
   for(const name of folderNames(active)){const cs=byF.get(name);if(!cs)continue;
     const g=document.createElement('div');g.className='fgrp'+(folderFolded.has(name)?' ffolded':'');g.dataset.folder=name;
-    g.innerHTML=`<div class="citem fhd" data-ftog title="Fold or unfold this folder"><span class="chev">${$('#archToggle .chev').innerHTML}</span><span class="fic">${ic('folder')}</span><span class="t"></span>${folderPrompt(name)?`<span class="fpmark" title="New chats here start with this folder’s own prompt">${ic('tune')}</span>`:''}<span class="fcount">${cs.length}</span><span class="acts"><button class="ib" data-fchat title="New chat in this folder${folderPrompt(name)?', starting with its prompt':''}">${ic('plus')}</button><button class="ib${folderPrompt(name)?' on':''}" data-fprompt title="${folderPrompt(name)?'Edit the prompt new chats here start with':'Give new chats in this folder a prompt of their own to start with'}">${ic('tune')}</button><button class="ib" data-fren title="Rename this folder">${ic('edit')}</button><button class="ib dz" data-fdrop title="Remove this folder: its conversations go back to the list (nothing is deleted)">${ic('x')}</button></span></div><div class="fbody"></div>`;
+    const fSet=folderHasSettings(name),fTip=folderSettingsTip(name);
+    g.innerHTML=`<div class="citem fhd" data-ftog title="Fold or unfold this folder"><span class="chev">${$('#archToggle .chev').innerHTML}</span><span class="fic">${ic('folder')}</span><span class="t"></span>${fSet?`<span class="fpmark" title="${esc(fTip)}">${ic('tune')}</span>`:''}<span class="fcount">${cs.length}</span><span class="acts"><button class="ib" data-fchat title="New chat in this folder${folderPrompt(name)?', starting with its prompt':''}">${ic('plus')}</button><button class="ib" data-fadd title="Add documents (PDF, Markdown, text) to this folder">${ic('doc')}</button><button class="ib${fSet?' on':''}" data-fprompt title="${esc(fSet?fTip:'Folder settings: background, folder sources, and prompt for new chats')}">${ic('tune')}</button><button class="ib" data-fren title="Rename this folder">${ic('edit')}</button><button class="ib dz" data-fdrop title="Remove this folder: its conversations go back to the list (nothing is deleted)">${ic('x')}</button></span></div><div class="fbody"></div>`;
     g.querySelector('.t').textContent=name;g.querySelector('.fhd').setAttribute('aria-expanded',String(!folderFolded.has(name)));
     const body=g.querySelector('.fbody');for(const c of cs)body.appendChild(row(c,c.pinned?`<span class="pmark" title="Pinned">${ic('pin')}</span>`:''));
     fl.appendChild(g);
@@ -303,14 +304,32 @@ async function setFolder(id,name){const f=sameFolder(cleanFolder(name));await se
   if(f&&folderFolded.has(f))toggleFolder(f);   // filing into a folded one opens it, so you see where it went
   setStatus(f?`Moved to “${f}”`:'Taken out of its folder');if(f)offerFolderPrompt(f,[id])}
 // rename or remove a folder: every conversation in it (archived and trashed too, so none is left behind in the old name)
-/* A folder's prompt (CUSTOM.prompts.folders: {name: text}) is where its new chats start: a new chat in the folder gets
-   a copy as its own system prompt (state.conv.system). Nothing follows it after that: editing it changes no conversation, and
-   one moved in is asked whether to switch (kept as it is unless the reader says so). */
+/* Folder settings live in CUSTOM.prompts:
+   - folders: {name: text} — prompt copied into new chats as their own system prompt (never linked afterwards).
+   - folderMeta: {name: {preamble?: text, sources?: boolean}} — linked background added after the tutor prompt for
+     every chat in the folder, and whether chats here can search/read the folder's other chats and documents. */
 const folderPrompts=()=>((CUSTOM.prompts&&CUSTOM.prompts.folders)||{});
 const folderPrompt=(f)=>{const m=folderPrompts(),k=f&&Object.keys(m).find(n=>n.toLowerCase()===f.toLowerCase());return k?m[k]:''};
-async function setFolderPrompt(f,v,from){const m={...folderPrompts()};
-  for(const k of Object.keys(m))if(k.toLowerCase()===f.toLowerCase()||(from&&k.toLowerCase()===from.toLowerCase()))delete m[k];
-  v=String(v||'').trim();if(v)m[f]=v;await savePrompts({folders:Object.keys(m).length?m:null})}
+const folderMetas=()=>((CUSTOM.prompts&&CUSTOM.prompts.folderMeta)||{});
+const folderMetaFor=(f)=>{const m=folderMetas(),k=f&&Object.keys(m).find(n=>n.toLowerCase()===f.toLowerCase());const v=k&&m[k]&&typeof m[k]==='object'?m[k]:{};return {preamble:typeof v.preamble==='string'?v.preamble:'',sources:!!v.sources}};
+const folderHasSettings=(f)=>{const fm=folderMetaFor(f);return !!(folderPrompt(f).trim()||fm.preamble.trim()||fm.sources)};
+const folderSettingsTip=(f)=>{const fm=folderMetaFor(f),p=[];if(fm.preamble.trim())p.push('shared background');if(fm.sources)p.push('folder sources on');if(folderPrompt(f).trim())p.push('prompt for new chats');return p.length?`Folder settings: ${p.join(', ')}`:'Folder settings'};
+async function setFolderSettings(f,{prompt,preamble,sources},from){
+  const fm={...folderPrompts()},mm={...folderMetas()};
+  const del=(obj)=>{for(const k of Object.keys(obj))if(k.toLowerCase()===f.toLowerCase()||(from&&k.toLowerCase()===from.toLowerCase()))delete obj[k]};
+  if(prompt!==undefined){del(fm);const v=String(prompt||'').trim();if(v)fm[f]=v}
+  if(preamble!==undefined||sources!==undefined){
+    const cur=folderMetaFor(from||f);del(mm);
+    const p=preamble!==undefined?String(preamble||'').trim():cur.preamble.trim();
+    const s=sources!==undefined?!!sources:!!cur.sources;
+    const rec={};if(p)rec.preamble=p;if(s)rec.sources=true;
+    if(Object.keys(rec).length)mm[f]=rec;
+  }
+  const patch={};
+  if(prompt!==undefined)patch.folders=Object.keys(fm).length?fm:null;
+  if(preamble!==undefined||sources!==undefined)patch.folderMeta=Object.keys(mm).length?mm:null;
+  await savePrompts(patch);
+}
 const convSys=(id)=>{const c=state.conv&&state.conv.id===id?state.conv:state.convList.find(x=>x.id===id);return ((c&&typeof c.system==='string'&&c.system.trim())||defaultSys()).trim()};
 // conversations just moved into a folder with a prompt: switch to it? Keeping theirs is the default (Cancel, Esc)
 function offerFolderPrompt(f,ids){const p=folderPrompt(f).trim();if(!p)return;
@@ -321,11 +340,43 @@ function offerFolderPrompt(f,ids){const p=folderPrompt(f).trim();if(!p)return;
       setStatus(one?'It uses the folder’s prompt now':`${n} conversations use the folder’s prompt now`)},
     {ok:'Use the folder’s',cancel:one?'Keep its own':'Keep their own',kind:'primary'});
   $('#mBody .fpview pre').textContent=p}
-function editFolderPrompt(f){const cur=folderPrompt(f);
-  askConfirm(`Prompt for new chats in “${f}”`,`<p class="ppnote">A new chat started in this folder begins with this as its system prompt (it becomes that chat’s own, so you can still change it there). Conversations already in the folder keep theirs. Leave it empty to start new chats with your default.</p><textarea class="pptext" id="fSysEd" rows="10" spellcheck="false"></textarea>`,
-    async()=>{const v=$('#fSysEd').value.trim();try{await setFolderPrompt(f,v)}catch(e){toast(e.message||'It couldn’t be saved.');return}convListSig='';renderConvList();setStatus(v?'Folder prompt saved':'New chats here start with your default')},
-    {ok:'Save',kind:'primary'});
-  const ta=$('#fSysEd');ta.value=cur;ta.placeholder=defaultSys();setTimeout(()=>ta.focus(),30)}
+function editFolderPrompt(f){
+  const cur=folderPrompt(f),meta=folderMetaFor(f),PRE_WARN=4000;
+  askConfirm(`Folder settings · “${f}”`,
+    `<label class="fplbl" for="fPreEd">Background for every chat in this folder</label>`+
+    `<p class="ppnote">Added after the tutor’s prompt for every conversation here, linked live: editing it updates every chat in this folder from its next reply. Keep it short — instructions and context, not reference documents.</p>`+
+    `<textarea class="pptext" id="fPreEd" rows="6" spellcheck="false" placeholder="e.g. Studying for the MCAT cardio unit; I know basic physics and chemistry."></textarea>`+
+    `<p class="fpre-warn" id="fPreWarn" hidden></p>`+
+    `<label class="fsrc-row"><input type="checkbox" id="fSrcOn"><span><b>Let chats reference other chats and documents in this folder</b><small>Gives the model read-only tools to list, search, and read passages from sibling chats and documents here, with clickable citations.</small></span></label>`+
+    `<details class="fpadv"${cur?' open':''}><summary>Advanced: prompt for new chats${cur?' (set)':''}</summary>`+
+    `<p class="ppnote">Replaces the tutor’s system prompt for new chats started in this folder (copied into each new chat; conversations already here keep theirs). Leave empty to use your default.</p>`+
+    `<textarea class="pptext" id="fSysEd" rows="8" spellcheck="false"></textarea></details>`,
+    async()=>{
+      const pre=$('#fPreEd').value.trim(),src=!!$('#fSrcOn').checked,v=$('#fSysEd').value.trim();
+      try{await setFolderSettings(f,{prompt:v,preamble:pre,sources:src})}catch(e){toast(e.message||'It couldn’t be saved.');return}
+      convListSig='';renderConvList();
+      setStatus(pre||src||v?'Folder settings saved':'Folder settings cleared');
+    },
+    {ok:'Save',kind:'primary',wide:true});
+  const preEl=$('#fPreEd'),warnEl=$('#fPreWarn'),srcEl=$('#fSrcOn'),ta=$('#fSysEd');
+  preEl.value=meta.preamble;srcEl.checked=meta.sources;ta.value=cur;ta.placeholder=defaultSys();
+  const checkWarn=()=>{const n=preEl.value.trim().length;warnEl.hidden=n<=PRE_WARN;if(n>PRE_WARN)warnEl.textContent=`This background is ${n.toLocaleString()} characters — it’s sent with every question in this folder. Consider keeping it brief and putting reference material in documents instead.`};
+  preEl.addEventListener('input',checkWarn);checkWarn();
+  setTimeout(()=>(cur&&!meta.preamble?ta:preEl).focus(),30);
+}
+function pickFilesForFolder(f){
+  let inp=$('#folderFilePick');
+  if(!inp){inp=document.createElement('input');inp.type='file';inp.id='folderFilePick';inp.multiple=true;inp.accept='.pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain';inp.hidden=true;document.body.appendChild(inp)}
+  inp.value='';
+  inp.onchange=()=>{const files=[...(inp.files||[])];if(files.length)app.addFilesToFolder(f,files)};
+  inp.click();
+}
+(()=>{
+  const fl=$('#flist');if(!fl)return;
+  fl.addEventListener('dragover',e=>{const g=e.target.closest('.fgrp');if(!g||!e.dataTransfer||![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();e.stopPropagation();g.classList.add('fdrop')});
+  fl.addEventListener('dragleave',e=>{const g=e.target.closest('.fgrp');if(g&&!g.contains(e.relatedTarget))g.classList.remove('fdrop')});
+  fl.addEventListener('drop',e=>{const g=e.target.closest('.fgrp');if(!g||!e.dataTransfer||!e.dataTransfer.files||!e.dataTransfer.files.length)return;e.preventDefault();e.stopPropagation();g.classList.remove('fdrop');app.addFilesToFolder(g.dataset.folder,e.dataTransfer.files)});
+})();
 async function newChatIn(f){if(!await leaveOk())return;app.BACK.length=0;renderBack();
   const c=newConv();c.folder=f;const p=folderPrompt(f).trim();if(p&&p!==defaultSys().trim())c.system=p;
   if(folderFolded.has(f)){folderFolded.delete(f);try{localStorage.setItem('digress:ffold',JSON.stringify([...folderFolded]))}catch(e){}}
@@ -333,7 +384,17 @@ async function newChatIn(f){if(!await leaveOk())return;app.BACK.length=0;renderB
   if(innerWidth<760)$('#app').classList.remove('sideopen');
   setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus()},30)}
 async function refileFolder(from,to){const ids=allConvMeta().filter(c=>c.folder===from).map(c=>c.id);
-  const fp=folderPrompt(from);if(fp||to)try{if(to){if(fp&&!folderPrompt(to))await setFolderPrompt(to,fp,from);else if(fp)await setFolderPrompt(from,'')}else if(fp)await setFolderPrompt(from,'')}catch(e){console.warn(e)}
+  const fp=folderPrompt(from),fm=folderMetaFor(from),hasMeta=!!(fm.preamble.trim()||fm.sources);
+  if(fp||hasMeta||to)try{
+    if(to){
+      const toMeta=folderMetaFor(to),toHasMeta=!!(toMeta.preamble.trim()||toMeta.sources);
+      const nextP=fp&&!folderPrompt(to)?fp:undefined;
+      const nextPre=hasMeta&&!toHasMeta?fm.preamble:undefined;
+      const nextSrc=hasMeta&&!toHasMeta?fm.sources:undefined;
+      if(nextP!==undefined||nextPre!==undefined)await setFolderSettings(to,{prompt:nextP,preamble:nextPre,sources:nextSrc},from);
+      if(fp&&nextP===undefined||hasMeta&&nextPre===undefined)await setFolderSettings(from,{prompt:fp&&nextP===undefined?'':undefined,preamble:hasMeta&&nextPre===undefined?'':undefined,sources:hasMeta&&nextPre===undefined?false:undefined});
+    }else if(fp||hasMeta)await setFolderSettings(from,{prompt:fp?'':undefined,preamble:hasMeta?'':undefined,sources:hasMeta?false:undefined});
+  }catch(e){console.warn(e)}
   const wasFolded=folderFolded.has(from);folderFolded.delete(from);if(to&&wasFolded)folderFolded.add(to);try{localStorage.setItem('digress:ffold',JSON.stringify([...folderFolded]))}catch(e){}
   for(const id of ids)await setConvFlag(id,{folder:to||''});return ids.length}
 function renameFolder(g){const name=g.dataset.folder,hd=g.querySelector('.fhd'),t=hd.querySelector('.t');
@@ -345,7 +406,9 @@ function renameFolder(g){const name=g.dataset.folder,hd=g.querySelector('.fhd'),
   inp.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();end(true)}else if(e.key==='Escape'){e.preventDefault();end(false)}};
   inp.onblur=()=>end(true);inp.onclick=e=>e.stopPropagation();inp.onpointerdown=e=>e.stopPropagation()}
 function dropFolder(name){const n=allConvMeta().filter(c=>c.folder===name&&!c.trashed).length;
-  askConfirm('Remove this folder?',`<b>${esc(name)}</b> goes, and its ${n} conversation${n===1?'':'s'} go${n===1?'es':''} back to the list. Nothing is deleted${folderPrompt(name)?'; its prompt for new chats goes, and the conversations keep the prompts they have':''}.`,async()=>{await refileFolder(name,'');setStatus('Folder removed')},{ok:'Remove folder',kind:'primary'})}
+  const hasP=!!folderPrompt(name).trim(),fm=folderMetaFor(name),hasM=!!(fm.preamble.trim()||fm.sources);
+  const extra=hasP?'; its prompt for new chats goes, and the conversations keep the prompts they have'+(hasM?' (its shared background and folder-source setting go too)':''):hasM?'; its folder settings go too':'';
+  askConfirm('Remove this folder?',`<b>${esc(name)}</b> goes, and its ${n} conversation${n===1?'':'s'} go${n===1?'es':''} back to the list. Nothing is deleted${extra}.`,async()=>{await refileFolder(name,'');setStatus('Folder removed')},{ok:'Remove folder',kind:'primary'})}
 // the menu from a row's folder button: the folders there are, a new one, or out of the one it's in
 function openFolderMenu(btn,id){
   let menu=$('#folderMenu');if(!menu){menu=document.createElement('div');menu.className='thmenu';menu.id='folderMenu';menu.setAttribute('role','menu');document.body.appendChild(menu);
@@ -513,6 +576,6 @@ async function openPinnedBranch(cid,tid){
 
 
   return {
-    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, editFolderPrompt, newChatIn, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
   };
 }

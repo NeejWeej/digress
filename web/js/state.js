@@ -1,7 +1,7 @@
 // Shared client state, constants, DOM/icon/thread helpers, and cross-module action registry.
 // Imported by every UI subsystem under web/js/ so modules stay decoupled without large callback bags.
 import {
-  defaultSysOf, sysPromptOf, convSkillsOf, skillsPromptOf, fullSysOf,
+  defaultSysOf, sysPromptOf, convSkillsOf, skillsPromptOf, folderMetaOf, folderPreambleOf, folderSourcesOf, fullSysOf,
 } from './context.js';
 
 /* ---------- constants & icons ---------- */
@@ -125,6 +125,9 @@ export const fullSys = (c) => fullSysOf(c, CUSTOM, PROMPTS);
 export const quickList = () => (CUSTOM.prompts.quick && CUSTOM.prompts.quick.length ? CUSTOM.prompts.quick : PROMPTS.quick);
 export const convSkills = (c) => convSkillsOf(c, CUSTOM);
 export const skillsPrompt = (c) => skillsPromptOf(c, CUSTOM, PROMPTS);
+export const folderMeta = (f) => folderMetaOf(f, CUSTOM);
+export const folderPreamble = (c) => folderPreambleOf(c, CUSTOM, PROMPTS);
+export const folderSources = (c) => folderSourcesOf(c, CUSTOM);
 
 /* ---------- shared mutable runtime state ---------- */
 export const io = { llm: null, store: null, layout: null, index: null, files: null, cards: null, ready: null };

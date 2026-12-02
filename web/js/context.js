@@ -6,6 +6,7 @@ import { trunc } from './text.js';
 export const DOC_BUDGET = 200000;   // characters of document text per request (~50k tokens)
 export const DOC_FIRST = 3;         // with the document tools: pages always given up front when a document is too long to send whole
 export const DOC_TOOL_NAMES = ['search', 'read_pages', 'view_page'];
+export const FOLDER_TOOL_NAMES = ['list_folder', 'search_folder', 'read_source'];
 
 export const isDocBranch = (t) => !!t && t.anchorMsg === 'DOC';
 export const isClipBranch = (t) => !!t && t.anchorMsg === 'CLIP';
@@ -22,7 +23,20 @@ export function skillsPromptOf(c, custom, prompts) {
   const s = convSkillsOf(c, custom);
   return s.length ? '\n\n' + prompts.skills.intro + '\n\n' + s.map(prompts.skills.one).join('\n\n') : '';
 }
-export const fullSysOf = (c, custom, prompts) => sysPromptOf(c, custom, prompts) + '\n\n' + prompts.howDigress + skillsPromptOf(c, custom, prompts);
+export function folderMetaOf(folder, custom) {
+  const m = (custom && custom.prompts && custom.prompts.folderMeta) || {};
+  const k = folder && Object.keys(m).find(n => n.toLowerCase() === folder.toLowerCase());
+  const v = k && m[k] && typeof m[k] === 'object' ? m[k] : {};
+  return { preamble: typeof v.preamble === 'string' ? v.preamble : '', sources: !!v.sources };
+}
+export function folderPreambleOf(c, custom, prompts) {
+  if (!c || !c.folder || !prompts || !prompts.folderPreamble) return '';
+  const text = folderMetaOf(c.folder, custom).preamble.trim();
+  return text ? '\n\n' + prompts.folderPreamble(c.folder, text) : '';
+}
+export const folderSourcesOf = (c, custom) => !!(c && c.folder && folderMetaOf(c.folder, custom).sources);
+export const folderToolsOf = (conv, custom, io, o) => folderSourcesOf(conv, custom) && io && io.llm && io.llm.supportsTools && !(o && o.tools === false) ? FOLDER_TOOL_NAMES : [];
+export const fullSysOf = (c, custom, prompts) => sysPromptOf(c, custom, prompts) + '\n\n' + prompts.howDigress + skillsPromptOf(c, custom, prompts) + folderPreambleOf(c, custom, prompts);
 
 export const pageText = (docState, i) => {
   const t = docState.pages[i], pdf = docState.kind === 'pdf';
@@ -283,8 +297,9 @@ export function buildContext(env, tid, excludeMid, opts) {
     push(m.role, parts);
   });
   while (out.length && out[0].role !== 'user') out.shift();
-  // the same for every thread and question in this conversation (the prompt cache): the system prompt, its skills, the document
-  const base = fullSysOf(conv, custom, prompts);
+  // the same for every thread and question in this conversation (the prompt cache): the system prompt, its skills, folder background, folder sources note, the document
+  const fTools = folderToolsOf(conv, custom, io, opts);
+  const base = fullSysOf(conv, custom, prompts) + (fTools.length && prompts.folderSources ? '\n\n' + prompts.folderSources(conv.folder) : '');
   let system = base, docSeen = null;
   if (out.length && conv.doc) {
     const last = out[out.length - 1];
@@ -292,7 +307,7 @@ export function buildContext(env, tid, excludeMid, opts) {
     system = base + '\n\n' + pre.text;
     docSeen = pre.docSeen;
   }
-  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...cardToolOf(conv, io, opts)];
+  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...fTools, ...cardToolOf(conv, io, opts)];
   if (lists.length && canLookup) names.push('list_sources');
   // Callers that execute tools can collect the snapshot. The preview and provider messages contain only the markers.
   const snapshot = opts?.captureSources && canLookup && lists.length ? { sourceLists: lists } : {};

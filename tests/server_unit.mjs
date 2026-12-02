@@ -300,4 +300,35 @@ test('db: putDoc index changes only the passages that changed', () => {
   }
 });
 
+test('db: folder-scoped search and getDocPages reassemble indexed pages', () => {
+  const dir = makeTempDir();
+  try {
+    const db = openDb(dir);
+    db.saveConv('c1', { id: 'c1', title: 'Cardio 1', folder: 'Cardio', threads: {}, msgs: {} });
+    db.saveConv('c2', { id: 'c2', title: 'Physics 1', folder: 'Physics', threads: {}, msgs: {} });
+    db.putDoc('index', 'c1', {
+      id: 'c1', v: 2, rev: 1,
+      e: [
+        { k: 'd', p: 1, n: 0, o: 0, x: 'First chunk of page one.' },
+        { k: 'd', p: 1, n: 1, o: 10, x: 'page one. Second chunk of page one.' },
+        { k: 'd', p: 2, n: 0, o: 0, x: 'Venous return on page two.' },
+      ],
+    });
+    db.putDoc('index', 'c2', {
+      id: 'c2', v: 2, rev: 1,
+      e: [{ k: 'a', tid: 'main', mid: 'm1', n: 0, o: 0, x: 'Venous return in physics folder.' }],
+    });
+    const hits = db.searchPassages('venous return', { scope: 'folder', folder: 'cardio' });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].cid, 'c1');
+    const dp = db.getDocPages('c1', 1, 2);
+    assert.equal(dp.total, 2);
+    assert.equal(dp.pages[1], 'First chunk of page one. Second chunk of page one.');
+    assert.equal(dp.pages[2], 'Venous return on page two.');
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 console.log(`server_unit: ${passed} passed`);

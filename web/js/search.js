@@ -193,6 +193,49 @@ function threadTitle(cid,tid,r){
   if(r&&r.bt)return r.bt;
   const p=(IDX.map.get(cid)||{e:[]}).e.find(e=>e.k==='bt'&&e.tid===tid);return p?p.x:(tid==='main'?'Main thread':'')
 }
+async function searchFolder(folder,q,{limit=40}={}){
+  if(!folder||!q||!q.trim())return [];
+  if(io.index&&io.index.search){
+    return await io.index.search(q,{scope:'folder',folder,limit});
+  }
+  await idxLoadAll();
+  const lowF=folder.toLowerCase();
+  const inFolder=new Set();
+  for(const c of state.convList)if(!c.trashed&&c.folder&&c.folder.toLowerCase()===lowF)inFolder.add(c.id);
+  if(state.conv&&!state.conv.trashed&&state.conv.folder&&state.conv.folder.toLowerCase()===lowF)inFolder.add(state.conv.id);
+  if(!inFolder.size)return [];
+  let res=searchMini(await idxEngine(),q).filter(r=>inFolder.has(r.cid));
+  const seen=new Set();
+  res=res.filter(r=>{const k=resultKey(r);if(seen.has(k))return false;seen.add(k);return true});
+  return res.slice(0,limit).map(r=>{
+    if(r.tid&&r.tid!=='main'&&r.k!=='d'&&r.k!=='ct'&&!r.bt){const bt=threadTitle(r.cid,r.tid,r);if(bt)return {...r,bt}}
+    return r;
+  });
+}
+async function getIndexedDocPages(cid,from,to){
+  const a=Math.max(1,Number(from)||1),b=Math.max(a,Math.min(a+7,Number(to)||a));
+  if(state.conv&&state.conv.id===cid&&state.docState&&state.docState.loaded){
+    const total=state.docState.pages.length,pages={};
+    for(let p=a;p<=Math.min(b,total);p++)pages[p]=state.docState.pages[p-1]||'';
+    return {total,pages};
+  }
+  if(io.index&&io.index.docPages)return await io.index.docPages(cid,a,b);
+  await idxLoadAll();
+  let d=IDX.map.get(cid);
+  if(!d&&io.index&&io.index.get){try{d=await io.index.get(cid)}catch(e){}}
+  const all=idxPages(d);
+  const total=all.length,pages={};
+  for(let p=a;p<=Math.min(b,total);p++)pages[p]=all[p-1]||'';
+  return {total,pages};
+}
+async function openFolderHit(ref){
+  if(!ref||!ref.cid)return;
+  markBack();
+  PAL.marked=true;
+  const r=ref.p?{cid:ref.cid,k:'d',p:ref.p,q:ref.q||''}:ref.tid?{cid:ref.cid,k:'a',tid:ref.tid,mid:ref.mid||'',q:ref.q||''}:{cid:ref.cid,k:'ct',tid:'main',jump:true};
+  await openResult(r,true);
+  PAL.marked=false;
+}
 async function queryIndex(q){
   if(io.index&&io.index.search){
     return await io.index.search(q,{scope:PAL.scope,cid:state.conv?state.conv.id:'',tid:PAL.stid||''});
@@ -459,5 +502,6 @@ async function goBack(){
 
   return {
     IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP, clearHit, BACK, markBack, renderBack, goBack,
+    searchFolder, getIndexedDocPages, openFolderHit,
   };
 }

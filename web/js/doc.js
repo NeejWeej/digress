@@ -11,7 +11,7 @@ import {
 import { normalizePageIndex } from './share.js';
 import {
   state, app, io, paneEls, $, ic, rid, memoSet,
-  color, hiddenNow, branchNum, resetThreadIdx, newConv,
+  color, hiddenNow, branchNum, resetThreadIdx, newConv, folderSources, defaultSys,
 } from './state.js';
 import {
   IMG_MAX, encodeCanvas, imageBlob, imageURL, blobB64,
@@ -1016,6 +1016,97 @@ function linkPages(root,opts){
     }
     frag.append(s.slice(last));node.replaceWith(frag);
   }
+  linkFolderRefs(root);
+}
+const FREF_RE=/^#ref=c\/([^/?#]+)(?:\/p\/(\d+)|\/t\/([^/?#]+)(?:\/m\/([^/?#]+))?)?(?:\?q=([^#]*))?$/;
+function linkFolderRefs(root){
+  const dec=(s)=>{try{return decodeURIComponent(s||'')}catch(e){return s||''}};
+  for(const a of [...root.querySelectorAll('a[href^="#ref="]')]){
+    const m=FREF_RE.exec(a.getAttribute('href')||'');
+    if(!m){a.replaceWith(document.createTextNode(a.textContent));continue}
+    const cid=dec(m[1]),p=m[2]?+m[2]:0,tid=dec(m[3]),mid=dec(m[4]),q=dec(m[5]).replace(/\+/g,' ');
+    const meta=(state.conv&&state.conv.id===cid&&!state.conv.trashed)?state.conv:state.convList.find(c=>c.id===cid&&!c.trashed);
+    if(!meta){a.replaceWith(document.createTextNode(a.textContent));continue}
+    a.removeAttribute('target');a.removeAttribute('rel');
+    a.href='#c='+encodeURIComponent(cid);
+    a.classList.add('pref','fref');
+    a.dataset.fcid=cid;
+    if(p)a.dataset.fp=String(p);
+    if(tid)a.dataset.ftid=tid;
+    if(mid)a.dataset.fmid=mid;
+    if(q)a.dataset.fq=q;
+    a.title=`${meta.title||'Conversation'}${p?`, p. ${p}`:''} · Click to peek beside · ⌘/Ctrl-click for a new window`;
+  }
+}
+async function peekFolderRef(ref,srcEl){
+  if(!ref||!ref.cid)return;
+  const meta=(state.conv&&state.conv.id===ref.cid)?state.conv:state.convList.find(c=>c.id===ref.cid&&!c.trashed);
+  if(!meta){toast('That conversation is no longer available.');return}
+  const title=meta.title||'Conversation';
+  const box=document.createElement('div');box.className='fpeek';
+  const bar=document.createElement('div');bar.className='fpeek-bar';
+  const sub=document.createElement('span');sub.className='fpeek-sub';sub.textContent=ref.p?`Page ${ref.p}`:ref.tid&&ref.tid!=='main'?'Branch':'Conversation';
+  const openBtn=document.createElement('button');openBtn.type='button';openBtn.className='fpeek-btn primary';openBtn.textContent='Open conversation →';
+  openBtn.onclick=()=>{app.closeSide();app.openFolderHit(ref)};
+  const winBtn=document.createElement('a');winBtn.className='fpeek-btn';winBtn.href='#c='+encodeURIComponent(ref.cid);winBtn.target='_blank';winBtn.rel='noopener';winBtn.textContent='New window';winBtn.title='Open in a new browser window';
+  bar.append(sub,openBtn,winBtn);
+  const body=document.createElement('div');body.className='fpeek-body';body.innerHTML='<div class="fpeek-load">Loading…</div>';
+  box.append(bar,body);
+  app.openSide({el:box,title,kind:'peek',src:srcEl});
+  const hlText=(text,q)=>{
+    const s=String(text||'');
+    if(!q)return esc(s);
+    const words=q.trim().split(/\s+/).filter(w=>w.length>2).slice(0,8);
+    if(!words.length)return esc(s);
+    const re=new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');
+    return esc(s).replace(re,m=>`<mark>${m}</mark>`);
+  };
+  if(ref.p){
+    let curP=ref.p;
+    const drawPage=async(p)=>{
+      curP=p;sub.textContent=`Page ${p}`;
+      body.innerHTML='<div class="fpeek-load">Loading page…</div>';
+      const res=await app.getIndexedDocPages(ref.cid,p,p);
+      if(!body.isConnected)return;
+      if(!res||!res.total){body.innerHTML='<div class="fpeek-empty">This document hasn’t been indexed yet. Click <b>Open conversation</b> to view it.</div>';return}
+      sub.textContent=`Page ${p} of ${res.total}`;
+      const nav=document.createElement('div');nav.className='fpeek-nav';
+      const prev=document.createElement('button');prev.type='button';prev.className='fpeek-btn';prev.textContent='← Prev';prev.disabled=p<=1;prev.onclick=()=>drawPage(p-1);
+      const next=document.createElement('button');next.type='button';next.className='fpeek-btn';next.textContent='Next →';next.disabled=p>=res.total;next.onclick=()=>drawPage(p+1);
+      nav.append(prev,next);
+      const pre=document.createElement('div');pre.className='fpeek-doc';
+      pre.innerHTML=hlText((res.pages&&res.pages[p])||'(no extracted text on this page)',p===ref.p?ref.q:'');
+      body.replaceChildren(nav,pre);
+      const mk=pre.querySelector('mark');if(mk)mk.scrollIntoView({block:'center'});
+    };
+    await drawPage(curP);
+    return;
+  }
+  let target=null;
+  try{target=state.conv&&state.conv.id===ref.cid?state.conv:await io.store.get(ref.cid)}catch(e){}
+  if(!body.isConnected)return;
+  if(!target){body.innerHTML='<div class="fpeek-empty">Could not load this conversation.</div>';return}
+  const tid=ref.tid&&target.threads&&target.threads[ref.tid]?ref.tid:'main';
+  const tObj=target.threads&&target.threads[tid];
+  sub.textContent=tObj&&tObj.parent?`Branch: ${tObj.title||tid}`:'Main thread';
+  const seq=[];
+  if(target.threads&&target.threads[tid])ThreadOps.walk(target,tid,(m,pre)=>seq.push([m,pre]));
+  body.replaceChildren();
+  if(!seq.length){body.innerHTML='<div class="fpeek-empty">No messages in this thread yet.</div>';return}
+  let focusEl=null;
+  for(const [m,pre] of seq){
+    if(m.pending||!m.content)continue;
+    const card=document.createElement('div');
+    card.className='fpeek-msg '+(m.role==='user'?'u':m.role==='note'?'n':'a')+(ref.mid&&m.id===ref.mid?' hit':'');
+    if(pre&&pre.anchorText){const qel=document.createElement('div');qel.className='fpeek-anc';qel.textContent='“'+trunc(pre.anchorText,140)+'”';card.appendChild(qel)}
+    const role=document.createElement('div');role.className='fpeek-role';role.textContent=m.role==='user'?'You':m.role==='note'?'Takeaway':'Assistant';
+    const txt=document.createElement('div');txt.className='fpeek-txt';
+    txt.innerHTML=hlText(plain(m.content),ref.mid&&m.id===ref.mid?ref.q:'');
+    card.append(role,txt);
+    body.appendChild(card);
+    if(ref.mid&&m.id===ref.mid)focusEl=card;
+  }
+  if(focusEl)requestAnimationFrame(()=>focusEl.scrollIntoView({block:'center'}));
 }
 let lastDocSeen=null;      // set by buildContext: which pages the request it just built includes, when not all
 const pageText=(i)=>pageTextOf(docState,i);
@@ -1097,8 +1188,113 @@ function nearPassages(st,fold,q,N){
     out.push({page:w.page,text:st.pages[w.page-1].slice(w.i,w.e),has:[...new Set(w.has.flatMap(h=>[...h]))].slice(0,8)})}
   return out;
 }
+const folderPeers=(folder,excludeId)=>{
+  const low=String(folder||'').toLowerCase();
+  if(!low)return [];
+  return state.convList.filter(c=>!c.trashed&&c.id!==excludeId&&c.folder&&c.folder.toLowerCase()===low);
+};
+const refLink=(cid,{p,tid,mid,q}={})=>{
+  let u=`#ref=c/${encodeURIComponent(cid)}`;
+  if(p)u+=`/p/${p}`;
+  else if(tid)u+=`/t/${encodeURIComponent(tid)}`+(mid?`/m/${encodeURIComponent(mid)}`:'');
+  if(q)u+=`?q=${encodeURIComponent(trunc(String(q).replace(/\s+/g,' ').trim(),80))}`;
+  return u;
+};
+async function runFolderTool(name,input,trail,expectedConvId){
+  const c=state.conv;
+  if(expectedConvId&&(!c||c.id!==expectedConvId))return {error:'The reader switched to another conversation, so this folder is no longer open.'};
+  if(!c||!c.folder||!folderSources(c))return {error:'Folder sources are not enabled for this conversation.'};
+  const folder=c.folder,peers=folderPeers(folder,c.id);
+  const byId=new Map(peers.map(p=>[p.id,p]));
+  if(name==='list_folder'){
+    trail.push({t:'flist',n:peers.length});
+    if(!peers.length)return {parts:[{type:'text',text:`The “${folder}” folder has no other conversations or documents besides this one.`}]};
+    const lines=peers.map(p=>`- source: ${p.id} | title: “${p.title||'Untitled'}” | kind: ${p.doc?(p.doc.kind||'doc'):'chat'}${p.doc&&p.doc.name?` (${p.doc.name})`:''}${p.archived?' [archived]':''} | link: ${refLink(p.id)}`);
+    return {parts:[{type:'text',text:`Other items in the “${folder}” folder (${peers.length}):\n`+lines.join('\n')}]};
+  }
+  if(name==='search_folder'){
+    let qs=input&&input.queries!=null?input.queries:input&&input.query;
+    if(!Array.isArray(qs))qs=[qs];
+    qs=[...new Set(qs.map(q=>String(q==null?'':q).replace(/\s+/g,' ').trim()).filter(Boolean))];
+    if(!qs.length)return {error:'search_folder needs "queries": a list of one or more words or phrases.'};
+    const src=input&&input.source?String(input.source).trim():'';
+    if(src&&!byId.has(src))return {error:`No other conversation or document with source id "${src}" exists in the “${folder}” folder.`};
+    const extra=qs.length>SEARCH_MAXQ?` (Only the first ${SEARCH_MAXQ} queries were searched; ask again for the rest.)`:'';
+    qs=qs.slice(0,SEARCH_MAXQ);
+    const per=Math.max(4,Math.floor(18/qs.length));
+    let total=0;
+    const blocks=[];
+    for(const q of qs){
+      let hits=await app.searchFolder(folder,q,{limit:40});
+      hits=hits.filter(r=>r.cid!==c.id&&byId.has(r.cid)&&(!src||r.cid===src));
+      const shown=hits.slice(0,per);
+      total+=shown.length;
+      if(!shown.length){blocks.push(`Query “${q}”: no matches in “${folder}”.`);continue}
+      const lines=shown.map(r=>{
+        const m=byId.get(r.cid);
+        const title=(m&&m.title)||'Conversation';
+        const where=r.k==='d'?`document, p. ${r.p}`:r.k==='ct'?'title':r.tid&&r.tid!=='main'?`branch “${r.bt||r.tid}” (thread: ${r.tid})`:'main thread';
+        const link=r.k==='d'?refLink(r.cid,{p:r.p,q:r.x.slice(0,60)}):refLink(r.cid,{tid:r.tid||'main',mid:r.mid,q:r.x.slice(0,60)});
+        return `• ${title} [source: ${r.cid}] (${where}) — link: ${link}\n  ${trunc(r.x.replace(/\s+/g,' ').trim(),420)}`;
+      });
+      blocks.push(`Query “${q}” (${hits.length} match${hits.length===1?'':'es'}${hits.length>shown.length?`, showing top ${shown.length}`:''}):\n`+lines.join('\n'));
+    }
+    trail.push({t:'fsearch',q:qs.join('”, “'),n:total});
+    return {parts:[{type:'text',text:blocks.join('\n\n———\n\n')+extra}]};
+  }
+  if(name==='read_source'){
+    const src=input&&input.source?String(input.source).trim():'';
+    if(!src||!byId.has(src))return {error:`No other conversation or document with source id "${src}" exists in the “${folder}” folder. Call list_folder to see valid source ids.`};
+    const meta=byId.get(src),title=meta.title||'Conversation';
+    const num=(v)=>typeof v==='number'?v:typeof v==='string'&&/^\s*\d+\s*$/.test(v)?+v:NaN;
+    if(input.from!=null&&input.from!==''){
+      const a=num(input.from),bRaw=input.to==null||input.to===''?a:num(input.to);
+      if(!Number.isInteger(a)||a<1)return {error:'read_source "from" must be a page number >= 1.'};
+      if(!Number.isInteger(bRaw)||bRaw<a)return {error:`"to" must be a number no smaller than "from" (${a}).`};
+      const bCap=Math.min(bRaw,a+READ_MAX-1);
+      const res=await app.getIndexedDocPages(src,a,bCap);
+      if(!res||!res.total)return {error:`“${title}” has no indexed document pages yet (if it’s a PDF, open it once so Digress extracts its text; if it’s a chat without a document, omit "from" to read its messages).`};
+      if(a>res.total)return {error:`“${title}” only has ${res.total} page${res.total===1?'':'s'}.`};
+      const end=Math.min(bCap,res.total);
+      let note='';
+      if(bRaw>res.total)note+=` Stopped at p. ${res.total}.`;
+      else if(bRaw-a+1>READ_MAX)note+=` At most ${READ_MAX} pages per call; ask again from p. ${end+1}.`;
+      const out=[];let used=0,lastP=a;
+      for(let p=a;p<=end;p++){
+        const txt=String((res.pages&&res.pages[p])||'').trim()||'(no extracted text on this page)';
+        if(p>a&&used+txt.length>READ_CHARS){note+=` Long pages; stopped at p. ${p-1}.`;break}
+        used+=txt.length;lastP=p;
+        out.push(`[p. ${p} | link: ${refLink(src,{p})}]\n${txt}`);
+      }
+      trail.push({t:'fread',cid:src,title,a,b:lastP});
+      return {parts:[{type:'text',text:`Document “${title}” (source: ${src}, ${res.total} pages total):${note?` (${note.trim()})`:''}\n\n`+out.join('\n\n')}]};
+    }
+    const target=await io.store.get(src);
+    if(!target||target.trashed||!target.folder||target.folder.toLowerCase()!==folder.toLowerCase())return {error:`Could not load “${title}” from this folder.`};
+    const tid=input.thread?String(input.thread).trim():'main';
+    if(!target.threads||!target.threads[tid])return {error:`Thread "${tid}" does not exist in “${title}”.`};
+    const tObj=target.threads[tid];
+    const seq=[];
+    ThreadOps.walk(target,tid,(m,pre)=>seq.push([m,pre]));
+    const lines=[];let used=0,cut=false;
+    for(const [m,pre] of seq){
+      if(m.pending||!m.content)continue;
+      const role=m.role==='user'?'User':m.role==='note'?'Takeaway':'Assistant';
+      const head=pre&&pre.anchorText?`[Branched from: “${trunc(pre.anchorText,120)}”]\n`:'';
+      const block=`${head}${role} (${refLink(src,{tid:m.thread,mid:m.id})}):\n${m.content}`;
+      if(lines.length&&used+block.length>READ_CHARS){cut=true;break}
+      used+=block.length;lines.push(block);
+    }
+    const branches=Object.values(target.threads||{}).filter(t=>t.parent&&!t.hidden).map(t=>`- ${t.id}: “${t.title||'Untitled'}”${t.alt?' (alternate version)':''}`);
+    const tail=branches.length?`\n\nBranches in “${title}” (pass "thread" to read one):\n`+branches.slice(0,25).join('\n'):'';
+    trail.push({t:'fread',cid:src,title,tid,btitle:tObj.parent?tObj.title:'main'});
+    return {parts:[{type:'text',text:`Conversation “${title}” — ${tObj.parent?`branch “${tObj.title||tid}”`:'main thread'} (source: ${src}, link: ${refLink(src,{tid})}):${cut?' (truncated to fit reading budget)':''}\n\n${lines.length?lines.join('\n\n'):'(No messages in this thread yet.)'}${tail}`}]};
+  }
+  return {error:`There’s no tool called ${name}.`};
+}
 async function runDocTool(name,input,trail,expectedConvId){
   if(name==='suggest_card')return {error:'Not in this request: it is a task with its own instructions (drafting flashcards or writing a takeaway). Do what it asks instead.'};
+  if(name==='list_folder'||name==='search_folder'||name==='read_source')return await runFolderTool(name,input||{},trail,expectedConvId);
   const st=docState;
   if(expectedConvId&&(!state.conv||state.conv.id!==expectedConvId||!st||st.key!==expectedConvId)){
     return {error:'The reader switched to another conversation, so this document is no longer open.'};
@@ -1154,6 +1350,9 @@ async function runDocTool(name,input,trail,expectedConvId){
   return {error:`There’s no tool called ${name}.`};
 }
 const trailText=(x)=>{const pd=!(docState&&docState.kind!=='pdf');
+  if(x.t==='flist')return `listed folder (${x.n} other item${x.n===1?'':'s'})`;
+  if(x.t==='fsearch')return `searched folder for “${x.q}”`;
+  if(x.t==='fread')return x.a?`read “${x.title}” ${x.a===x.b?`p. ${x.a}`:`pp. ${x.a}–${x.b}`}`:`read “${x.title}” (${x.btitle||'main'})`;
   return x.t==='search'?`searched “${x.q}”`:x.t==='read'?(x.a===x.b?`read ${pd?'p.':'part'} ${x.a}`:`read ${pd?'pp.':'parts'} ${x.a}–${x.b}`):pd?`looked at p. ${x.p}`:`looked at the pictures in part ${x.p}`};
 // under a reply: what it read of the document beyond what it started with (kept outside .body, so anchors never count it)
 // pages as short ranges: [41,42,43,2] → "pp. 2, 41–43" (at most 6 ranges, then …)
@@ -1169,12 +1368,14 @@ function docReads(m){
   const pd=!(docState&&docState.kind!=='pdf'),unit=(n)=>pd?`page${n>1?'s':''}`:`part${n>1?'s':''}`;
   const d=document.createElement('details');d.className='wsrc dreads';
   const nS=r.filter(x=>x.t==='search').length;
+  const nF=r.filter(x=>x.t==='flist'||x.t==='fsearch'||x.t==='fread').length;
   const read=r.filter(x=>x.t==='read').flatMap(x=>{const o=[];for(let p=x.a;p<=x.b&&o.length<400;p++)o.push(p);return o}),viewed=r.filter(x=>x.t==='view').map(x=>x.p);
   const nR=new Set(read).size,nV=new Set(viewed).size;
   const had=!seen?'':seen.all?`had all ${seen.of} ${unit(seen.of)}`:seen.tools?`started from ${seen.pages} of ${seen.of}`:`saw ${seen.n} of ${seen.of} ${unit(seen.of)} (${seen.pages})`;
-  const sum=[had,nS&&`searched${nS>1?` ${nS}×`:''}`,nR&&`read ${nR} ${unit(nR)} (${pageList(read,pd)})`,nV&&`looked at ${nV} ${unit(nV)} (${pageList(viewed,pd)})`].filter(Boolean).join(' · ');
-  d.innerHTML=`<summary>${ic('doc')}<span></span></summary>`;
-  d.querySelector('summary span').textContent='Document: '+sum;
+  const sum=[had,nS&&`searched${nS>1?` ${nS}×`:''}`,nR&&`read ${nR} ${unit(nR)} (${pageList(read,pd)})`,nV&&`looked at ${nV} ${unit(nV)} (${pageList(viewed,pd)})`,nF&&`checked folder (${nF} lookup${nF===1?'':'s'})`].filter(Boolean).join(' · ');
+  const onlyF=nF&&!seen&&!nS&&!nR&&!nV;
+  d.innerHTML=`<summary>${ic(onlyF?'folder':'doc')}<span></span></summary>`;
+  d.querySelector('summary span').textContent=(onlyF?'Folder: ':'Document: ')+sum;
   d.title=seen&&seen.all?'The whole document was sent with this question.':seen&&seen.tools?`The document was too long to send whole. This reply started from ${seen.pages} and read the rest with its tools.`:seen?'The document was too long to send whole, and this connection can’t read more on its own: this reply only had these pages.':'';
   if(!r.length){d.classList.add('flat');return d}
   const ol=document.createElement('ol');
@@ -1514,6 +1715,61 @@ document.addEventListener('click',async e=>{
     for(const u of urls){try{await loadArticleImage(u,{quiet:true})}catch(err){bad++}}
     refreshArticleBar();if(bad)toast(`${bad} image${bad>1?'s':''} couldn’t be loaded (not a PNG, JPEG, WebP or GIF, unreachable, or needs your OK: load it on its own).`)}
 },true);
+async function addFilesToFolder(folder,fileList){
+  const files=[...(fileList||[])].filter(Boolean);
+  if(!folder||!files.length)return 0;
+  let added=0,skipped=0;
+  for(let i=0;i<files.length;i++){
+    const f=files[i];
+    if(isDigressFile(f)){skipped++;continue}
+    if(f.size>20*1024*1024){skipped++;toast(`Skipped “${f.name}” (over 20 MB limit).`);continue}
+    const isPdf=/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name);
+    const kind=isPdf?'pdf':'text';
+    let name=f.name.replace(/\.[^.]+$/,'')||f.name;
+    app.setStatus(`Adding ${i+1} of ${files.length}: ${name}…`);
+    const c=newConv();c.folder=folder;c.title=name;c.doc={kind,name};c.ui.open=['doc','main'];
+    if(kind==='pdf')c.autoTitle=name;
+    const fp=app.folderPrompt&&app.folderPrompt(folder).trim();
+    if(fp&&fp!==defaultSys().trim())c.system=fp;
+    let pages=null;
+    try{
+      if(isPdf){
+        const buf=await f.arrayBuffer();
+        await storeDocFile(c,'pdf',f,null);
+        cacheDocBlob(c.id,buf);
+        try{
+          const pdfjs=await loadPdfLib();
+          const pdf=await pdfjs.getDocument({data:buf.slice(0)}).promise;
+          try{
+            try{const meta=await pdf.getMetadata();const t=meta&&meta.info&&meta.info.Title;if(pdfTitleOk(t)){c.title=t.trim();delete c.autoTitle}}catch(e){}
+            pages=[];
+            for(let p=1;p<=pdf.numPages;p++){
+              const pg=await pdf.getPage(p);
+              const tc=await pg.getTextContent();
+              pages.push(tc.items.map(it=>it.str+(it.hasEOL?'\n':' ')).join('').replace(/ +\n/g,'\n').trim());
+            }
+          }finally{pdf.destroy()}
+        }catch(e){console.warn('PDF text extraction during bulk add failed',e)}
+      }else{
+        let text=await f.text();
+        const clip=clipFrontMatter(text);
+        if(clip){text=clip.md;if(clip.title){name=clip.title;c.title=name;c.doc.name=name;c.titleKept=true}if(clip.source)c.doc.source=clip.source}
+        await storeDocFile(c,'text',null,text);
+        cacheDocBlob(c.id,text);
+        pages=chunkText(text,[]);
+      }
+      const {ui:_ui,...body}=c;
+      const r=await io.store.save(c.id,body,0);
+      if(r&&r.rev)c.rev=r.rev;
+      await idxWrite(c,pages);
+      added++;
+    }catch(e){console.warn('addFilesToFolder failed for',f.name,e);skipped++}
+  }
+  await app.loadList();
+  app.setStatus(added?`Added ${added} document${added===1?'':'s'} to “${folder}”`:'No documents added');
+  if(added)toast(`Added ${added} document${added===1?'':'s'} to “${folder}”${skipped?` (${skipped} skipped)`:''}.`);
+  return added;
+}
 async function startFromDoc(){
   const f=$('#docFile').files[0],pasted=$('#docPaste').value.trim(),msg=(s)=>$('#docMsg').textContent=s;
   if(!f&&!pasted){msg('Choose a file or paste some text.');return}
@@ -1739,9 +1995,9 @@ window.addEventListener('message',async e=>{
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
     sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
-    revealDocAnchor, linkPages, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
+    revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
-    docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
+    docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
     docBoxText, docImageRec, ingestClip,
   };
 }

@@ -19,8 +19,9 @@
 //   POST /api/chat/tool                {chat, id, parts|error}: the page's answer to a tool call it was sent ({tool})
 //   * /api/mcp/:token                  Claude Code calling those tools, for one reply (doctools.mjs)
 //   POST /api/fetch-doc                {url} -> a document from a link, fetched strictly (fetchdoc.mjs)
-//   GET  /api/search?q=&scope=&cid=&tid=&limit=   {results}: FTS5 search (db.mjs), ranked by web/js/searchrank.js,
+//   GET  /api/search?q=&scope=&cid=&tid=&folder=&limit=   {results}: FTS5 search (db.mjs), ranked by web/js/searchrank.js,
 //                                      as the page's own search is (tests/search_parity.mjs keeps them agreeing)
+//   GET  /api/doc-pages/:id?from=&to=  {total, pages}: reassembled indexed document pages (db.mjs)
 //   GET|PUT /api/layout/:conv[?device=]  per-device layout
 //   POST /api/files?type=...           raw body -> {id}
 //   GET|DELETE /api/files/:id
@@ -960,8 +961,17 @@ async function route(req, res) {
     const scope = url.searchParams.get('scope') || 'all';
     const cid = url.searchParams.get('cid') || '';
     const tid = url.searchParams.get('tid') || '';
+    const folder = url.searchParams.get('folder') || '';
     const limit = Number(url.searchParams.get('limit') || 120);
-    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, limit }) });
+    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, folder, limit }) });
+  }
+  if (parts[1] === 'doc-pages' && req.method === 'GET' && parts.length === 3) {
+    const id = parts[2];
+    if (!validId(id)) return fail(res, 400, 'Bad id');
+    if (!db.hasConv(id)) return fail(res, 404, 'Not found');
+    const from = Math.max(1, Number(url.searchParams.get('from') || 1) || 1);
+    const to = Math.max(from, Number(url.searchParams.get('to') || from) || from);
+    return sendJson(req, res, 200, db.getDocPages(id, from, to));
   }
 
   if (parts[1] === 'store') {

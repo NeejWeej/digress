@@ -74,7 +74,41 @@ const SOURCE_TOOL = {
   description: 'Get saved web references and their originating question. Defaults to the latest list on this path. Pass a marker such as S1 for an earlier reply. No new web search. Shares the reading-tool budget.',
   schema: { type: 'object', properties: { reply: { type: 'string' } }, additionalProperties: false },
 };
-export const ALL_TOOLS = [...DOC_TOOLS, CARD_TOOL, SOURCE_TOOL];
+export const FOLDER_TOOLS = [
+  {
+    name: 'list_folder',
+    description: 'List the other conversations and documents in this folder (read-only), with each item’s source id, title, and kind. Use this to see what sibling notes or documents exist in the folder.',
+    schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'search_folder',
+    description: 'Search across all other conversations (every thread and branch) and documents in this folder. Give 1 to 6 queries in one call (different wordings or synonyms count as one call). Optionally pass a source id from list_folder to narrow to one conversation or document. Returns matching passages with source ids, locations, and ready-to-use citation links (#ref=...).',
+    schema: {
+      type: 'object',
+      properties: {
+        queries: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 6, description: 'One or more words or short phrases to search for.' },
+        source: { type: 'string', description: 'Optional source id from list_folder to search only that conversation or document.' },
+      },
+      required: ['queries'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_source',
+    description: 'Read a range of pages from another document in this folder (pass "from" and optional "to", up to 8 pages), OR read a conversation thread from another chat in this folder (omit "from" and optionally pass "thread", defaulting to "main"). Pass the source id from list_folder or search_folder.',
+    schema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'The source id of another conversation or document in this folder.' },
+        from: { type: 'integer', minimum: 1, description: 'First page/part number to read from that source’s document.' },
+        to: { type: 'integer', minimum: 1, description: 'Last page/part number (at most 8 per call; omit for one page).' },
+        thread: { type: 'string', description: 'Thread id to read from a chat (omit for main; ignored when reading document pages).' },
+      },
+      required: ['source'], additionalProperties: false,
+    },
+  },
+];
+for (const t of FOLDER_TOOLS) t.description += BUDGET;
+export const ALL_TOOLS = [...DOC_TOOLS, ...FOLDER_TOOLS, CARD_TOOL, SOURCE_TOOL];
 // what the page asked for: true (older pages) is the document tools; a list names them; anything else, none
 export function pickTools(want) {
   if (want === true) return DOC_TOOLS;
