@@ -10,7 +10,7 @@ import {
 import { okOrThrow } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls,
-  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt,
+  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble, folderSources,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
 import { copyText } from './render.js';
@@ -302,7 +302,10 @@ function editConvSystem(){
 function showModelView(tid){
   if(!state.conv)return;tid=tid||pickerTid();if(!T(tid))tid='main';
   const keep=app.DOC_MOD.lastDocSeen;let ctx;try{ctx=buildContext(tid,null,{captureSources:false})}finally{app.DOC_MOD.lastDocSeen=keep}
-  const own=sysPrompt(state.conv),sk=skillsPrompt(state.conv),rest=ctx.system.slice(fullSys(state.conv).length).replace(/^\n\n/,'');
+  const own=sysPrompt(state.conv),sk=skillsPrompt(state.conv),fp=folderPreamble(state.conv);
+  const fSrc=ctx.tools&&ctx.tools.includes('search_folder')&&PROMPTS.folderSources?PROMPTS.folderSources(state.conv.folder):'';
+  const baseLen=fullSys(state.conv).length+(fSrc?fSrc.length+2:0);
+  const rest=ctx.system.slice(baseLen).replace(/^\n\n/,'');
   const n=(x)=>`${x.length.toLocaleString()} characters`;
   const part=(title,text,open)=>text?`<details class="mvp"${open?' open':''}><summary>${esc(title)} <small>${n(text)}</small></summary><pre>${esc(text)}</pre></details>`:'';
   const msgText=(c)=>typeof c==='string'?c:c.map(p=>p.type==='text'?p.text:`[image: ${p.label||'an image'}]`).join('');
@@ -310,7 +313,7 @@ function showModelView(tid){
   const msgs=ctx.messages.map((m,i)=>`<details class="mvp"${i>=ctx.messages.length-2?' open':''}><summary>${i+1}. ${m.role==='user'?'User':'Assistant'} <small>${n(msgText(m.content))}</small></summary><pre>${esc(msgText(m.content))}</pre></details>`).join('');
   askConfirm('What the model sees here',`<div class="mview"><p class="ppnote">The request the next question in ${esc(name)} sends, before your question is added: exactly what the model gets, nothing else. Thread names and labels on screen aren’t sent.</p>
     <h3>Tools</h3><p class="ppnote">${ctx.tools?ctx.tools.map(x=>`<code>${esc(x)}</code>`).join(', '):'None'}${settings.web&&io.llm&&io.llm.supportsWeb?', and web search (Web is on)':''}.</p>
-    <h3>System prompt</h3>${part(ownSys(state.conv)?'This conversation’s own prompt':'Your default prompt',own,true)}${part('How Digress works (fixed)',PROMPTS.howDigress)}${part('Skills',sk.trim())}${part('The document',rest)}
+    <h3>System prompt</h3>${part(ownSys(state.conv)?'This conversation’s own prompt':'Your default prompt',own,true)}${part('How Digress works (fixed)',PROMPTS.howDigress)}${part('Skills',sk.trim())}${part(`Folder background (“${state.conv.folder||''}”)`,fp.trim())}${part('Folder sources instructions',fSrc.trim())}${part('The document',rest)}
     <h3>Messages, oldest first</h3>${msgs||'<p class="ppnote">None yet.</p>'}</div>`,
     ()=>{copyText(JSON.stringify(ctx,null,2)).then(()=>toast('Copied the request as JSON.'),()=>toast('It couldn’t be copied.'))},
     {ok:'Copy as JSON',kind:'plain',cancel:'Close',wide:true});
@@ -401,6 +404,7 @@ async function addSkillFrom(get){
 const TOOL_INFO=[
   ['Web search',null,'Web in the top bar, per question.','The one that reaches outside (your words go to a search engine), so it’s yours to switch. The provider runs it.'],
   ['Reading the document',['search','read_pages','view_page'],'Always, with a document.','Only reads what you opened, in this browser.'],
+  ['Folder sources',['list_folder','search_folder','read_source'],'Folder sources on in this folder’s settings.','Read-only lookup across sibling chats and documents in the same folder.'],
   ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
 ];

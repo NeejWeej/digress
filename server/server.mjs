@@ -960,8 +960,17 @@ async function route(req, res) {
     const scope = url.searchParams.get('scope') || 'all';
     const cid = url.searchParams.get('cid') || '';
     const tid = url.searchParams.get('tid') || '';
+    const folder = url.searchParams.get('folder') || '';
     const limit = Number(url.searchParams.get('limit') || 120);
-    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, limit }) });
+    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, folder, limit }) });
+  }
+  if (parts[1] === 'doc-pages' && req.method === 'GET' && parts.length === 3) {
+    const id = parts[2];
+    if (!validId(id)) return fail(res, 400, 'Bad id');
+    if (!db.hasConv(id)) return fail(res, 404, 'Not found');
+    const from = Math.max(1, Number(url.searchParams.get('from') || 1) || 1);
+    const to = Math.max(from, Number(url.searchParams.get('to') || from) || from);
+    return sendJson(req, res, 200, db.getDocPages(id, from, to));
   }
 
   if (parts[1] === 'store') {

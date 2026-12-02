@@ -232,8 +232,11 @@ export function openDb(dataDir) {
   `);
   const stSearchAll = searchSql('');
   const stSearchConv = searchSql(' AND p.cid = ?');
+  const stSearchFolder = searchSql(' AND lower(c.folder) = lower(?)');
   const stSearchThreadDoc = searchSql(" AND p.cid = ? AND p.k = 'd'");
   const stSearchThreadMsg = searchSql(" AND p.cid = ? AND p.k != 'd' AND p.tid = ?");
+  const stDocPagesRange = db.prepare("SELECT p, n, o, x FROM passages WHERE cid = ? AND k = 'd' AND p >= ? AND p <= ? ORDER BY p, n");
+  const stDocPagesTotal = db.prepare("SELECT COALESCE(MAX(p), 0) AS total FROM passages WHERE cid = ? AND k = 'd'");
 
   const stAllAssetsConvs = db.prepare('SELECT data FROM convs');
   const stAllAssetsCards = db.prepare("SELECT data FROM docs WHERE coll = 'cards'");
@@ -510,9 +513,10 @@ export function openDb(dataDir) {
     const words = raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
     if (!words.length) return [];
 
-    const scope = opts.scope === 'conv' || opts.scope === 'thread' ? opts.scope : 'all';
+    const scope = opts.scope === 'conv' || opts.scope === 'thread' || opts.scope === 'folder' ? opts.scope : 'all';
     const cid = String(opts.cid || '');
     const tid = String(opts.tid || '');
+    const folder = String(opts.folder || '');
     const limit = Math.min(Math.max(Number(opts.limit) || 120, 1), 300);
 
     const qTok = (w, prefix) => {
@@ -523,7 +527,10 @@ export function openDb(dataDir) {
 
     let stmt = stSearchAll;
     const baseParams = [];
-    if (scope === 'conv' && cid) {
+    if (scope === 'folder' && folder) {
+      stmt = stSearchFolder;
+      baseParams.push(folder);
+    } else if (scope === 'conv' && cid) {
       stmt = stSearchConv;
       baseParams.push(cid);
     } else if (scope === 'thread' && cid) {
@@ -626,6 +633,26 @@ export function openDb(dataDir) {
     return out;
   }
 
+  function getDocPages(cid, from, to) {
+    const tot = stDocPagesTotal.get(cid);
+    const total = Number((tot && tot.total) || 0);
+    if (!total) return { total: 0, pages: {} };
+    const a = Math.max(1, Math.min(total, Number(from) || 1));
+    const b = Math.max(a, Math.min(total, Math.min(a + 7, Number(to) || a)));
+    const by = new Map();
+    for (const r of stDocPagesRange.all(cid, a, b)) {
+      const list = by.get(r.p) || [];
+      list.push(r);
+      by.set(r.p, list);
+    }
+    const pages = {};
+    for (let p = a; p <= b; p++) {
+      const rows = by.get(p) || [];
+      pages[p] = rows.map((r) => r.x.slice(r.o || 0)).join(' ');
+    }
+    return { total, pages };
+  }
+
   return {
     db,
     dbPath,
@@ -658,6 +685,7 @@ export function openDb(dataDir) {
     allUsedAssets,
     purgeTrash,
     searchPassages,
+    getDocPages,
     close: () => db.close(),
   };
 }

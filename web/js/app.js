@@ -64,9 +64,14 @@ async function initConnectors(){
         if(o.scope&&o.scope!=='all')p.set('scope',o.scope);
         if(o.cid)p.set('cid',o.cid);
         if(o.tid)p.set('tid',o.tid);
+        if(o.folder)p.set('folder',o.folder);
         if(o.limit)p.set('limit',String(o.limit));
         const j=await (await okOrThrow(await fetch('api/search?'+p))).json();
         return Array.isArray(j.results)?j.results:[];
+      },
+      docPages:async(cid,from,to)=>{
+        const p=new URLSearchParams({from:String(from||1),to:String(to||from||1)});
+        return await (await okOrThrow(await fetch(`api/doc-pages/${encodeURIComponent(cid)}?`+p))).json();
       },
     }):serverStore('index');
     io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;io.files=serverFiles(srv);
@@ -120,7 +125,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, closeSide,
+  renderRich, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -216,15 +221,15 @@ const {
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
   sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier,
-  revealDocAnchor, linkPages, runDocTool, trailText,
-  docReads, storeDocFile, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
+  revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
+  docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip,
 } = DOC_MOD;
 
 /* ---------- search (web/js/search.js) ---------- */
 const {
   IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP,
-  clearHit, BACK, markBack, renderBack, goBack,
+  clearHit, BACK, markBack, renderBack, goBack, searchFolder, getIndexedDocPages, openFolderHit,
 } = createSearch();
 
 /* ---------- keyboard shortcuts: one list, shown in a small panel in a corner ----------
@@ -317,7 +322,7 @@ const SIDEBAR_MOD = createSidebar();
 const {
   renderTitle, brCount, closeBrList, toggleBrList, renderMap,
   toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, renderConvList, toggleFolder,
-  editFolderPrompt, newChatIn, renameFolder, dropFolder, openFolderMenu,
+  folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
   toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
@@ -932,6 +937,12 @@ document.addEventListener('click',e=>{
   if(delb){e.stopPropagation();confirmDeleteBranch(delb.dataset.delb);return}
   const pref=e.target.closest('a.pref');
   if(pref){
+    if(pref.dataset.fcid){
+      if(e.metaKey||e.ctrlKey||e.shiftKey||e.button===1)return;   // let the browser open #c=<id> in a new window
+      e.preventDefault();
+      peekFolderRef({cid:pref.dataset.fcid,p:+(pref.dataset.fp||0),tid:pref.dataset.ftid||'',mid:pref.dataset.fmid||'',q:pref.dataset.fq||''},pref);
+      return;
+    }
     e.preventDefault();
     clearHit();   // the last citation's highlight goes, even when this one falls back to its page
     if(pref.dataset.earlier){const msg=pref.closest('.msg');if(msg)goToEarlier(msg.dataset.mid,pref.dataset.cite||'')}
@@ -1023,6 +1034,7 @@ document.addEventListener('click',e=>{
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
   const fch=e.target.closest('[data-fchat]');if(fch){e.stopPropagation();newChatIn(fch.closest('.fgrp').dataset.folder);return}
+  const fad=e.target.closest('[data-fadd]');if(fad){e.stopPropagation();pickFilesForFolder(fad.closest('.fgrp').dataset.folder);return}
   const fpr=e.target.closest('[data-fprompt]');if(fpr){e.stopPropagation();editFolderPrompt(fpr.closest('.fgrp').dataset.folder);return}
   const fd=e.target.closest('[data-fdrop]');if(fd){e.stopPropagation();dropFolder(fd.closest('.fgrp').dataset.folder);return}
   const ft=e.target.closest('[data-ftog]');if(ft){if(ft.querySelector('.fren'))return;toggleFolder(ft.closest('.fgrp').dataset.folder);return}
@@ -1558,6 +1570,7 @@ Object.assign(app, {
   updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack,
+  searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt, loadList, refreshAll,
   originRO, paneZoom, rememberSpot, renderMermaid,
   setConv, setView, showQuote, updateHeader, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,

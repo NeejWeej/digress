@@ -2,13 +2,13 @@
 import { trunc, plain } from './text.js';
 import { textWalker, nonWs } from './anchors.js';
 import {
-  listSources, resumeSourceLists, DOC_TOOL_NAMES, isDocBranch, joinParts,
+  listSources, resumeSourceLists, DOC_TOOL_NAMES, FOLDER_TOOL_NAMES, isDocBranch, joinParts,
   appendText, buildContext as buildContextPure, cardsSuggest,
 } from './context.js';
 import { runId } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv,
-  $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed,
+  $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed, folderSources,
   } from './state.js';
 import { imageBlob, blobB64, storeImages } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -132,15 +132,15 @@ async function generate(m,ctx,lockTid,o={}){
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
     const step=(icon,text,done)=>{const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
-    const toolText=(name,input)=>name==='list_sources'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
+    const toolText=(name,input)=>name==='list_sources'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_folder'?'listed this folder':name==='search_folder'?`searched folder for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source in this folder`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
     const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document or suggesting a card: run the call here, show what it's doing
       if(name==='list_sources')return listSources(ctx.sourceLists,input);
       if(name==='suggest_card'){try{const r=await suggestCard(st.conv,m,input);if(!r.error)nCards++;return r}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
-      try{await docReady();return await runDocTool(name,input,trail,targetConvId)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
+      try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
     let nq=0;
     const keepSearch=(x)=>{if(x.searches&&x.searches.length){m.searches=[...x.searches];for(;nq<x.searches.length;nq++)step('globe',`searched the web for “${x.searches[nq]}”`,false)}if(x.sources&&x.sources.length)m.sources=x.sources.slice(0,30)};
-    const onTool=(call,done)=>step(call.name==='suggest_card'?'cards':'doc',toolText(call.name,call.input||{}),done);
+    const onTool=(call,done)=>step(call.name==='suggest_card'?'cards':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
     const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     let r;
     if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,tools});
@@ -218,7 +218,7 @@ function resumeRuns(){
     if(!m.run||m.role!=='assistant'||[...streaming.values()].some(s=>s.mid===m.id))continue;
     if(streaming.has(m.thread))continue;
     const prefix=(m.content||'').slice(0,m.runFrom||0);m.content=prefix;m.pending=true;m.ver++;
-    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[])]:[];
+    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(folderSources(state.conv)?FOLDER_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[])]:[];
     let sourceLists;
     if(Array.isArray(m.runSourceIds)&&m.runSourceIds.length){
       names.push('list_sources');

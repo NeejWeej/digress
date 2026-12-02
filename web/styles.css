@@ -1628,3 +1628,43 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
 
 .tree-source { margin-top:5px; font-size:13px; color:var(--muted) }
 .tree-source button { color:var(--accent); text-align:left; text-decoration:underline; text-underline-offset:2px }
+
+/* Folder settings (linked background + folder sources + advanced prompt) */
+.fplbl{display:block;font:600 13px var(--sans);margin:0 0 4px}
+.fpre-warn{margin:6px 0 0;font-size:12px;color:var(--accent)}
+.fsrc-row{display:flex;align-items:flex-start;gap:10px;margin:14px 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);cursor:pointer}
+.fsrc-row input{margin-top:3px;flex:none}
+.fsrc-row span{display:flex;flex-direction:column;gap:2px;font-size:13px}
+.fsrc-row small{color:var(--muted);font-size:12px;line-height:1.4}
+.fpadv{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.fpadv summary{cursor:pointer;font:500 13px var(--sans);color:var(--muted)}
+.fpadv[open] summary{margin-bottom:6px;color:var(--ink)}
+.fgrp.fdrop{outline:1.5px dashed var(--accent);border-radius:8px;background:color-mix(in srgb,var(--accent) 8%,transparent)}
+
+/* Cross-folder citation links and side peek panel */
+a.pref.fref{border-bottom:0;border-radius:4px;padding:0 4px;background:color-mix(in srgb,var(--accent) 12%,transparent);white-space:normal}
+a.pref.fref:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.fpeek{display:flex;flex-direction:column;height:100%;min-height:0;font-family:var(--sans)}
+.fpeek-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.fpeek-sub{font-size:12px;color:var(--muted);margin-right:auto}
+.fpeek-btn{font:500 12px var(--sans);padding:4px 9px;border-radius:7px;border:1px solid var(--line2);background:var(--panel-2);color:var(--ink);cursor:pointer;text-decoration:none}
+.fpeek-btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.fpeek-btn:disabled{opacity:.45;cursor:default}
+.fpeek-btn.primary{background:var(--ink);border-color:var(--ink);color:var(--panel)}
+.fpeek-btn.primary:hover{filter:brightness(1.12);color:var(--panel)}
+.fpeek-body{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.fpeek-load,.fpeek-empty{color:var(--muted);font-size:13px;padding:16px 0}
+.fpeek-nav{display:flex;gap:8px;justify-content:flex-end}
+.fpeek-doc{white-space:pre-wrap;word-break:break-word;font:14px/1.6 var(--serif);color:var(--ink)}
+.fpeek-doc mark,.fpeek-txt mark{background:color-mix(in srgb,var(--accent) 26%,transparent);color:inherit;border-radius:2px;padding:0 2px}
+.fpeek-msg{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--panel-2)}
+.fpeek-msg.u{background:var(--user-bg)}
+.fpeek-msg.hit{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.fpeek-anc{font-size:12px;color:var(--muted);border-left:2px solid var(--line2);padding-left:8px;margin-bottom:6px}
+.fpeek-role{font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:4px}
+.fpeek-txt{white-space:pre-wrap;word-break:break-word;font:13.5px/1.55 var(--serif);color:var(--ink)}
+@media(max-width:759px){
+  .dg-side.dg-peek{inset:0;width:auto;z-index:80}
+  .dg-peek .dg-sgrip{display:none}
+  .app.dgside:has(.dg-peek) .stage{margin-right:0}
+}

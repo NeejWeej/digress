@@ -3,6 +3,14 @@
 Ideas from [future.md](future.md) that have been built, kept here as a record of why they look the way
 they do. What's still open about them is in future.md under "Loose ends".
 
+## Folders as projects
+
+Built (see `agents/data-model.md`, `agents/model-context.md`, `agents/server.md`):
+- **Linked folder background:** set in Folder settings (`CUSTOM.prompts.folderMeta[name].preamble`), appended after the tutor prompt and skills for every conversation in that folder, linked live so editing it updates every chat in the folder from its next reply. The existing copied *"Prompt for new chats"* sits under a collapsed **Advanced** section (auto-opened when set).
+- **Folder sources (opt-in toggle per folder):** adds three read-only tools (`list_folder`, `search_folder` with up to 6 queries in one call across all threads/branches and sibling documents, and `read_source` for reading indexed document pages or a sibling chat thread) without changing the existing single-document tools (`search`, `read_pages`, `view_page`). Uses `scope=folder` in both SQLite FTS5 (`GET /api/search`) and MiniSearch, plus `GET /api/doc-pages/:id` for indexed document pages.
+- **Citations and side peek:** `#ref=...` citations render as clickable `.fref` links that open a read-only side peek panel (`.dg-side.dg-peek`) beside the current chat with Prev/Next page navigation, **"Open conversation →"** (with `#backChip` to return), and native **⌘/Ctrl-click** (`#c=<id>`) to open in a new window. Citations to deleted or trashed conversations degrade cleanly to plain text.
+- **Bulk upload into a folder:** click the document icon on a folder header (or drag-and-drop multiple PDF/Markdown/text files onto a folder) to create conversations in that folder and extract/index their pages immediately.
+
 ## The model reads documents itself
 
 Built and tested (see agents/model-context.md, "Document tools"): `search`, `read_pages` and `view_page`, defined once in
