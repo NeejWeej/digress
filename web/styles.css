@@ -994,7 +994,7 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .pane.hasprev .pjump .jp{display:inline-flex}
 .pane:not(.scrolled) .pjump .jt,.pane:not(.away) .pjump .jl,.pane:not(.away) .pjump .je{opacity:.3;pointer-events:none}
 .pane.rail .ph .pjump{display:none}
-.pzoom{display:inline-flex;align-items:center;gap:0;margin:0 3px;padding:1px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.pzoom{display:inline-flex;align-items:center;gap:0;margin:0 3px;padding:1px;border:1px solid var(--line);border-radius:8px}
 .pzoom .ib{width:20px;height:22px;border-radius:6px;color:var(--faint)}.pzoom .ib:hover{color:var(--ink)}
 .pzoom .ib svg.i{width:12px;height:12px}
 .pzoom .pzl{min-width:36px;height:22px;padding:0 2px;border:0;background:none;color:var(--muted);font:500 11.5px var(--sans);font-variant-numeric:tabular-nums;border-radius:6px;cursor:pointer}
