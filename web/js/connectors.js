@@ -361,6 +361,7 @@ export function serverLlm(info) {
       } catch (e) { console.warn('model list failed', e); }
     },
     async connections() { return (await okOrThrow(await fetch('api/connections'))).json(); },
+    async limits(refresh = '') { try { const q = refresh ? '?refresh=' + encodeURIComponent(refresh === true ? '1' : String(refresh)) : ''; return (await okOrThrow(await fetch('api/limits' + q, { cache: 'no-store' }))).json(); } catch { return { limits: {} }; } },
     async setKey(id, key, name) {
       const r = await fetch('api/connections/' + encodeURIComponent(id), {
         method: id && key ? 'PUT' : 'DELETE',

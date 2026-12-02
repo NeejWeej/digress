@@ -126,6 +126,57 @@ export function available() {
 }
 export const WHY = 'ChatGPT is not connected. Run `npm run chatgpt -- login` once (needs ChatGPT Plus or Pro).';
 
+// Official Codex CLI app-server `account/rateLimits/read` (zero LLM tokens, stdio JSON-RPC).
+export async function fetchLimits() {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] }); } catch { return resolve(null); }
+    let buf = '', id = 1, done = false;
+    const pending = new Map();
+    const finish = (val) => {
+      if (done) return; done = true; clearTimeout(tm);
+      if (child.exitCode === null) try { child.kill('SIGTERM'); } catch { /* ignore */ }
+      resolve(val);
+    };
+    const tm = setTimeout(() => finish(null), 15000);
+    const send = (method, params) => new Promise((res, rej) => {
+      const myId = id++; pending.set(myId, { res, rej });
+      try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: myId, method, params }) + '\n'); } catch (e) { pending.delete(myId); rej(e); }
+    });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        if (m.id != null && pending.has(m.id)) {
+          const p = pending.get(m.id); pending.delete(m.id);
+          if (m.error) p.rej(m.error); else p.res(m.result);
+        }
+      }
+    });
+    child.on('error', () => finish(null));
+    child.on('exit', () => finish(null));
+    (async () => {
+      try {
+        await send('initialize', { clientInfo: { name: 'digress', version: '0.1.0' } });
+        const r = await send('account/rateLimits/read', {});
+        const rl = (r && r.rateLimits) || {};
+        let h5 = null, d7 = null;
+        for (const b of [rl.primary, rl.secondary]) {
+          if (!b || typeof b.usedPercent !== 'number') continue;
+          const rec = { leftPct: Math.max(0, Math.min(100, Math.round(100 - b.usedPercent))), resetsAt: b.resetsAt ? Number(b.resetsAt) * 1000 : null };
+          if (Number(b.windowDurationMins || 0) > 0 && Number(b.windowDurationMins) <= 600) h5 = rec;
+          else d7 = rec;
+        }
+        finish(h5 || d7 ? { h5, d7 } : null);
+      } catch { finish(null); }
+    })();
+  });
+}
+
 // ---- models available to your account -----------------------------------------------------
 let modelCache = null;
 const windows = new Map();   // model slug -> context window (the model list's context_window)
@@ -230,6 +281,14 @@ export async function chat(payload, res, h) {
   if (!up.ok) {
     const txt = await up.text(); let j = null; try { j = JSON.parse(txt); } catch { /* */ }
     return h.fail(res, up.status === 401 ? 502 : up.status, errorMessage(j, up.status, payload.web));
+  }
+  if (h.onLimits && up.headers) {
+    const g = (k) => up.headers.get(k);
+    const pUsed = Number(g('x-codex-primary-used-percent')), sUsed = Number(g('x-codex-secondary-used-percent'));
+    const pReset = Number(g('x-codex-primary-reset-at')), sReset = Number(g('x-codex-secondary-reset-at'));
+    const h5 = g('x-codex-primary-used-percent') !== null && Number.isFinite(pUsed) ? { leftPct: Math.max(0, Math.min(100, Math.round(100 - pUsed))), resetsAt: pReset ? pReset * 1000 : null } : null;
+    const d7 = g('x-codex-secondary-used-percent') !== null && Number.isFinite(sUsed) ? { leftPct: Math.max(0, Math.min(100, Math.round(100 - sUsed))), resetsAt: sReset ? sReset * 1000 : null } : null;
+    if (h5 || d7) h.onLimits({ h5, d7 });
   }
 
   const out = h.startStream(res), st = { model: null, any: false, sep: false, end: null, items: [] };

@@ -61,13 +61,28 @@ async function actGather(){
   await loadCards();let list=[];try{list=(await io.store.list()).map(x=>x.data)}catch(e){console.warn(e)}
   const convs=list.filter(c=>c&&c.threads&&!c.trashed).map(c=>state.conv&&c.id===state.conv.id?state.conv:c);
   const days=new Map(),bump=(t,k,cid)=>{if(!t)return;const key=dayKey(+t);let d=days.get(key);if(!d)days.set(key,d={q:0,b:0,r:0,convs:new Map()});d[k]++;if(cid){const e=d.convs.get(cid)||{q:0,b:0,r:0};e[k]++;d.convs.set(cid,e)}};
+  const now=Date.now(),H5=5*3600e3,D7=7*DAY;
+  const mkU=()=>({n:0,ctx:0,cached:0,out:0});
+  const usage={claude:{h5:mkU(),d7:mkU()},gpt:{h5:mkU(),d7:mkU()},google:{h5:mkU(),d7:mkU()}};
+  const addU=(bucket,m)=>{if(!bucket||!m.usage)return;bucket.n++;bucket.ctx+=Number(m.usage.ctx||0);bucket.cached+=Number(m.usage.cached||0);bucket.out+=Number(m.usage.out||0)};
   for(const c of convs){
-    for(const m of Object.values(c.msgs||{}))if(m&&m.role==='user')bump(m.ts,'q',c.id);
+    for(const m of Object.values(c.msgs||{})){
+      if(!m)continue;
+      if(m.role==='user')bump(m.ts,'q',c.id);
+      else if(m.role==='assistant'&&m.usage&&m.ts){
+        const fam=app.MODEL_FAM(m.model||'');
+        const u=usage[fam];
+        if(u){const age=now-+m.ts;if(age>=0&&age<=D7){addU(u.d7,m);if(age<=H5)addU(u.h5,m)}}
+      }
+    }
     for(const t of Object.values(c.threads))if(t.parent&&!t.alt)bump(t.created,'b',c.id);
   }
   const cards=[...app.CARDS.values()];
   for(const k of cards)for(const r of k.reviews||[])bump(r.at,'r',k.conv);
-  return {convs,days,cards,byId:new Map(convs.map(c=>[c.id,c]))};
+  let conns=null,limits={};
+  try{if(io.llm&&io.llm.connections)conns=(await io.llm.connections()).providers}catch(e){}
+  try{if(io.llm&&io.llm.limits)limits=((await io.llm.limits())||{}).limits||{}}catch(e){}
+  return {convs,days,cards,byId:new Map(convs.map(c=>[c.id,c])),usage,conns,limits};
 }
 async function openActivity(){
   $('#activity').classList.add('show');ACT.day=null;
@@ -80,8 +95,46 @@ const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 function renderActivity(){
   const D=ACT.data;if(!D)return;const w=$('#activity .acwrap');
   w.innerHTML=`<div class="achead"><h1>Activity</h1><span class="sp"></span><button class="ib" data-aact="close" title="Close (Esc)">${ic('x')}</button></div>
-    <section class="acsec acgridsec"></section><section class="acsec acmem"></section><section class="acsec acholes"></section>`;
-  actGridSection(w.querySelector('.acgridsec'),D);actMemory(w.querySelector('.acmem'),D);actHoles(w.querySelector('.acholes'),D);
+    <section class="acsec acgridsec"></section><section class="acsec acusage"></section><section class="acsec acmem"></section><section class="acsec acholes"></section>`;
+  actGridSection(w.querySelector('.acgridsec'),D);actUsage(w.querySelector('.acusage'),D);actMemory(w.querySelector('.acmem'),D);actHoles(w.querySelector('.acholes'),D);
+}
+const USAGE_META=[
+  ['claude','Claude / Anthropic'],
+  ['gpt','ChatGPT / OpenAI'],
+  ['google','Google (Antigravity & Gemini)'],
+];
+function fmtCheckedAt(ts){
+  if(!ts)return 'Not checked yet';
+  const sec=Math.max(0,Math.round((Date.now()-ts)/1000));
+  const ago=sec<60?'just now':sec<3600?`${Math.round(sec/60)}m ago`:sec<86400?`${Math.round(sec/3600)}h ago`:`${Math.round(sec/86400)}d ago`;
+  const t=new Date(ts).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+  return `${ago} · ${t}`;
+}
+function actUsage(el,D){
+  const lim=D.limits||{},conns=Array.isArray(D.conns)?D.conns:[];
+  const fmtReset=(ts,wk)=>{
+    if(!ts)return '';
+    const d=new Date(ts);
+    return wk?d.toLocaleString(undefined,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+  };
+  const cell=(b,wk)=>{
+    if(!b||typeof b.leftPct!=='number')return '<span class="acnone-inline">—</span>';
+    const cls=b.leftPct<=15?' low':b.leftPct<=40?' mid':'';
+    const rs=fmtReset(b.resetsAt,wk);
+    return `<span class="acupct${cls}"><b>${b.leftPct}%</b> left</span>${rs?`<div class="acusub">resets ${esc(rs)}</div>`:''}`;
+  };
+  const routeNote=(fam)=>{
+    const on=conns.filter(p=>p.on&&((fam==='claude'&&(p.id==='claude-code'||p.id==='anthropic'))||(fam==='gpt'&&p.id==='chatgpt')||(fam==='google'&&(p.id==='antigravity'||p.id==='gemini'))));
+    return on.length?on.map(p=>p.name).join(', '):'Not connected';
+  };
+  const canRefresh=(fam)=>(fam==='google'&&conns.some(p=>p.id==='antigravity'&&p.on))||(fam==='claude'&&conns.some(p=>p.id==='claude-code'&&p.on))||(fam==='gpt'&&conns.some(p=>p.id==='chatgpt'&&p.on));
+  const anyRef=USAGE_META.some(([fam])=>canRefresh(fam));
+  const rows=USAGE_META.map(([fam,label])=>{
+    const f=lim[fam]||{};
+    const btn=canRefresh(fam)?`<button type="button" class="mbtn cnkbtn" data-alimit="${fam}">Refresh</button>`:'';
+    return `<tr><td><b>${esc(label)}</b><div class="acusub">${esc(routeNote(fam))}</div></td><td>${cell(f.h5,false)}</td><td>${cell(f.d7,true)}</td><td><div class="acusub">${esc(fmtCheckedAt(f.at))}</div>${btn}</td></tr>`;
+  }).join('');
+  el.innerHTML=`<div class="acuhd"><h2>Plan limits</h2>${anyRef?'<button type="button" class="mbtn cnkbtn" data-alimit="1">Refresh all</button>':''}</div><p class="acsub">Latest 5-hour and weekly quota remaining reported by each connected CLI.</p><div class="acutblw"><table class="acutbl"><thead><tr><th>Provider</th><th>5-hour limit</th><th>Weekly limit</th><th>Last checked</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 // --- a year of days ---
 function actGridSection(el,D){
@@ -172,14 +225,24 @@ function actHoles(el,D){
     ${again.length?`<div class="acsub">Passages you kept coming back to</div>${again.map(e=>`<button class="acrow" data-aconv="${esc(e.c.id)}" data-athread="${esc(e.t.id)}"><span class="t">“${esc(trunc(e.a,90))}”</span><span class="m">${e.n} branches</span></button>`).join('')}`:''}`;
 }
 async function actGo(cid,tid){
+  const prevTitle=state.conv&&state.conv.id!==cid?(state.conv.title||'previous conversation'):'';
+  if(state.conv&&state.conv.id!==cid)app.markBack();
   closeActivity();if(!state.conv||state.conv.id!==cid)await openConv(cid);
+  if(prevTitle)toast(`Opened from Activity`,{label:`Back to “${trunc(prevTitle,28)}”`,fn:()=>app.goBack()});
   if(!tid||!state.conv||state.conv.id!==cid||!T(tid))return;
   if(state.conv.ui.view==='canvas'){focusCard(tid);return}
   openThread(tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);invalidate('panes');invalidate('map');revealPane(tid);
 }
-$('#activity').addEventListener('click',e=>{
-  const t=e.target.closest('[data-aact],[data-akind],[data-aday],[data-aconv],[data-acard]');if(!t)return;
+$('#activity').addEventListener('click',async e=>{
+  const t=e.target.closest('[data-aact],[data-akind],[data-aday],[data-aconv],[data-acard],[data-alimit]');if(!t)return;
   if(t.dataset.aact==='close')closeActivity();
+  else if(t.dataset.alimit){
+    if(!io.llm||!io.llm.limits)return;
+    const which=t.dataset.alimit;
+    t.disabled=true;t.textContent='Checking…';
+    try{const r=await io.llm.limits(which);if(ACT.data){ACT.data.limits=(r&&r.limits)||{};actUsage($('#activity .acusage'),ACT.data)}}
+    catch{t.disabled=false;t.textContent='Refresh'}
+  }
   else if(t.dataset.akind){ACT.kind=t.dataset.akind;renderActivity()}
   else if(t.dataset.aday){ACT.day=ACT.day===t.dataset.aday?null:t.dataset.aday;const sc=$('#activity .acscroll'),l=sc?sc.scrollLeft:0;actGridSection($('#activity .acgridsec'),ACT.data);requestAnimationFrame(()=>{const n=$('#activity .acscroll');if(n)n.scrollLeft=l})}
   else if(t.dataset.aconv)actGo(t.dataset.aconv,t.dataset.athread);

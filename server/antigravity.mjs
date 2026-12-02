@@ -35,14 +35,74 @@ let modelCache = null;
 export const resetModels = () => { modelCache = null; };
 export const contextWindow = (id) => windows.get(String(id || '').replace(EFFORT_RE, '')) || null;
 
+// Official headless `/usage` command: returns tab-separated rows like
+// "Gemini Models\tFive Hour Limit Remaining\t34%\t2026-12-02T08:27:58Z"
+export async function fetchLimits() {
+  if (!available()) return null;
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-agy-u-'));
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn(agyBin(), ['-p', '/usage', '--output-format', 'text'], {
+        cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      const tm = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* ignore */ } reject(new Error('Timed out')); }, 25000);
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.on('error', (e) => { clearTimeout(tm); reject(e); });
+      child.on('close', () => { clearTimeout(tm); resolve(stdout); });
+    });
+    let h5 = null, d7 = null;
+    for (const line of out.split(/\r?\n/)) {
+      const cols = line.split('\t').map((s) => s.trim());
+      if (cols.length < 3 || !/^gemini/i.test(cols[0])) continue;
+      const m = cols[2].match(/(\d+(?:\.\d+)?)\s*%/);
+      if (!m) continue;
+      const leftPct = Math.max(0, Math.min(100, Math.round(Number(m[1]))));
+      const ts = cols[3] ? Date.parse(cols[3]) : NaN;
+      const resetsAt = Number.isFinite(ts) && ts > 86400000 ? ts : null;
+      if (/five\s*hour|5h/i.test(cols[1])) h5 = { leftPct, resetsAt };
+      else if (/week|7d/i.test(cols[1])) d7 = { leftPct, resetsAt };
+    }
+    return h5 || d7 ? { h5, d7 } : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Locked-down CLI profile so Digress never inherits personal `agentMode: "auto"` or allow-rules from
+// `~/.gemini/antigravity-cli/settings.json`. Auth stays in the OS keyring / default app_data_dir.
+const LOCK_DIR_NAME = 'digress-acp-lock';
+const LOCK_SETTINGS = JSON.stringify({
+  agentMode: 'default',
+  allowNonWorkspaceAccess: false,
+  enableTerminalSandbox: true,
+  permissions: {
+    deny: [
+      'read_file', 'run_command', 'write_file', 'edit_file', 'list_dir',
+      'grep_search', 'find_by_name', 'invoke_subagent', 'run_workflow', 'schedule',
+    ],
+  },
+});
+async function ensureLockProfile() {
+  const dir = path.join(os.homedir(), '.gemini', LOCK_DIR_NAME);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  await fs.writeFile(path.join(dir, 'settings.json'), LOCK_SETTINGS, { mode: 0o600 });
+  return LOCK_DIR_NAME;
+}
+
 // Spawn one `agy acp` subprocess in an isolated empty folder with a minimal JSON-RPC client.
 async function startAcp({ onNotif, onRequest } = {}) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-agy-'));
+  const cliDir = await ensureLockProfile().catch(() => null);
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   delete env.GEMINI_API_KEY;
   delete env.GOOGLE_API_KEY;
-  const child = spawn(agyBin(), ['acp', '--include-default-customizations=false'], {
+  const args = ['acp', '--include-default-customizations=false', ...(cliDir ? ['--cli_dir_name', cliDir] : [])];
+  const child = spawn(agyBin(), args, {
     cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buf = '', nextId = 1, closed = false, stderr = '';
@@ -197,10 +257,25 @@ function decidePermission(params, { allowWeb, hasMcp }) {
   return pick(['reject_once', 'reject_always']);
 }
 
-export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUrl }) {
+export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUrl, onLimits }) {
   if (!available()) return fail(res, 503, WHY);
   let acp = null, out = null, stopped = false, text = '', winSize = null;
   const searched = new Set();
+  const captureQuota = (obj) => {
+    if (!onLimits || !obj || typeof obj !== 'object') return;
+    const buckets = obj.quota || obj.quotas || (obj._meta && (obj._meta.quota || (obj._meta.antigravity && obj._meta.antigravity.quota)));
+    if (!buckets || typeof buckets !== 'object') return;
+    let h5 = null, d7 = null;
+    for (const [k, v] of Object.entries(buckets)) {
+      if (!v || typeof v !== 'object') continue;
+      const frac = typeof v.remaining_fraction === 'number' ? v.remaining_fraction : typeof v.remainingFraction === 'number' ? v.remainingFraction : null;
+      if (frac === null) continue;
+      const rec = { leftPct: Math.max(0, Math.min(100, Math.round(frac * 100))), resetsAt: v.reset_time ? Date.parse(v.reset_time) || null : null };
+      if (/5h/i.test(k)) h5 = rec;
+      else if (/week|7d/i.test(k)) d7 = rec;
+    }
+    if (h5 || d7) onLimits({ h5, d7 });
+  };
   res.on('close', () => {
     if (!res.writableFinished) {
       stopped = true;
@@ -219,6 +294,8 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
         if (method !== 'session/update' || !params || !params.update) return;
         const u = params.update;
         if (u.sessionUpdate === 'usage_update' && Number.isFinite(u.size)) winSize = u.size;
+        captureQuota(u);
+        captureQuota(params);
         if (u.sessionUpdate === 'agent_message_chunk' && u.content && u.content.type === 'text' && u.content.text) {
           if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
           text += u.content.text;
