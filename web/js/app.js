@@ -1570,7 +1570,7 @@ Object.assign(app, {
   updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack,
-  searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt, loadList, refreshAll,
+  searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, rememberSpot, renderMermaid,
   setConv, setView, showQuote, updateHeader, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,

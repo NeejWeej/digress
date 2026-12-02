@@ -10,7 +10,7 @@ import {
 import { okOrThrow } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls,
-  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble, folderSources,
+  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
 import { copyText } from './render.js';

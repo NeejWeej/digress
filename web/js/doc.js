@@ -1738,7 +1738,7 @@ async function addFilesToFolder(folder,fileList){
         await storeDocFile(c,'pdf',f,null);
         cacheDocBlob(c.id,buf);
         try{
-          const pdfjs=await loadPdf();
+          const pdfjs=await loadPdfLib();
           const pdf=await pdfjs.getDocument({data:buf.slice(0)}).promise;
           try{
             try{const meta=await pdf.getMetadata();const t=meta&&meta.info&&meta.info.Title;if(pdfTitleOk(t)){c.title=t.trim();delete c.autoTitle}}catch(e){}
@@ -1758,7 +1758,7 @@ async function addFilesToFolder(folder,fileList){
         cacheDocBlob(c.id,text);
         pages=chunkText(text,[]);
       }
-      const {ui,...body}=c;
+      const {ui:_ui,...body}=c;
       const r=await io.store.save(c.id,body,0);
       if(r&&r.rev)c.rev=r.rev;
       await idxWrite(c,pages);
