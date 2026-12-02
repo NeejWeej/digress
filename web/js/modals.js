@@ -832,14 +832,37 @@ function renderConnections(list,err){
     row.querySelector('b').textContent=p.name;
     const state=row.querySelector('.cnstate'),note=row.querySelector('.cnnote');
     if(p.kind==='key'){
-      state.textContent=p.from?`Connected · key ending …${p.last4}${p.from==='env'?' (from .env)':''}`:'Not connected';
+      const keys=Array.isArray(p.keys)?p.keys:[];
+      state.textContent=p.from?`Connected · key ending …${p.last4}${p.from==='env'?' (from .env)':p.keyName&&keys.length>1?` (${p.keyName})`:''}`:'Not connected';
       note.textContent=CONN_NOTES[p.id]||'';
+      if(p.from==='app'&&keys.length){
+        const kl=document.createElement('div');kl.className='cnkeys';
+        for(const k of keys){
+          const isUsing=p.on&&k.active;
+          const kr=document.createElement('div');kr.className='cnkrow'+(isUsing?' on':'');kr.dataset.kid=k.id;
+          kr.innerHTML=`<span class="cnkname"></span><span class="cnkl4">…${esc(k.last4)}</span>`+
+            (isUsing?'<span class="cnkact">Active</span>':`<button class="mbtn cnkbtn" data-cx="use-key" data-cid="${p.id}" data-kid="${esc(k.id)}">Use</button>`)+
+            `<button class="mbtn cnkbtn" data-cx="rename-key" data-cid="${p.id}" data-kid="${esc(k.id)}" title="Rename this key">Rename</button>`+
+            `<button class="mbtn cnkbtn" data-cx="remove" data-cid="${p.id}" data-kid="${esc(k.id)}">Remove</button>`;
+          kr.querySelector('.cnkname').textContent=k.name||'Default';
+          kl.appendChild(kr);
+        }
+        row.appendChild(kl);
+      }
       const act=document.createElement('div');act.className='cnact';
-      if(p.from==='app')act.innerHTML=`<button class="mbtn" data-cx="remove" data-cid="${p.id}">Remove key</button>`;
-      else if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.</span>`;
-      else act.innerHTML=`<input type="password" class="cnkey" placeholder="Paste an API key" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">Connect</button><a class="cnget" href="${CONN_HELP[p.id]}" target="_blank" rel="noopener noreferrer">Get a key</a>`;
+      if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.</span>`;
+      else if(p.from==='app'&&!keys.length)act.innerHTML=`<button class="mbtn" data-cx="remove" data-cid="${p.id}">Remove key</button>`;
+      else act.innerHTML=`<input type="text" class="cnname" placeholder="Label (optional)" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} key label"><input type="password" class="cnkey" placeholder="${keys.length?'Add another API key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${keys.length?'Add key':'Connect'}</button><a class="cnget" href="${CONN_HELP[p.id]}" target="_blank" rel="noopener noreferrer">Get a key</a>`;
       row.appendChild(act);
-    }else{state.textContent=p.on?'Connected':'Not connected';note.textContent=p.note||''}
+    }else{
+      state.textContent=p.on?'Connected':p.available?'Available':'Not connected';
+      note.textContent=p.note||'';
+      if(p.kind==='cli'&&p.available&&!p.on&&p.family){
+        const act=document.createElement('div');act.className='cnact';
+        act.innerHTML=`<button class="mbtn primary" data-cx="use-cli" data-cid="${p.id}" data-fam="${esc(p.family)}">Use ${esc(p.name)}</button>`;
+        row.appendChild(act);
+      }
+    }
     if(err&&err.id===p.id){const e=document.createElement('div');e.className='cnerr';e.textContent=err.message;row.appendChild(e)}
     ul.appendChild(row);
   }
@@ -848,12 +871,34 @@ connModal.addEventListener('click',async e=>{
   if(e.target===connModal)return closeConnections();
   const b=e.target.closest('[data-cx]');if(!b)return;
   if(b.dataset.cx==='close')return closeConnections();
-  const id=b.dataset.cid,row=b.closest('.cnrow');
+  const id=b.dataset.cid,row=b.closest('.cnrow'),act=b.dataset.cx,kid=b.dataset.kid||'';
   try{
-    let key='';if(b.dataset.cx==='add'){key=row.querySelector('.cnkey').value.trim();if(!key)return;b.disabled=true;b.textContent='Checking…'}
-    const j=await io.llm.setKey(id,b.dataset.cx==='add'?key:'');
+    let j;
+    if(act==='add'){
+      const key=row.querySelector('.cnkey').value.trim();if(!key)return;
+      const nameEl=row.querySelector('.cnname'),name=nameEl?nameEl.value.trim():'';
+      b.disabled=true;b.textContent='Checking…';
+      j=await io.llm.setKey(id,key,name);
+      setStatus('Connected');
+    }else if(act==='remove'){
+      j=kid&&io.llm.removeKey?await io.llm.removeKey(id,kid):await io.llm.setKey(id,'');
+      setStatus('Key removed');
+    }else if(act==='use-key'){
+      j=await io.llm.updateKey(id,{keyId:kid,active:true});
+      setStatus('Switched active key');
+    }else if(act==='rename-key'){
+      const kr=b.closest('.cnkrow'),cur=kr?kr.querySelector('.cnkname').textContent:'';
+      const next=window.prompt('Key label:',cur);
+      if(next===null||!next.trim())return;
+      j=await io.llm.updateKey(id,{keyId:kid,name:next.trim()});
+      setStatus('Key renamed');
+    }else if(act==='use-cli'){
+      await io.llm.setRoute(b.dataset.fam,id);
+      j=await io.llm.connections();
+      setStatus(`Using ${id}`);
+    }else return;
     fillModelPicker();showBanner(!(await io.llm.ready()),io.llm.why);
-    renderConnections(j.providers);setStatus(b.dataset.cx==='add'?'Connected':'Key removed');
+    renderConnections(j.providers);
   }catch(err){let list;try{list=(await io.llm.connections()).providers}catch(_){list=[]}renderConnections(list,{id,message:(err&&err.message)||'That didn’t work.'})}
 });
 connModal.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('cnkey')){e.preventDefault();e.target.closest('.cnrow').querySelector('[data-cx=add]').click()}if(e.key==='Escape'){e.stopPropagation();closeConnections()}});
@@ -874,7 +919,7 @@ const modelMenu=document.createElement('div');modelMenu.className='thmenu mmenu'
 function syncPick(){const o=mSel.selectedOptions[0];mPick.textContent=o?o.textContent:'Model'}
 mSel.addEventListener('change',syncPick);
 let menuFor=null;   // {anchor, cur(), pick(id), find}: the top bar's picker, or Describe it instead's
-function fillModelMenu(){
+function fillModelMenu(keepFam){
   const find=!!(menuFor&&menuFor.find),cur=menuFor?menuFor.cur():mSel.value;
   const opts=[...mSel.options].map(o=>[o.value,o.textContent]).filter(([v])=>!(find&&v==='auto'));
   const item=(v,l)=>{const b=document.createElement('button');b.type='button';b.dataset.model=v;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',v===cur?'true':'false');
@@ -884,15 +929,32 @@ function fillModelMenu(){
   const auto=opts.find(([v])=>v==='auto'),rest=opts.filter(([v])=>v!=='auto');if(auto)modelMenu.append(item(...auto));
   const fams=[...FAMILIES,['other','Other']].map(([k,n])=>[k,n,rest.filter(([v])=>famOf(v)===k)]).filter(f=>f[2].length);
   const tail=()=>{if(find)return;const c=document.createElement('button');c.type='button';c.className='thwire mconn';c.dataset.conn='1';c.innerHTML=`${ic('plug')}<span>Connections…</span>`;c.title='Which providers are connected; add or remove an API key (Anthropic, Google Gemini)';modelMenu.append(c)};
-  if(fams.length<2){for(const [v,l] of rest)modelMenu.append(item(v,l));if(fams.length&&fams[0][0]==='google')modelMenu.append(geminiNote());tail();return}
-  let open=famOf(cur==='auto'?resolvedModel():cur);   // Default: the family of the model it stands for
+  const routeBar=(fam)=>{
+    if(find)return null;
+    const rf=io.llm&&io.llm.routes&&io.llm.routes[fam];
+    if(!rf||!Array.isArray(rf.options)||rf.options.length<2)return null;
+    const d=document.createElement('div');d.className='mroutes';
+    d.innerHTML='<span class="mrlbl">via</span>';
+    for(const o of rf.options){
+      const b=document.createElement('button');b.type='button';b.className='mrchip'+(o.id===rf.active?' on':'');
+      b.dataset.route=o.id;b.dataset.rfam=fam;b.textContent=o.label;
+      d.appendChild(b);
+    }
+    return d;
+  };
+  if(fams.length<2){const rb=fams.length?routeBar(fams[0][0]):null;if(rb)modelMenu.append(rb);for(const [v,l] of rest)modelMenu.append(item(v,l));if(fams.length&&fams[0][0]==='google')modelMenu.append(geminiNote());tail();return}
+  let open=keepFam&&fams.some(f=>f[0]===keepFam)?keepFam:famOf(cur==='auto'?resolvedModel():cur);   // Default: the family of the model it stands for
   if(!fams.some(f=>f[0]===open))open=fams[0][0];   // (not known yet: the first)
   for(const [k,n,ms] of fams){
     const g=document.createElement('button');g.type='button';g.className='thgrp';g.dataset.g=k;g.setAttribute('aria-expanded',k===open?'true':'false');
     g.innerHTML=`<span class="chev">${ic('chev')}</span><span class="thgn"></span><span class="thcur"></span><span class="mcount"></span>`;
-    g.querySelector('.thgn').textContent=n;g.querySelector('.mcount').textContent=ms.length;
+    const rf=io.llm&&io.llm.routes&&io.llm.routes[k];
+    const actOpt=rf&&rf.options&&rf.options.length>=2&&rf.options.find(o=>o.id===rf.active);
+    g.querySelector('.thgn').textContent=actOpt?`${n} · ${actOpt.label.split(' · ')[0]}`:n;
+    g.querySelector('.mcount').textContent=ms.length;
     const c=ms.find(([v])=>v===cur);if(c)g.querySelector('.thcur').textContent=c[1];   // folded, it still says which is picked
     const list=document.createElement('div');list.className='thlist';list.setAttribute('role','group');
+    const rb=routeBar(k);if(rb)list.append(rb);
     if(k==='google')list.append(geminiNote());
     // the newest of each kind first (another Opus, another GPT Sol); earlier versions fold under Older, opened when
     // the current model is one of them
@@ -925,7 +987,14 @@ function openModelMenu(m){
 }
 const mainPick={anchor:mPick,cur:()=>mSel.value,pick:(v)=>{if(mSel.value!==v){mSel.value=v;mSel.dispatchEvent(new Event('change'))}}};
 mPick.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(modelsOpen()&&menuFor===mainPick)return closeModels();openModelMenu(mainPick)});
-modelMenu.addEventListener('click',e=>{e.stopPropagation();
+modelMenu.addEventListener('click',async e=>{e.stopPropagation();
+  const rc=e.target.closest('button[data-route]');
+  if(rc&&io.llm&&io.llm.setRoute){
+    rc.disabled=true;
+    try{const fam=rc.dataset.rfam;await io.llm.setRoute(fam,rc.dataset.route);fillModelPicker();fillModelMenu(fam);placeModels();setStatus(`Switched ${fam} route`)}
+    catch(err){toast((err&&err.message)||'Could not switch route.');rc.disabled=false}
+    return;
+  }
   const o=e.target.closest('.molder');if(o){o.setAttribute('aria-expanded',o.getAttribute('aria-expanded')==='true'?'false':'true');placeModels();return}
   const g=e.target.closest('.thgrp');
   if(g){g.setAttribute('aria-expanded',g.getAttribute('aria-expanded')==='true'?'false':'true');placeModels();

@@ -176,6 +176,7 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 | `LLM_PROVIDER` | `anthropic` with a key, else `claude-code` | Default connection: `claude-code`, `anthropic` or `chatgpt` |
 | `DEFAULT_MODEL` | `claude-opus-5-5` | Model used when the picker says Default, unless you chose one with the ☆ in the app |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
+| `AGY_BIN` | `agy` | Path to the Antigravity CLI (Google subscription via `agy acp`) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | | Token from `claude setup-token`, for headless machines |
 | `ANTHROPIC_API_KEY` | | Use the Anthropic API for Claude |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | API address |

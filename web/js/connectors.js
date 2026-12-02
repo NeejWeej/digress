@@ -357,19 +357,43 @@ export function serverLlm(info) {
         const j = await (await okOrThrow(await fetch('api/models'))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
         llm.defaultModel = j.default || null;
+        llm.routes = j.routes || {};
       } catch (e) { console.warn('model list failed', e); }
     },
     async connections() { return (await okOrThrow(await fetch('api/connections'))).json(); },
-    async setKey(id, key) {
+    async setKey(id, key, name) {
       const r = await fetch('api/connections/' + encodeURIComponent(id), {
         method: id && key ? 'PUT' : 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: key ? JSON.stringify({ key }) : undefined,
+        body: key ? JSON.stringify({ key, ...(name ? { name } : {}) }) : undefined,
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw { message: j.error || ('The server answered ' + r.status) };
       await llm.refresh();
       return j;
+    },
+    async removeKey(id, keyId) {
+      const q = keyId ? '?keyId=' + encodeURIComponent(keyId) : '';
+      const r = await fetch('api/connections/' + encodeURIComponent(id) + q, { method: 'DELETE' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw { message: j.error || ('The server answered ' + r.status) };
+      await llm.refresh();
+      return j;
+    },
+    async updateKey(id, patch) {
+      const r = await fetch('api/connections/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch || {}),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw { message: j.error || ('The server answered ' + r.status) };
+      await llm.refresh();
+      return j;
+    },
+    async setRoute(fam, routeId) {
+      await okOrThrow(await fetch('api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ routes: { [fam]: routeId } }) }));
+      await llm.refresh();
     },
     async refresh() {
       try {
