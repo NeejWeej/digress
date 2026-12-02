@@ -559,7 +559,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 /* a phone, in Columns: a sideways swipe that ends near a pane's edge settles with that pane lined up with the screen;
    one that ends well between two stays there (proximity, not mandatory: you can still rest halfway to see both).
    Not on wider screens, where a resize handle grows a pane and scrolls the row as it goes */
-@media (max-width:760px){.panes:not(.rows){scroll-snap-type:x proximity;scroll-padding-inline:8px}.panes:not(.rows)>.pane:not(.rail){scroll-snap-align:start}}
+@media (max-width:760px){.panes:not(.rows){scroll-snap-type:x proximity;scroll-padding-inline:8px}.panes:not(.rows)>.pane:not(.rail){scroll-snap-align:start}.panes:not(.rows)>:is(.pane.rail,.rail-stack):first-child{scroll-snap-align:start}.panes:not(.rows)>:is(.pane.rail,.rail-stack):last-child{scroll-snap-align:end}}
 .panes.reordering,.panes.resizing{scroll-snap-type:none !important}   /* those drags scroll the row themselves (at the edge, or as a pane narrows): snapping pulled it back */
 #wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;overflow:visible}
 .stage.canvas .panes,.stage.canvas #wires{display:none}
@@ -622,7 +622,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 /* a narrow pane (or the document docked on the canvas): the buttons wrap onto a row under the title rather than
    squeezing it to a letter, and onto another row if need be; none are hidden (zoom must stay reachable on a phone) */
 .pane>.ph{flex-wrap:wrap;row-gap:2px}
-.pane>.ph>.ph-main{flex:1 1 150px}
+.pane>.ph>.ph-main{flex:1 1 100px}
 .pane>.ph>.ph-act{margin-left:auto}
 .pane{container-type:inline-size}
 /* the header's end: the tools (zoom, the document's snip, ⋯) then the window controls (collapse, collapse others, close),
@@ -630,7 +630,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
    title's row and puts the tools on the row under it */
 .pane>.ph>.ph-act{order:2}
 .pane>.ph>.ph-win{order:3;display:flex;align-items:center;flex:none;padding-left:4px;margin-left:2px;border-left:1px solid var(--line)}
-@container (max-width:420px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-win{margin-left:auto}}
+@container (max-width:420px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-act .pjump{margin-right:auto}.pane>.ph>.ph-win{margin-left:auto}}
 @container (max-width:560px){.docpane>.ph>.ph-act{order:4;flex-basis:100%}.docpane>.ph>.ph-win{margin-left:auto}}   /* the document's tools are wider (snip, fit) */
 .ph-more{position:relative;display:inline-flex}
 .ph:has(.pmenu.open){z-index:20}   /* over the pane's body and its floating buttons */
@@ -958,6 +958,8 @@ img.dg-node{-webkit-user-drag:none}
 .upop .ur.usub{padding-left:20px;color:var(--muted)}.upop .ur.usub b{font-weight:400}
 .upop .unote{margin-top:6px;padding:6px 8px 2px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.45;color:var(--faint)}
 .bchips{display:flex;flex-wrap:wrap;gap:5px;width:100%;margin-top:4px}
+.wg-bchips{margin-top:0;padding:6px 10px;border-top:1px solid var(--line);background:var(--panel-2)}
+.wg-over .wg-bchips,.dg-side .wg-bchips{display:none}
 .bchip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 3px;max-width:280px;cursor:pointer;background:var(--panel)}
 .bchip .n{min-width:18px;height:18px;border-radius:9px;background:var(--c);color:#fff;font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;flex:none}
 .bchip .bt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -985,6 +987,12 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 
 .jumpw{position:relative;height:0;z-index:6}
 /* per-pane zoom, in each pane's header (so it never covers the text or the page) */
+.pjump{display:flex;align-items:center;gap:0;margin-right:2px}
+.pjump .ib{width:24px;height:24px;color:var(--faint)}.pjump .ib:hover{color:var(--ink)}
+.pjump .jp{display:none;color:var(--c)}
+.pane.hasprev .pjump .jp{display:inline-flex}
+.pane:not(.scrolled) .pjump .jt,.pane:not(.away) .pjump .jl,.pane:not(.away) .pjump .je{opacity:.3;pointer-events:none}
+.pane.rail .ph .pjump{display:none}
 .pzoom{display:flex;align-items:center;gap:1px;margin-right:2px}
 .pzoom .ib{width:26px;height:24px;color:var(--faint)}.pzoom .ib:hover{color:var(--ink)}
 .pzoom .pzl{min-width:44px;height:24px;border:0;background:none;color:var(--muted);font:12px var(--sans);border-radius:6px;cursor:pointer}
@@ -995,18 +1003,19 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .pzoom .pzf:disabled{opacity:.35;cursor:default}
 .pane .msgs,.pane .docwrap{zoom:var(--pz,1)}
 .pane.rail .ph .pzoom{display:none}
-.jump{position:absolute;right:16px;bottom:8px;display:flex;flex-direction:column;gap:4px;opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .15s,transform .15s}
-.pane.away .jump,.pane.hasprev .jump,.pane:hover .jump{opacity:.9;pointer-events:auto;transform:none}
-@media (hover:none){.pane .jump{opacity:.9;pointer-events:auto;transform:none}}
-.jump .ib{width:30px;height:30px;border-radius:50%;background:var(--panel);border:1px solid var(--line2);box-shadow:0 2px 8px rgba(0,0,0,.08);color:var(--muted)}
-.jump .ib:hover{color:var(--ink);border-color:var(--faint);background:var(--panel)}
-.jump .jp{display:none;color:var(--c);border-color:color-mix(in srgb,var(--c) 50%,var(--line2))}
+.docpane .jump{position:absolute;right:14px;bottom:8px;display:flex;flex-direction:column;gap:1px;background:var(--line);border:1px solid var(--line2);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.09);overflow:hidden;opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .18s,transform .18s}
+.docpane.away .jump,.docpane.scrolled .jump,.docpane.hasprev .jump,.docpane:hover .jump{opacity:.92;pointer-events:auto;transform:none}
+@media (hover:none){.docpane .jump{opacity:.92;pointer-events:auto;transform:none}}
+.jump .ib{width:28px;height:28px;border-radius:0;background:var(--panel);border:0;color:var(--muted)}
+.jump .ib:hover{color:var(--ink);background:var(--panel-2)}
+.jump .jp{display:none;color:var(--c)}
 .pane.hasprev .jump .jp{display:inline-flex}
 .jback{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:none;align-items:center;white-space:nowrap;background:var(--ink);color:var(--panel);border-radius:999px;box-shadow:var(--shadow);padding:2px}
 .pane.hasprev.backpill .jback{display:flex}
 .jback button{border:0;background:none;color:inherit;font:13px var(--sans);cursor:pointer;padding:7px 12px;border-radius:999px;display:flex;align-items:center;gap:6px}
 .jback .jb-go:hover{background:color-mix(in srgb,var(--panel) 15%,transparent)}
 .jback .jb-x{padding:7px 10px 7px 4px;opacity:.7}.jback .jb-x:hover{opacity:1}.jback svg{width:13px;height:13px}
+.pane:not(.scrolled) .jump .jt{display:none}
 .pane:not(.away) .jump .jl,.pane:not(.away) .jump .je{display:none}
 .composer{padding:8px 14px 14px}
 .cimgs{max-width:760px;margin:0 auto 8px;display:flex;gap:8px;flex-wrap:wrap}
@@ -1315,11 +1324,14 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 /* canvas: quote jumps to its source, floating jump buttons */
 .cnode .cq{cursor:pointer}.cnode .cq.cqw{font-style:normal;font-family:var(--sans);font-size:12px}
 .cnode .cq:hover{color:var(--ink);background:color-mix(in srgb,var(--c) 7%,transparent)}
-.cnode .cjump{position:absolute;right:14px;bottom:60px;display:flex;flex-direction:column;gap:4px;opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .15s,transform .15s;z-index:3}
-.cnode.away .cjump,.cnode.hasprev .cjump{opacity:.9;pointer-events:auto;transform:none}
-.cnode .cjump .cjp{display:none}.cnode.hasprev .cjump .cjp{display:inline-flex}
-.cnode .cjump .ib{width:28px;height:28px;border-radius:50%;background:var(--panel);border:1px solid var(--line2);box-shadow:0 2px 8px rgba(0,0,0,.08);color:var(--muted);opacity:1}
-.cnode .cjump .ib:hover{color:var(--ink);border-color:var(--faint)}
+.cnode .cjump{position:absolute;left:50%;bottom:56px;transform:translateX(-50%) translateY(4px);display:flex;flex-direction:row;gap:1px;background:var(--line);border:1px solid var(--line2);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.09);overflow:hidden;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:3}
+.cnode.jshow .cjump,.cnode.hasprev .cjump,.cnode:hover .cjump{opacity:.92;pointer-events:auto;transform:translateX(-50%)}
+.cnode:not(.away):not(.scrolled):not(.hasprev) .cjump{display:none}
+.cnode .cjump .cjp{display:none;color:var(--c)}.cnode.hasprev .cjump .cjp{display:inline-flex}
+.cnode:not(.scrolled) .cjump .cjt{display:none}
+.cnode:not(.away) .cjump .cjl,.cnode:not(.away) .cjump .cje{display:none}
+.cnode .cjump .ib{width:28px;height:28px;border-radius:0;background:var(--panel);border:0;color:var(--muted);opacity:1}
+.cnode .cjump .ib:hover{color:var(--ink);background:var(--panel-2)}
 .cnode .cfull .anchor.flash,.cnode .cfull sup.fn{scroll-margin:40px}
 .cr.flash{animation:mflash 1.2s ease 2}
 .origin .oq{cursor:pointer}
@@ -1547,6 +1559,14 @@ a.pref:hover{border-bottom-style:solid}
 /* a citation of exact words, not a whole page: marked like the highlight it leads to (the label is the same text) */
 a.pref[data-cite]{border-bottom:0;border-radius:3px;padding:0 2px;background:color-mix(in srgb,var(--accent) 14%,transparent)}
 a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.citepop{position:fixed;z-index:96;max-width:min(340px,calc(100vw - 16px));background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--shadow);padding:8px 11px;font:12.5px/1.45 var(--sans);opacity:0;pointer-events:none;transition:opacity .12s;cursor:pointer}
+.citepop.show{opacity:1;pointer-events:auto}
+.citepop .cp-head{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--ink)}
+.citepop .cp-loc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.citepop .cp-ext{flex:none;color:var(--accent);text-decoration:none;font-weight:600;padding:0 3px;border-radius:4px;line-height:1.2}
+.citepop .cp-ext:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.citepop .cp-quote{margin-top:4px;color:var(--muted);font-family:var(--serif);font-style:italic;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.citepop .cp-prev{margin-top:4px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .origin .ol a.clink{color:var(--accent);text-decoration:none;font-size:11.5px;margin-left:auto;white-space:nowrap}
 .origin .ol a.clink:hover{text-decoration:underline}
 .mbox.wide{width:520px}
@@ -1581,11 +1601,16 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
   .top{gap:4px;padding:0 6px}.brand{font-size:0;gap:0;margin:0 2px}.ctitle,.status{display:none}
   .sel{padding:2px}.sel select,.sel .mpick{max-width:110px;font-size:12.5px}.seg button{padding:5px 8px}
   .panes{padding:8px}.pb{padding:6px 14px 8px}.composer{padding:6px 8px 10px}.ph{padding:10px 6px 8px 15px}
-  .pop{width:auto;left:8px !important;right:8px}.pal{padding-top:8vh}}
+  .pop{width:auto;left:8px !important;right:8px}.pal{padding-top:8vh}
+  .pane.hfold>.ph{padding:3px 10px 3px 12px;min-height:24px;flex-wrap:nowrap;align-items:center;gap:6px;cursor:pointer}
+  .pane.hfold>.ph>.pgrip,.pane.hfold>.ph>.ph-act,.pane.hfold>.ph>.ph-win,.pane.hfold>.ph .ph-orow{display:none}
+  .pane.hfold>.ph>.ph-main{flex:1;min-width:0;display:flex;align-items:center}
+  .pane.hfold>.ph .ph-title{font-size:12px;line-height:1.3;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pane.hfold>.ph::after{content:'⌄';flex:none;color:var(--faint);font:13px/1 var(--sans);margin-left:auto;padding-bottom:2px}}
 /* touch screens have no hover: show the controls that otherwise appear on hover */
 @media (hover:none){.dmark .mx{opacity:1}.zenx{opacity:.85;height:20px;line-height:18px}.msg.user .uact{opacity:1}.mnode .macts{position:static;opacity:1;pointer-events:auto;background:none;padding:0}.mnode .mpin{display:none}}
 @media (hover:none){.citem .pmark{display:none}}   /* the pin button, always shown here, already says it's pinned */
-@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.tipbox{display:none !important}}
+@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.tipbox{display:none !important}a.pref:not([data-fcid]){-webkit-touch-callout:none;user-select:none}}
 
 .diagram-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .diagram-editor textarea{box-sizing:border-box;width:100%;font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}

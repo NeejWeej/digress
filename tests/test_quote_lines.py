@@ -55,9 +55,9 @@ async def main():
         links = pg.locator('.pane[data-tid="main"] .msg.assistant a.pref')
         await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref').length === 5")
 
-        # styling and title: quoted vs plain
+        # styling and aria-label: quoted vs plain (rich hover card replaces native title)
         info = await pg.evaluate("""() => [...document.querySelectorAll('.pane[data-tid="main"] .msg.assistant a.pref')]
-          .map(a => ({title: a.title, cite: a.dataset.cite || '', bg: getComputedStyle(a).backgroundColor, bb: getComputedStyle(a).borderBottomStyle}))""")
+          .map(a => ({title: a.getAttribute('aria-label') || '', cite: a.dataset.cite || '', bg: getComputedStyle(a).backgroundColor, bb: getComputedStyle(a).borderBottomStyle}))""")
         plain, q0 = info[0], info[1]
         check('quoted citation title has the quote and page', '“a Soft Lookup Abstract. We describe”' in q0['title'] and 'page 1' in q0['title'], q0['title'])
         check('quoted citation is shaded unlike a plain one', q0['bg'] != plain['bg'] and plain['bg'] in ('rgba(0, 0, 0, 0)', 'transparent'), (q0['bg'], plain['bg']))

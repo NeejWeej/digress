@@ -164,17 +164,19 @@ function renderCanvas(){
       for(const mid of mids){full.appendChild(canvasMsgEl(state.conv.msgs[mid]));for(const nn of cuts.get(mid)||[])full.appendChild(tkcutEl(nn))}
       n.appendChild(full);
       const cj=document.createElement('div');cj.className='cjump';
-      cj.innerHTML=`<button class="ib cjp" data-cact="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib" data-cact="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib" data-cact="jend" title="Jump to the very bottom">${ic('jend')}</button>`;
+      cj.innerHTML=`<button class="ib cjp" data-cact="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib cjt" data-cact="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib cjl" data-cact="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib cje" data-cact="jend" title="Jump to the very bottom">${ic('jend')}</button>`;
       n.appendChild(cj);
       const ask=document.createElement('div');ask.className='cask';
       ask.innerHTML=`<textarea rows="1" placeholder="${t.parent?'Ask a follow-up in this branch…':'Ask anything…'}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
       n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));
       const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}
-      const upd=()=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
+      const upd=(fromScroll)=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
+        n.classList.toggle('scrolled',full.scrollTop>100);
+        if(fromScroll){n.classList.add('jshow');clearTimeout(n.__jshowT);n.__jshowT=setTimeout(()=>n.classList.remove('jshow'),2200)}
         const k=cvPrevKey(t.id),p=cvPrev.get(k);if(p&&!p.jumping&&Math.abs(full.scrollTop-p.top)<40){cvPrev.delete(k);n.classList.remove('hasprev')}};
       if(cvPrev.has(cvPrevKey(t.id)))n.classList.add('hasprev');   // survives the card being redrawn
-      full.addEventListener('scroll',()=>{drawEdgesSoon();upd()},{passive:true});requestAnimationFrame(upd);
+      full.addEventListener('scroll',()=>{drawEdgesSoon();upd(true)},{passive:true});requestAnimationFrame(()=>upd(false));
     }else{
       const rows=document.createElement('div');rows.className='crs';
       // a long thread's summary keeps only its first exchange, every message a branch comes off (the lines between
@@ -555,8 +557,9 @@ function canvasAction(act,tid,btn){
     const n=btn.closest('.cnode'),f=n.querySelector('.cfull'),k=cvPrevKey(tid),p=cvPrev.get(k);
     if(f&&p)f.scrollTo({top:p.top,behavior:'smooth'});cvPrev.delete(k);n.classList.remove('hasprev');
   }
-  else if(act==='jend'||act==='jlast'){
-    const f=btn.closest('.cnode').querySelector('.cfull');if(!f)return;
+  else if(act==='jend'||act==='jlast'||act==='jtop'){
+    const n=btn.closest('.cnode'),f=n.querySelector('.cfull');if(!f)return;
+    if(act==='jtop'){const k=cvPrevKey(tid);cvPrev.set(k,{top:f.scrollTop,jumping:true});n.classList.add('hasprev');setTimeout(()=>{const p=cvPrev.get(k);if(p)p.jumping=false},900);f.scrollTo({top:0,behavior:'smooth'});return}
     if(act==='jend'){f.scrollTo({top:f.scrollHeight,behavior:'smooth'});return}
     const ms=f.querySelectorAll(':scope>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];
     if(m)f.scrollTo({top:f.scrollTop+(m.getBoundingClientRect().top-f.getBoundingClientRect().top)/contentScale(btn.closest('.cnode'))-10,behavior:'smooth'});

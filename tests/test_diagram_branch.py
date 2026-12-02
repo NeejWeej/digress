@@ -49,6 +49,22 @@ async def main():
                 await pg.wait_for_function("id=>Object.values(__digress.conv.threads).some(t=>t.anchorDiagram&&t.id!==id)", arg=seeded['id'])
                 branch = await pg.evaluate("id=>Object.values(__digress.conv.threads).find(t=>t.anchorDiagram&&t.id!==id)", seeded['id'])
                 assert branch['anchorMsg'] == seeded['anchorMsg'] and branch['anchorDiagram'] == 1
+                # Diagram branches are grouped under their diagram, not in the reply footer or stray footnotes.
+                diag_chips = await pg.evaluate(
+                    "mid => [...document.querySelectorAll(`.pane[data-tid=main] .msg[data-mid='${mid}'] .wg-box > .wg-bchips .bchip`)].map(e => e.dataset.tid)",
+                    seeded['anchorMsg'],
+                )
+                assert seeded['id'] in diag_chips and branch['id'] in diag_chips, diag_chips
+                foot_chips = await pg.evaluate(
+                    "mid => [...document.querySelectorAll(`.pane[data-tid=main] .msg[data-mid='${mid}'] .mfoot .bchip`)].map(e => e.dataset.tid)",
+                    seeded['anchorMsg'],
+                )
+                assert seeded['id'] not in foot_chips and branch['id'] not in foot_chips, foot_chips
+                stray_fn = await pg.evaluate(
+                    "ids => ids.filter(id => !!document.querySelector(`.pane[data-tid=main] sup.fn[data-tid='${id}']`))",
+                    [seeded['id'], branch['id']],
+                )
+                assert not stray_fn, stray_fn
                 if keep:
                     assert 'Some are ill' in branch['regionText'] and 'Everyone is tested' not in branch['regionText']
                     await pg.wait_for_function("id=>document.querySelector('.pane[data-tid='+id+'] .origin img')?.naturalWidth>0", arg=branch['id'])

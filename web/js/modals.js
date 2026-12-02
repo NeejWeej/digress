@@ -805,7 +805,7 @@ async function importDigressData(d,kind='file',linkId=null){
     }
   }
   if(!first)return false;
-  await loadList();invalidate('conv-list');await openConv(first.id);
+  await loadList();invalidate('conv-list');await openConv(first.id,{atTop:true});
   toast(`Opened “${trunc(first.title,50)}”${n>1?` and ${n-1} more`:''}${nc?`, with ${nc} card${nc>1?'s':''} in your inbox`:''}.${window.DemoReplies?' It’s kept only in this browser; delete it from the sidebar to remove it.':''}`);
   return true;
 }

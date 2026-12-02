@@ -80,6 +80,7 @@ export const I = {
   retry: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4"/>',
   take: '<path d="M20 12H8M12 7l-5 5 5 5M4 5v14"/>',
   jend: '<path d="M12 4v13M6 11l6 6 6-6M5 20h14"/>',
+  jtop: '<path d="M12 20V7M6 13l6-6 6 6M5 4h14"/>',
   jlast: '<path d="M12 6v12M6 12l6 6 6-6M5 4h14"/>',
   jprev: '<path d="M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',

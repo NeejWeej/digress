@@ -475,7 +475,7 @@ export function createWidgets(host = {}) {
     // a press on the widget's controls stays with it, so a canvas card doesn't start moving; stopped here, after the
     // panes have seen it (the pane you press in is still the one ⌘\ and Alt+1–9 act on)
     box.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.wg-bar, .wg-stage [data-drag], .wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button')) e.stopPropagation();
+      if (e.target.closest('.wg-bar, .wg-bchips, .wg-stage [data-drag], .wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button')) e.stopPropagation();
     });
     if (!final) box.dataset.done = '0';
     return box;
