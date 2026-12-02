@@ -9,6 +9,7 @@
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
 //   GET /api/connections               the model providers and how each is connected (never a key, only its last 4)
 //   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini)
+//   GET /api/limits                    latest passively captured 5h/7d plan usage percentages per provider family
 //   GET  /api/guide                    {docs:[{name,file,text}]}: Digress's own documentation (Ask about Digress)
 //   GET  /api/tools                    {tools:[{name,description,schema}], maxCalls, maxCards}: what the model can be given
 //   POST /api/chat                     {system, messages, model, effort, web} -> streamed lines: {d}, {search}, {sources},
@@ -333,17 +334,41 @@ const PROVIDERS = {
   },
   antigravity: {
     label: 'Antigravity CLI (your Google subscription)', web: true, tools: true, available: antigravity.available, models: antigravity.listModels,
-    chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null }),
+    chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null, onLimits: (p) => recordLimits('google', p) }),
     why: antigravity.WHY,
   },
   chatgpt: {
     label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels,
-    chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail }),
+    chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail, onLimits: (p) => recordLimits('gpt', p) }),
   },
 };
 // LLM_PROVIDER picks the default (used when the picker says "Default"); the others still work when available.
 // Route preferences (prefs.json: routes.{google,claude}) let the reader switch between subscription CLI and API keys.
 const PREFS_FILE = path.join(DATA, 'prefs.json');
+const LIMITS_FILE = path.join(DATA, 'limits.json');
+let limitsCache = null;
+function readLimitsSync() {
+  if (!limitsCache) { try { limitsCache = JSON.parse(readFileSync(LIMITS_FILE, 'utf8')); } catch { limitsCache = {}; } }
+  return limitsCache;
+}
+function recordLimits(fam, patch) {
+  if (!fam || !patch || (!patch.h5 && !patch.d7)) return;
+  const cur = readLimitsSync();
+  const prev = cur[fam] || {};
+  const next = {
+    ...cur,
+    [fam]: {
+      h5: patch.h5 || prev.h5 || null,
+      d7: patch.d7 || prev.d7 || null,
+      at: Date.now(),
+    },
+  };
+  limitsCache = next;
+  withLock(LIMITS_FILE, async () => {
+    await fs.mkdir(DATA, { recursive: true });
+    await writeAtomic(LIMITS_FILE, JSON.stringify(next));
+  }).catch(() => {});
+}
 let prefsCache = null;
 function readPrefsSync() {
   if (!prefsCache) { try { prefsCache = JSON.parse(readFileSync(PREFS_FILE, 'utf8')); } catch { prefsCache = {}; } }
@@ -667,6 +692,12 @@ async function chatViaClaudeCode(payload, res) {
       if (!line) continue;
       let m; try { m = JSON.parse(line); } catch { continue; }
       if (st.nudged) continue;
+      if (m.type === 'rate_limit_event' && m.rate_limit_info) {
+        const uw = m.rate_limit_info.unifiedWindows || {};
+        const mk = (w) => w && typeof w.utilization === 'number' ? { leftPct: Math.max(0, Math.min(100, Math.round((1 - w.utilization) * 100))), resetsAt: w.resetsAt ? Number(w.resetsAt) * 1000 : null } : null;
+        const h5 = mk(uw.five_hour), d7 = mk(uw.seven_day);
+        if (h5 || d7) recordLimits('claude', { h5, d7 });
+      }
       if (m.type === 'stream_event' && m.event) relayEvent(m.event, out, st);
       else if (m.type === 'assistant' && !st.any && m.message) {
         // no partial chunks arrived (older CLI): send the whole reply at once
@@ -1044,6 +1075,54 @@ async function route(req, res) {
   }
   // Connections: which providers are on, and API keys added or removed from the app (kept in data/keys.json, 0600).
   // A key goes in, is checked with its provider, and never comes back out: only its source, name, and last 4 characters.
+async function fetchClaudeLimits() {
+  if (!hasClaudeCli()) return null;
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-cc-u-'));
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY; delete env.GEMINI_API_KEY; delete env.GOOGLE_API_KEY;
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const child = spawn(CLAUDE_BIN, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--tools', '', '--setting-sources', ''], {
+        cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      const tm = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* ignore */ } reject(new Error('Timed out')); }, 25000);
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.on('error', (e) => { clearTimeout(tm); reject(e); });
+      child.on('close', () => { clearTimeout(tm); resolve(stdout); });
+    });
+    let h5 = null, d7 = null;
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      const list = m && m.usage_report && m.usage_report.rate_limits && m.usage_report.rate_limits.limits;
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item || typeof item.percent !== 'number') continue;
+        const leftPct = Math.max(0, Math.min(100, Math.round(100 - item.percent)));
+        const ts = item.resets_at ? Date.parse(item.resets_at) : NaN;
+        const resetsAt = Number.isFinite(ts) && ts > 86400000 ? ts : null;
+        if (item.kind === 'session' || item.group === 'session') h5 = { leftPct, resetsAt };
+        else if (item.kind === 'weekly_all' || item.group === 'weekly') d7 = { leftPct, resetsAt };
+      }
+    }
+    return h5 || d7 ? { h5, d7 } : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+  if (parts[1] === 'limits' && req.method === 'GET' && parts.length === 2) {
+    const ref = url.searchParams.get('refresh') || '';
+    const jobs = [];
+    if ((ref === '1' || ref === 'google') && antigravity.available()) jobs.push(antigravity.fetchLimits().then((g) => { if (g) recordLimits('google', g); }));
+    if ((ref === '1' || ref === 'claude') && hasClaudeCli()) jobs.push(fetchClaudeLimits().then((c) => { if (c) recordLimits('claude', c); }));
+    if ((ref === '1' || ref === 'gpt') && chatgpt.available()) jobs.push(chatgpt.fetchLimits().then((o) => { if (o) recordLimits('gpt', o); }));
+    if (jobs.length) await Promise.all(jobs);
+    return send(res, 200, { limits: readLimitsSync() });
+  }
   if (parts[1] === 'connections') {
     if (parts.length === 2 && req.method === 'GET') return send(res, 200, { providers: await connections(), routes: routeOptions() });
     const k = parts[2];
