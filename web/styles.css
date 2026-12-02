@@ -573,7 +573,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 #panes > .pane > .pb:focus{outline:none}
 @media (forced-colors:active){#panes > .pane:has(> .pb:focus-visible){outline:2px solid Highlight;outline-offset:-2px}}
 .pane.hl{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
-.ph{display:flex;align-items:center;gap:8px;padding:12px 8px 10px 14px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
+.ph{display:flex;align-items:center;gap:6px;padding:12px 8px 10px 14px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
 .ph .dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
 .pane.main .ph .dot{background:none;border:2px solid var(--faint)}
 .ph-main{flex:1;min-width:0}
@@ -618,20 +618,21 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .ph-origin .docsrc{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .ph-origin .crumb:hover,.ph-origin .oqt:hover{text-decoration:underline;color:var(--ink)}
 .ph-origin button.crumb:focus-visible,.ph-origin .oqt:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px;border-radius:3px}
-.ph-act{display:flex;gap:0;flex-wrap:wrap;justify-content:flex-end}
+.ph-act{display:flex;gap:0;flex-wrap:wrap;justify-content:flex-end;align-items:center}
 /* a narrow pane (or the document docked on the canvas): the buttons wrap onto a row under the title rather than
    squeezing it to a letter, and onto another row if need be; none are hidden (zoom must stay reachable on a phone) */
 .pane>.ph{flex-wrap:wrap;row-gap:2px}
-.pane>.ph>.ph-main{flex:1 1 100px}
+.pane>.ph>.ph-main{flex:1 1 80px}
 .pane>.ph>.ph-act{margin-left:auto}
 .pane{container-type:inline-size}
 /* the header's end: the tools (zoom, the document's snip, ⋯) then the window controls (collapse, collapse others, close),
-   set apart by a line, since they act on the pane as a box. A narrow pane (a phone) keeps the window controls on the
-   title's row and puts the tools on the row under it */
+   set apart by a line, since they act on the pane as a box. A narrow pane keeps the window controls pinned to the
+   title's row and puts the tools on the row under it so the window buttons never wrap off the top-right corner */
 .pane>.ph>.ph-act{order:2}
 .pane>.ph>.ph-win{order:3;display:flex;align-items:center;flex:none;padding-left:4px;margin-left:2px;border-left:1px solid var(--line)}
-@container (max-width:420px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-act .pjump{margin-right:auto}.pane>.ph>.ph-win{margin-left:auto}}
-@container (max-width:560px){.docpane>.ph>.ph-act{order:4;flex-basis:100%}.docpane>.ph>.ph-win{margin-left:auto}}   /* the document's tools are wider (snip, fit) */
+.pane>.ph>.ph-win .pclose:hover{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
+@container (max-width:475px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-act .pjump{margin-right:auto}.pane>.ph>.ph-win{margin-left:auto;border-left:0;padding-left:0}}
+@container (max-width:560px){.docpane>.ph>.ph-act{order:4;flex-basis:100%}.docpane>.ph>.ph-win{margin-left:auto;border-left:0;padding-left:0}}   /* the document's tools are wider (snip, fit) */
 .ph-more{position:relative;display:inline-flex}
 .ph:has(.pmenu.open){z-index:20}   /* over the pane's body and its floating buttons */
 .pmenu{position:absolute;top:calc(100% + 4px);right:0;z-index:30;width:max-content;min-width:230px;max-width:min(320px,calc(100cqw - 16px));padding:6px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:none;text-align:left;cursor:default}
@@ -993,11 +994,14 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .pane.hasprev .pjump .jp{display:inline-flex}
 .pane:not(.scrolled) .pjump .jt,.pane:not(.away) .pjump .jl,.pane:not(.away) .pjump .je{opacity:.3;pointer-events:none}
 .pane.rail .ph .pjump{display:none}
-.pzoom{display:flex;align-items:center;gap:1px;margin-right:2px}
-.pzoom .ib{width:26px;height:24px;color:var(--faint)}.pzoom .ib:hover{color:var(--ink)}
-.pzoom .pzl{min-width:44px;height:24px;border:0;background:none;color:var(--muted);font:12px var(--sans);border-radius:6px;cursor:pointer}
-.pzoom .pzl:hover{background:var(--panel-2);color:var(--ink)}
-.zin{width:46px;height:22px;border:1px solid var(--line2);border-radius:6px;background:var(--panel);color:var(--ink);font:12px var(--sans);text-align:center;padding:0 2px;outline:none}
+.pzoom{display:inline-flex;align-items:center;gap:0;margin:0 3px;padding:1px;border:1px solid var(--line);border-radius:8px}
+.pzoom .ib{width:20px;height:22px;border-radius:6px;color:var(--faint)}.pzoom .ib:hover{color:var(--ink)}
+.pzoom .ib svg.i{width:12px;height:12px}
+.pzoom .pzl{min-width:36px;height:22px;padding:0 2px;border:0;background:none;color:var(--muted);font:500 11.5px var(--sans);font-variant-numeric:tabular-nums;border-radius:6px;cursor:pointer}
+.pzoom .pzl:hover{background:var(--user-bg);color:var(--ink)}
+.pzoom .pzf{margin-left:1px;padding-left:2px;width:23px;border-left:1px solid var(--line);border-radius:0 6px 6px 0}
+.pzoom .pzf svg.i{width:13px;height:13px}
+.zin{width:38px;height:20px;border:1px solid var(--line2);border-radius:5px;background:var(--panel);color:var(--ink);font:11.5px var(--sans);text-align:center;padding:0 2px;outline:none}
 .zin:focus{border-color:var(--faint)}
 .czoom .zin{width:38px;height:20px;font-size:11px}
 .pzoom .pzf:disabled{opacity:.35;cursor:default}
@@ -1431,7 +1435,7 @@ table.pptools code{font-size:11.5px;color:var(--muted)}
 .docpanecard .cdocpane{flex:1;min-height:0;display:flex}
 .docpanecard .cdocpane>.pane{flex:1;min-width:0 !important;border:0;border-radius:0}   /* not a phone pane's 88vw: the card's width */
 /* docked on the canvas there are no panes to reorder, collapse into or focus among: those buttons go */
-.docpanecard .cdocpane .ph .pgrip,.docpanecard .cdocpane .ph [data-act=collapse],.docpanecard .cdocpane .ph [data-act=focus],.docpanecard .cdocpane .ph [data-act=close]{display:none}
+.docpanecard .cdocpane .ph .pgrip,.docpanecard .cdocpane .ph .ph-win{display:none}
 .cnode.docked .cfull{flex:1;min-height:0;max-height:none !important;height:auto !important}
 .cnode.docked .cfull>*{max-width:780px;margin-left:auto;margin-right:auto}
 .cnode>.ch,.cnode>.cq,.cnode>.crs,.cnode>.cfull,.cnode>.cjump,.cnode>.cask{zoom:var(--cz,1)}
