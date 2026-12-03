@@ -1,5 +1,5 @@
 // Canvas view: infinite pan/zoom board, card layout, edge wires, docking/snapping, and saved views.
-import { esc, trunc, plain } from './text.js';
+import { esc, trunc, plain, mathPlain } from './text.js';
 import { isDocBranch } from './context.js';
 import {
   state, app, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
@@ -156,7 +156,7 @@ function renderCanvas(){
     if(cq&&t.alt){   // another version or a moved-out part: say which, where it starts, and offer to use it or move it back, as the pane does
       cq.classList.add('cqw','cqv');cq.title=joinable(t)?'Show the message this came after, in the card it came from':'Show the version it\'s an alternative to, in the card it came from';
       cq.innerHTML=altLine(t,40,false)}
-    else if(cq&&t.anchorText){cq.textContent=t.anchorText;cq.title='Jump to this passage in the card it came from'}
+    else if(cq&&t.anchorText){cq.textContent=mathPlain(t.anchorText);cq.title='Jump to this passage in the card it came from'}
     else if(cq){cq.textContent='The whole reply';cq.classList.add('cqw');cq.title='Jump to the reply this branch is about, in the card it came from'}
     if(exp){
       const full=document.createElement('div');full.className='cfull';
@@ -239,7 +239,7 @@ function renderCanvas(){
       const info=document.createElement('div');info.className='cr a';info.textContent=docViewReady()?(state.docState.kind==='pdf'?`${state.docState.n} pages`:'Text document'):'Loading…';rows.appendChild(info);
       for(const b of nb){const r=document.createElement('div');r.className='cr';r.dataset.cdocrow=b.id;r.title='Go to this branch';
         const f=document.createElement('span');f.className='fns';const sp=document.createElement('sup');sp.className='fn'+(b.resolved?' res':'');sp.dataset.tid=b.id;sp.style.setProperty('--c',color(b));sp.textContent=branchNum(b);f.appendChild(sp);r.appendChild(f);
-        r.append((state.conv.doc.kind==='pdf'?`${docPagesLabel(b)} · `:'')+'“'+trunc(b.anchorText,70)+'”');rows.appendChild(r)}
+        r.append((state.conv.doc.kind==='pdf'?`${docPagesLabel(b)} · `:'')+'“'+trunc(mathPlain(b.anchorText),70)+'”');rows.appendChild(r)}
       addSizing(n,'doc',false,S);
       if(prev){prev.remove();prevNodes.delete('doc')}
       world.appendChild(n);nodes.doc=n;
@@ -818,7 +818,7 @@ function openTreeOverview(){
       source.append(link);
     }
     const quote=preview.querySelector('blockquote');
-    quote.textContent=trunc(t?.anchorText,160);quote.hidden=!quote.textContent;
+    quote.textContent=trunc(mathPlain(t?.anchorText),160);quote.hidden=!quote.textContent;
     const count=kidsOf(id).length;
     preview.querySelector('p').textContent=answer?trunc(plain(answer.content),320):
       id==='doc'?count+' direct '+(count===1?'branch':'branches'):'No reply yet.';

@@ -1,6 +1,6 @@
 import { captureSnipBox } from './doc-snip-box.js';
-import { esc, trunc, plain } from './text.js';
-import { textWalker, charPos } from './anchors.js';
+import { esc, trunc, plain, mathPlain } from './text.js';
+import { textWalker, charPos, selectionInfo } from './anchors.js';
 import { isDocBranch, isWholePage, cropRef } from './context.js';
 import { hostedParts } from './hosted-share.js';
 import { parseShareHash } from './share.js';
@@ -125,7 +125,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide,
+  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -151,10 +151,12 @@ function wrapText(root,needle,t,opts){
   const w=textWalker(root);
   let flat='',map=[],n;
   while((n=w.nextNode())){const s=n.nodeValue;for(let i=0;i<s.length;i++){if(/\s/.test(s[i]))continue;flat+=s[i];map.push([n,i])}}
+  const maths=[...root.querySelectorAll('span.math')];
+  const am=Array.isArray(t.anchorMath)&&t.anchorMath.length===2?t.anchorMath:null;
   let idx=-1,len=0;
   const ar=t.anchorRange;
   if(ar&&ar.e>ar.s&&ar.e<=flat.length){idx=ar.s;len=ar.e-ar.s}
-  else{
+  else if(!am){
     const nd=(needle||'').replace(/\s+/g,'');if(!nd)return;
     idx=flat.indexOf(nd);len=nd.length;
     if(idx<0){
@@ -167,34 +169,57 @@ function wrapText(root,needle,t,opts){
       if(st>=0&&en>st&&(en-st)<=ln.length*1.5+20){idx=st;len=en-st}
     }
   }
+  const mathEls=[];
+  if(am){
+    for(let i=Math.max(0,am[0]);i<=Math.min(maths.length-1,am[1]);i++)mathEls.push(maths[i]);
+  }
   const c=color(t);
   const marker=()=>{const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',c);s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s};
-  if(idx<0){
+  if(idx<0&&!mathEls.length){
     // passage couldn't be located: put the marker at the end of the reply
     if(opts&&opts.noMarker)return null;
     const last=root.lastElementChild||root;last.appendChild(marker());return null;
   }
-  const key=idx+':'+len, shared=opts?.passages?.get(key);
+  const key=am?`${idx}:${len}:${am[0]}-${am[1]}`:`${idx}:${len}`, shared=opts?.passages?.get(key);
   if(shared){
     if(!opts.noMarker){const next=marker();shared.tail.after(next);shared.tail=next}
     return shared.first;
   }
-  const segs=new Map();
-  for(let k=idx;k<idx+len;k++){const [node,off]=map[k];const s=segs.get(node);if(s){s.to=off+1}else segs.set(node,{from:off,to:off+1})}
-  let first=true,lastSpan=null,firstSpan=null;
-  for(const [node,{from,to}] of segs){
-    if(!node.nodeValue.slice(from,to).trim())continue;
-    const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);
-    const sp=document.createElement('span');sp.className='anchor'+(t.resolved?' res':'');sp.dataset.tid=t.id;sp.style.setProperty('--c',c);
-    sp.title='Open branch: '+(t.title||'');if(first){sp.dataset.first='1';first=false}
-    try{r.surroundContents(sp);lastSpan=sp;if(!firstSpan)firstSpan=sp}catch(e){}
+  let firstSpan=null,lastSpan=null;
+  if(idx>=0&&len>0){
+    const segs=new Map();
+    for(let k=idx;k<idx+len;k++){const [node,off]=map[k];const s=segs.get(node);if(s){s.to=off+1}else segs.set(node,{from:off,to:off+1})}
+    let first=true;
+    for(const [node,{from,to}] of segs){
+      if(!node.nodeValue.slice(from,to).trim())continue;
+      const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);
+      const sp=document.createElement('span');sp.className='anchor'+(t.resolved?' res':'');sp.dataset.tid=t.id;sp.style.setProperty('--c',c);
+      sp.title='Open branch: '+(t.title||'');if(first){sp.dataset.first='1';first=false}
+      try{r.surroundContents(sp);lastSpan=sp;if(!firstSpan)firstSpan=sp}catch(e){}
+    }
   }
-  if(lastSpan){
-    let tail=lastSpan;
-    if(!opts?.noMarker){tail=marker();lastSpan.after(tail)}
-    opts?.passages?.set(key,{first:firstSpan,tail});
+  if(!mathEls.length&&firstSpan&&lastSpan&&firstSpan!==lastSpan){
+    for(const m of maths){
+      if((firstSpan.compareDocumentPosition(m)&Node.DOCUMENT_POSITION_FOLLOWING)&&(m.compareDocumentPosition(lastSpan)&Node.DOCUMENT_POSITION_FOLLOWING))mathEls.push(m);
+    }
   }
-  return firstSpan;
+  let firstMath=null,lastMath=null;
+  for(const m of mathEls){
+    m.classList.add('anchor');if(t.resolved)m.classList.add('res');
+    m.dataset.tid=t.id;m.style.setProperty('--c',c);m.title='Open branch: '+(t.title||'');
+    if(!firstMath)firstMath=m;
+    lastMath=m;
+  }
+  const before=(a,b)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const firstEl=firstSpan&&firstMath?(before(firstSpan,firstMath)?firstSpan:firstMath):(firstSpan||firstMath);
+  const lastEl=lastSpan&&lastMath?(before(lastSpan,lastMath)?lastMath:lastSpan):(lastSpan||lastMath);
+  if(firstEl&&!firstEl.dataset.first)firstEl.dataset.first='1';
+  if(lastEl){
+    let tail=lastEl;
+    if(!opts?.noMarker){tail=marker();lastEl.after(tail)}
+    opts?.passages?.set(key,{first:firstEl,tail});
+  }
+  return firstEl;
 }
 
 /* ---------- panes (web/js/panes.js) ---------- */
@@ -748,25 +773,29 @@ function checkSelection(){
   const cross=across&&crossPageText(rng,tl1,p1,p2);
   if(across&&!cross)return;   // nothing of it sits on the pages' text (it was all header, footer or out of place)
   if(cross)raw=cross.text;
-  const txt=raw.replace(/\s+/g,' ');if(txt.length<2)return;
   const d1=conv.doc&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.textLayer,.docbody');
   const d2=conv.doc&&elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.textLayer,.docbody');
+  const b1=!across&&!(d1&&d1===d2)&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.msg.assistant .body');
+  const b2=b1&&elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.msg.assistant .body');
+  const root=across?null:(d1&&d1===d2?d1:(b1&&b1===b2?b1:null));
+  if(!across&&!root)return;
+  let mid=null;
+  if(b1){mid=b1.closest('.msg').dataset.mid;const m=conv.msgs[mid];if(!m||m.pending)return;}
+  const info=root&&!root.classList.contains('textLayer')?selectionInfo(root,rng):{raw:null,math:null};
+  if(info.raw!=null)raw=info.raw;
+  const txt=raw.replace(/\s+/g,' ');if(txt.length<2)return;
   if(across){
     const {s,e1,s2,e2}=cross;
     popState={doc:true,page:p1-1,text:txt.slice(0,1500),range:s>=0&&e1>s?{s,e:e1}:null,end:e2>s2?{page:p2-1,e:e2,...(s2>0?{s:s2}:{})}:null};
   }else if(d1&&d1===d2){
     const page=d1.classList.contains('textLayer')?(+d1.closest('.dpage').dataset.page-1):0;
     const s=charPos(d1,rng.startContainer,rng.startOffset),e2=charPos(d1,rng.endContainer,rng.endOffset);
-    popState={doc:true,page,text:txt.slice(0,1500),range:s>=0&&e2>s?{s,e:e2}:null};
+    popState={doc:true,page,text:txt.slice(0,1500),range:s>=0&&(e2>s||(info.math&&e2>=s))?{s,e:e2}:null,math:info.math};
   }else{
-    const b1=elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.msg.assistant .body');
-    const b2=elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.msg.assistant .body');
-    if(!b1||b1!==b2)return;
-    const mid=b1.closest('.msg').dataset.mid;const m=conv.msgs[mid];if(!m||m.pending)return;
     const s=charPos(b1,rng.startContainer,rng.startOffset),e2=charPos(b1,rng.endContainer,rng.endOffset);
-    popState={mid,text:txt.slice(0,1500),range:s>=0&&e2>s?{s,e:e2}:null};
+    popState={mid,text:txt.slice(0,1500),range:s>=0&&(e2>s||(info.math&&e2>=s))?{s,e:e2}:null,math:info.math};
   }
-  $('#popQ').textContent=raw.slice(0,1500);$('#popHint').textContent='Opens a side branch. The AI sees the whole conversation so far, with this passage marked as your focus.';popIn.value='';popIn.style.height='';
+  renderMathText($('#popQ'),raw.slice(0,1500),popState.doc?{mathDefs:conv.doc?.mathDefinitions}:{});$('#popHint').textContent='Opens a side branch. The AI sees the whole conversation so far, with this passage marked as your focus.';popIn.value='';popIn.style.height='';
   pop.style.setProperty('--c',PALETTE[conv.nextColor%PALETTE.length]);
   const r=sel.getRangeAt(0).getBoundingClientRect();
   showPopAt(r);
@@ -875,7 +904,7 @@ async function popSubmit(q,chip){
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
   if(shot){try{[kept]=await storeImages([st.shotImg])}catch(e){toast('The picture couldn’t be saved: '+((e&&e.message)||e));return}}
-  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(text,40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:null);
+  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null);
 }
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{
@@ -1668,7 +1697,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich,
+  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText,
   imageBlob, imageURL, storeImages, openActivity,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,

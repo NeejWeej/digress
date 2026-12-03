@@ -1,5 +1,5 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
-import { esc, trunc } from './text.js';
+import { esc, trunc, mathPlain } from './text.js';
 import { isDocBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming,
@@ -163,9 +163,9 @@ function mapNode(tid,o){
   const kids=sortBranches(kidsOf(tid),tid);
   n.innerHTML=`${chev(tid,kids)}${tid==='main'?'<span class="dot"></span>':statusDot(t)}<div style="min-width:0;flex:1"><div class="mt"></div>${t.anchorText?'<div class="ma"></div>':''}</div>${hiddenBadge(tid)}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||o.lite?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
   if(t.hidden)n.classList.add('hiddenb');
-  n.title=tid==='main'?'Show the main thread':`Open “${t.title}”`+(t.anchorText?`, from “${trunc(t.anchorText,240)}”`:'');
+  n.title=tid==='main'?'Show the main thread':`Open “${t.title}”`+(t.anchorText?`, from “${trunc(mathPlain(t.anchorText),240)}”`:'');
   n.querySelector('.mt').textContent=tid==='main'?'Main thread':t.title;
-  if(t.anchorText)n.querySelector('.ma').textContent=(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(t.anchorText,60)+'”';
+  if(t.anchorText)n.querySelector('.ma').textContent=(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(mathPlain(t.anchorText),60)+'”';
   li.appendChild(n);
   if(kids.length&&!fold.includes(tid)){const ul=document.createElement('ul');kids.forEach(c=>ul.appendChild(build(c.id)));li.appendChild(ul)}
   return li;
