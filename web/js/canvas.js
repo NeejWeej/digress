@@ -407,12 +407,14 @@ function markCur(){const c=state.conv&&state.conv.ui.view!=='canvas'&&state.conv
 // ⌘⇧\: close the current pane; the one after it (or before) becomes current. Undo puts it all back.
 function keyClose(tid){
   const ui=state.conv.ui;if(ui.open.length<2){toast('At least one pane stays open');return}
-  const before={open:[...ui.open],collapsed:[...ui.collapsed]},i=ui.open.indexOf(tid),next=ui.open[i+1]||ui.open[i-1];
+  const before={open:[...ui.open],collapsed:[...ui.collapsed],focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null},i=ui.open.indexOf(tid),next=ui.open[i+1]||ui.open[i-1];
   const name=tid==='doc'?'the document':tid==='main'?'the main thread':`“${trunc(T(tid).title||'branch',40)}”`;
   closeThread(tid,{quiet:true});lastPane={cid:state.conv.id,tid:next};markCur();
   const c0=state.conv;
   toast(`Closed ${name}.`,{label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
     u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
+    else delete u.focusPrev;
     lastPane={cid:state.conv.id,tid};invalidate('panes');invalidate('map');revealPane(tid);save();markCur()}});
 }
 let camAnim=0;
