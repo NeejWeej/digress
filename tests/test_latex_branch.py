@@ -44,9 +44,14 @@ async def trigger_pop(pg):
 
 
 async def submit_pop(pg, question):
+    prev = await pg.evaluate("() => Object.keys(__digress.conv.threads).length")
     await pg.fill('#popIn', question)
     await pg.click('#popGo')
     await pg.wait_for_function("() => !document.querySelector('#pop')?.classList.contains('show')", timeout=5000)
+    await pg.wait_for_function("(n) => Object.keys(__digress.conv.threads).length > n", arg=prev, timeout=5000)
+    if not question:
+        # createBranch focuses the new branch's composer after a 30ms timer; wait for it so it can't clear the next selection.
+        await pg.wait_for_function("() => document.activeElement?.tagName === 'TEXTAREA'", timeout=5000)
 
 
 async def select_math_only(pg, math_idx):
