@@ -88,7 +88,7 @@ async def main():
             ok = await pg.evaluate(SELECT_PDF, [3, 'prosecutor’s fallacy'])
             await pg.locator('#pop.show').wait_for()
             await pg.locator('#popIn').fill('What is this?'); await answered(pg, pg.locator('#popIn').press('Enter'))
-            br = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.pane:not([data-tid=main]):not([data-tid=doc]) .msg.assistant .body')].at(-1);return b?b.innerText:''})()")
+            br = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.pane:not([data-tid=main]):not([data-tid=doc]) .msg.assistant .body')].at(0);return b?b.innerText:''})()")
             check('a branch from a highlighted passage gets the passages around it', ok == 'ok' and 'innocent' in br and 'This is the demo' in br, [ok, br[:300]])
 
             # a takeaway of that branch carries the excerpts it found, not the "closest to your question" header

@@ -127,7 +127,7 @@ async def main():
         await pg.keyboard.press(CLOSE); await frames(pg)
         check('⌘⇧\\ closes it', await opened() == ['main', b2], await opened())
         check('…the next pane becomes the one you’re in', await cur() == [b2], await cur())
-        check('…and a toast says so, with Undo', 'Closed “Why soft?”' in await pg.locator('#toast').inner_text() and await pg.locator('#toast .tact').inner_text() == 'Undo', await pg.locator('#toast').inner_text())
+        check('…and a toast says so, with Undo', 'Closed “Why the root?”' in await pg.locator('#toast').inner_text() and await pg.locator('#toast .tact').inner_text() == 'Undo', await pg.locator('#toast').inner_text())
         await pg.screenshot(path=OUT + '/pane_keys.png')
         await pg.locator('#toast .tact').click(); await frames(pg)
         check('Undo puts it back where it was', await opened() == order and await cur() == [b1], [await opened(), await cur()])

@@ -935,11 +935,21 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tabReady)
 function tabName(){if(!state.conv)return;const t=`${tabReady?'● ':''}${state.conv.title||'New conversation'} · Digress`;if(document.title!==t)document.title=t}
 function syncViewSeg(){tabName();const v=state.conv.ui.view==='canvas'?'canvas':state.conv.ui.layout;document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   $('#resetOrder').style.display=state.conv.ui.view!=='canvas'&&state.conv.ui.open.join()!==branchOrder().join()?'':'none'}
-// the order panes open in: the document, then main, each branch right after the thread it came from (oldest first)
+// the order panes open in: the document and its branches, then main and its branches, each right after what it came from (newest first)
 function branchOrder(){
-  const open=state.conv.ui.open,out=open.includes('doc')?['doc']:[];
-  const walk=(tid)=>{if(open.includes(tid))out.push(tid);for(const c of children(tid))walk(c.id)};walk('main');
-  for(const x of open)if(!out.includes(x))out.push(x);return out;
+  const open=state.conv.ui.open,out=[];
+  const walk=(tid)=>{
+    if(open.includes(tid))out.push(tid);
+    const kids=children(tid).filter(c=>tid!=='main'||!isDocBranch(c)).slice().reverse();
+    for(const c of kids)walk(c.id);
+  };
+  if(open.includes('doc')){
+    out.push('doc');
+    for(const c of children('main').filter(isDocBranch).slice().reverse())walk(c.id);
+  }
+  walk('main');
+  for(const x of open)if(!out.includes(x))out.push(x);
+  return out;
 }
 $('#resetOrder').addEventListener('click',()=>{state.conv.ui.open=branchOrder();invalidate('panes');save()});
 

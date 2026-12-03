@@ -47,7 +47,7 @@ async def main():
             await pg.locator('#popIn').fill(q); await answered(pg, pg.locator('#popIn').press('Enter'))
         await pg.locator('[data-v=cols]').click(); await calm(pg)
         o0 = await order(pg)
-        check('three panes in Columns', o0 == ['What is attention?', 'Why soft?', 'Why the root?'], str(o0))
+        check('three panes in Columns', o0 == ['What is attention?', 'Why the root?', 'Why soft?'], str(o0))
         cdp = await ctx.new_cdp_session(pg)
         async def touch(kind, px=0, py=0): await cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': px, 'y': py}]})
         title = lambda name: pg.locator(f'.pane:has(.ph-title:text-is("{name}")) .ph-title')
@@ -70,18 +70,18 @@ async def main():
         check('a short tap picks nothing up', await order(pg) == o0 and await pg.locator('.pdrag').count() == 0, str(await order(pg)))
 
         # long press on the second pane's title, drag right past the third
-        x, y = await spot('Why soft?')
+        x, y = await spot('Why the root?')
         await touch('touchStart', x, y)
         await pg.wait_for_function("!!document.querySelector('.pane.pdrag')", timeout=5000)
-        check('holding the header picks the pane up', await pg.evaluate("document.querySelector('.pane.pdrag .ph-title').textContent") == 'Why soft?')
+        check('holding the header picks the pane up', await pg.evaluate("document.querySelector('.pane.pdrag .ph-title').textContent") == 'Why the root?')
         check('…and no text is selected', await selection_empty(), await pg.evaluate('String(getSelection())'))
-        third = await pg.locator('.pane:has(.ph-title:text-is("Why the root?"))').bounding_box()
+        third = await pg.locator('.pane:has(.ph-title:text-is("Why soft?"))').bounding_box()
         tx = third['x'] + third['width'] - 40
         for i in range(1, 25): await touch('touchMove', x + (tx - x) * i / 24, y); await pg.wait_for_timeout(15)   # deliberate: a finger moving
-        await soon(pg, "[...document.querySelectorAll('#panes>.pane')].map(p=>p.querySelector('.ph-title').textContent).join()==='What is attention?,Why the root?,Why soft?'")
+        await soon(pg, "[...document.querySelectorAll('#panes>.pane')].map(p=>p.querySelector('.ph-title').textContent).join()==='What is attention?,Why soft?,Why the root?'")
         await touch('touchEnd'); await frames(pg)
         o1 = await order(pg)
-        check('moving right past the third pane reorders them', o1 == ['What is attention?', 'Why the root?', 'Why soft?'], str(o1))
+        check('moving right past the third pane reorders them', o1 == ['What is attention?', 'Why soft?', 'Why the root?'], str(o1))
         check('letting go puts the pane down', await pg.locator('.pdrag').count() == 0 and await pg.locator('#panes.reordering').count() == 0)
         check('…and no text is left selected', await selection_empty(), await pg.evaluate('String(getSelection())'))
         await saved(pg, layout=True)
