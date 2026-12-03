@@ -937,8 +937,9 @@ function paneReadingKey(e){
     // macOS Option can put a symbol in key. code identifies the physical number key.
     if(!/^Digit[1-9]$/.test(e.code)||typingIn(e.target)||e.getModifierState('AltGraph'))return false;
     pane=document.querySelectorAll(paneSelector)[Number(e.code.slice(-1))-1];
-  }else if(e.key==='/'&&e.target.matches(paneSelector+' > .pb')){
-    reply=e.target.parentElement.querySelector('.composer textarea:enabled');
+  }else if(e.key==='/'&&!typingIn(e.target)){
+    const cur=e.target.closest(paneSelector)||paneEls.get(curPane());
+    if(cur&&!cur.classList.contains('rail'))reply=cur.querySelector('.composer textarea:enabled');
   }else if(e.key==='Escape'&&e.target.matches('.composer textarea')){
     pane=e.target.closest(paneSelector);
   }

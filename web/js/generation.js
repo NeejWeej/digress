@@ -8,7 +8,7 @@ import {
 import { runId } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv,
-  $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed, folderSources,
+  $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed, noteBranch, folderSources,
   } from './state.js';
 import { imageBlob, blobB64, storeImages } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -631,6 +631,7 @@ function deleteBranch(tid){
     }
   }
   for(const k of kill)delete state.conv.ui.sizes[k];
+  if(state.lastBranch&&state.lastBranch.cid===state.conv.id&&kill.includes(state.lastBranch.tid))state.lastBranch=null;
   if(state.conv.msgs[t.anchorMsg])state.conv.msgs[t.anchorMsg].ver++;
   if(isDocBranch(t))refreshDocAnchors(t.anchorPage);
   for(const m of Object.values(state.conv.msgs))if(m.role==='note'&&kill.includes(m.fromThread))m.ver++;
@@ -640,6 +641,7 @@ function deleteBranch(tid){
 }
 function openThread(tid,from){
   const ui=state.conv.ui;
+  noteBranch(tid);
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
   const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&t.parent);
   if(src&&src!=='main'&&src!=='doc'&&!ui.open.includes(src))openThread(src);   // a closed main or document stays closed: you closed it

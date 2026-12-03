@@ -134,6 +134,10 @@ async def main():
 
         await pg.locator(f'.pane[data-tid="{b2}"] .pb').click(); await frames(pg)
         check('clicking a pane makes it the one you’re in', await cur() == [b2], await cur())
+        await pg.evaluate('document.activeElement && document.activeElement.blur()')
+        await pg.keyboard.press('Slash'); await frames(pg)
+        check('slash focuses the clicked pane’s reply box too', await focused(reply), await pg.evaluate('document.activeElement?.tagName'))
+        await pg.keyboard.press('Escape'); await frames(pg)
         for _ in range(2): await pg.keyboard.press(CLOSE); await frames(pg)
         left = await opened()
         check('closing again and again leaves one pane', len(left) == 1, left)
