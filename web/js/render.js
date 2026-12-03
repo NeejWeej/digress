@@ -478,18 +478,7 @@ export function createRenderer() {
   const mermaidSrc = new WeakMap();
   const widgets = createWidgets({ openSide: (o) => openSide(o), closeSide: () => closeSide() });
 
-  function renderRich(el, md, final, o = {}) {
-    if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; }
-    const maths = [];
-    const cpys = [...el.querySelectorAll('.cbx>.cpy')];
-    let src = md || '';
-    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
-    const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
-    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
-    html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
-    html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
-    el.innerHTML = html;
-    if (!o.doc) el.querySelectorAll('img[data-rsrc]').forEach(remoteImg);
+  function typesetMathSpans(el, maths, o = {}) {
     const mReady = state.mathReady;
     if (maths.length && !mReady) loadMath();
     el.querySelectorAll('span.math').forEach((s) => {
@@ -509,6 +498,44 @@ export function createRenderer() {
       s.classList.add('raw');
       s.textContent = m.raw;
     });
+  }
+
+  // Render plain text with inline/display LaTeX ($…$, $$…$$, \(…\), \[…\]) safely, without Markdown formatting.
+  function renderMathText(el, text, o = {}) {
+    const src = String(text || '');
+    const maths = [];
+    const parts = src.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
+    const html = parts.map((p, i) => {
+      if (i % 2) return esc(p);
+      let out = '', last = 0;
+      for (const m of p.matchAll(TEX_DELIMITERS)) {
+        out += esc(p.slice(last, m.index));
+        const disp = m[1] != null || m[2] != null;
+        const idx = maths.length;
+        maths.push({ t: (m[1] ?? m[2] ?? m[3] ?? m[4]).trim(), d: disp, raw: m[0] });
+        out += `<span class="math${disp ? ' display' : ''}" data-i="${idx}"></span>`;
+        last = m.index + m[0].length;
+      }
+      return out + esc(p.slice(last));
+    }).join('');
+    if (!maths.length) { el.textContent = src; return; }
+    el.innerHTML = html;
+    typesetMathSpans(el, maths, o);
+  }
+
+  function renderRich(el, md, final, o = {}) {
+    if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; }
+    const maths = [];
+    const cpys = [...el.querySelectorAll('.cbx>.cpy')];
+    let src = md || '';
+    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
+    const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
+    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
+    html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
+    html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
+    el.innerHTML = html;
+    if (!o.doc) el.querySelectorAll('img[data-rsrc]').forEach(remoteImg);
+    typesetMathSpans(el, maths, o);
     const codes = [...el.querySelectorAll('pre code')];
     const openCode = !final && ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? codes[codes.length - 1] : null;
     codes.forEach((code) => {
@@ -1002,6 +1029,7 @@ export function createRenderer() {
   return {
     purifyNoRemote,
     renderRich,
+    renderMathText,
     renderMermaid,
     loadMath,
     loadMermaid,

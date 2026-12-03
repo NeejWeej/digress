@@ -1,5 +1,6 @@
 // Pure text, Markdown-to-plain, citation-stripping, PDF-title, and search-passage helpers.
 // No DOM or application state; safe to import directly from Node tests.
+import { TEX_DELIMITERS } from './article-math.js';
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const trunc = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -7,6 +8,10 @@ export const trunc = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim()
 // inline LaTeX as readable text: \sqrt{d_k} → √d_k, q \cdot k → q · k, \mathrm{Var} → Var
 export const TEXW = { cdot: '·', times: '×', sqrt: '√', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', to: '→', rightarrow: '→', infty: '∞', pm: '±', sum: 'Σ', int: '∫', in: '∈', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', theta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω', Delta: 'Δ', Sigma: 'Σ', partial: '∂', nabla: '∇' };
 export const texText = (t) => t.replace(/\\(?:mathrm|text|mathbf|mathit|operatorname|left|right|big|Big)\b/g, '').replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\([a-zA-Z]+)/g, (m, w) => TEXW[w] ?? w).replace(/[{}]/g, '').replace(/\\[,;! ]/g, ' ');
+export const mathPlain = (s) => String(s || '')
+  .replace(TEX_DELIMITERS, (_, a, b, c, d) => texText((a ?? b ?? c ?? d).trim()))
+  .replace(/\s+/g, ' ')
+  .trim();
 
 export const CITE_Q_RE = /\[((?:pp?\.|pages?|parts?)\s*\d+(?:\s*[–-]\s*\d+)?|earlier|doc)\s+["“]([^"”\n\]]+)["”]\]/gi;
 export const stripCiteQuotes = (s) => String(s || '').replace(CITE_Q_RE, '[$1]');
