@@ -391,8 +391,17 @@ function showVersion(tid,parent){
 }
 function dropJoined(tid,parent){
   const ui=state.conv.ui;delete (ui.sizes||{})[tid];
-  if(!ui.open.length)ui.open=[parent];ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
-  if(!ui.open.some(x=>!isCollapsed(x)))ui.collapsed=[];
+  if(!ui.open.length)ui.open=[parent];
+  if(ui.focusPrev&&ui.focusPrev.tid===tid&&ui.open.every(x=>isCollapsed(x))){
+    ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    delete ui.focusPrev;
+  }else{
+    ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
+    if(ui.focusPrev){
+      if(ui.focusPrev.tid===tid)delete ui.focusPrev;
+      else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    }
+  }
   invalidate('panes');
 }
 // Move back: a moved-out version goes back onto the end of its parent and the branch goes away. Undo moves it out again.
@@ -608,8 +617,19 @@ function deleteBranch(tid){
   const kill=[tid,...Object.keys(state.conv.threads).filter(x=>isDesc(x,tid))];
   for(const k of kill)stopReply(streaming.get(k));
   for(const k of kill){for(const mid of state.conv.order[k]||[]){delete state.conv.msgs[mid];msgCache.delete(mid)}delete state.conv.order[k];delete state.conv.threads[k]}
-  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc);
-  state.conv.ui.open=state.conv.ui.open.filter(keep);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(keep);
+  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc),ui=state.conv.ui;
+  const wasFocused=ui.focusPrev&&kill.includes(ui.focusPrev.tid)&&isFocused(ui.focusPrev.tid);
+  ui.open=ui.open.filter(keep);
+  if(wasFocused){
+    ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    delete ui.focusPrev;
+  }else{
+    ui.collapsed=ui.collapsed.filter(keep);
+    if(ui.focusPrev){
+      if(kill.includes(ui.focusPrev.tid))delete ui.focusPrev;
+      else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(keep);
+    }
+  }
   for(const k of kill)delete state.conv.ui.sizes[k];
   if(state.conv.msgs[t.anchorMsg])state.conv.msgs[t.anchorMsg].ver++;
   if(isDocBranch(t))refreshDocAnchors(t.anchorPage);
@@ -635,20 +655,34 @@ function closeThread(tid,o={}){
   const t=T(tid),ui=state.conv.ui;if(!ui.open.includes(tid))return;
   if(ui.open.length<2){if(tid==='main'&&isBlank(state.conv)){discardBlank();return}toast('At least one pane stays open');return}
   const kids=tid==='main'||tid==='doc'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
-  const before={open:[...ui.open],collapsed:[...ui.collapsed]};
-  ui.open=ui.open.filter(x=>x!==tid);ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
-  if(!ui.open.some(x=>!isCollapsed(x)))ui.collapsed=[];   // never leave only strips
+  const before={open:[...ui.open],collapsed:[...ui.collapsed],focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null};
+  const wasFocused=isFocused(tid);
+  ui.open=ui.open.filter(x=>x!==tid);
+  if(wasFocused&&ui.focusPrev&&ui.focusPrev.tid===tid){
+    ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    delete ui.focusPrev;
+  }else{
+    ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
+    if(ui.focusPrev){
+      if(ui.focusPrev.tid===tid)delete ui.focusPrev;
+      else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    }
+  }
   invalidate('panes');invalidate('map');save();   // only closes: no scrolling to where it came from (that's Back, in the branch)
   if(o.quiet)return;
   // Undo puts the panes back as they were: a ✕ tapped by mistake (or a pane closed without knowing how to reopen it)
   const c0=state.conv,name=tid==='doc'?'the document':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
   const undo={label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
     u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
+    else delete u.focusPrev;
     invalidate('panes');invalidate('map');app.revealPane(tid);save()}};
   if(!kids.length){toast(`Closed ${name}.`,undo);return}
   toast(`Closed ${name}, ${kids.length} branch${kids.length>1?'es':''} under it still open`,
     [{label:'Close them too',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;u.open=u.open.filter(x=>!kids.includes(x));u.collapsed=u.collapsed.filter(x=>u.open.includes(x));
-      if(!u.open.length)u.open=['main'];invalidate('panes');invalidate('map');save()}},undo]);
+      if(!u.open.length)u.open=['main'];
+      if(u.focusPrev){if(!u.open.includes(u.focusPrev.tid))delete u.focusPrev;else u.focusPrev.collapsed=u.focusPrev.collapsed.filter(x=>u.open.includes(x))}
+      invalidate('panes');invalidate('map');save()}},undo]);
 }
 /* Is this thread's conversation showing? Columns/Rows: its pane is open and not a strip. Canvas: its card is open. */
 function seenNow(tid){
@@ -683,10 +717,7 @@ function markReplies(){
 function toggleCollapse(tid){
   const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now
   if(isCollapsed(tid))ui.collapsed=ui.collapsed.filter(x=>x!==tid);
-  else{
-    if(ui.open.filter(x=>!isCollapsed(x)).length<=1){toast('At least one pane stays open');return}
-    ui.collapsed.push(tid);
-  }
+  else ui.collapsed.push(tid);
   invalidate('panes');save();
 }
 const isFocused=(tid)=>state.conv.ui.open.length>1&&!isCollapsed(tid)&&state.conv.ui.open.every(x=>x===tid||isCollapsed(x));
