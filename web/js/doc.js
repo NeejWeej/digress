@@ -1024,7 +1024,7 @@ async function revealDocAnchor(t,quiet,opts={}){
   const el=paneEls.get('doc');if(!el||!el.isConnected||(keepPane&&isCollapsed('doc')))return;
   const pb=el.querySelector('.pb');
   const findAnchor=()=>el.querySelector('.docbody')?.__branchStarts?.get(t.id)||el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);
-  const inView=(a)=>{const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();return ar.top>=br.top+8&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom-8};
+  const inView=(a)=>{const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();return ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom};
   const flash=(a)=>{
     if(t.anchorImg&&isWholePage(t.anchorImg)){const w=a.closest('.dimg');if(w){w.classList.remove('flash');void w.offsetWidth;w.classList.add('flash')}}
     el.querySelectorAll(`.anchor[data-tid="${t.id}"],.dregion[data-tid="${t.id}"]`).forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});

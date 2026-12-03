@@ -83,16 +83,17 @@ async def main():
         await booted(pg)
 
         # --- 1. Document branch ---
-        filler = '\n\n'.join([f'Section {i}: ' + ('lorem ipsum dolor sit amet ' * 16) for i in range(30)])
-        md = f'# Long Document\n\nIntro paragraph.\n\n{filler}\n\nTarget anchor passage near the end.\n'.encode()
+        before_sec = '\n\n'.join([f'Section {i}: ' + ('lorem ipsum dolor sit amet ' * 16) for i in range(18)])
+        after_sec = '\n\n'.join([f'Section {i}: ' + ('lorem ipsum dolor sit amet ' * 16) for i in range(18, 30)])
+        md = f'# Long Document\n\nIntro paragraph.\n\n{before_sec}\n\nTarget anchor passage in the middle.\n\n{after_sec}\n'.encode()
         await pg.locator('#newDoc').click()
         await pg.set_input_files('#docFile', {'name': 'long.md', 'mimeType': 'text/markdown', 'buffer': md})
         await pg.locator('#docGo').click()
         await pg.wait_for_selector('.pane[data-tid=doc] .docbody')
         await frames(pg)
 
-        # Scroll down and branch from the bottom passage
-        await pg.locator('.pane[data-tid=doc] .pb').evaluate('e => e.scrollTop = e.scrollHeight')
+        # Scroll to the middle passage and branch from it
+        await pg.locator('.pane[data-tid=doc] .docbody p', has_text='Target anchor passage').scroll_into_view_if_needed()
         await frames(pg)
         d1 = await select_and_branch(pg, '.pane[data-tid=doc] .docbody', 'Target anchor passage', 'Explain target')
 
@@ -121,9 +122,10 @@ async def main():
         await pg.locator(f'#side .mnode[data-map="{d1}"]').click()
         await calm(pg)
         top_after = await pg.locator('.pane[data-tid=doc] .pb').evaluate('e => e.scrollTop')
+        has_prev = await pg.locator('.pane[data-tid=doc].hasprev').count()
         check('when anchor is already in view, doc does not scroll or add Return',
-              abs(top_after - top_before) < 2 and await pg.locator('.pane[data-tid=doc].hasprev').count() == 0,
-              (top_before, top_after))
+              abs(top_after - top_before) < 2 and has_prev == 0,
+              (top_before, top_after, has_prev))
 
         # Header branch popover click also syncs visible doc
         await pg.evaluate("(()=>{const p=document.querySelector('.pane[data-tid=doc]');p.querySelector('.pb').scrollTop=0;p.__prev=null;p.classList.remove('hasprev','backpill')})()")

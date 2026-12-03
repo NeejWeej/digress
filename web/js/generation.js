@@ -793,7 +793,7 @@ function syncVisibleSource(tid){
     const a=diagram||(alt?se.querySelector(`.msg[data-mid="${qid(alt)}"]`):se.querySelector(`.anchor[data-tid="${qid(tid)}"]`)||se.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`));
     if(!a)return;
     const pb=se.querySelector('.pb'),ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
-    const inView=ar.top>=br.top+8&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom-8;
+    const inView=ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom;
     if(!inView){rememberSpot(se);pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
     const spans=se.querySelectorAll(`.anchor[data-tid="${qid(tid)}"]`);
     if(spans.length)spans.forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
