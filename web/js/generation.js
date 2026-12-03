@@ -768,6 +768,39 @@ function revealAnchor(tid,quiet){
     setTimeout(() => invalidate('wires'),450);
   });
 }
+function syncVisibleSource(tid){
+  const t=T(tid),ui=state.conv.ui;if(!t||!t.parent||ui.view==='canvas')return;
+  const src=isDocBranch(t)?'doc':t.parent;
+  if(!ui.open.includes(src)||isCollapsed(src))return;
+  const se=paneEls.get(src),te=paneEls.get(tid),p=$('#panes');
+  if(!se||!te||!se.isConnected||!te.isConnected||!p)return;
+  const pr=p.getBoundingClientRect(),tr=te.getBoundingClientRect(),sr=se.getBoundingClientRect();
+  let visible=false;
+  if(ui.layout==='cols'){
+    let d=0;if(tr.right>pr.right)d=tr.right-pr.right+12;else if(tr.left<pr.left)d=tr.left-pr.left-12;
+    const max=Math.max(0,p.scrollWidth-p.clientWidth),next=Math.min(max,Math.max(0,p.scrollLeft+d)),ad=next-p.scrollLeft;
+    visible=Math.min(sr.right-ad,pr.right)-Math.max(sr.left-ad,pr.left)>=Math.min(sr.width,80);
+  }else{
+    let d=0;if(tr.bottom>pr.bottom)d=tr.bottom-pr.bottom+12;else if(tr.top<pr.top)d=tr.top-pr.top-12;
+    const max=Math.max(0,p.scrollHeight-p.clientHeight),next=Math.min(max,Math.max(0,p.scrollTop+d)),ad=next-p.scrollTop;
+    visible=Math.min(sr.bottom-ad,pr.bottom)-Math.max(sr.top-ad,pr.top)>=Math.min(sr.height,80);
+  }
+  if(!visible)return;
+  if(isDocBranch(t)){revealDocAnchor(t,false,{keepPane:true});return}
+  requestAnimationFrame(()=>{
+    const po=state.conv.order[t.parent],alt=t.alt?po[t.anchorMsg==='START'?0:po.indexOf(t.anchorMsg)+1]:null;
+    const diagram=t.anchorDiagram&&se.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`)?.querySelectorAll('.wg-box,.wg-away')[t.anchorDiagram-1];
+    const a=diagram||(alt?se.querySelector(`.msg[data-mid="${qid(alt)}"]`):se.querySelector(`.anchor[data-tid="${qid(tid)}"]`)||se.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`));
+    if(!a)return;
+    const pb=se.querySelector('.pb'),ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
+    const inView=ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom;
+    if(!inView){rememberSpot(se);pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
+    const spans=se.querySelectorAll(`.anchor[data-tid="${qid(tid)}"]`);
+    if(spans.length)spans.forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
+    else{const m=se.querySelector(`.msg[data-mid="${qid(alt||t.anchorMsg)}"]`);if(m){m.style.setProperty('--c',color(t));m.classList.remove('flash');void m.offsetWidth;m.classList.add('flash')}}
+    setTimeout(() => invalidate('wires'),450);
+  });
+}
 function revealMsg(tid,mid){
   const pe=paneEls.get(tid);if(!pe)return;
   requestAnimationFrame(()=>{const m=pe.querySelector(`.msg[data-mid="${qid(mid)}"]`);if(!m)return;const pb=pe.querySelector('.pb');rememberSpot(pe);
@@ -777,6 +810,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }

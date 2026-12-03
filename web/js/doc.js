@@ -11,7 +11,7 @@ import {
 import { normalizePageIndex } from './share.js';
 import {
   state, app, io, paneEls, $, ic, rid, memoSet,
-  color, hiddenNow, branchNum, resetThreadIdx, newConv, folderSources, defaultSys,
+  color, hiddenNow, branchNum, isCollapsed, resetThreadIdx, newConv, folderSources, defaultSys,
 } from './state.js';
 import {
   IMG_MAX, encodeCanvas, imageBlob, imageURL, blobB64,
@@ -301,7 +301,7 @@ function docPaneEl(){
   docView.ro=new ResizeObserver(()=>{
     // a text document re-wraps the moment its width changes (another pane closed, the sidebar went): the same scroll
     // offset is now somewhere else, so put the reading spot back right away
-    if(docState&&docState.loaded&&docState.kind!=='pdf'){const w=pb.clientWidth;if(pb.__tw&&w>100&&Math.abs(w-pb.__tw)>1){const sp=docSpotNow();if(sp)putDocSpot(sp)}pb.__tw=w;return}
+    if(docState&&docState.loaded&&docState.kind!=='pdf'){const w=pb.clientWidth;if(pb.__tw&&w>100&&Math.abs(w-pb.__tw)>1&&!el.__jumping){const sp=docSpotNow();if(sp)putDocSpot(sp)}pb.__tw=w;return}
     if(!docViewReady()||docState.kind!=='pdf')return;
     // a redraw that was put off while the pane had no width (hidden, mid-move) happens now; otherwise only a real change
     if(pb.clientWidth<100||(!docView.stale&&Math.abs(pb.clientWidth-docView.width)<2))return;
@@ -1013,21 +1013,39 @@ function goToEarlier(fromMid,quote){
     revealMsg(hit.thread,hit.id);
   });
 }
-async function revealDocAnchor(t,quiet){
+async function revealDocAnchor(t,quiet,opts={}){
+  const keepPane=!!opts.keepPane;
   if(t.anchorShot&&!t.anchorBox&&!t.anchorRange&&!t.anchorAt&&!t.anchorRegion&&!t.anchorImg){
-    if(!quiet)app.toast('This snip was saved without a document location.');
+    if(!quiet&&!keepPane)app.toast('This snip was saved without a document location.');
     return;
   }
-  openDocPane();await docReady();if(!docState||!docState.loaded)return;
-  const el=paneEls.get('doc');if(!el)return;const pb=el.querySelector('.pb');
-  if(!quiet)rememberSpot(el);
-  if(docState.kind==='pdf'){await scrollDocToPage(t.anchorPage+1,false);await renderPdfPage(t.anchorPage+1)}
-  requestAnimationFrame(()=>{
-    const a=el.querySelector('.docbody')?.__branchStarts?.get(t.id)||el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);if(!a)return;
+  if(!keepPane)openDocPane();
+  await docReady();if(!docState||!docState.loaded)return;
+  const el=paneEls.get('doc');if(!el||!el.isConnected||(keepPane&&isCollapsed('doc')))return;
+  const pb=el.querySelector('.pb');
+  const findAnchor=()=>el.querySelector('.docbody')?.__branchStarts?.get(t.id)||el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`)||el.querySelector(`.dpage[data-page="${t.anchorPage+1}"]`);
+  const inView=(a)=>{const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();return ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom};
+  const flash=(a)=>{
     if(t.anchorImg&&isWholePage(t.anchorImg)){const w=a.closest('.dimg');if(w){w.classList.remove('flash');void w.offsetWidth;w.classList.add('flash')}}
-    pb.scrollBy({top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
-    revealPane('doc');
     el.querySelectorAll(`.anchor[data-tid="${t.id}"],.dregion[data-tid="${t.id}"]`).forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
+  };
+  if(keepPane&&docState.kind==='pdf'){
+    const curA=el.querySelector(`.anchor[data-tid="${t.id}"]`)||el.querySelector(`.dregion[data-tid="${t.id}"]`)||el.querySelector(`sup.fn[data-tid="${t.id}"]`);
+    if(curA&&inView(curA)){flash(curA);setTimeout(()=>invalidate('wires'),450);return}
+  }
+  if(!keepPane&&!quiet)rememberSpot(el);
+  if(docState.kind==='pdf'){
+    if(keepPane&&!quiet)rememberSpot(el);
+    await scrollDocToPage(t.anchorPage+1,false);await renderPdfPage(t.anchorPage+1);
+  }
+  requestAnimationFrame(()=>{
+    const a=findAnchor();if(!a)return;
+    if(!keepPane||!inView(a)){
+      if(keepPane&&!quiet&&docState.kind!=='pdf')rememberSpot(el);
+      pb.scrollBy({top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
+    }
+    if(!keepPane)revealPane('doc');
+    flash(a);
     setTimeout(() => invalidate('wires'),450);
   });
 }

@@ -446,6 +446,7 @@ function restorePaneSpots(atTop){
 const paneRO=new ResizeObserver(es=>{for(const e of es){
   const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc')continue;const w=pb.clientWidth;
   if(w<100)continue;   // a collapsed strip: keep the width it had, so expanding it puts the place back too
+  if(el.__jumping){pb.__tw=w;continue}   // a jump to a passage while panes open must win over restoring the old spot
   // unless something jumped it elsewhere meanwhile (a jump to a passage while panes open must win): restore if it hasn't
   // scrolled, or only a little (the browser's own scroll anchoring nudging it), i.e. it's still at about the same place
   if(pb.__tw&&Math.abs(w-pb.__tw)>1&&el.__lag){   // scrolled moments ago: the noted spot is out of date
