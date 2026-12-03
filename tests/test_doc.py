@@ -68,12 +68,12 @@ async def main():
         print('page-2 anchor:', await pg.evaluate("[...document.querySelectorAll('.dpage[data-page=\"2\"] .anchor')].map(a=>a.textContent).join('|')"), '| margin marker:', await pg.locator('.dpage[data-page="2"] > sup.fn').count())
         bctx = await pg.evaluate("window.__calls.slice(-1)[0]")
         print('branch ctx: msgs', len(bctx), '| prefix ok:', 'from the document (p. 2)' in bctx[-1]['content'], '| includes main chat:', any('Give me an overview' in m['content'] for m in bctx))
-        print('origin card:', (await pg.locator('.pane').nth(2).locator('.origin .ol span').text_content()))
+        print('origin card:', (await pg.locator('.pane').nth(1).locator('.origin .ol span').text_content()))
         print('wires:', await pg.locator('#wires path').count())
         await pg.screenshot(path=OUT + '/d1.png')
         # 4. show in source
         await pg.locator('.docpane .pb').evaluate('e=>e.scrollTop=0'); await calm(pg)
-        await pg.locator('.pane').nth(2).locator('.origin button[data-back]').click(); await calm(pg)
+        await pg.locator('.pane').nth(1).locator('.origin button[data-back]').click(); await calm(pg)
         print('show in source -> anchor flashing:', await pg.locator('.dpage .anchor.flash').count(), '| return button:', await pg.locator('.docpane.hasprev').count())
         # 5. sidebar + canvas
         print('tree:', await pg.evaluate("[...document.querySelectorAll('#tree .mnode')].map(n=>n.textContent.trim().slice(0,30))"))
@@ -94,9 +94,9 @@ async def main():
         await pg.screenshot(path=OUT + '/d2.png')
         await pg.locator('[data-v=cols]').click(); await calm(pg)
         # 6. resolve + delete the doc branch
-        await pg.locator('.pane').nth(2).locator('.ph .sdot').click(); await frames(pg)
+        await pg.locator('.pane').nth(1).locator('.ph .sdot').click(); await frames(pg)
         print('resolved marker in pdf:', await pg.locator('.dpage > sup.fn.res').count())
-        await pane_menu(pg, pg.locator('.pane').nth(2)); await pg.locator('.pane').nth(2).locator('.ph [data-delb]').click(); await pg.locator('#mOk').click(); await pg.wait_for_function("document.querySelectorAll('.pane').length===2"); await pdf_fitted(pg); await calm(pg)
+        await pane_menu(pg, pg.locator('.pane').nth(1)); await pg.locator('.pane').nth(1).locator('.ph [data-delb]').click(); await pg.locator('#mOk').click(); await pg.wait_for_function("document.querySelectorAll('.pane').length===2"); await pdf_fitted(pg); await calm(pg)
         print('after delete: markers', await pg.locator('.dpage > sup.fn').count(), 'anchors', await pg.locator('.dpage .anchor').count(), 'panes', await pg.locator('.pane').count())
         # 7. pasted text document
         await pg.locator('#newDoc').click()

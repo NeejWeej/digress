@@ -607,7 +607,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(mathPlain(anchorText),40):'Side question';t.autoTitle=!anchorText}
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];
   if(isDoc)refreshDocAnchors(t.anchorPage);else{m.ver++;renderPane(parent)}
-  openThread(t.id,parent);invalidate('map');save();
+  openThread(t.id,isDoc?'doc':parent);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
   if(question)send(t.id,question);
   else setTimeout(()=>{const ta=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${t.id}"] .cask textarea`):paneEls.get(t.id)&&paneEls.get(t.id).querySelector('textarea');ta&&ta.focus({preventScroll:state.conv.ui.view==='canvas'})},30);
@@ -641,11 +641,11 @@ function deleteBranch(tid){
 function openThread(tid,from){
   const ui=state.conv.ui;
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
-  const src=from||T(tid).parent;
+  const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&t.parent);
   if(src&&src!=='main'&&src!=='doc'&&!ui.open.includes(src))openThread(src);   // a closed main or document stays closed: you closed it
   let i=ui.open.indexOf(src);
   if(tid==='main')i=ui.open.indexOf('doc');   // main comes back first (after the document)
-  else if(i<0)i=ui.open.length-1;else while(i+1<ui.open.length&&isDesc(ui.open[i+1],src))i++;
+  else if(i<0)i=ui.open.length-1;
   ui.open.splice(i+1,0,tid);
   invalidate('panes');invalidate('map');revealPane(tid);save();
 }

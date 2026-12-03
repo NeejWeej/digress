@@ -75,11 +75,11 @@ async def main():
                 await soon(pg, "([k, v]) => (__digress.conv.cards[k] !== false) === v", [k, v])
             await close_panel()
         async def last_branch_take():
-            br = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last
+            br = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').first
             await pane_menu(pg, br); await br.locator('.ph [data-act=take]').click(); await answered(pg, br.locator('.tk .go').click()); await frames(pg)
         async def last_branch_cards(word):
             n0 = len(await cards()); d0 = await drafts()
-            bp = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').last; await pane_menu(pg, bp); await bp.locator('[data-act=mkcards]').click()
+            bp = pg.locator('.pane:not([data-tid=main]):not([data-tid=doc])').first; await pane_menu(pg, bp); await bp.locator('[data-act=mkcards]').click()
             await soon(pg, "n => Object.keys(localStorage).filter(k => k.startsWith('fakesrv:cards/')).length > n", n0)
             return any(c['status'] == 'inbox' and word in c['front'] for c in await cards()) and await drafts() == d0 + 1
 

@@ -373,9 +373,10 @@ export function initMediaListeners() {
     if (z && z.__ref) { e.stopPropagation(); lightbox(z.__ref); }
   }, true);
   document.addEventListener('click', (e) => {
-    if (Date.now() - snipUpAt < 400) { e.preventDefault(); e.stopPropagation(); }
+    if (Date.now() - snipUpAt < 400) { snipUpAt = 0; e.preventDefault(); e.stopPropagation(); }
   }, true);
   document.addEventListener('pointerdown', (e) => {
+    snipUpAt = 0;
     const el = e.target.closest && e.target.closest('.docpane.snipping');
     if (el && !e.target.closest('.ph')) startSnip(e);
   }, true);

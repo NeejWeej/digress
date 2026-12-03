@@ -71,8 +71,8 @@ async def main():
         await row.hover(); await soon(pg, "sel => getComputedStyle(document.querySelector(sel)).opacity === '1'", f'#tree .mnode[data-map="{b1}"] .macts')   # fades in
         check('2. …and show on hover', await row.locator('.macts').evaluate("e=>getComputedStyle(e).opacity==='1'") and await row.locator('[data-delb]').is_visible())
 
-        # 6: main | b1 | b2 — b2's line crosses b1
-        cross = await pg.evaluate(f"""[document.querySelector('#wires path[data-wire="{b2}"]')?.getAttribute('mask'),document.querySelector('#wires path[data-wire="{b1}"]')?.getAttribute('mask')]""")
+        # 6: main | b2 | b1 — b1's line crosses b2
+        cross = await pg.evaluate(f"""[document.querySelector('#wires path[data-wire="{b1}"]')?.getAttribute('mask'),document.querySelector('#wires path[data-wire="{b2}"]')?.getAttribute('mask')]""")
         check('6. a line crossing another pane is masked over it', cross[0] and cross[0].startswith('url(#wm'), cross)
         check('6. …a line between neighbours is not', cross[1] is None, cross)
 
