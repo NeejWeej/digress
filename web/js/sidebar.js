@@ -96,6 +96,7 @@ function toggleBrList(tid,btn){
   controls.firstElementChild.onclick=toggleBranchSort;
   controls.lastElementChild.onclick=toggleBranchDir;
   document.body.appendChild(el);brPop={tid,el,btn,conv:state.conv.id};btn.classList.add('on');fillBrList();
+  const cur=el.querySelector('.mnode.cur');if(cur)cur.scrollIntoView({block:'nearest'});
 }
 addEventListener('resize',()=>placeBrList());
 document.addEventListener('scroll',e=>{if(brPop&&!brPop.el.contains(e.target))placeBrList()},true);
@@ -158,7 +159,8 @@ function toggleBranchDir(){
 function mapNode(tid,o){
   const fold=o.lite?[]:o.fold,chev=o.lite?()=>'':o.chev,hiddenBadge=o.lite?()=>'':o.hiddenBadge,build=id=>mapNode(id,o);
   const t=T(tid),li=document.createElement('li');
-  const n=document.createElement('div');n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(t.resolved?' res':'');n.dataset.map=tid;n.style.setProperty('--c',tid==='main'?'var(--faint)':color(t));
+  const isCur=tid!=='main'&&state.lastBranch&&state.lastBranch.cid===state.conv.id&&state.lastBranch.tid===tid;
+  const n=document.createElement('div');n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(isCur?' cur':'')+(t.resolved?' res':'');n.dataset.map=tid;n.style.setProperty('--c',tid==='main'?'var(--faint)':color(t));
   const cnt=(state.conv.order[tid]||[]).filter(id=>state.conv.msgs[id]&&state.conv.msgs[id].role==='user').length;
   const kids=sortBranches(kidsOf(tid),tid);
   n.innerHTML=`${chev(tid,kids)}${tid==='main'?'<span class="dot"></span>':statusDot(t)}<div style="min-width:0;flex:1"><div class="mt"></div>${t.anchorText?'<div class="ma"></div>':''}</div>${hiddenBadge(tid)}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||o.lite?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;

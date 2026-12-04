@@ -158,6 +158,7 @@ export const state = {
   hitTimer: null,
   dirty: false,
   cvTook: false,
+  lastBranch: null,
   modalOk: null,
 };
 
@@ -252,3 +253,12 @@ export function hiddenNow(tid) {
 export const shownOn = (mid) => branchesOn(mid).filter((t) => !t.alt && !hiddenNow(t.id));
 export const branchNum = (t) => threadIdx().numOf.get(t.id) || 0;
 export const isCollapsed = (tid) => state.conv.ui.collapsed.includes(tid);
+export function noteBranch(tid) {
+  if (!state.conv || !tid || tid === 'main' || tid === 'doc') return;
+  state.lastBranch = { cid: state.conv.id, tid };
+  if (typeof document !== 'undefined') {
+    for (const n of document.querySelectorAll('#tree .mnode[data-map], .brpop .mnode[data-map]')) {
+      n.classList.toggle('cur', n.dataset.map === tid);
+    }
+  }
+}

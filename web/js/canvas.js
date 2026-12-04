@@ -4,7 +4,7 @@ import { isDocBranch } from './context.js';
 import {
   state, app, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
   T, takeawaySource, color, children, branchesOn, hiddenNow, branchNum, isCollapsed,
-  resetThreadIdx,
+  resetThreadIdx, noteBranch,
 } from './state.js';
 import { getPending, takePending, renderPending, userMsgBody } from './media.js';
 import { copyText } from './render.js';
@@ -325,6 +325,7 @@ function zoomAt(f,cx,cy){
 }
 function focusCard(tid,mid){
   const S=cvState();if(tid!=='doc'&&!T(tid))return;
+  noteBranch(tid);
   let changed=false;let p=visParentId(tid);while(p){if(S.fold.includes(p)){S.fold=S.fold.filter(x=>x!==p);changed=true}p=visParentId(p)}
   if(mid&&!S.open.includes(tid)){S.open.push(tid);changed=true}
   if(changed){renderCanvas();save()}
@@ -395,7 +396,7 @@ function cvArrive(tid){
   if(!seen)panToCard(n);
   n.classList.remove('flash');void n.offsetWidth;n.classList.add('flash');
 }
-for(const t of ['pointerdown','focusin','wheel'])$('#panes').addEventListener(t,e=>{const p=e.target.closest&&e.target.closest('.pane[data-tid]');if(p&&state.conv&&(t==='pointerdown'||!p.classList.contains('rail'))){lastPane={cid:state.conv.id,tid:p.dataset.tid};markCur()}},{passive:true,capture:true});
+for(const t of ['pointerdown','focusin','wheel'])$('#panes').addEventListener(t,e=>{const p=e.target.closest&&e.target.closest('.pane[data-tid]');if(p&&state.conv&&(t==='pointerdown'||!p.classList.contains('rail'))){lastPane={cid:state.conv.id,tid:p.dataset.tid};noteBranch(p.dataset.tid);markCur()}},{passive:true,capture:true});
 // The pane the keyboard acts on (⌘\ collapse, ⌘⇧\ close): the one last clicked, typed in or scrolled. A strip
 // counts, so ⌘\ again expands what it just collapsed. Outlined faintly (.cur) when there's more than one pane.
 function curPane(){
