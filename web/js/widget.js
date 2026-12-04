@@ -89,9 +89,9 @@ function handle(e) {
       run(w, PRELUDE, 200);
       for (const n of m.libs || []) { if (!LIB[n]) throw new Error('The ' + n + ' library is missing.'); run(w, LIBWRAP[n](LIB[n]), 1500); }
       run(w, m.src + '\\n;""', 1500);
-      out = m.state != null ? run(w, '__step("restore",' + JSON.stringify(m.state) + ')', 1500) : run(w, '__step("init","")', 1500);
+      out = m.state != null ? run(w, '__step("restore",' + JSON.stringify(m.state) + ',' + JSON.stringify(m.env || '{}') + ')', 1500) : run(w, '__step("init","",' + JSON.stringify(m.env || '{}') + ')', 1500);
     } else if (!w) throw new Error('This widget was closed.');
-    else out = run(w, '__step(' + JSON.stringify(m.op) + ',' + JSON.stringify(String(m.arg)) + ')', m.op === 'tick' ? 100 : 500);
+    else out = run(w, '__step(' + JSON.stringify(m.op) + ',' + JSON.stringify(String(m.arg == null ? '' : m.arg)) + ',' + JSON.stringify(m.env || '') + ')', m.op === 'tick' ? 100 : 500);
     postMessage({ id: m.id, seq: m.seq, out: checked(out) });
   } catch (err) {
     close(m.id);
@@ -102,8 +102,9 @@ function handle(e) {
 
 // Runs inside QuickJS, before the widget's own code.
 const PRELUDE = `
-var __s;
+var __s, __env = {}, env = {};
 function esc(x){ return String(x).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function tex(x, display){ return display ? '<div class="w-tex-d">' + esc(x) + '</div>' : '<span class="w-tex">' + esc(x) + '</span>'; }
 var __lay = {}, __layN = [];
 function __r(x){ return Math.round(x * 10) / 10; }
 function edgePath(p){
@@ -144,15 +145,17 @@ function layout(g){
   }
   return JSON.parse(__lay[key]);   // a copy: changing it can't change the next call's
 }
-function __step(kind, a){
+function __step(kind, a, e){
   if (typeof view !== 'function') throw new Error('The widget has no view(state) function.');
+  if (e) { __env = JSON.parse(e); env = __env; }
   var n;
-  if (kind === 'init') __s = typeof init === 'function' ? init() : {};
+  if (kind === 'init') __s = typeof init === 'function' ? init(__env) : {};
   else if (kind === 'restore') __s = JSON.parse(a);
-  else if (kind === 'event') { if (typeof update === 'function') { n = update(__s, JSON.parse(a)); if (n !== undefined) __s = n; } }
-  else if (kind === 'next') { if (typeof step !== 'function') return '{"end":true}'; n = step(__s); if (n === false) return '{"end":true}'; if (n !== undefined && n !== true) __s = n; }
-  else if (kind === 'tick') { if (typeof tick !== 'function') return ''; n = tick(__s, +a); if (n === false) return ''; if (n !== undefined && n !== true) __s = n; }
-  var v = view(__s), s = null;
+  else if (kind === 'env') { if (typeof onEnv === 'function') { n = onEnv(__s, __env); if (n !== undefined) __s = n; } }
+  else if (kind === 'event') { if (typeof update === 'function') { n = update(__s, JSON.parse(a), __env); if (n !== undefined) __s = n; } }
+  else if (kind === 'next') { if (typeof step !== 'function') return '{"end":true}'; n = step(__s, __env); if (n === false) return '{"end":true}'; if (n !== undefined && n !== true) __s = n; }
+  else if (kind === 'tick') { if (typeof tick !== 'function') return ''; n = tick(__s, +a, __env); if (n === false) return ''; if (n !== undefined && n !== true) __s = n; }
+  var v = view(__s, __env), s = null;
   v = v == null ? '' : String(v);
   if (v.length > ${MAX_OUT}) throw new Error('Its drawing is too big (' + v.length + ' characters; at most ${MAX_OUT}).');
   try { s = JSON.stringify(__s); } catch (e) {}
@@ -243,6 +246,14 @@ export function createWidgets(host = {}) {
     });
   }
 
+  let currentEnv = '{}';
+  const readEnvJson = () => {
+    if (!host.readEnv) return currentEnv;
+    try { currentEnv = JSON.stringify(host.readEnv() || {}); } catch (_) {}
+    return currentEnv;
+  };
+  const usesEnv = (src) => /\benv\b/.test(src);
+
   async function step(w, op, arg) {
     for (let tries = 0; ; tries++) {
       try {
@@ -251,18 +262,31 @@ export function createWidgets(host = {}) {
           const libs = usesLayout(w.src) ? ['dagre'] : [];
           if (libs.length && !wk.__dagre) { await req(wk, w, { op: 'lib', name: 'dagre', src: await dagreText() }); wk.__dagre = true; }
           if (w.dead) return;
-          const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state, libs });
+          const out = await req(wk, w, { op: 'open', id: w.id, src: w.src, state: w.state, libs, env: readEnvJson() });
           w.open = true;
           apply(w, out);
           if (op === 'open') return;
         }
         if (op === 'open') return;
-        apply(w, await req(wk, w, { op, id: w.id, arg }));
+        const env = op === 'env' ? readEnvJson() : '';
+        apply(w, await req(wk, w, { op, id: w.id, arg, env }));
         return;
       } catch (e) {
         if (e && e.restart && tries < 2) continue;
         throw e;
       }
+    }
+  }
+
+  function setEnv(obj) {
+    let next = '{}';
+    try { next = JSON.stringify(obj || {}); } catch (_) { return; }
+    if (next === currentEnv) return;
+    currentEnv = next;
+    for (const w of live.values()) {
+      if (w.dead || !w.wantsEnv || !w.visible) continue;
+      if (!w.box.isConnected) { close(w); continue; }
+      send(w, 'env', '', 'env');
     }
   }
 
@@ -430,8 +454,14 @@ export function createWidgets(host = {}) {
   }
   function draw(w, html) {
     if (html.length > MAX_OUT) throw new Error(`Its drawing is too big (${html.length} characters; at most ${MAX_OUT}).`);
+    w.lastHtml = html;
     const frag = clean(w, html);
     if (frag.querySelectorAll('*').length > MAX_NODES) throw new Error(`Its drawing has too many parts (at most ${MAX_NODES}).`);
+    if (host.typesetWidget) {
+      host.typesetWidget(frag, () => {
+        if (!w.dead && w.lastHtml != null && w.box.isConnected) draw(w, w.lastHtml);
+      });
+    }
     // Keep the last drawing in place during reset. Swap in fresh controls only when init's view is ready.
     if (w.fresh) {
       w.stage.replaceChildren(frag);
@@ -462,7 +492,7 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- the boxes ---------- */
-  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-floatbtn" data-wga="float" title="Pin to floating drawer">${ic('pin')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
 
   const editDiagram = createDiagramEditor({ ...host, mountPreview, sweep, readState: box => live.get(+box.dataset.wg)?.state });
 
@@ -481,8 +511,17 @@ export function createWidgets(host = {}) {
     return box;
   }
 
+  function mountFloating(container, src, key) {
+    const box = makeBox(src, true);
+    box.classList.add('wg-float');
+    container.replaceChildren(box);
+    sweep();
+    const w = startBox(box, key);
+    w.wantsEnv = true;
+    return { box, ready: w.chain, reset: () => { SAVED.delete(key); close(w); box.classList.remove('wg-bad'); box.querySelector('.wg-why').hidden = true; const nw = startBox(box, key, true); nw.wantsEnv = true; } };
+  }
   // Preview state belongs to one working session. Seed the first preview from the live controls.
-  function mountPreview(container, src, session, initialState, candidate = false) {
+  function mountPreview(container, src, session, initialState, candidate = false, wantsEnv = false) {
     const key = ['adjust', session, src].join('\u0001');
     if (!SAVED.has(key) && initialState != null) save(key, initialState);
     const box = makeBox(src, true);
@@ -490,6 +529,7 @@ export function createWidgets(host = {}) {
     if (candidate) container.append(box); else container.replaceChildren(box);
     sweep();
     const widget = startBox(box, key);
+    if (wantsEnv) widget.wantsEnv = true;
     return { box, ready: widget.chain };
   }
 
@@ -532,7 +572,7 @@ export function createWidgets(host = {}) {
     }
     const src = srcOf.get(box) || '';
     const id = nextId++;
-    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: calm(), speedI: 0, timer: 0 };
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
     box.querySelector('[data-wga=adjust]').hidden = !box.dataset.sourceMid;
     box.querySelector('.wg-ask').hidden = !box.dataset.sourceMid;
     box.dataset.wg = id;
@@ -654,6 +694,7 @@ export function createWidgets(host = {}) {
     if (w && a.dataset.wga === 'play') { play(w); return; }
     if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); send(w, 'next'); return; }
     if (w && a.dataset.wga === 'speed') { w.speedI = (w.speedI + 1) % SPEEDS.length; syncPlay(w); if (w.playing) schedule(w); return; }
+    if (a.dataset.wga === 'float') { if (host.pinFloat) host.pinFloat(srcOf.get(box)); return; }
     if (a.dataset.wga === 'side') { box.closest('.dg-side') ? host.closeSide() : toSide(box); return; }
     if (a.dataset.wga === 'full') { box.classList.contains('wg-full') ? unfull() : full(box); return; }
     if (a.dataset.wga === 'reset') {
@@ -772,5 +813,5 @@ export function createWidgets(host = {}) {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
 
-  return { makeBox, renderWidgets, widgetSrc: (box) => srcOf.get(box) };
+  return { makeBox, renderWidgets, mountFloating, mountPreview, sweep, setEnv, widgetSrc: (box) => srcOf.get(box) };
 }

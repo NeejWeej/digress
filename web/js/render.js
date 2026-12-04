@@ -6,6 +6,7 @@ import { invalidate } from './redraw.js';
 import { sandboxWorker, libText } from './sandbox.js';
 import { cacheGet, cacheSet } from './rcache.js';
 import { createWidgets } from './widget.js';
+import { createFloatDrawer } from './float-widget.js';
 
 // Math: KaTeX draws it, synchronously, as it streams. A formula KaTeX can't parse (\begin{align} in $$…$$, \label,
 // MathJax-only commands) is drawn by MathJax instead, in a worker in the sandbox (sandbox.js), and kept (rcache.js).
@@ -476,7 +477,76 @@ export function createRenderer() {
 
   let mermaidReady = null, mermaidOk = false;
   const mermaidSrc = new WeakMap();
-  const widgets = createWidgets({ openSide: (o) => openSide(o), closeSide: () => closeSide() });
+  function typesetWidget(frag, onReady) {
+    let needLoad = false;
+    const renderTex = (raw, display) => {
+      if (!state.mathReady) { needLoad = true; return null; }
+      return texHtml(raw, display);
+    };
+    const makeSpan = (raw, display, html) => {
+      const el = document.createElement(display ? 'div' : 'span');
+      el.className = display ? 'w-tex-d' : 'w-tex';
+      if (html != null) el.innerHTML = html;
+      else el.textContent = display ? `$$${raw}$$` : `$${raw}$`;
+      return el;
+    };
+    // 1. Explicit tex() elements (<span class="w-tex"> / <div class="w-tex-d">)
+    for (const el of [...frag.querySelectorAll('.w-tex, .w-tex-d')]) {
+      const display = el.classList.contains('w-tex-d');
+      const raw = el.textContent || '';
+      if (!raw.trim()) continue;
+      const html = renderTex(raw, display);
+      if (html != null) el.innerHTML = html;
+    }
+    // 2. Inline $...$ and display $$...$$ in HTML text nodes (skipping SVG/code)
+    const walk = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.nodeValue || !n.nodeValue.includes('$')) continue;
+      const p = n.parentElement;
+      if (p && p.closest('svg, code, pre, .katex, .w-tex, .w-tex-d')) continue;
+      nodes.push(n);
+    }
+    const re = /\$\$([\s\S]+?)\$\$|\$([^\s$](?:[^$\n]*?[^\s$])?)\$/g;
+    for (const n of nodes) {
+      const txt = n.nodeValue;
+      re.lastIndex = 0;
+      let m, last = 0;
+      const parts = [];
+      while ((m = re.exec(txt))) {
+        const display = m[1] != null;
+        const raw = display ? m[1] : m[2];
+        // Skip plain currency like "$5 and $10" when the match starts with a digit and has no TeX/operators
+        if (!display && /^\d[\d,.]*(?:\s+\S+)?$/.test(raw)) continue;
+        if (m.index > last) parts.push(document.createTextNode(txt.slice(last, m.index)));
+        const html = renderTex(raw, display);
+        parts.push(makeSpan(raw, display, html));
+        last = m.index + m[0].length;
+      }
+      if (parts.length) {
+        if (last < txt.length) parts.push(document.createTextNode(txt.slice(last)));
+        n.replaceWith(...parts);
+      }
+    }
+    if (needLoad) loadMath().then(() => { if (onReady) onReady(); });
+  }
+
+  let floatDrawer = null;
+  const widgets = createWidgets({
+    openSide: (o) => openSide(o),
+    closeSide: () => closeSide(),
+    readEnv: () => (floatDrawer ? floatDrawer.readEnv() : {}),
+    pinFloat: (src) => { if (floatDrawer) floatDrawer.pinFromReply(src); },
+    typesetWidget,
+  });
+  floatDrawer = createFloatDrawer({
+    mountFloating: widgets.mountFloating,
+    mountPreview: widgets.mountPreview,
+    sweep: widgets.sweep,
+    setEnv: widgets.setEnv,
+    openSide,
+    closeSide,
+  });
 
   function typesetMathSpans(el, maths, o = {}) {
     const mReady = state.mathReady;
@@ -1039,5 +1109,8 @@ export function createRenderer() {
     mmAct,
     openSide,
     closeSide,
+    closeFloatPeek: () => (floatDrawer ? floatDrawer.closeIfPeek() : false),
+    floatVisible: () => (floatDrawer ? floatDrawer.isVisible() : false),
+    setFloatVisible: (on, openNow) => { if (floatDrawer) floatDrawer.setVisible(on, openNow); },
   };
 }
