@@ -113,6 +113,20 @@ async def main():
         check('Enter opens matched branch beside main and closes popup',
               await pg.locator('#brPal.show').count() == 0 and await pg.evaluate("__digress.conv.ui.open[1]") == b1,
               await pg.evaluate("__digress.conv.ui.open"))
+        check('…and selects that pane (.pane.cur)',
+              await pg.evaluate("document.querySelector('#panes > .pane.cur')?.dataset.tid") == b1,
+              await pg.evaluate("document.querySelector('#panes > .pane.cur')?.dataset.tid"))
+
+        # Selecting an already-open branch (b2) also marks it as the active pane (.pane.cur)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        await pg.locator('#brPalIn').fill('momentum')
+        await frames(pg)
+        await pg.keyboard.press('Enter')
+        await frames(pg)
+        check('picking an already-open branch selects its pane (.pane.cur)',
+              await pg.evaluate("document.querySelector('#panes > .pane.cur')?.dataset.tid") == b2,
+              await pg.evaluate("document.querySelector('#panes > .pane.cur')?.dataset.tid"))
 
         # Non-matching filter shows empty state
         await pg.keyboard.press('ControlOrMeta+Shift+KeyK')

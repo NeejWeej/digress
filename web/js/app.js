@@ -996,7 +996,7 @@ document.addEventListener('click',e=>{
   }
   if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
   const tf=e.target.closest('[data-tfold]');if(tf){e.stopPropagation();toggleTreeFold(tf.dataset.tfold);return}
-  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();revealPane('doc')}return}
+  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
   const ph=e.target.closest('.pane:not(.rail)>.ph');
   if(ph&&matchMedia('(max-width:760px)').matches){
     const pane=ph.parentElement;
@@ -1075,7 +1075,7 @@ document.addEventListener('click',e=>{
   // buttons on a tree row, before the row itself opens its thread
   const pt=e.target.closest('[data-pinthread]');if(pt){e.stopPropagation();toggleBranchPin(pt.dataset.pinthread);return}
   const hb=e.target.closest('[data-hideb]');if(hb){e.stopPropagation();toggleHidden(hb.dataset.hideb);return}
-  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();revealPane(id);syncVisibleSource(id);return}
+  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();revealPane(id);syncVisibleSource(id);return}
   const del=e.target.closest('[data-del]');if(del){e.stopPropagation();trashConv(del.dataset.del);return}
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();const id=dn.dataset.delnow;const c=convList.find(x=>x.id===id)||(conv.id===id?conv:null);
