@@ -875,7 +875,7 @@ function offerMark(){
   const el=paneEls.get('doc'),d=el&&el.querySelector('.dmark');if(!d)return;
   const pb=el.querySelector('.pb'),r=d.getBoundingClientRect(),pr=pb.getBoundingClientRect();
   if(r.top>pr.top&&r.top<pr.bottom)return;   // already in view
-  if(m[0]==='p'){const pg=d.closest('.dpage'),pgr=pg&&pg.getBoundingClientRect();if(docView.current===m[1]||(pgr&&pgr.bottom>pr.top&&pgr.top<pr.bottom))return}
+  if(m[0]==='p'&&docView.current===m[1])return;   // already on the mark's page
   toast(`You left a mark ${m[0]==='p'?'at ':''}${markLabel(m)}.`,{label:'Go back to it',fn:goToMark});
 }
 async function goToPage(n,quote){
