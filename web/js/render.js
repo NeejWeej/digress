@@ -593,21 +593,36 @@ export function createRenderer() {
     typesetMathSpans(el, maths, o);
   }
 
-  function renderRich(el, md, final, o = {}) {
-    if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; }
-    const maths = [];
-    const cpys = [...el.querySelectorAll('.cbx>.cpy')];
-    let src = md || '';
-    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
-    const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
-    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
-    html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
-    html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
-    el.innerHTML = html;
-    if (!o.doc) el.querySelectorAll('img[data-rsrc]').forEach(remoteImg);
-    typesetMathSpans(el, maths, o);
-    const codes = [...el.querySelectorAll('pre code')];
-    const openCode = !final && ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? codes[codes.length - 1] : null;
+  const STREAM_CONTAINERS = new Set(['UL', 'OL', 'BLOCKQUOTE']);
+  const onlyElems = (p, skip) => [...p.childNodes].every((n) => n === skip || n.nodeType === 1 || !n.nodeValue.trim());
+  const streamBlockKey = (node, maths, openCode) => {
+    let k = node.outerHTML;
+    if (k.includes('data-i="')) {
+      k = k.replace(/<span class="math(?: display)?" data-i="(\d+)"><\/span>/g, (_, i) => {
+        const m = maths[+i];
+        return m ? `<span class="math${m.d ? ' display' : ''}">${m.raw}</span>` : '';
+      });
+    }
+    return openCode && node.contains(openCode) ? k + '\0open' : k;
+  };
+  const collectStreamKeys = (p, maths, openCode) => [...p.children].map((n) => ({
+    k: streamBlockKey(n, maths, openCode),
+    sub: STREAM_CONTAINERS.has(n.tagName) && onlyElems(n) ? [...n.children].map((c) => streamBlockKey(c, maths, openCode)) : null,
+  }));
+  const applyStreamKeys = (p, keys, skip) => {
+    const kids = [...p.children].filter((n) => n !== skip);
+    for (let i = 0; i < keys.length && i < kids.length; i++) {
+      kids[i].__streamKey = keys[i].k;
+      if (keys[i].sub && STREAM_CONTAINERS.has(kids[i].tagName)) {
+        const sk = [...kids[i].children];
+        for (let j = 0; j < keys[i].sub.length && j < sk.length; j++) sk[j].__streamKey = keys[i].sub[j];
+      }
+    }
+  };
+  function postProcessRich(root, maths, final, o, openCode, cpys) {
+    if (!o.doc) root.querySelectorAll('img[data-rsrc]').forEach(remoteImg);
+    typesetMathSpans(root, maths, o);
+    const codes = [...root.querySelectorAll('pre code')];
     codes.forEach((code) => {
       const lang = ((code.className || '').match(/language-(\S+)/) || [])[1];
       if (lang === 'widget' && !o.doc) {
@@ -628,16 +643,93 @@ export function createRenderer() {
         if (code !== openCode) w.insertAdjacentHTML('beforeend', `<button type="button" class="cpy" title="Copy">${ic('copy')}</button>`);
       }
     });
-    el.querySelectorAll('.cbx').forEach((w, i) => {
-      const n = w.querySelector('.cpy'), prev = cpys[i];
-      if (n && prev) {
-        n.replaceWith(prev);
-        if (cpyPress && cpyPress.b === prev) cpyPress.moved = true;
+    if (cpys && cpys.length) {
+      root.querySelectorAll('.cbx').forEach((w, i) => {
+        const n = w.querySelector('.cpy'), prev = cpys[i];
+        if (n && prev) {
+          n.replaceWith(prev);
+          if (cpyPress && cpyPress.b === prev) cpyPress.moved = true;
+        }
+      });
+    }
+    root.querySelectorAll('a').forEach((a) => { if (a.namespaceURI === 'http://www.w3.org/1999/xhtml') { a.target = '_blank'; a.rel = 'noopener'; } });   // an svg <a> has no settable target: setting it threw and stopped the whole pane drawing
+    if (!o.doc && !root.classList.contains('docbody')) app.linkPages(root, { doc: state.conv && state.conv.doc });
+  }
+
+  function renderRich(el, md, final, o = {}) {
+    if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; delete el.__richMath; }
+    const maths = [];
+    let src = md || '';
+    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
+    const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
+    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
+    html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
+    html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
+    // Incremental streaming patch: keep already-finished top-level blocks (and finished list/blockquote items)
+    // untouched in the DOM so scrolling, scroll anchoring and text selection aren't disrupted every 70 ms.
+    if (!final && !o.doc && !marker) {
+      const mReady = !!state.mathReady;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      const tmpCodes = [...tmp.querySelectorAll('pre code')];
+      const openCode = ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? tmpCodes[tmpCodes.length - 1] : null;
+      const liveEl = el.lastElementChild && el.lastElementChild.classList.contains('live') ? el.lastElementChild : null;
+      const oldKids = [...el.children].filter((n) => n !== liveEl);
+      if (el.__richMath === mReady && oldKids.length && oldKids[0].__streamKey != null && onlyElems(el, liveEl) && onlyElems(tmp)) {
+        const newKids = [...tmp.children];
+        const newKeys = collectStreamKeys(tmp, maths, openCode);
+        let k = 0;
+        while (k < oldKids.length && k < newKids.length && oldKids[k].__streamKey === newKeys[k].k) k++;
+        if (k < oldKids.length && k < newKids.length && k === oldKids.length - 1
+            && oldKids[k].tagName === newKids[k].tagName && STREAM_CONTAINERS.has(oldKids[k].tagName)
+            && onlyElems(oldKids[k]) && onlyElems(newKids[k]) && newKeys[k].sub) {
+          const oldSub = [...oldKids[k].children], newSub = [...newKids[k].children], subKeys = newKeys[k].sub;
+          let j = 0;
+          while (j < oldSub.length && j < newSub.length && oldSub[j].__streamKey === subKeys[j]) j++;
+          if (j > 0) {
+            const subCpys = [];
+            for (let x = j; x < oldSub.length; x++) { subCpys.push(...oldSub[x].querySelectorAll('.cbx>.cpy')); oldSub[x].remove(); }
+            if (j < newSub.length) {
+              const subTail = document.createElement(oldKids[k].tagName);
+              for (let x = j; x < newSub.length; x++) subTail.appendChild(newSub[x]);
+              postProcessRich(subTail, maths, false, o, openCode, subCpys);
+              const built = [...subTail.children];
+              for (let x = 0; x < built.length; x++) built[x].__streamKey = subKeys[j + x];
+              oldKids[k].append(...built);
+            }
+            oldKids[k].__streamKey = newKeys[k].k;
+            k++;
+          }
+        }
+        const tailCpys = [];
+        for (let x = k; x < oldKids.length; x++) { tailCpys.push(...oldKids[x].querySelectorAll('.cbx>.cpy')); oldKids[x].remove(); }
+        if (k < newKids.length) {
+          const tail = document.createElement('div');
+          for (let x = k; x < newKids.length; x++) tail.appendChild(newKids[x]);
+          const tailKeys = newKeys.slice(k);
+          postProcessRich(tail, maths, false, o, openCode, tailCpys);
+          applyStreamKeys(tail, tailKeys, null);
+          const built = [...tail.children];
+          if (liveEl) { for (const n of built) el.insertBefore(n, liveEl); }
+          else el.append(...built);
+        }
+        return;
       }
-    });
-    el.querySelectorAll('a').forEach((a) => { if (a.namespaceURI === 'http://www.w3.org/1999/xhtml') { a.target = '_blank'; a.rel = 'noopener'; } });   // an svg <a> has no settable target: setting it threw and stopped the whole pane drawing
+      const cpys = [...el.querySelectorAll('.cbx>.cpy')];
+      const keys = onlyElems(tmp) ? collectStreamKeys(tmp, maths, openCode) : null;
+      el.innerHTML = '';
+      el.append(...tmp.childNodes);
+      postProcessRich(el, maths, false, o, openCode, cpys);
+      if (keys) applyStreamKeys(el, keys, null);
+      el.__richMath = mReady;
+      return;
+    }
+    const cpys = [...el.querySelectorAll('.cbx>.cpy')];
+    el.innerHTML = html;
+    const codes = [...el.querySelectorAll('pre code')];
+    const openCode = !final && ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? codes[codes.length - 1] : null;
+    postProcessRich(el, maths, final, o, openCode, cpys);
     if (marker) return collectPartTargets(el, marker);
-    if (!o.doc && !el.classList.contains('docbody')) app.linkPages(el, { doc: state.conv && state.conv.doc });
   }
 
   function mermaidTheme() {
