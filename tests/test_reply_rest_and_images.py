@@ -167,7 +167,7 @@ async def main():
         await ta.fill('Another direction'); await answered(pg, ta.press('Enter'))
         nq = await pg.evaluate(f"{C}.order.main[2]")
         check('the thread goes on from the reply', await pg.evaluate(f"{C}.msgs['{nq}'].content") == 'Another direction')
-        check('…the chip gives way to the versions switcher on the new question', await pg.locator(f'{MSG("a1")} .bchip[data-tid="{alt}"]').count() == 0 and await pg.locator(f'{MSG(nq)} .vchip').count() == 1)
+        check('…the chip gives way to the versions switcher on the new question', await pg.locator(f'{MSG("a1")} .bchip[data-tid="{alt}"]').count() == 0 and await pg.locator(f'{MSG(nq)} .vbar').count() == 1)
         check('…and the reply has ⋯ again', await pg.locator(f'{MSG("a1")} [data-act=rmore]').count() == 1)
         pane = pg.locator(f'.pane[data-tid="{alt}"]')
         line = await pane.locator('.origin .ol span').inner_text()
