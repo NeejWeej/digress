@@ -125,7 +125,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide,
+  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -1362,6 +1362,7 @@ function closeTopmost(){
   if($('#activity').classList.contains('show')){closeActivity();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
+  if(closeFloatPeek())return true;
   const app=$('#app');
   if(app.classList.contains('zenside')){zenSideAway();return true}
   if(app.classList.contains('sideopen')){app.classList.remove('sideopen');return true}
@@ -1493,10 +1494,13 @@ fitRow.innerHTML=`${ic('fit')}<span>Fit to this screen</span>`;
 // and undoable, since at a normal width it usually leaves panes running past the edge
 const expandRow=document.createElement('button');expandRow.className='thexp';expandRow.dataset.expandall='';expandRow.setAttribute('role','menuitem');
 expandRow.innerHTML=`${ic('expand')}<span>Expand all panes</span>`;
+const floatRow=document.createElement('button');floatRow.className='thwire';floatRow.dataset.floatwg='';floatRow.setAttribute('role','menuitemcheckbox');
+floatRow.title='Show or hide the floating mini-widget corner pill';
+floatRow.innerHTML=`${ic('pin')}<span>Floating widgets</span><span class="ck">${ic('check')}</span>`;
 const zenRow=document.createElement('button');zenRow.className='thzen';zenRow.dataset.zen='';zenRow.setAttribute('role','menuitemcheckbox');zenRow.setAttribute('aria-checked','false');
 zenRow.title='Hide everything but the panes, for reading. ⌘. / Ctrl+. or the tab at the top leaves it';
 zenRow.innerHTML=`${ic('zen')}<span>Zen</span><kbd class="thkey">${keyLabel(IS_IPAD?'Ctrl+.':'Mod+.')}</kbd><span class="ck">${ic('check')}</span>`;
-viewMenu.append(fitRow,expandRow,wireRow,zenRow);
+viewMenu.append(fitRow,expandRow,wireRow,floatRow,zenRow);
 function expandAll(){
   if(!conv)return;const ui=conv.ui,was=ui.collapsed.slice();if(!was.length)return;
   ui.collapsed=[];delete ui.focusPrev;layout();save();
@@ -1506,6 +1510,7 @@ function syncViewMenu(){
   const can=!!conv&&conv.ui.view==='panes'&&conv.ui.collapsed.length>0;
   expandRow.disabled=!can;expandRow.title=!conv||conv.ui.view!=='panes'?'In Columns and Rows: expand every collapsed pane':can?`Expand the ${conv.ui.collapsed.length} collapsed pane${conv.ui.collapsed.length>1?'s':''} (Undo in the note that follows)`:'No pane is collapsed';
   zenRow.setAttribute('aria-checked',zen?'true':'false');
+  floatRow.setAttribute('aria-checked',floatVisible()?'true':'false');
 }
 function placeViewMenu(){
   const r=viewMore.getBoundingClientRect(),vh=(window.visualViewport?visualViewport.height:innerHeight);
@@ -1517,6 +1522,7 @@ function closeViewMenu(){if(!viewMenu.classList.contains('open'))return false;vi
 viewMore.onclick=(e)=>{e.stopPropagation();if(closeViewMenu())return;closeThemes();if(!moreMenu.contains(viewMore))closeMore();syncViewMenu();viewMenu.classList.add('open');viewMore.setAttribute('aria-expanded','true');placeViewMenu()};
 viewMenu.addEventListener('click',e=>{e.stopPropagation();
   if(e.target.closest('button[data-wires]'))return setWires(settings.wires===false,true);
+  if(e.target.closest('button[data-floatwg]')){const on=!floatVisible();setFloatVisible(on,on);floatRow.setAttribute('aria-checked',on?'true':'false');return}
   const done=(fn)=>{closeViewMenu();if(moreMenu.classList.contains('open'))closeMore();fn()};
   if(e.target.closest('button[data-fitscreen]'))return done(fitScreen);
   const x=e.target.closest('button[data-expandall]');if(x&&!x.disabled)return done(expandAll);

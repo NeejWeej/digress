@@ -1745,3 +1745,64 @@ a.pref.fref:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .aculink:hover{text-decoration:underline}
 .acupct.mid b{color:var(--accent)}
 .acupct.low b{color:var(--bad)}
+
+/* Floating mini-widget corner pill & drawer */
+.fw-pill{position:fixed;top:56px;right:14px;z-index:45;display:inline-flex;align-items:center;height:30px;border:1px solid var(--line2);border-radius:999px;background:var(--panel);color:var(--ink);font:500 12.5px var(--sans);box-shadow:var(--shadow);opacity:.88;user-select:none;-webkit-user-select:none;touch-action:none;transition:opacity .15s,border-color .15s,background .15s}
+.fw-pill.dragging,.fw-pill.dragging .fw-pill-main{cursor:grabbing;opacity:1}
+.fw-pill:hover{opacity:1;border-color:var(--accent);background:var(--panel-2)}
+.fw-pill-main{display:inline-flex;align-items:center;gap:6px;height:100%;padding:0 11px 0 9px;border:0;background:none;color:inherit;font:inherit;cursor:grab}
+.fw-pill .i{width:13px;height:13px;color:var(--accent)}
+.fw-pill-x{display:none;align-items:center;justify-content:center;width:20px;height:20px;margin-right:4px;margin-left:-5px;border:0;border-radius:999px;background:none;color:var(--muted);font:600 14px/1 var(--sans);cursor:pointer;padding:0}
+.fw-pill-x:hover{color:var(--ink);background:var(--user-bg)}
+@media (hover:hover){.fw-pill:hover .fw-pill-x,.fw-pill:focus-within .fw-pill-x{display:inline-flex}}
+.fw-pill[hidden]{display:none}
+.fw-drawer{position:fixed;top:56px;right:14px;z-index:46;width:310px;max-width:calc(100vw - 24px);max-height:calc(100vh - 80px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);font:13px/1.4 var(--sans);color:var(--ink);overflow:hidden}
+.fw-drawer[hidden]{display:none}
+body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
+.fw-head{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 8px;border-bottom:1px solid var(--line);background:var(--panel-2);cursor:grab;user-select:none;-webkit-user-select:none}
+.fw-head:active{cursor:grabbing}
+.fw-tabs{display:flex;align-items:center;gap:3px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+.fw-tabs::-webkit-scrollbar{display:none}
+.fw-tabw{display:inline-flex;align-items:center;flex:none;height:24px;border:1px solid transparent;border-radius:7px;transition:background .12s,border-color .12s}
+.fw-tabw:hover{background:var(--user-bg)}
+.fw-tabw.on{background:var(--panel);border-color:var(--line2)}
+.fw-tab{flex:none;height:22px;padding:0 7px;border:0;border-radius:6px;background:none;color:var(--muted);font:500 12px var(--sans);cursor:pointer;white-space:nowrap}
+.fw-tabw:hover .fw-tab,.fw-tab.on{color:var(--ink)}
+.fw-tab-x{display:none;align-items:center;justify-content:center;width:18px;height:18px;margin-right:2px;border:0;border-radius:5px;background:none;color:var(--faint);font:600 13px/1 var(--sans);cursor:pointer;padding:0}
+.fw-tabw.on .fw-tab-x,.fw-tabw:hover .fw-tab-x{display:inline-flex}
+.fw-tab-x:hover{color:var(--ink);background:var(--user-bg)}
+.fw-tab-add{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:7px}
+.fw-tab-add:hover{color:var(--ink);background:var(--user-bg)}
+.fw-tab-add.on{color:var(--ink);background:var(--panel);border-color:var(--line2)}
+.fw-tab-add .i{width:13px;height:13px}
+.fw-acts{display:flex;align-items:center;gap:1px;flex:none}
+.fw-acts .ib{width:24px;height:24px;border:0;background:none;cursor:pointer;color:var(--muted);border-radius:6px;display:inline-flex;align-items:center;justify-content:center}
+.fw-acts .ib:hover{color:var(--ink);background:var(--user-bg)}
+.fw-acts .ib.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.fw-acts .i{width:14px;height:14px}
+.fw-add{display:flex;flex-direction:column;gap:2px;padding:6px;border-bottom:1px solid var(--line);background:var(--panel-2)}
+.fw-add[hidden]{display:none}
+.fw-add-hd{font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.04em;color:var(--faint);padding:2px 6px 4px}
+.fw-tpl{text-align:left;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--ink);font:12.5px var(--sans);cursor:pointer}
+.fw-tpl:hover{background:var(--user-bg);color:var(--accent)}
+.fw-body{padding:10px 12px;overflow:auto;flex:1 1 auto}
+.fw-empty{font-size:12.5px;color:var(--muted);line-height:1.5;padding:4px 0}
+.fw-resize{position:absolute;left:0;bottom:0;width:16px;height:16px;cursor:nesw-resize;opacity:.45;touch-action:none}
+.fw-resize::after{content:'';position:absolute;left:4px;bottom:4px;width:7px;height:7px;border-left:2px solid var(--line2);border-bottom:2px solid var(--line2);border-radius:0 0 0 2px}
+.fw-drawer.placed .fw-resize{left:auto;right:0;cursor:nwse-resize}
+.fw-drawer.placed .fw-resize::after{left:auto;right:4px;border-left:0;border-right:2px solid var(--line2);border-radius:0 0 2px 0}
+.fw-resize:hover{opacity:1}
+.wg-box.wg-float{margin:0;padding:0;border:0;border-radius:0;background:none}
+.wg-box.wg-float .wg-bar{display:none}
+.fw-root[hidden]{display:none}
+.fw-tpl-ai{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--accent);border-bottom:1px solid var(--line);border-radius:7px 7px 0 0;margin-bottom:2px}
+.fw-tpl-ai .i{width:13px;height:13px;flex:none}
+.de-ftop{display:flex;align-items:center;gap:6px}
+.de-title{flex:1 1 auto;min-width:0;padding:5px 8px;border:1px solid var(--line2);border-radius:7px;background:var(--panel-2);color:var(--ink);font:500 13px var(--sans);outline:none}
+.de-title:focus{border-color:var(--accent)}
+.de-codew{display:flex;flex-direction:column;gap:6px}
+.de-codew[hidden]{display:none}
+.de-code{width:100%;min-height:170px;max-height:40vh;resize:vertical;padding:8px;border:1px solid var(--line2);border-radius:8px;background:var(--panel-2);color:var(--ink);font:12px/1.45 var(--mono);outline:none;box-sizing:border-box}
+.de-code:focus{border-color:var(--accent)}
+.de-caps{font-size:11.5px;color:var(--faint)}
+.wg-stage .w-tex-d{margin:6px 0;overflow-x:auto;text-align:center}
