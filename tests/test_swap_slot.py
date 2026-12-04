@@ -94,13 +94,28 @@ async def main():
         check('opening b2 replaces b1 in place', ids == ['doc', 'b2'], ids)
         check('doc width stays unchanged on swap', abs(w1 - w0) < 2, (w0, w1))
 
-        # 3. Opening b3 (child of b1) replaces b2 in place
+        # 2b. Opening main from a doc branch in the swap slot replaces it in place
+        await pg.locator('#tree .mnode[data-map=main]').click()
+        await soon(pg, "!!document.querySelector('.pane[data-tid=main].is-swap')")
+        ids = await pg.evaluate(PANE_IDS)
+        w1m = await pg.evaluate(DOC_W)
+        check('opening main replaces doc branch b2 in swap slot', ids == ['doc', 'main'], ids)
+        check('doc width stays unchanged when swapping to main', abs(w1m - w0) < 2, (w0, w1m))
+
+        # 3. Opening b3 (child of b1) replaces main in place
         await pg.locator('#tree .mnode[data-map=b3]').click()
         await soon(pg, "!!document.querySelector('.pane[data-tid=b3].is-swap')")
         ids = await pg.evaluate(PANE_IDS)
         w2 = await pg.evaluate(DOC_W)
-        check('opening nested branch b3 replaces b2 without opening b1', ids == ['doc', 'b3'], ids)
+        check('opening nested branch b3 replaces main without opening b1', ids == ['doc', 'b3'], ids)
         check('doc width still unchanged', abs(w2 - w0) < 2, (w0, w2))
+
+        # Opening main from nested branch under a doc branch (b3 -> b1 -> doc) also swaps in main
+        await pg.locator('#tree .mnode[data-map=main]').click()
+        await soon(pg, "!!document.querySelector('.pane[data-tid=main].is-swap')")
+        check('opening main replaces nested doc-branch child b3 in swap slot', await pg.evaluate(PANE_IDS) == ['doc', 'main'])
+        await pg.locator('#tree .mnode[data-map=b3]').click()
+        await soon(pg, "!!document.querySelector('.pane[data-tid=b3].is-swap')")
 
         # Going back up from b3 to parent b1 via sidebar scrolls b1 to b3's anchor (not the bottom)
         await pg.locator('#tree .mnode[data-map=b1]').click()

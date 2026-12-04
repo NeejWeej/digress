@@ -229,8 +229,8 @@ function queueStream(mid){
     if(!onCv){
       for(const id of streamQ){
         const m=state.conv.msgs[id];const c=msgCache.get(id);if(!m||!c||!m.pending)continue;
-        const pb=c.el.closest('.pb');const stick=pb&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<80;
-        if(streamInto(c.el.querySelector('.body'),m)){anyChanged=true;if(stick)pb.scrollTop=pb.scrollHeight}
+        const pb=c.el.closest('.pb');const stick=pb&&!pb.__touching&&!pb.__userUp&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<40;
+        if(streamInto(c.el.querySelector('.body'),m)){anyChanged=true;if(stick){pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}}
       }
     }else{
       for(const id of streamQ){const m=state.conv.msgs[id];const b=m&&m.pending&&document.querySelector(`#cv .msg[data-mid="${id}"] .body`);if(b){const f=b.closest('.cfull');const stick=f&&f.scrollHeight-f.scrollTop-f.clientHeight<80;if(streamInto(b,m)){anyChanged=true;if(stick)f.scrollTop=f.scrollHeight}}}
@@ -296,7 +296,19 @@ function paneEl(tid){
     jb.addEventListener('mouseenter',()=>clearTimeout(el.__pillT));
     jb.addEventListener('mouseleave',()=>{if(el.classList.contains('backpill')){clearTimeout(el.__pillT);el.__pillT=setTimeout(()=>el.classList.remove('backpill'),1200)}});
   }
-  pb.addEventListener('scroll',()=>{wiresSoon();updateJump(el,true);notePaneSpot(el)},{passive:true});
+  pb.addEventListener('touchstart',()=>{pb.__touching=true},{passive:true});
+  pb.addEventListener('touchend',()=>{pb.__touching=false},{passive:true});
+  pb.addEventListener('touchcancel',()=>{pb.__touching=false},{passive:true});
+  pb.addEventListener('wheel',e=>{if(e.deltaY<0)pb.__userUp=true},{passive:true});
+  pb.addEventListener('scroll',()=>{
+    const top=pb.scrollTop;
+    if(!pb.__autoScroll){
+      if(pb.__lastTop!=null&&top<pb.__lastTop-2)pb.__userUp=true;
+      else if(pb.scrollHeight-top-pb.clientHeight<8)pb.__userUp=false;
+    }
+    pb.__lastTop=top;
+    wiresSoon();updateJump(el,true);notePaneSpot(el);
+  },{passive:true});
   paneRO.observe(pb);
   paneEls.set(tid,el);originRO.observe(el);return el;
 }
@@ -719,7 +731,7 @@ function renderPane(tid,toBottom){
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
   const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&Math.abs(top0-el.__spotTop)<2&&pb0.clientWidth>100){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
   updateHeader(tid);updateComposer(tid);
-  if(toBottom){const pb=el.querySelector('.pb');pb.scrollTop=pb.scrollHeight}
+  if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();
 }

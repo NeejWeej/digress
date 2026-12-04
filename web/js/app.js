@@ -1084,8 +1084,8 @@ document.addEventListener('click',e=>{
     let fromSwap=null;
     const sw=conv.ui.swap;
     if(sw&&sw!=='slot'&&conv.ui.open.includes(sw)&&!conv.ui.collapsed.includes(sw)&&!conv.ui.open.includes(id)){
-      let v=sw;while(v&&T(v)&&T(v).parent&&T(v).parent!==id)v=T(v).parent;
-      if(v&&T(v)&&T(v).parent===id)fromSwap=v;
+      let v=sw;while(v&&T(v)&&!isDocBranch(T(v))&&T(v).parent&&T(v).parent!==id)v=T(v).parent;
+      if(v&&T(v)&&!isDocBranch(T(v))&&T(v).parent===id)fromSwap=v;
     }
     if(fromSwap){revealAnchor(fromSwap,true);renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();return}
     openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();revealPane(id);syncVisibleSource(id);
