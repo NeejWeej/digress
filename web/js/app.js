@@ -116,7 +116,7 @@ const {
 const {
   buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns,
   continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep,
-  versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable,
+  versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
   crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap,
@@ -225,7 +225,7 @@ function wrapText(root,needle,t,opts){
 /* ---------- panes (web/js/panes.js) ---------- */
 const PANES_MOD = createPanes();
 const {
-  msgKey, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
+  msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
@@ -1110,6 +1110,7 @@ document.addEventListener('click',e=>{
   const pbr=e.target.closest('[data-pinb]');if(pbr){const [c,t]=pbr.dataset.pinb.split('|');openPinnedBranch(c,t);return}
   const sh=e.target.closest('[data-showhid]');if(sh){e.stopPropagation();conv.ui.showHidden=!conv.ui.showHidden;if(!conv.ui.showHidden)delete conv.ui.showHidden;refreshAll();return}
   const uv=e.target.closest('[data-usev]');if(uv){e.stopPropagation();useVersion(uv.dataset.usev);return}
+  const vp=e.target.closest('[data-vpick]');if(vp){e.stopPropagation();const [from,to]=vp.dataset.vpick.split('|');switchVersion(from,to);return}
   const vc=e.target.closest('[data-vers]');if(vc){e.stopPropagation();openVersions(vc.dataset.vers);return}
   const mf=e.target.closest('[data-mmfix]');if(mf){const box=mf.closest('.mermaid-box'),pane=mf.closest('.pane[data-tid]'),ta=pane&&pane.querySelector('.composer textarea');
     if(ta){setDraft(pane.dataset.tid,`The diagram that starts “${trunc((mermaidSrc.get(box)||'').trim().split('\n')[0],40)}” has a syntax error and can’t be drawn:\n${box.dataset.err||''}\nPlease send a corrected version of just that diagram.`);ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}return}
@@ -1741,11 +1742,11 @@ Object.assign(app, {
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotNow, docThumbUrl, docView,
   docViewReady, editKeep, editZoom, holdScroll, joinable, markCardButtons,
-  markCur, movedOn, msgKey, openReplyMenu, openUsage, ownSys, placeDocPane,
+  markCur, movedOn, msgKey, versionBarHtml, openReplyMenu, openUsage, ownSys, placeDocPane,
   putDocSpot, questionOf, redo, redoBlock, redoKeep, refreshDocAnchors, renderDocPane,
   renderPane, replyMenuItems, retry, retryBlock, revealDocAnchor, scrollDocToPage, send,
   setConvSystem, setStatus, stopReply, streamInto, syncPicker, syncViewSeg, takeawayCuts,
-  tkcutEl, updateDocHeader, versionAfter, versionWhere, versionsOf, webSources,
+  tkcutEl, updateDocHeader, versionAfter, versionWhere, versionsOf, versionPills, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, webSources,
   CANVAS_MOD, CARDS, DOC_MOD, MODEL_FAM, applyCam, applyConvLlm, cacheDocBlob,
   cam, cardsAfterReply, cardsOn, closeModels, confirmDeleteBranch, discardBlank,
   docBlobCache, isBlank, keyClose, modelMenuAnchor, metaOf, modelsOpen, openCards,
