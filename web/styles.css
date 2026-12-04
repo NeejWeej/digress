@@ -1400,6 +1400,12 @@ kbd.k{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2p
 .pr .ps mark{background:var(--bg-highlight,color-mix(in srgb,#cc9a2e 30%,transparent));color:inherit;border-radius:2px;padding:0 1px}
 .pfoot{display:flex;gap:14px;align-items:center;padding:8px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--faint)}
 .pfoot .sp{flex:1}
+.brpal .pbox{width:560px}
+.brpal .pres{padding:8px 10px 10px}
+.brpal .mnode{padding:7px 10px}
+.brpal .mnode.sel{background:var(--user-bg);outline:1.5px solid color-mix(in srgb,var(--c) 55%,var(--accent));outline-offset:-1.5px}
+.brpal .brempty{padding:24px 12px;text-align:center;color:var(--faint);font-size:13px}
+@media (max-width:760px){.brpal{padding:8vh 12px 12px}.brpal .pbox{max-height:82vh}.brpal .mnode{padding:10px 10px}.brpal .pfoot{display:none}}
 .pempty{padding:28px 16px;text-align:center;color:var(--muted)}
 .csys{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:left}
 .csys summary{cursor:pointer;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
@@ -1427,6 +1433,8 @@ table.pptools code{font-size:11.5px;color:var(--muted)}
 #treeActs{flex-wrap:wrap}
 #treeActs .shbtn{white-space:nowrap;padding-inline:3px}
 .shbtn.shdir{padding:2px 5px;min-width:20px;text-align:center}
+.shbtn.shexp{display:inline-flex;align-items:center;justify-content:center;padding:2px 4px}
+.shbtn.shexp svg.i{width:12px;height:12px}
 .tchev{width:16px;height:18px;margin:1px -4px 0 -6px;display:inline-flex;align-items:center;justify-content:center;color:var(--faint);border-radius:4px;flex:none}
 .tchev:hover{color:var(--ink);background:var(--line)}
 .tchev svg.i{width:11px;height:11px;transition:transform .15s}

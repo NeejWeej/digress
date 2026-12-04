@@ -190,16 +190,123 @@ function renderMap(){
     n.innerHTML=`${chev('doc',kids)}<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>${hiddenBadge('doc')}`;n.querySelector('.mt').textContent=state.conv.doc.name;
     li.appendChild(n);if(!fold.includes('doc')){const sub=document.createElement('ul');kids.forEach(c=>sub.appendChild(build(c.id)));li.appendChild(sub)}ul.appendChild(li);
   }else ul.appendChild(build('main'));
-  tree.replaceChildren(ul);fillBrList();invalidate('badges');
+  tree.replaceChildren(ul);fillBrList();renderBranchesPop();invalidate('badges');
   const nh=Object.values(state.conv.threads).filter(t=>t.hidden).length;
   if(nh){const b=document.createElement('button');b.className='showhid';b.dataset.showhid='1';b.textContent=state.conv.ui.showHidden?'Hide the hidden branches again':`Show ${nh} hidden branch${nh>1?'es':''}`;tree.appendChild(b)}
   const nThreads=Object.keys(state.conv.threads).length;
-  const any=fold.length>0,ta=$('#treeAll'),ts=$('#treeSort'),td=$('#treeDir'),has=nThreads>1,canSort=nThreads>2;
+  const any=fold.length>0,ta=$('#treeAll'),ts=$('#treeSort'),td=$('#treeDir'),tp=$('#treePop'),has=nThreads>1,canSort=nThreads>2;
   ts.style.display=td.style.display=canSort?'':'none';
+  if(tp)tp.style.display=has?'':'none';
   updateSortLabels(ts,td);
   ta.style.visibility=has?'':'hidden';ta.textContent=any?'Expand all':'Collapse all';
   ta.title=any?'Show every branch':'Collapse every thread to its top level, so the tree is easier to scan';
 }
+let brPalIdx=-1;
+function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode')]}
+function paintBrPalSel(scroll){
+  const rows=brPalRows();
+  if(!rows.length){brPalIdx=-1;return}
+  if(brPalIdx<0||brPalIdx>=rows.length)brPalIdx=0;
+  rows.forEach((r,i)=>r.classList.toggle('sel',i===brPalIdx));
+  if(scroll)rows[brPalIdx].scrollIntoView({block:'nearest'});
+}
+function renderBranchesPop(resetSel){
+  const pal=$('#brPal');if(!pal||!pal.classList.contains('show')||!state.conv)return;
+  const list=$('#brPalList'),q=($('#brPalIn').value||'').trim().toLowerCase();
+  const nThreads=Object.keys(state.conv.threads).length,canSort=nThreads>2;
+  const sWrap=$('#brPalSort'),sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
+  if(sWrap){sWrap.style.display=canSort?'':'none';updateSortLabels(sb,sd)}
+  const ul=document.createElement('ul');
+  if(!q){
+    const build=tid=>mapNode(tid,{lite:true});
+    if(state.conv.doc){
+      const li=document.createElement('li'),n=document.createElement('div');
+      n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';n.title='Show the document';
+      n.innerHTML=`<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>`;n.querySelector('.mt').textContent=state.conv.doc.name;
+      li.appendChild(n);
+      const kids=sortBranches(kidsOf('doc'),'doc');
+      if(kids.length){const sub=document.createElement('ul');kids.forEach(c=>sub.appendChild(build(c.id)));li.appendChild(sub)}
+      ul.appendChild(li);
+    }else ul.appendChild(build('main'));
+  }else{
+    const matches=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')).toLowerCase().includes(q);
+    const ordered=[];
+    const walk=(tid)=>{
+      if(tid==='doc'){
+        if((state.conv.doc.name||'').toLowerCase().includes(q)){
+          const li=document.createElement('li'),n=document.createElement('div');
+          n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';
+          n.innerHTML=`<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>`;n.querySelector('.mt').textContent=state.conv.doc.name;
+          li.appendChild(n);ul.appendChild(li);
+        }
+        sortBranches(kidsOf('doc'),'doc').forEach(c=>walk(c.id));
+        return;
+      }
+      const t=T(tid);if(!t)return;
+      if(matches(t))ordered.push(tid);
+      sortBranches(kidsOf(tid),tid).forEach(c=>walk(c.id));
+    };
+    walk(state.conv.doc?'doc':'main');
+    for(const tid of ordered){const li=mapNode(tid,{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();ul.appendChild(li)}
+  }
+  if(!ul.children.length){
+    const emp=document.createElement('div');emp.className='brempty';emp.textContent='No matching branches';list.replaceChildren(emp);
+  }else list.replaceChildren(ul);
+  const total=Object.values(state.conv.threads).filter(t=>t.id!=='main'&&!hiddenNow(t.id)).length;
+  $('#brPalFoot').textContent=`${total} branch${total===1?'':'es'}`;
+  const rows=brPalRows();
+  if(resetSel){
+    const ci=rows.findIndex(r=>r.classList.contains('cur'));
+    const bi=rows.findIndex(r=>r.dataset.map&&r.dataset.map!=='main');
+    brPalIdx=ci>=0?ci:bi>=0?bi:0;
+  }
+  paintBrPalSel(!!resetSel);
+}
+function openBranchesPop(){
+  if(!state.conv)return;
+  closeBrList();
+  $('#app').classList.remove('sideopen','zenside');
+  const pal=$('#brPal'),inp=$('#brPalIn');
+  pal.classList.add('show');
+  inp.value='';
+  renderBranchesPop(true);
+  if(!matchMedia('(hover: none)').matches)inp.focus();
+}
+function closeBranchesPop(){
+  const pal=$('#brPal');if(!pal||!pal.classList.contains('show'))return;
+  pal.classList.remove('show');
+}
+(() => {
+  const pal=$('#brPal'),inp=$('#brPalIn'),x=$('#brPalX');
+  if(!pal||!inp)return;
+  if(x){x.innerHTML=ic('x');x.onclick=closeBranchesPop}
+  const sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
+  if(sb)sb.onclick=toggleBranchSort;
+  if(sd)sd.onclick=toggleBranchDir;
+  pal.addEventListener('click',e=>{if(e.target===pal)closeBranchesPop()});
+  inp.addEventListener('input',()=>{brPalIdx=0;renderBranchesPop(false)});
+  document.addEventListener('keydown',e=>{
+    if((e.metaKey||e.ctrlKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='k'){
+      e.preventDefault();
+      if(pal.classList.contains('show'))closeBranchesPop();else openBranchesPop();
+      return;
+    }
+    if(!pal.classList.contains('show'))return;
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeBranchesPop();return}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      const rows=brPalRows();if(!rows.length)return;
+      e.preventDefault();e.stopPropagation();
+      brPalIdx=(brPalIdx+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length;
+      paintBrPalSel(true);
+      return;
+    }
+    if(e.key==='Enter'){
+      const rows=brPalRows();if(!rows.length||brPalIdx<0||brPalIdx>=rows.length)return;
+      e.preventDefault();e.stopPropagation();
+      rows[brPalIdx].click();
+    }
+  },true);
+})();
 function toggleTreeFold(id){const f=state.conv.ui.tfold||[];state.conv.ui.tfold=f.includes(id)?f.filter(x=>x!==id):[...f,id];renderMap();save()}
 function treeAll(){
   if((state.conv.ui.tfold||[]).length){state.conv.ui.tfold=[]}
@@ -583,6 +690,6 @@ async function openPinnedBranch(cid,tid){
 
 
   return {
-    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
   };
 }

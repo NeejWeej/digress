@@ -281,6 +281,7 @@ const IS_IPAD=/iPad/.test(navigator.userAgent)||(/Mac/.test(navigator.platform||
 const KEYS=[
   ['Anywhere',[
     [['Mod+K'],'Search',['Mod+KeyK']],
+    [['Mod+Shift+K'],'Branches popup',['Mod+Shift+KeyK']],
     [['Mod+B'],'Show or hide the sidebar',['Mod+KeyB']],
     [[IS_IPAD?'Ctrl+.':'Mod+.'],'Zen: just the panes'+(IS_IPAD?' (on an iPad, ⌘. is taken by iPadOS)':''),['Mod+Period']],
     [["Mod+'"],'Canvas, or back to the panes',['Mod+Quote']],
@@ -359,7 +360,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-keys]')){e.prev
 /* ---------- sidebar (web/js/sidebar.js) ---------- */
 const SIDEBAR_MOD = createSidebar();
 const {
-  renderTitle, brCount, closeBrList, toggleBrList, renderMap,
+  renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap,
   toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, renderConvList, toggleFolder,
   folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
@@ -995,7 +996,7 @@ document.addEventListener('click',e=>{
   }
   if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
   const tf=e.target.closest('[data-tfold]');if(tf){e.stopPropagation();toggleTreeFold(tf.dataset.tfold);return}
-  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();revealPane('doc')}return}
+  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
   const ph=e.target.closest('.pane:not(.rail)>.ph');
   if(ph&&matchMedia('(max-width:760px)').matches){
     const pane=ph.parentElement;
@@ -1074,7 +1075,7 @@ document.addEventListener('click',e=>{
   // buttons on a tree row, before the row itself opens its thread
   const pt=e.target.closest('[data-pinthread]');if(pt){e.stopPropagation();toggleBranchPin(pt.dataset.pinthread);return}
   const hb=e.target.closest('[data-hideb]');if(hb){e.stopPropagation();toggleHidden(hb.dataset.hideb);return}
-  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(conv.ui.view==='canvas'){focusCard(id);return}openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();revealPane(id);syncVisibleSource(id);return}
+  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();revealPane(id);syncVisibleSource(id);return}
   const del=e.target.closest('[data-del]');if(del){e.stopPropagation();trashConv(del.dataset.del);return}
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();const id=dn.dataset.delnow;const c=convList.find(x=>x.id===id)||(conv.id===id?conv:null);
@@ -1286,6 +1287,9 @@ $('#archToggle').querySelector('.chev').innerHTML=ic('back').replace('class="i"'
 $('#treeAll').onclick=treeAll;
 $('#treeSort').onclick=toggleBranchSort;
 $('#treeDir').onclick=toggleBranchDir;
+$('#treePop').innerHTML=ic('expand');
+$('#treePop').title=`Open branches popup (${keyLabel('Mod+Shift+K')})`;
+$('#treePop').onclick=openBranchesPop;
 $('#newFolder').innerHTML=ic('plus')+'<span>New folder</span>';$('#newFolder').onclick=(e)=>{e.stopPropagation();newFolderDialog(conv&&!isBlank(conv)&&!conv.folder?[conv.id]:[])};
 // Pinned / Conversations fold (this device remembers which)
 let sideFold={};try{sideFold=JSON.parse(localStorage.getItem('sq:fold')||'{}')||{}}catch(e){}
@@ -1336,6 +1340,7 @@ function closeTopmost(){
   if($('#modal').classList.contains('show')){closeModal();return true}
   if($('#docModal').classList.contains('show')){closeDocModal();return true}
   if($('#pal').classList.contains('show')){closePalette();return true}
+  if($('#brPal').classList.contains('show')){closeBranchesPop();return true}
   if(themeMenu.classList.contains('open')){closeThemes();return true}
   if(closeViewMenu())return true;
   if(modelsOpen()){closeModels();return true}
