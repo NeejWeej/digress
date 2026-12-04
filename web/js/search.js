@@ -434,7 +434,7 @@ const BACK=[];
 function markBack(){
   if(!state.conv)return;
   const scroll={};for(const [tid,el] of paneEls){const pb=el.querySelector('.pb');if(pb)scroll[tid]=pb.scrollTop}
-  BACK.push({cid:state.conv.id,view:state.conv.ui.view,layout:state.conv.ui.layout,open:[...state.conv.ui.open],collapsed:[...state.conv.ui.collapsed],scroll,
+  BACK.push({cid:state.conv.id,view:state.conv.ui.view,layout:state.conv.ui.layout,open:[...state.conv.ui.open],collapsed:[...state.conv.ui.collapsed],swap:state.conv.ui.swap,scroll,
     panesLeft:$('#panes').scrollLeft,panesTop:$('#panes').scrollTop,cam:{...app.cam},cvOpen:[...((state.conv.ui.cv||{}).open||[])]});
   if(BACK.length>10)BACK.shift();renderBack();
 }
@@ -448,8 +448,9 @@ function renderBack(){
 async function goBack(){
   const s=BACK.pop();renderBack();if(!s)return;clearHit();
   if(!state.conv||state.conv.id!==s.cid){await openConv(s.cid);if(!state.conv||state.conv.id!==s.cid)return}
-  const ok=id=>id==='doc'?!!state.conv.doc:!!T(id);
+  const ok=id=>id==='doc'?!!state.conv.doc:id==='slot'?true:!!T(id);
   const open=s.open.filter(ok);if(open.length){state.conv.ui.open=open;state.conv.ui.collapsed=s.collapsed.filter(ok)}
+  if(s.swap&&state.conv.ui.open.includes(s.swap))state.conv.ui.swap=s.swap;else delete state.conv.ui.swap;
   if(state.conv.ui.cv&&s.cvOpen)state.conv.ui.cv.open=s.cvOpen.filter(ok);
   if(s.view==='canvas'){if(state.conv.ui.view!=='canvas')setView('canvas');else invalidate('canvas');Object.assign(app.cam,s.cam);applyCam()}
   else{if(state.conv.ui.view==='canvas'||state.conv.ui.layout!==s.layout)setView(s.layout);else invalidate('panes')}

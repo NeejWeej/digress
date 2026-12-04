@@ -119,7 +119,7 @@ const {
   versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
-  crossPageText, createBranch, deleteBranch, openThread, closeThread,
+  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap,
   toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
 } = createGeneration();
 
@@ -553,8 +553,10 @@ function holdScroll(pb,top,ms=1000){
 }
 // redraw the open conversation after it changed underneath (layout stays as it is on this device)
 function refreshAfterSync(){
-  const ui=conv.ui,keep=x=>conv.threads[x]||(x==='doc'&&conv.doc);
+  const ui=conv.ui,keep=x=>conv.threads[x]||(x==='doc'&&conv.doc)||x==='slot';
   ui.open=ui.open.filter(keep);if(!ui.open.length)ui.open=['main'];ui.collapsed=(ui.collapsed||[]).filter(keep);
+  if(ui.swap&&!ui.open.includes(ui.swap))delete ui.swap;
+  if(ui.open.includes('slot')&&ui.swap!=='slot')ui.open=ui.open.filter(x=>x!=='slot');
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)){el.remove();paneEls.delete(tid)}
   keepPaneTops(()=>{layout();for(const id of ui.open)if(id!=='doc'&&T(id))renderPane(id)});
   renderTitle();renderMap();renderConvList();syncCardsUI();syncViewsUI();if(ui.view==='canvas')renderCanvas();
@@ -712,7 +714,9 @@ function setConv(c,o={}){
     }
   }
   const ui=conv.ui=conv.ui||{};
-  ui.open=(ui.open||[]).filter(id=>conv.threads[id]||(id==='doc'&&conv.doc));   // main or the document may have been closed here
+  ui.open=(ui.open||[]).filter(id=>conv.threads[id]||(id==='doc'&&conv.doc)||id==='slot');   // main or the document may have been closed here
+  if(ui.swap&&!ui.open.includes(ui.swap))delete ui.swap;
+  if(ui.open.includes('slot')&&ui.swap!=='slot')ui.open=ui.open.filter(x=>x!=='slot');
   if(!ui.open.length)ui.open=conv.doc?['doc','main']:['main'];
   ui.collapsed=(ui.collapsed||[]).filter(id=>ui.open.includes(id));
   if(ui.focus){ui.collapsed=ui.open.filter(x=>x!==ui.focus);delete ui.focus}
@@ -1044,6 +1048,7 @@ document.addEventListener('click',e=>{
       case 'focus':toggleFocus(tid);break;
       case 'oexp':{const ph=act.closest('.ph'),on=ph.classList.toggle('oexp');act.title=on?'Back to one line':'Show the whole line';fitOrigin(pane);wiresSoon();break}
       case 'pin':if(tid==='main')setConvFlag(conv.id,{pinned:!conv.pinned});else toggleBranchPin(tid);break;
+      case 'swap':toggleSwap(tid);break;
       case 'collapse':toggleCollapse(tid);break;
       case 'close':closeThread(tid);break;
       case 'restart':startMainOver();break;
@@ -1075,7 +1080,16 @@ document.addEventListener('click',e=>{
   // buttons on a tree row, before the row itself opens its thread
   const pt=e.target.closest('[data-pinthread]');if(pt){e.stopPropagation();toggleBranchPin(pt.dataset.pinthread);return}
   const hb=e.target.closest('[data-hideb]');if(hb){e.stopPropagation();toggleHidden(hb.dataset.hideb);return}
-  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();revealPane(id);syncVisibleSource(id);return}
+  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}
+    let fromSwap=null;
+    const sw=conv.ui.swap;
+    if(sw&&sw!=='slot'&&conv.ui.open.includes(sw)&&!conv.ui.collapsed.includes(sw)&&!conv.ui.open.includes(id)){
+      let v=sw;while(v&&T(v)&&T(v).parent&&T(v).parent!==id)v=T(v).parent;
+      if(v&&T(v)&&T(v).parent===id)fromSwap=v;
+    }
+    if(fromSwap){revealAnchor(fromSwap,true);renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();return}
+    openThread(id);conv.ui.collapsed=conv.ui.collapsed.filter(x=>x!==id);layout();renderMap();CANVAS_MOD.lastPane={cid:conv.id,tid:id};markCur();revealPane(id);syncVisibleSource(id);
+    return}
   const del=e.target.closest('[data-del]');if(del){e.stopPropagation();trashConv(del.dataset.del);return}
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();const id=dn.dataset.delnow;const c=convList.find(x=>x.id===id)||(conv.id===id?conv:null);
