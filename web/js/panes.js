@@ -240,20 +240,32 @@ function queueStream(mid){
 }
 
 /* ---------- panes ---------- */
+function slotPaneEl(){
+  let el=paneEls.get('slot');if(el)return el;
+  el=document.createElement('section');el.className='pane slot-pane';el.dataset.tid='slot';
+  el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span><span class="slot-ico">${ic('swap')}</span><div class="ph-main"><div class="ph-title">Swap slot</div></div><div class="ph-win"><button class="ib pclose" data-act="close" title="Remove this swap slot (⌘⇧\\ / Ctrl+Shift+\\)">${ic('x')}</button></div></div>
+    <div class="pb"><div class="slot-empty"><div class="slot-badge">${ic('swap')}</div><h3>Branches open here</h3><p>Highlight text or open any branch to place it in this slot without resizing your other panes.</p><button type="button" class="slot-rm" data-act="close">Remove slot</button></div></div>
+    <div class="rail-label"><span class="slot-ico">${ic('swap')}</span><span class="rl">Swap slot</span></div>`;
+  paneEls.set('slot',el);
+  return el;
+}
 function paneEl(tid){
   let el=paneEls.get(tid);if(el)return el;
   if(tid==='doc')return docPaneEl();
+  if(tid==='slot')return slotPaneEl();
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
+    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
       ?pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
+        +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
         +pmi('data-act="mkcards"','cards','Draft flashcards','From this branch, into your inbox','Have the model draft flashcards from this branch into your inbox','kmk')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this branch')
+        +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
         +pmSep+pmi(`data-delb="${esc(tid)}"`,'trash','Delete branch','With everything branched from it','Delete this branch and everything branched from it','dz'))}</div>
     ${paneWin(isMain?'Close the main thread’s pane. Main thread, under Branches in the sidebar, brings it back.':'Close this pane. Branches open under it stay open; the branch stays saved.')}</div>
@@ -434,7 +446,7 @@ function restorePaneSpots(atTop){
   const ps=u.pspot||{};
   for(const k of Object.keys(ps))if(!u.open.includes(k)||!ps[k]||!ps[k].mid)delete ps[k];
   for(const tid of u.open){
-    const el=paneEls.get(tid);if(tid==='doc'||!el)continue;
+    const el=paneEls.get(tid);if(tid==='doc'||tid==='slot'||!el)continue;
     if(isCollapsed(tid)){el.__wantSpot=ps[tid]||(atTop?null:{bottom:true});continue}
     if(ps[tid]&&holdPaneSpot(el,ps[tid]))continue;
     delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end (or top on fresh share/import)
@@ -444,7 +456,7 @@ function restorePaneSpots(atTop){
   if(u.pspot&&!Object.keys(u.pspot).length)delete u.pspot;
 }
 const paneRO=new ResizeObserver(es=>{for(const e of es){
-  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc')continue;const w=pb.clientWidth;
+  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='slot')continue;const w=pb.clientWidth;
   if(w<100)continue;   // a collapsed strip: keep the width it had, so expanding it puts the place back too
   if(el.__jumping){pb.__tw=w;continue}   // a jump to a passage while panes open must win over restoring the old spot
   // unless something jumped it elsewhere meanwhile (a jump to a passage while panes open must win): restore if it hasn't
@@ -518,6 +530,7 @@ function fitOrigin(pe){   // show the ⌄ when the origin line is cut off
 const originRO=new ResizeObserver(es=>{for(const e of es)fitOrigin(e.target)});
 function updateHeader(tid){
   if(tid==='doc'){updateDocHeader();const d=paneEls.get('doc');d&&fitOrigin(d);return}
+  if(tid==='slot')return;
   const el=paneEls.get(tid);const t=T(tid);if(!el||!t)return;
   el.style.setProperty('--c',color(t));
   const title=el.querySelector('.ph-title');if(title.contentEditable!=='true')title.textContent=tid==='main'?(state.conv.title||'Main thread'):t.title;
@@ -536,6 +549,8 @@ function updateHeader(tid){
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}`;
   }else o.innerHTML=brCount(tid,nb,tid==='main'&&!!state.conv.doc);
+  const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
+  el.classList.toggle('is-swap',state.conv.ui.swap===tid);
   const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
   const f=el.querySelector('[data-act="focus"]');const on=isFocused(tid);f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=tid==='main'?'Main':t.title;
@@ -683,6 +698,7 @@ function rebuildPdf(){   // at the new zoom; buildPdfPages keeps the reading spo
   return buildPdfPages(el,el.querySelector('.docwrap'));
 }
 function renderPane(tid,toBottom){
+  if(tid==='slot')return;
   resetThreadIdx();
   applyPaneZoom(tid);
   if(tid==='doc'){renderDocPane();return}
@@ -760,6 +776,7 @@ function railRowInfo(tid){
     const n=state.docState&&state.docState.kind==='pdf'&&state.docState.n?`${state.docState.n} pages`:'Document';
     return {title:(state.conv.doc&&state.conv.doc.name)||'Document',sub:n,where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
   }
+  if(tid==='slot')return {title:'Swap slot',sub:'Branches open here',where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
   const t=T(tid);if(!t)return null;
   const ord=state.conv.order[tid]||[];
   const qs=ord.map(id=>state.conv.msgs[id]).filter(m=>m&&m.role==='user');
@@ -787,11 +804,11 @@ function openRailStack(btn,tids){
   const list=el.querySelector('.rslist');
   for(const tid of tids){
     const info=railRowInfo(tid);if(!info)continue;
-    const isDoc=tid==='doc',t=isDoc?null:T(tid);
+    const isDoc=tid==='doc',isSlot=tid==='slot',t=isDoc||isSlot?null:T(tid);
     const item=document.createElement('div');
     item.className='rsitem';item.dataset.rstid=tid;
-    item.style.setProperty('--c',isDoc||tid==='main'?'var(--faint)':color(t));
-    item.innerHTML=`<div class="rsrow"><button type="button" class="rsgo" data-rsexpand="${esc(tid)}">${isDoc?`<span class="docico">${ic('doc')}</span>`:'<span class="dot"></span>'}<span class="rsbody"><span class="rst"></span>${info.sub?'<span class="rssub"></span>':''}</span></button>${info.hasMore?`<button type="button" class="ib rsmore" data-rsmore="${esc(tid)}" aria-expanded="false" title="Show branch details">${ic('back').replace('class="i"','class="i" style="transform:rotate(180deg)"')}</button>`:''}<button type="button" class="ib rsx" data-rsclose="${esc(tid)}" title="Close pane (nothing is deleted)">${ic('x')}</button></div>${info.hasMore?'<div class="rsdet"></div>':''}`;
+    item.style.setProperty('--c',isSlot?'var(--accent)':isDoc||tid==='main'?'var(--faint)':color(t));
+    item.innerHTML=`<div class="rsrow"><button type="button" class="rsgo" data-rsexpand="${esc(tid)}">${isDoc?`<span class="docico">${ic('doc')}</span>`:isSlot?`<span class="docico">${ic('swap')}</span>`:'<span class="dot"></span>'}<span class="rsbody"><span class="rst"></span>${info.sub?'<span class="rssub"></span>':''}</span></button>${info.hasMore?`<button type="button" class="ib rsmore" data-rsmore="${esc(tid)}" aria-expanded="false" title="Show branch details">${ic('back').replace('class="i"','class="i" style="transform:rotate(180deg)"')}</button>`:''}<button type="button" class="ib rsx" data-rsclose="${esc(tid)}" title="Close pane (nothing is deleted)">${ic('x')}</button></div>${info.hasMore?'<div class="rsdet"></div>':''}`;
     item.querySelector('.rst').textContent=info.title;
     if(info.sub)item.querySelector('.rssub').textContent=info.sub;
     if(info.hasMore){
@@ -870,10 +887,11 @@ function makeRailStackEl(run){
   const el=document.createElement('div');
   el.className='rail-stack';el.setAttribute('role','button');el.tabIndex=0;
   el.dataset.stack=run.join(',');
-  const names=run.map(tid=>tid==='doc'?((state.conv.doc&&state.conv.doc.name)||'Document'):(tid==='main'?'Main thread':((T(tid)&&T(tid).title)||'Branch')));
+  const names=run.map(tid=>tid==='doc'?((state.conv.doc&&state.conv.doc.name)||'Document'):tid==='slot'?'Swap slot':(tid==='main'?'Main thread':((T(tid)&&T(tid).title)||'Branch')));
   el.title=`${run.length} collapsed panes: ${names.join(', ')}. Click to choose one or expand all.`;
   const dots=run.slice(0,5).map(tid=>{
     if(tid==='doc')return `<span class="docico">${ic('doc')}</span>`;
+    if(tid==='slot')return `<span class="docico">${ic('swap')}</span>`;
     const t=T(tid),c=tid==='main'||!t?'var(--faint)':color(t);
     return `<span class="dot" style="background:${c}"></span>`;
   }).join('');
@@ -887,8 +905,9 @@ function layout(){
   closeRailStack();
   resetThreadIdx();
   const wrap=$('#panes'),ui=state.conv.ui;
+  const scrollL=wrap.scrollLeft,scrollT=wrap.scrollTop;
   wrap.className='panes '+ui.layout;
-  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc))){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
+  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
   const seq=[],fresh=[],expanded=[];
   const inDock=docInDock(),dEl=paneEls.get('doc');
   const docWasFolded=dEl&&dEl.classList.contains('rail');
@@ -912,7 +931,7 @@ function layout(){
       const run=visible.slice(i,j);
       for(const rtid of run){
         const isNew=!paneEls.has(rtid);const el=paneEl(rtid);
-        if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&!el.__restoring&&el.__lag){
+        if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&rtid!=='slot'&&!el.__restoring&&el.__lag){
           const pb=el.querySelector(':scope>.pb');
           if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
         }
@@ -929,7 +948,7 @@ function layout(){
       continue;
     }
     const isNew=!paneEls.has(tid);const el=paneEl(tid);
-    if(!isNew&&el.classList.contains('rail')&&tid!=='doc')expanded.push(tid);
+    if(!isNew&&el.classList.contains('rail')&&tid!=='doc'&&tid!=='slot')expanded.push(tid);
     el.classList.remove('rail');el.title='';
     const sz=ui.sizes[tid];el.style.flex=sz?`${tid===filler?1:0} 0 ${sz}px`:'';el.classList.toggle('sized',!!sz);
     seq.push(el);if(isNew)fresh.push(tid);else updateHeader(tid);
@@ -939,6 +958,10 @@ function layout(){
   // moves the still-visible panes around the obsolete ones, resetting their scroll before the resize observers run.
   for(const n of [...wrap.children])if(!seq.includes(n))n.remove();
   seq.forEach((n,i)=>{if(wrap.children[i]!==n)wrap.insertBefore(n,wrap.children[i]||null)});
+  // Replacing a pane in place removes it before inserting its replacement, which temporarily shrinks scrollWidth
+  // and clamps scrollLeft/scrollTop to 0 (jarring on mobile/overflowing rows). Restore it before paint.
+  if(scrollL&&wrap.scrollLeft!==scrollL)wrap.scrollLeft=scrollL;
+  if(scrollT&&wrap.scrollTop!==scrollT)wrap.scrollTop=scrollT;
   // Unfolding at the same width produces no resize to restore the reading line. A document
   // coming back from a stack or the canvas dock may have lost its scroll when it was detached.
   if(restoreDoc&&dEl.parentNode===wrap&&!isCollapsed('doc'))putDocSpot(docSpotNow()||ui.dspot);

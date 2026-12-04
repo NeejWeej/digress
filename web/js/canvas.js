@@ -407,13 +407,16 @@ function curPane(){
 function markCur(){const c=state.conv&&state.conv.ui.view!=='canvas'&&state.conv.ui.open.length>1?curPane():null;for(const [tid,el] of paneEls)el.classList.toggle('cur',tid===c);syncPicker()}
 // ⌘⇧\: close the current pane; the one after it (or before) becomes current. Undo puts it all back.
 function keyClose(tid){
-  const ui=state.conv.ui;if(ui.open.length<2){toast('At least one pane stays open');return}
-  const before={open:[...ui.open],collapsed:[...ui.collapsed],focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null},i=ui.open.indexOf(tid),next=ui.open[i+1]||ui.open[i-1];
-  const name=tid==='doc'?'the document':tid==='main'?'the main thread':`“${trunc(T(tid).title||'branch',40)}”`;
+  const ui=state.conv.ui,toSlot=ui.swap===tid&&tid!=='slot'&&!isCollapsed(tid);
+  if(ui.open.length<2&&!toSlot){toast('At least one pane stays open');return}
+  const before={open:[...ui.open],collapsed:[...ui.collapsed],swap:ui.swap,sizes:{...(ui.sizes||{})},focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null},i=ui.open.indexOf(tid),next=toSlot?'slot':(ui.open[i+1]||ui.open[i-1]);
+  const name=tid==='doc'?'the document':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(T(tid).title||'branch',40)}”`;
   closeThread(tid,{quiet:true});lastPane={cid:state.conv.id,tid:next};markCur();
   const c0=state.conv;
   toast(`Closed ${name}.`,{label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
-    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.sizes={...before.sizes};
+    if(before.swap&&u.open.includes(before.swap))u.swap=before.swap;else delete u.swap;
     if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
     else delete u.focusPrev;
     lastPane={cid:state.conv.id,tid};invalidate('panes');invalidate('map');revealPane(tid);save();markCur()}});

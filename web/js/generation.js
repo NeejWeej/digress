@@ -391,6 +391,7 @@ function showVersion(tid,parent){
 }
 function dropJoined(tid,parent){
   const ui=state.conv.ui;delete (ui.sizes||{})[tid];
+  if(ui.swap===tid)delete ui.swap;
   if(!ui.open.length)ui.open=[parent];
   if(ui.focusPrev&&ui.focusPrev.tid===tid&&ui.open.every(x=>isCollapsed(x))){
     ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
@@ -617,7 +618,15 @@ function deleteBranch(tid){
   const kill=[tid,...Object.keys(state.conv.threads).filter(x=>isDesc(x,tid))];
   for(const k of kill)stopReply(streaming.get(k));
   for(const k of kill){for(const mid of state.conv.order[k]||[]){delete state.conv.msgs[mid];msgCache.delete(mid)}delete state.conv.order[k];delete state.conv.threads[k]}
-  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc),ui=state.conv.ui;
+  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc)||x==='slot',ui=state.conv.ui;
+  const swapKilled=ui.swap&&kill.includes(ui.swap);
+  if(swapKilled&&ui.open.includes(ui.swap)&&!isCollapsed(ui.swap)){
+    const idx=ui.open.indexOf(ui.swap);
+    ui.open[idx]='slot';
+    if(ui.sizes){const sz=ui.sizes[ui.swap];delete ui.sizes[ui.swap];if(sz!=null)ui.sizes.slot=sz;else delete ui.sizes.slot}
+    if(ui.focusPrev&&ui.focusPrev.tid===ui.swap)ui.focusPrev.tid='slot';
+    ui.swap='slot';
+  }else if(swapKilled){delete ui.swap}
   const wasFocused=ui.focusPrev&&kill.includes(ui.focusPrev.tid)&&isFocused(ui.focusPrev.tid);
   ui.open=ui.open.filter(keep);
   if(wasFocused){
@@ -639,10 +648,40 @@ function deleteBranch(tid){
   if(state.conv.ui.view==='canvas')invalidate('canvas');
   toast('Branch deleted');
 }
+// The active swap slot: only intercepts when expanded and visible on screen (WYSIWYG).
+function activeSwap(){
+  const ui=state.conv&&state.conv.ui;
+  return ui&&ui.swap&&ui.open.includes(ui.swap)&&!isCollapsed(ui.swap)?ui.swap:null;
+}
+function toggleSwap(tid){
+  if(!state.conv||tid==='doc'||tid==='slot')return;
+  const ui=state.conv.ui;
+  if(ui.swap===tid){delete ui.swap}
+  else{
+    if(ui.swap==='slot'){
+      ui.open=ui.open.filter(x=>x!=='slot');
+      ui.collapsed=ui.collapsed.filter(x=>x!=='slot');
+      if(ui.sizes)delete ui.sizes.slot;
+      if(ui.focusPrev){if(ui.focusPrev.tid==='slot')delete ui.focusPrev;else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(x=>x!=='slot')}
+    }
+    ui.swap=tid;
+  }
+  invalidate('panes');save();
+}
 function openThread(tid,from){
   const ui=state.conv.ui;
   noteBranch(tid);
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
+  const sw=tid!=='doc'&&tid!=='slot'?activeSwap():null;
+  if(sw){
+    const idx=ui.open.indexOf(sw);
+    ui.open[idx]=tid;
+    if(ui.sizes){const sz=ui.sizes[sw];delete ui.sizes[sw];if(sz!=null)ui.sizes[tid]=sz;else delete ui.sizes[tid]}
+    if(ui.focusPrev&&ui.focusPrev.tid===sw)ui.focusPrev.tid=tid;
+    ui.swap=tid;
+    invalidate('panes');invalidate('map');revealPane(tid);save();
+    return;
+  }
   const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&t.parent);
   if(src&&src!=='main'&&src!=='doc'&&!ui.open.includes(src))openThread(src);   // a closed main or document stays closed: you closed it
   let i=ui.open.indexOf(src);
@@ -655,33 +694,48 @@ function openThread(tid,from){
 // have rows in the sidebar's Branches that bring them back.
 function closeThread(tid,o={}){
   const t=T(tid),ui=state.conv.ui;if(!ui.open.includes(tid))return;
-  if(ui.open.length<2){if(tid==='main'&&isBlank(state.conv)){discardBlank();return}toast('At least one pane stays open');return}
-  const kids=tid==='main'||tid==='doc'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
-  const before={open:[...ui.open],collapsed:[...ui.collapsed],focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null};
+  const toSlot=ui.swap===tid&&tid!=='slot'&&!isCollapsed(tid);
+  if(ui.open.length<2&&!toSlot){if(tid==='main'&&isBlank(state.conv)){discardBlank();return}toast('At least one pane stays open');return}
+  if(ui.open.length<2&&toSlot&&tid==='main'&&isBlank(state.conv)){discardBlank();return}
+  const kids=tid==='main'||tid==='doc'||tid==='slot'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
+  const before={open:[...ui.open],collapsed:[...ui.collapsed],swap:ui.swap,sizes:{...(ui.sizes||{})},focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null};
   const wasFocused=isFocused(tid);
-  ui.open=ui.open.filter(x=>x!==tid);
-  if(wasFocused&&ui.focusPrev&&ui.focusPrev.tid===tid){
-    ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
-    delete ui.focusPrev;
+  if(toSlot){
+    const idx=ui.open.indexOf(tid);
+    ui.open[idx]='slot';
+    if(ui.sizes){const sz=ui.sizes[tid];delete ui.sizes[tid];if(sz!=null)ui.sizes.slot=sz;else delete ui.sizes.slot}
+    ui.swap='slot';
+    if(ui.focusPrev&&ui.focusPrev.tid===tid)ui.focusPrev.tid='slot';
   }else{
-    ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
-    if(ui.focusPrev){
-      if(ui.focusPrev.tid===tid)delete ui.focusPrev;
-      else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+    ui.open=ui.open.filter(x=>x!==tid);
+    if(tid==='slot'){delete ui.swap;if(ui.sizes)delete ui.sizes.slot}
+    else if(ui.swap===tid)delete ui.swap;
+    if(wasFocused&&ui.focusPrev&&ui.focusPrev.tid===tid){
+      ui.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+      delete ui.focusPrev;
+    }else{
+      ui.collapsed=ui.collapsed.filter(x=>ui.open.includes(x));
+      if(ui.focusPrev){
+        if(ui.focusPrev.tid===tid)delete ui.focusPrev;
+        else ui.focusPrev.collapsed=ui.focusPrev.collapsed.filter(x=>ui.open.includes(x));
+      }
     }
   }
   invalidate('panes');invalidate('map');save();   // only closes: no scrolling to where it came from (that's Back, in the branch)
   if(o.quiet)return;
   // Undo puts the panes back as they were: a ✕ tapped by mistake (or a pane closed without knowing how to reopen it)
-  const c0=state.conv,name=tid==='doc'?'the document':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
+  const c0=state.conv,name=tid==='doc'?'the document':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
   const undo={label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
-    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.sizes={...before.sizes};
+    if(before.swap&&u.open.includes(before.swap))u.swap=before.swap;else delete u.swap;
     if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
     else delete u.focusPrev;
     invalidate('panes');invalidate('map');app.revealPane(tid);save()}};
   if(!kids.length){toast(`Closed ${name}.`,undo);return}
   toast(`Closed ${name}, ${kids.length} branch${kids.length>1?'es':''} under it still open`,
     [{label:'Close them too',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;u.open=u.open.filter(x=>!kids.includes(x));u.collapsed=u.collapsed.filter(x=>u.open.includes(x));
+      if(u.swap&&kids.includes(u.swap))delete u.swap;
       if(!u.open.length)u.open=['main'];
       if(u.focusPrev){if(!u.open.includes(u.focusPrev.tid))delete u.focusPrev;else u.focusPrev.collapsed=u.focusPrev.collapsed.filter(x=>u.open.includes(x))}
       invalidate('panes');invalidate('map');save()}},undo]);
@@ -703,7 +757,7 @@ function markReplies(){
     if(!b.classList.contains(st)){b.className='rbadge '+st;b.innerHTML=st==='ready'?'Ready':'<i></i><i></i><i></i>'}b.title=st==='ready'?'A reply is ready: open it to read':'Writing a reply…';
     if(wrap)wrap.classList.toggle('rready',st==='ready')};
   const st=(tid)=>seenNow(tid)?'':replyState(tid);
-  for(const [tid,el] of paneEls){if(tid==='doc')continue;const lb=el.querySelector('.rail-label');put(lb,lb&&lb.querySelector('.rl'),el.classList.contains('rail')?st(tid):'',el)}
+  for(const [tid,el] of paneEls){if(tid==='doc'||tid==='slot')continue;const lb=el.querySelector('.rail-label');put(lb,lb&&lb.querySelector('.rl'),el.classList.contains('rail')?st(tid):'',el)}
   document.querySelectorAll('#panes .rail-stack[data-stack]').forEach(el=>{
     const ids=(el.dataset.stack||'').split(',').filter(Boolean);
     const sts=ids.map(st);
@@ -712,14 +766,17 @@ function markReplies(){
     put(host,host&&host.querySelector('.rs-count'),agg,el);
   });
   // the open stack's popover: each row its own (writing, or Ready), at the row's end
-  document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'?'':st(n.dataset.rstid))});
+  document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'||n.dataset.rstid==='slot'?'':st(n.dataset.rstid))});
   document.querySelectorAll('#cv .cnode[data-ctid]').forEach(n=>{const ch=n.querySelector('.ch');put(ch,ch&&ch.querySelector('.ct')&&ch.querySelector('.ct').nextSibling,st(n.dataset.ctid),n)});
   document.querySelectorAll('#tree .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map)));
 }
 function toggleCollapse(tid){
   const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now
   if(isCollapsed(tid))ui.collapsed=ui.collapsed.filter(x=>x!==tid);
-  else ui.collapsed.push(tid);
+  else{
+    if(ui.swap===tid&&tid!=='slot')delete ui.swap;   // manually stashing a swap pane promotes it to a safe strip
+    ui.collapsed.push(tid);
+  }
   invalidate('panes');save();
 }
 const isFocused=(tid)=>state.conv.ui.open.length>1&&!isCollapsed(tid)&&state.conv.ui.open.every(x=>x===tid||isCollapsed(x));
@@ -752,6 +809,7 @@ function revealAnchor(tid,quiet){
   const t=T(tid);if(!t||!t.parent)return;
   if(isDocBranch(t)){revealDocAnchor(t,quiet);return}
   if(state.conv.ui.view==='canvas')setView(state.conv.ui.layout);
+  const wasOpen=state.conv.ui.open.includes(t.parent)&&!isCollapsed(t.parent);
   if(!state.conv.ui.open.includes(t.parent))openThread(t.parent);
   if(isCollapsed(t.parent)){state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==t.parent);invalidate('panes')}
   const pe=paneEls.get(t.parent);if(!pe)return;
@@ -761,8 +819,9 @@ function revealAnchor(tid,quiet){
     const a=diagram||(alt?pe.querySelector(`.msg[data-mid="${qid(alt)}"]`):pe.querySelector(`.anchor[data-tid="${qid(tid)}"]`)||pe.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`));
     if(!a)return;
     const pb=pe.querySelector('.pb');const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
-    if(!quiet)rememberSpot(pe);
-    pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'});
+    if(!quiet&&wasOpen)rememberSpot(pe);
+    if(wasOpen){pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
+    else{pe.__jumping=true;pb.scrollTop+=ar.top-br.top-br.height/3;setTimeout(()=>{pe.__jumping=false},400)}
     revealPane(t.parent);
     const spans=pe.querySelectorAll(`.anchor[data-tid="${qid(tid)}"]`);
     if(spans.length)spans.forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
@@ -812,6 +871,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }

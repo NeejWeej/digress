@@ -116,16 +116,16 @@ async def main():
         menu = await pane_menu(pg, 'b1')
         rows = await pg.evaluate(ROWS, 'b1')
         acts = [r['act'] or r['cls'] for r in rows]
-        check('a branch’s menu: Takeaway, Export or share, Pin branch, separator, Delete branch', [r['act'] for r in rows if r['tag'] == 'BUTTON'] == ['take', 'export', 'pin', 'delb'] and 'pmsep' in rows[-2]['cls'], rows)
+        check('a branch’s menu: Takeaway, Export or share, Reuse this pane, Pin branch, separator, Delete branch', [r['act'] for r in rows if r['tag'] == 'BUTTON'] == ['take', 'export', 'swap', 'pin', 'delb'] and 'pmsep' in rows[-2]['cls'], rows)
         check('…Delete branch is last and red', rows[-1]['act'] == 'delb' and 'dz' in rows[-1]['cls'].split(), rows[-1])
         check('…every row has a title, a description and a tooltip', all(r['b'] and r['small'] and r['title'] for r in rows if r['tag'] == 'BUTTON'), rows)
         titles = [r['b'] for r in rows if r['tag'] == 'BUTTON']
-        check('…the titles read Takeaway, Export or share, Pin branch, Delete branch', titles == ['Takeaway', 'Export or share', 'Pin branch', 'Delete branch'], titles)
+        check('…the titles read Takeaway, Export or share, Reuse this pane, Pin branch, Delete branch', titles == ['Takeaway', 'Export or share', 'Reuse this pane', 'Pin branch', 'Delete branch'], titles)
         await pg.screenshot(path=OUT + '/pane_menu_branch.png')
         await pg.keyboard.press('Escape')
         await pane_menu(pg, 'main')
         rows = await pg.evaluate(ROWS, 'main'); titles = [r['b'] for r in rows if r['tag'] == 'BUTTON']
-        check('main’s menu: Flashcards, Export or share, Pin conversation', titles == ['Flashcards', 'Export or share', 'Pin conversation'], titles)
+        check('main’s menu: Flashcards, Export or share, Reuse this pane, Pin conversation', titles == ['Flashcards', 'Export or share', 'Reuse this pane', 'Pin conversation'], titles)
         check('…with a description and a tooltip each', all(r['small'] and r['title'] for r in rows if r['tag'] == 'BUTTON'), rows)
         await pg.screenshot(path=OUT + '/pane_menu_main.png')
         await pg.keyboard.press('Escape')
