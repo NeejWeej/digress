@@ -12,8 +12,10 @@ export function createSidebar() {
   onRedraw('map', renderMap);
   onRedraw('conv-list', renderConvList);
   onRedraw('title', renderTitle);
+  const altKind = (...a) => app.altKind(...a);
   const askConfirm = (...a) => app.askConfirm(...a);
   const cardsChoice = (...a) => app.cardsChoice(...a);
+  const convHasMultiModels = (...a) => app.convHasMultiModels(...a);
   const convInfo = (...a) => app.convInfo(...a);
   const deleteConv = (...a) => app.deleteConv(...a);
   const descendants = (...a) => app.descendants(...a);
@@ -22,6 +24,7 @@ export function createSidebar() {
   const flushNow = (...a) => app.flushNow(...a);
   const focusCard = (...a) => app.focusCard(...a);
   const inInbox = (...a) => app.inInbox(...a);
+  const isDocMainAlt = (...a) => app.isDocMainAlt(...a);
   const kidsOf = (...a) => app.kidsOf(...a);
   const leaveOk = (...a) => app.leaveOk(...a);
   const markBack = (...a) => app.markBack(...a);
@@ -39,7 +42,9 @@ export function createSidebar() {
   const stopReply = (...a) => app.stopReply(...a);
   const syncCardsUI = (...a) => app.syncCardsUI(...a);
   const tabName = (...a) => app.tabName(...a);
+  const threadModel = (...a) => app.threadModel(...a);
   const toast = (...a) => app.toast(...a);
+  const turnNum = (...a) => app.turnNum(...a);
   const updateHeader = (...a) => app.updateHeader(...a);
   Object.defineProperty(state, 'convListLoaded', {
     get: () => convListLoaded,
@@ -120,8 +125,10 @@ function branchPlaceKey(b,parentTid){
 }
 function sortBranches(list,parentTid){
   if(!list||list.length<2)return list||[];
-  const head=parentTid==='doc'?list.filter(x=>x.id==='main'):[];
-  const rest=parentTid==='doc'?list.filter(x=>x.id!=='main'):[...list];
+  const mainHead=parentTid==='doc'?list.filter(x=>x.id==='main'):[];
+  const mainAlts=parentTid==='doc'?list.filter(x=>isDocMainAlt(x)).sort((a,b)=>(a.created||0)-(b.created||0)):[];
+  const head=[...mainHead,...mainAlts];
+  const rest=parentTid==='doc'?list.filter(x=>x.id!=='main'&&!isDocMainAlt(x)):[...list];
   const mul=branchDir==='desc'?-1:1;
   rest.sort((a,b)=>{
     if(branchSort==='place'){
@@ -155,30 +162,55 @@ function toggleBranchDir(){
   try{localStorage.setItem('digress:bdir',branchDir)}catch(_){}
   renderMap();
 }
+const openAlts=new Set();
 // one row of the branch tree (and its subtree): the sidebar's, or with o.lite the header's branch list (no fold, no row buttons)
 function mapNode(tid,o){
-  const fold=o.lite?[]:o.fold,chev=o.lite?()=>'':o.chev,hiddenBadge=o.lite?()=>'':o.hiddenBadge,build=id=>mapNode(id,o);
+  const fold=o.fold||[],chev=o.chev||(()=>''),hiddenBadge=o.hiddenBadge||(()=>''),noActs=!!o.lite,build=id=>mapNode(id,o);
   const t=T(tid),li=document.createElement('li');
+  const kind=altKind(t),isMainAlt=kind==='main-alt',isAlt=!!kind&&!isMainAlt;
   const isCur=tid!=='main'&&state.lastBranch&&state.lastBranch.cid===state.conv.id&&state.lastBranch.tid===tid;
-  const n=document.createElement('div');n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(isCur?' cur':'')+(t.resolved?' res':'');n.dataset.map=tid;n.style.setProperty('--c',tid==='main'?'var(--faint)':color(t));
+  const n=document.createElement('div');
+  n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(isCur?' cur':'')+(t.resolved?' res':'')+(isMainAlt?' is-main-alt':'')+(isAlt?' is-alt':'');
+  n.dataset.map=tid;n.style.setProperty('--c',tid==='main'||isMainAlt?'var(--faint)':color(t));
   const cnt=(state.conv.order[tid]||[]).filter(id=>state.conv.msgs[id]&&state.conv.msgs[id].role==='user').length;
   const kids=sortBranches(kidsOf(tid),tid);
-  n.innerHTML=`${chev(tid,kids)}${tid==='main'?'<span class="dot"></span>':statusDot(t)}<div style="min-width:0;flex:1"><div class="mt"></div>${t.anchorText?'<div class="ma"></div>':''}</div>${hiddenBadge(tid)}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||o.lite?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
+  const normalKids=kids.filter(c=>!c.alt||isDocMainAlt(c));
+  const altKids=kids.filter(c=>c.alt&&!isDocMainAlt(c));
+  const altKey=`${state.conv.id}|${tid}`,altsOpen=altKids.length>0&&openAlts.has(altKey);
+  const mod=threadModel(tid),showMod=mod&&(convHasMultiModels()||t.alt);
+  const sub=t.anchorText?(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(mathPlain(t.anchorText),60)+'”':'';
+  const lead=tid==='main'||isMainAlt?'<span class="dot"></span>'
+    :isAlt?'<span class="alt-dot"></span>'
+    :statusDot(t);
+  const hasMainAlts=tid==='main'&&state.conv.doc&&Object.values(state.conv.threads).some(x=>isDocMainAlt(x)&&!hiddenNow(x.id));
+  const mainFirstQ=hasMainAlts&&(state.conv.order.main||[]).map(id=>state.conv.msgs[id]).find(m=>m&&m.role==='user');
+  const label=tid==='main'?(mainFirstQ?trunc(mainFirstQ.content||'Main thread',46):'Main thread')
+    :isMainAlt?(t.title||'Earlier main').replace(/^(Earlier main\s*·\s*|↻\s*)/i,'')
+    :isAlt?(t.title||'Another version').replace(/^↻\s*/,''):t.title;
+  n.innerHTML=`${chev(tid,normalKids)}${lead}<div style="min-width:0;flex:1"><div class="mt"></div>${sub||showMod||altKids.length?`<div class="ma">${sub?`<span class="mas"></span>`:''}${showMod?`<span class="mmod"></span>`:''}${altKids.length?`<button type="button" class="malt-pill${altsOpen?' open':''}" title="${altsOpen?'Hide alternate takes':'Show ' + altKids.length + ' additional take' + (altKids.length===1?'':'s') + ' inside this thread'}">${ic('swap')}<span>+${altKids.length} take${altKids.length===1?'':'s'}</span><span class="mpchev">${ic('back')}</span></button>`:''}</div>`:''}</div>${hiddenBadge(tid)}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||noActs?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
   if(t.hidden)n.classList.add('hiddenb');
-  n.title=tid==='main'?'Show the main thread':`Open “${t.title}”`+(t.anchorText?`, from “${trunc(mathPlain(t.anchorText),240)}”`:'');
-  n.querySelector('.mt').textContent=tid==='main'?'Main thread':t.title;
-  if(t.anchorText)n.querySelector('.ma').textContent=(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(mathPlain(t.anchorText),60)+'”';
+  n.title=tid==='main'?'Show the main thread':`Open “${label}”`+(t.anchorText?`, from “${trunc(mathPlain(t.anchorText),240)}”`:'');
+  n.querySelector('.mt').textContent=label;
+  if(sub)n.querySelector('.mas').textContent=sub;
+  if(showMod)n.querySelector('.mmod').textContent=mod;
+  const ap=n.querySelector('.malt-pill');
+  if(ap)ap.onclick=(e)=>{e.stopPropagation();if(openAlts.has(altKey))openAlts.delete(altKey);else openAlts.add(altKey);renderMap()};
   li.appendChild(n);
-  if(kids.length&&!fold.includes(tid)){const ul=document.createElement('ul');kids.forEach(c=>ul.appendChild(build(c.id)));li.appendChild(ul)}
+  if(altsOpen){li.classList.add('alts-open');const aul=document.createElement('ul');aul.className='malt-list';altKids.forEach(c=>aul.appendChild(build(c.id)));li.appendChild(aul)}
+  if(normalKids.length&&!fold.includes(tid)){
+    const ul=document.createElement('ul');
+    normalKids.forEach(c=>ul.appendChild(build(c.id)));
+    li.appendChild(ul);
+  }
   return li;
 }
-function renderMap(){
-  const tree=$('#tree');
+// Shared branch tree builder for both the sidebar (#tree) and the ⌘⇧K palette (#brPalList).
+function buildBranchTree(){
   const fold=state.conv.ui.tfold=(state.conv.ui.tfold||[]).filter(id=>id==='doc'?state.conv.doc:state.conv.threads[id]);
   const chev=(id,kids)=>{
     if(!kids.length)return '<span class="tchev none"></span>';
     const f=fold.includes(id),n=descendants(id).length;
-    return `<button class="tchev${f?'':' open'}" data-tfold="${esc(id)}" title="${f?'Show':'Hide'} the ${n} branch${n===1?'':'es'} under this">${ic('back').replace('class="i"','class="i" style="transform:rotate(180deg)"')}</button>`;
+    return `<button class="tchev${f?'':' open'}" data-tfold="${esc(id)}" title="${f?'Show':'Hide'} the ${n} branch${n===1?'':'es'} under this">${ic('back')}</button>`;
   };
   const hiddenBadge=(id)=>{const n=descendants(id).length;return fold.includes(id)&&n?`<span class="hid" title="${n} hidden branch${n===1?'':'es'}">+${n}</span>`:''};
   const build=tid=>mapNode(tid,{fold,chev,hiddenBadge});
@@ -188,8 +220,23 @@ function renderMap(){
     n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';n.title='Show the document';
     const kids=sortBranches(kidsOf('doc'),'doc');
     n.innerHTML=`${chev('doc',kids)}<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>${hiddenBadge('doc')}`;n.querySelector('.mt').textContent=state.conv.doc.name;
-    li.appendChild(n);if(!fold.includes('doc')){const sub=document.createElement('ul');kids.forEach(c=>sub.appendChild(build(c.id)));li.appendChild(sub)}ul.appendChild(li);
+    li.appendChild(n);
+    if(!fold.includes('doc')&&kids.length){
+      const sub=document.createElement('ul');
+      const chats=kids.filter(c=>c.id==='main'||isDocMainAlt(c)),rest=kids.filter(c=>c.id!=='main'&&!isDocMainAlt(c));
+      if(chats.length>1){const cg=document.createElement('li');cg.className='mchats';const cul=document.createElement('ul');chats.forEach(c=>cul.appendChild(build(c.id)));cg.appendChild(cul);sub.appendChild(cg)}
+      else chats.forEach(c=>sub.appendChild(build(c.id)));
+      if(chats.length&&rest.length){const sep=document.createElement('li');sep.className='msep';sub.appendChild(sep)}
+      rest.forEach(c=>sub.appendChild(build(c.id)));
+      li.appendChild(sub);
+    }
+    ul.appendChild(li);
   }else ul.appendChild(build('main'));
+  return {ul,fold};
+}
+function renderMap(){
+  const tree=$('#tree');
+  const {ul,fold}=buildBranchTree();
   tree.replaceChildren(ul);fillBrList();renderBranchesPop();invalidate('badges');
   const nh=Object.values(state.conv.threads).filter(t=>t.hidden).length;
   if(nh){const b=document.createElement('button');b.className='showhid';b.dataset.showhid='1';b.textContent=state.conv.ui.showHidden?'Hide the hidden branches again':`Show ${nh} hidden branch${nh>1?'es':''}`;tree.appendChild(b)}
@@ -216,20 +263,12 @@ function renderBranchesPop(resetSel){
   const nThreads=Object.keys(state.conv.threads).length,canSort=nThreads>2;
   const sWrap=$('#brPalSort'),sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
   if(sWrap){sWrap.style.display=canSort?'':'none';updateSortLabels(sb,sd)}
-  const ul=document.createElement('ul');
+  let ul;
   if(!q){
-    const build=tid=>mapNode(tid,{lite:true});
-    if(state.conv.doc){
-      const li=document.createElement('li'),n=document.createElement('div');
-      n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';n.title='Show the document';
-      n.innerHTML=`<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>`;n.querySelector('.mt').textContent=state.conv.doc.name;
-      li.appendChild(n);
-      const kids=sortBranches(kidsOf('doc'),'doc');
-      if(kids.length){const sub=document.createElement('ul');kids.forEach(c=>sub.appendChild(build(c.id)));li.appendChild(sub)}
-      ul.appendChild(li);
-    }else ul.appendChild(build('main'));
+    ul=buildBranchTree().ul;
   }else{
-    const matches=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')).toLowerCase().includes(q);
+    ul=document.createElement('ul');
+    const matches=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')+' '+threadModel(t.id)).toLowerCase().includes(q);
     const ordered=[];
     const walk=(tid)=>{
       if(tid==='doc'){
@@ -256,9 +295,11 @@ function renderBranchesPop(resetSel){
   $('#brPalFoot').textContent=`${total} branch${total===1?'':'es'}`;
   const rows=brPalRows();
   if(resetSel){
+    const cp=app.curPane&&app.curPane();
+    const cpi=cp&&cp!=='doc'?rows.findIndex(r=>r.dataset.map===cp):-1;
     const ci=rows.findIndex(r=>r.classList.contains('cur'));
     const bi=rows.findIndex(r=>r.dataset.map&&r.dataset.map!=='main');
-    brPalIdx=ci>=0?ci:bi>=0?bi:0;
+    brPalIdx=cpi>=0?cpi:ci>=0?ci:bi>=0?bi:0;
   }
   paintBrPalSel(!!resetSel);
 }

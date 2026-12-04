@@ -53,9 +53,9 @@ async def main():
         check('it opens beside, asking the same question with the model selected now', await alts.count() == 1 and await qtexts(alts.first) == ['Q1 what is a tide?'] and 'ANSWER(claude-opus-5-5) to Q1' in await alts.first.locator('.msg.assistant').inner_text())
         check('…and sees only what the original saw: no later messages, no side-question prefix', pg and (await pg.evaluate('window.__calls.at(-1)')) == ['Q1 what is a tide?'], await pg.evaluate('window.__calls.at(-1)'))
         check('nothing in the main thread changed', await qtexts(main) == ['Q1 what is a tide?', 'Q2 and neap tides?'] and 'claude-haiku-5-5' in await r1.inner_text())
-        chip = main.locator('.msg.user').first.locator('.vchip')
-        check('the question says it has 2 versions', await chip.count() == 1 and '2 versions' in await chip.inner_text())
-        check('…and so does the version’s own question', '2 versions' in await alts.first.locator('.msg.user .vchip').inner_text())
+        bar = main.locator('.msg.user').first.locator('.vbar')
+        check('the question shows 1/2 in main', await bar.count() == 1 and '1/2' in await bar.inner_text(), await bar.inner_text() if await bar.count() else '')
+        check('…and 2/2 in the version pane (definitive order)', '2/2' in await alts.first.locator('.msg.user .vbar').inner_text())
         check('the version is labeled as one, with “Use this version”', 'another version' in await alts.first.locator('.ph-origin').inner_text() and await alts.first.locator('[data-usev]').count() == 1)
         check('it isn’t shown as a side-question chip on the reply before it', await main.locator('.bchip').count() == 0)
 
@@ -64,13 +64,14 @@ async def main():
         hint = await main.locator('.uedit .hint').inner_text()
         check('editing an earlier question says it goes in a new branch', 'new branch' in hint, hint)
         await main.locator('.uedit textarea').fill('Q1b why are there two tides a day?'); await answered(pg, main.locator('.uedit textarea').press('Enter'))
-        check('…and it does: a third version, main untouched', await alts.count() == 2 and await qtexts(main) == ['Q1 what is a tide?', 'Q2 and neap tides?'] and '3 versions' in await chip.inner_text())
+        check('…and it does: a third version, main untouched', await alts.count() == 2 and await qtexts(main) == ['Q1 what is a tide?', 'Q2 and neap tides?'] and '1/3' in await bar.inner_text())
         vb = pg.locator('.pane', has=pg.locator('.msg.user .body', has_text='Q1b'))
         vb_tid = await vb.get_attribute('data-tid')
 
         # use the edited version
         await vb.locator('[data-usev]').click(); await frames(pg)
         check('“Use this version”: the main thread now goes on with it', await qtexts(main) == ['Q1b why are there two tides a day?'], await qtexts(main))
+        check('…and carries its model into main', (await pg.evaluate('__digress.conv.llm && __digress.conv.llm[0]')) == 'claude-opus-5-5', await pg.evaluate('__digress.conv.llm'))
         check('…and the old conversation moved into that pane, nothing lost', await qtexts(pg.locator(f'.pane[data-tid={vb_tid}]')) == ['Q1 what is a tide?', 'Q2 and neap tides?'])
         check('…the conversation title follows the question in use', (await pg.locator('#cTitle').inner_text()).strip() == 'Q1b why are there two tides a day?')
         await page_saved(pg); s = await saved(); check('…and the saved conversation is well formed', not s['bad'], s['bad'])
@@ -79,18 +80,19 @@ async def main():
         await pg.locator(f'.pane[data-tid={vb_tid}] [data-usev]').click(); await frames(pg)
         check('using the other one swaps back', await qtexts(main) == ['Q1 what is a tide?', 'Q2 and neap tides?'] and await qtexts(pg.locator(f'.pane[data-tid={vb_tid}]')) == ['Q1b why are there two tides a day?', 'Q3 follow-up'])
 
-        # hide a version from the tree
-        row = pg.locator(f'.mnode[data-map="{vb_tid}"]'); await row.hover(); await row.locator('[data-hideb]').click(); await frames(pg)
-        check('a hidden branch leaves the tree, with a way to show it', await pg.locator(f'.mnode[data-map="{vb_tid}"]').count() == 0 and 'Show 1 hidden branch' in await pg.locator('.showhid').inner_text())
-        check('…the question still counts it among its versions', '3 versions' in await chip.inner_text())
+        # expand +2 takes in the sidebar and hide a version from the tree
+        await pg.locator('#tree .mnode[data-map=main] .malt-pill').click(); await frames(pg)
+        row = pg.locator(f'#tree .mnode[data-map="{vb_tid}"]'); await row.hover(); await row.locator('[data-hideb]').click(); await frames(pg)
+        check('a hidden branch leaves the tree, with a way to show it', await pg.locator(f'#tree .mnode[data-map="{vb_tid}"]').count() == 0 and 'Show 1 hidden branch' in await pg.locator('.showhid').inner_text())
+        check('…the question still counts it among its versions', '1/3' in await bar.inner_text())
         await pg.locator('.showhid').click(); await frames(pg)
-        check('“show hidden” brings it back', await pg.locator(f'.mnode[data-map="{vb_tid}"]').count() == 1)
+        check('“show hidden” brings it back', await pg.locator(f'#tree .mnode[data-map="{vb_tid}"]').count() == 1)
 
         await pg.screenshot(path=OUT + '/versions.png')
         await page_saved(pg, layout=True)   # saves are debounced
         await pg.reload(); await booted(pg)
-        got = [await qtexts(pg.locator('.pane[data-tid=main]')), await pg.locator('.pane[data-tid=main] .msg.user').first.locator('.vchip').all_inner_texts()]
-        check('after a reload it all stays', got[0] == ['Q1 what is a tide?', 'Q2 and neap tides?'] and '3 versions' in ''.join(got[1]), got)
+        got = [await qtexts(pg.locator('.pane[data-tid=main]')), await pg.locator('.pane[data-tid=main] .msg.user').first.locator('.vbar').all_inner_texts()]
+        check('after a reload it all stays', got[0] == ['Q1 what is a tide?', 'Q2 and neap tides?'] and '1/3' in ''.join(got[1]), got)
         s = await saved(); check('the saved conversation is well formed', not s['bad'], s['bad'])
 
         # on the canvas: the version's card says what it is and has “Use this version” too
@@ -103,6 +105,11 @@ async def main():
         await card.locator('[data-usev]').click(); await frames(pg)
         check('…and its “Use this version” swaps it in', await pg.evaluate(mainq) == ['Q1b why are there two tides a day?', 'Q3 follow-up'], await pg.evaluate(mainq))
         check('…the canvas stays, and the old one is offered for deleting', await pg.evaluate("__digress.conv.ui.view") == 'canvas' and 'Delete the old version' in await pg.locator('#toast').inner_text())
+        # 3D canvas toggle turns on cleanly and Lock in 2D tears down cleanly
+        await pg.click('#z3d'); await frames(pg, 2)
+        check('3D canvas activates with Z-layers and 3D rods', await pg.locator('#cv.cv3d').count() == 1 and await pg.locator('#cv3dBar .cv3d-l').count() >= 2 and await pg.locator('#world .edge3d').count() >= 1)
+        await pg.click('#z3dLock'); await frames(pg, 2)
+        check('Lock in 2D cleans up all 3D state', await pg.locator('#cv.cv3d').count() == 0 and await pg.locator('#world .edge3d').count() == 0 and await pg.locator('#cv3dBar').is_hidden())
         await page_saved(pg); s = await saved(); check('…and the saved conversation is well formed', not s['bad'], s['bad'])
         check('no page errors', not errs, errs[:3])
         await b.close()

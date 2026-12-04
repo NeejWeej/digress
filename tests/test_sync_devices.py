@@ -52,9 +52,9 @@ async def main():
         check('Concurrent from A' in users and 'Concurrent from B' in users, 'both devices’ questions are kept', users)
         check(main_q[-1] == 'Concurrent from A' and any(d['msgs'][d['order'][t['id']][0]]['content'] == 'Concurrent from B' for t in alts),
               'A’s (saved first) goes on in the main thread; B’s is another version from the same point', [main_q[-2:], alts])
-        check(await B.locator('.vchip').count() >= 1, 'B shows the versions chip on its question')
-        await back(A, "()=>!!document.querySelector('.pane[data-tid=main] .vchip')")
-        check(await A.locator('.pane[data-tid="main"] .vchip').count() >= 1, 'A sees it too once it catches up')
+        check(await B.locator('.vbar').count() >= 1, 'B shows the versions switcher on its question')
+        await back(A, "()=>!!document.querySelector('.pane[data-tid=main] .vbar')")
+        check(await A.locator('.pane[data-tid="main"] .vbar').count() >= 1, 'A sees it too once it catches up')
         await B.screenshot(path=OUT + '/sync_versions.png')
 
         # deleted on one device while the other has it open: the other's new question is kept, as a copy

@@ -55,17 +55,29 @@ export function createPanes() {
   const toast = (...a) => app.toast(...a);
   const updateDocHeader = (...a) => app.updateDocHeader(...a);
   const versionAfter = (...a) => app.versionAfter(...a);
+  const versionPills = (...a) => app.versionPills(...a);
   const versionWhere = (...a) => app.versionWhere(...a);
   const versionsOf = (...a) => app.versionsOf(...a);
 /* ---------- message elements ---------- */
+function versionBarHtml(m){
+  const pills=versionPills(m.id);if(pills.length<2)return '';
+  const n=pills.length,idx=Math.max(0,pills.findIndex(p=>p.active));
+  const cur=pills[idx],prev=pills[(idx-1+n)%n],next=pills[(idx+1)%n];
+  const tip=pills.map((p,i)=>`${i+1}/${n}: ${p.label}${p.active?' (current)':''}`).join('\n');
+  return `<div class="vbar" role="group" aria-label="Switch version">`+
+    `<button type="button" class="varr" data-vpick="${esc(m.thread)}|${esc(prev.tid)}" title="Previous version (${esc(prev.label)})">${ic('back')}</button>`+
+    `<span class="vinfo" title="${esc(tip)}"><b>${idx+1}/${n}</b>${cur.label?` · <span>${esc(cur.label)}</span>`:''}</span>`+
+    `<button type="button" class="varr vnext" data-vpick="${esc(m.thread)}|${esc(next.tid)}" title="Next version (${esc(next.label)})">${ic('back')}</button>`+
+    `<button type="button" class="vsplit" data-vers="${esc(m.id)}" title="Open all ${n} versions side by side">${ic('cols')}</button></div>`;
+}
 function anchorsKey(m){return branchesOn(m.id).map(t=>t.id+t.title+(t.resolved?'r':'')+(hiddenNow(t.id)?'h':'')).join(',')}
-function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${m.role==='user'?editKeep(m.id)+versionsOf(m.id).length:m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
+function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
-  if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vs=versionsOf(m.id);
-    if(eb!=='busy'||vs.length>1)el.insertAdjacentHTML('beforeend',`<div class="uact${vs.length>1?' has-v':''}">${vs.length>1?`<button class="vchip" data-vers="${esc(m.id)}" title="This question was asked more than once from here. Open the other versions side by side.">${ic('versions')}${vs.length} versions</button>`:''}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
+  if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m);
+    if(eb!=='busy'||vbar)el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
   else if(m.role==='note'){
     const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
@@ -1178,7 +1190,7 @@ function wires(){
       const M=8,x0=Math.max(Math.min(...xs)-M,-M),x1=Math.min(Math.max(...xs)+M,innerWidth+M),y0=Math.max(Math.min(ay,by)-M,-M),y1=Math.min(Math.max(ay,by)+M,innerHeight+M);
       mask=wireMask(w,tid,{x:x0-st.left,y:y0-st.top,w:Math.max(0,x1-x0),h:Math.max(0,y1-y0)},over)}
     else wireMask(w,tid,null,[]);
-    setAttrs(w.path,{d,stroke:c,opacity:op,'stroke-dasharray':off?'4 4':null,mask,'data-crossing':mask?over.length:null});
+    setAttrs(w.path,{d,stroke:c,opacity:op,'stroke-dasharray':off?'4 4':(t.alt?'6 4':null),mask,'data-crossing':mask?over.length:null});
     setAttrs(w.a,{cx:ax-st.left,cy:ay-st.top,fill:c,opacity:op});setAttrs(w.b,{cx:bx-st.left,cy:by-st.top,fill:c});
     drawn.push(w.g);
   }
@@ -1190,6 +1202,6 @@ function wires(){
 
 
   return {
-    msgKey, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

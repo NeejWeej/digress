@@ -7,7 +7,7 @@ import {
 } from './context.js';
 import { runId } from './connectors.js';
 import {
-  state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv,
+  state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv, modelLabel,
   $, ic, rid, qid, T, takeawaySource, color, isDesc, branchesOn, hiddenNow, isCollapsed, noteBranch, folderSources,
   } from './state.js';
 import { imageBlob, blobB64, storeImages } from './media.js';
@@ -318,22 +318,112 @@ async function newVersion(qid,text){
   await docReady();
   await generate(am,buildContext(x.id,am.id),x.id);
 }
-function useVersion(tid){
+// Helper classifiers for alt threads & inline version pills
+const normPrompt = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+function isDocMainAlt(t){return !!(state.conv&&state.conv.doc&&t&&t.alt&&t.parent==='main'&&t.anchorMsg==='START')}
+function threadModel(tid){
+  const ord=state.conv&&state.conv.order&&state.conv.order[tid]||[];
+  for(let i=ord.length-1;i>=0;i--){const m=state.conv.msgs[ord[i]];if(m&&m.role==='assistant'&&m.model)return modelLabel(m.model)}
+  return '';
+}
+function convHasMultiModels(){
+  if(!state.conv)return false;
+  const seen=new Set();
+  for(const m of Object.values(state.conv.msgs||{})){
+    if(m&&m.role==='assistant'&&m.model){seen.add(m.model);if(seen.size>1)return true}
+  }
+  return false;
+}
+function turnNum(parentTid,anchorMsg){
+  if(!anchorMsg||anchorMsg==='START')return 0;
+  const ord=state.conv&&state.conv.order&&state.conv.order[parentTid]||[];
+  const idx=ord.indexOf(anchorMsg);if(idx<0)return 0;
+  let n=0;for(let i=0;i<=idx;i++){const m=state.conv.msgs[ord[i]];if(m&&m.role==='user')n++}
+  return n;
+}
+function altKind(t){
+  if(!t||!t.alt)return '';
+  if(isDocMainAlt(t))return 'main-alt';
+  if(joinable(t))return 'moved';
+  const ord=state.conv.order[t.id]||[],q=ord[0]&&state.conv.msgs[ord[0]];
+  const pord=state.conv.order[t.parent]||[],pi=t.anchorMsg==='START'?0:pord.indexOf(t.anchorMsg)+1;
+  const pq=pi>=0&&pord[pi]&&state.conv.msgs[pord[pi]];
+  if(q&&pq&&q.role==='user'&&pq.role==='user'&&normPrompt(q.content)===normPrompt(pq.content))return 'retry';
+  return 'fork';
+}
+function replyModelAfter(tid,qid){
+  const ord=state.conv.order[tid]||[],i=ord.indexOf(qid);
+  if(i>=0&&ord[i+1]){const a=state.conv.msgs[ord[i+1]];if(a&&a.role==='assistant')return a.model?modelLabel(a.model):(a.pending?'Writing…':'')}
+  return '';
+}
+function versionPills(qid){
+  const q=state.conv.msgs[qid];if(!q||q.role!=='user')return [];
+  const vs=versionsOf(qid);if(vs.length<2)return [];
+  const curText=normPrompt(q.content);
+  const raw=vs.map(v=>{
+    const vq=state.conv.msgs[v.qid];
+    const txt=normPrompt(vq&&vq.content);
+    const mod=replyModelAfter(v.tid,v.qid)||threadModel(v.tid);
+    const same=txt===curText;
+    const ts=(vq&&vq.ts)||0;
+    return {tid:v.tid,qid:v.qid,active:v.tid===q.thread,same,mod,txt,ts};
+  });
+  // Definitive chronological order (independent of which pane you're viewing) so 1/N, 2/N... always agree side by side
+  raw.sort((a,b)=>(a.ts-b.ts)||String(a.qid).localeCompare(String(b.qid)));
+  const modCounts=new Map();
+  for(const r of raw)if(r.mod)modCounts.set(r.mod,(modCounts.get(r.mod)||0)+1);
+  const modSeen=new Map();
+  return raw.map((r,idx)=>{
+    let label='';
+    if(r.same){
+      const base=r.mod||`Take ${idx+1}`;
+      if(r.mod&&(modCounts.get(r.mod)||0)>1){const n=(modSeen.get(r.mod)||0)+1;modSeen.set(r.mod,n);label=`${base} #${n}`}
+      else label=base;
+    }else{
+      label=`“${trunc(r.txt||'Other question',24)}”`;
+    }
+    const title=r.active?'Currently shown here':(r.same?`Switch to ${label}’s answer`:`Switch to “${trunc(r.txt,80)}”${r.mod?' ('+r.mod+')':''}`);
+    return {tid:r.tid,qid:r.qid,active:r.active,label,same:r.same,title};
+  });
+}
+function switchVersion(fromTid,toTid){
+  if(!fromTid||!toTid||fromTid===toTid)return;
+  const ft=T(fromTid),tt=T(toTid);if(!ft||!tt)return;
+  if(tt.alt&&tt.parent===fromTid){useVersion(toTid,{quiet:true});return}
+  if(ft.alt&&ft.parent===toTid){useVersion(fromTid,{quiet:true});return}
+  if(state.conv.ui.view==='canvas'){focusCard(toTid);return}
+  openThread(toTid,tt.parent);invalidate('map');save();
+}
+function inferredLlm(tid,fromIdx=0){
+  const own=tid==='main'?state.conv.llm:(T(tid)&&T(tid).llm);
+  if(Array.isArray(own)&&own[0])return [...own];
+  const ord=state.conv.order[tid]||[];
+  for(let i=ord.length-1;i>=fromIdx;i--){const m=state.conv.msgs[ord[i]];if(m&&m.role==='assistant'&&m.model)return [m.model,m.effort||'']}
+  return null;
+}
+function setThreadLlm(tid,val){
+  const next=Array.isArray(val)&&val[0]?[...val]:null;
+  if(tid==='main'){if(next)state.conv.llm=next;else delete state.conv.llm}
+  else if(T(tid)){if(next)T(tid).llm=next;else delete T(tid).llm}
+}
+function useVersion(tid,o={}){
   const t=T(tid);if(!t||!t.alt)return;
   if(joinable(t))return moveBack(tid);   // nothing on the parent's side to trade: swapping would leave an empty version
   if(streaming.has(tid)||streaming.has(t.parent)){toast('Wait for the reply to finish');return}
   const firstQ=(id)=>state.conv.order[id].find(x=>state.conv.msgs[x].role==='user');
   const oldFirst=t.parent==='main'?firstQ('main'):null;
+  const pOrd=state.conv.order[t.parent]||[],cutIdx=t.anchorMsg==='START'?0:pOrd.indexOf(t.anchorMsg)+1;
+  const pLlm=inferredLlm(t.parent,Math.max(0,cutIdx)),aLlm=inferredLlm(tid,0);
   let changed;try{changed=ThreadOps.swap(state.conv,[...app.CARDS.values()],tid)}catch(e){toast(e.message);return}
   for(const c of changed)putCard(c);
+  if(aLlm||pLlm){setThreadLlm(t.parent,aLlm);setThreadLlm(tid,pLlm)}
   // a title that came from the first question follows the version now in use
   if(t.parent==='main'&&!state.conv.titleKept&&oldFirst&&state.conv.title===trunc(state.conv.msgs[oldFirst].content||'Question about an image',120)){const q=state.conv.msgs[firstQ('main')];state.conv.title=trunc(q.content||'Question about an image',120);invalidate('title')}
-  const newQ=state.conv.msgs[state.conv.order[tid][0]];if(newQ&&newQ.role==='user')t.title='↻ '+trunc(newQ.content||'Another version',46);
+  const newQ=state.conv.msgs[state.conv.order[tid][0]];if(newQ&&newQ.role==='user')t.title=(isDocMainAlt(t)?'':'↻ ')+trunc(newQ.content||'Another version',46);
   for(const id of [t.parent,tid])for(const m of state.conv.order[id])state.conv.msgs[m].ver++;
-  refreshAll();if(state.conv.ui.view==='canvas')focusCard(t.parent);else revealPane(t.parent);
-  setStatus('Now using this version; the other one is in “'+t.title+'”');
-  // the old version is now that branch: one click to drop it (the usual delete, which asks about its cards)
-  toast('Now using this version. The old one is in its own branch.',{label:'Delete the old version',fn:()=>{if(T(tid))confirmDeleteBranch(tid)}});
+  refreshAll();applyConvLlm();if(state.conv.ui.view==='canvas')focusCard(t.parent);else revealPane(t.parent);
+  setStatus('Switched version; previous one kept in “'+t.title+'”');
+  if(!o.quiet)toast('Now using this version. The old one is in its own branch.',{label:'Delete the old version',fn:()=>{if(T(tid))confirmDeleteBranch(tid)}});
 }
 async function redo(mid){
   const why=redoKeep(mid);
@@ -352,7 +442,8 @@ async function startMainOver(){
   const ord=state.conv.order.main;if(!ord.length)return;
   if(streaming.size){toast('Wait for the reply to finish');return}
   const first=ord.find(id=>state.conv.msgs[id].role==='user'),fq=first?state.conv.msgs[first].content:'';
-  const fresh={id:'t'+rid(),created:Date.now(),colorIdx:state.conv.nextColor++,anchorText:'',title:fq?'Earlier main · '+trunc(fq,40):'Earlier main thread'};
+  const prevLlm=inferredLlm('main',0);
+  const fresh={id:'t'+rid(),created:Date.now(),colorIdx:state.conv.nextColor++,anchorText:'',title:fq?'Earlier main · '+trunc(fq,40):'Earlier main thread',...(prevLlm?{llm:prevLlm}:{})};
   let changed;try{changed=ThreadOps.split(state.conv,[...app.CARDS.values()],'main',ord[0],fresh)}catch(e){toast(e.message);return}
   for(const c of changed)putCard(c);
   const oldTitle=state.conv.title,named=!state.conv.titleKept&&first&&state.conv.title===trunc(fq||'Question about an image',120);
@@ -409,11 +500,12 @@ function dropJoined(tid,parent){
 function moveBack(tid){
   const t=T(tid);if(!joinable(t))return;
   if(streaming.has(tid)||streaming.has(t.parent)){toast('Wait for the reply to finish');return}
-  const keep={...t},ids=[...state.conv.order[tid]],parent=t.parent,pn=parent==='main'?'the main thread':'“'+T(parent).title+'”';
+  const keep={...t},ids=[...state.conv.order[tid]],parent=t.parent,pn=parent==='main'?'the main thread':'“'+T(parent).title+'”',aLlm=inferredLlm(tid,0);
   let changed;try{changed=ThreadOps.join(state.conv,[...app.CARDS.values()],tid)}catch(e){toast(e.message);return}
   for(const c of changed)putCard(c);
+  if(aLlm)setThreadLlm(parent,aLlm);
   for(const m of ids)state.conv.msgs[m].ver++;
-  dropJoined(tid,parent);refreshAll();invalidate('conv-list');if(state.conv.ui.view==='canvas')focusCard(parent);else revealPane(parent);
+  dropJoined(tid,parent);refreshAll();applyConvLlm();invalidate('conv-list');if(state.conv.ui.view==='canvas')focusCard(parent);else revealPane(parent);
   if(!ids.length){toast('Removed the empty branch.');return}
   toast(`Moved back into ${pn}.`,{label:'Undo',fn:()=>{
     const o=state.conv.order[parent]||[];
@@ -871,6 +963,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }
