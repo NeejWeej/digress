@@ -126,6 +126,26 @@ async def main():
         await pg.mouse.up(); await frames(pg)
         check('Rows: held at the bottom edge, the last pane keeps growing', h2 > h1 + 200, [h0, h1, h2])
         check('…and the column scrolls along', st > 0, st)
+
+        # Regression: filler pane (flex: 1 0 360px while rendered wider at the right edge) must not jump or auto-scroll
+        # when its edge handle is held without moving, or dragged inward inside EDGE_ZONE.
+        await pg.locator('#viewSeg [data-v=cols]').click(); await frames(pg)
+        await pg.evaluate(f"(()=>{{__digress.conv.ui.sizes={{main:360,'{br}':360}};const b=document.querySelector('#panes');b.scrollLeft=0;document.querySelector('.pane[data-tid=main]').style.flex='0 0 360px';document.querySelector('.pane[data-tid=\"{br}\"]').style.flex='1 0 360px'}})()")
+        await frames(pg)
+        w_fill = (await size(br))[0]; sl_fill = (await scroll())[0]
+        r = await gut.bounding_box(); gx, gy = r['x'] + r['width'] / 2, r['y'] + 200
+        await pg.mouse.move(gx, gy); await pg.mouse.down()
+        await pg.wait_for_timeout(600)
+        w_hold = (await size(br))[0]; sl_hold = (await scroll())[0]
+        check('holding the right-edge handle of a filler pane without moving does not jump or scroll off-screen',
+              abs(w_hold - w_fill) < 2 and abs(sl_hold - sl_fill) < 2, [w_fill, w_hold, sl_fill, sl_hold])
+        # dragging slowly inward inside EDGE_ZONE shrinks smoothly without edge-grow fighting back
+        await pg.mouse.move(gx - 20, gy, steps=4); await pg.wait_for_timeout(500)
+        w_in = (await size(br))[0]; sl_in = (await scroll())[0]
+        await pg.mouse.up(); await frames(pg)
+        check('dragging inward inside EDGE_ZONE shrinks cleanly without edge-grow fighting back',
+              w_in < w_fill - 10 and abs(sl_in - sl_fill) < 2, [w_fill, w_in, sl_fill, sl_in])
+
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

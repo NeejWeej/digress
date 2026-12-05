@@ -954,7 +954,8 @@ function layout(){
   resetThreadIdx();
   const wrap=$('#panes'),ui=state.conv.ui;
   const scrollL=wrap.scrollLeft,scrollT=wrap.scrollTop;
-  wrap.className='panes '+ui.layout;
+  const keepResizing=wrap.classList.contains('resizing'),keepReordering=wrap.classList.contains('reordering');
+  wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
   const seq=[],fresh=[],expanded=[];
   const inDock=docInDock(),dEl=paneEls.get('doc');
@@ -1098,11 +1099,12 @@ function snapTag(on,x,y,cols){
 function startDrag(e,g){
   const tg=gutTarget(g);if(!tg)return;const {tid,el,sign}=tg;
   const cols=state.conv.ui.layout==='cols';const r=el.getBoundingClientRect();
-  drag={tid,el,cols,sign,start:cols?e.clientX:e.clientY,size:cols?r.width:r.height,g,at:cols?e.clientX:e.clientY,raf:0,t:0};g.classList.add('drag');(()=>{try{g.setPointerCapture(e.pointerId)}catch(_){}})();
+  const initSize=cols?r.width:r.height;
+  drag={tid,el,cols,sign,start:cols?e.clientX:e.clientY,size:initSize,cur:initSize,g,at:cols?e.clientX:e.clientY,raf:0,t:0};g.classList.add('drag');(()=>{try{g.setPointerCapture(e.pointerId)}catch(_){}})();
   drag.el.classList.add('sized');$('#panes').classList.add('resizing');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
   const d0=drag,box=$('#panes');
   const raw=()=>Math.max(min,d0.size+(d0.at-d0.start)*d0.sign);   // where the pointer puts the handle
-  const set=s=>{d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);wiresSoon();return s};
+  const set=s=>{d0.cur=s;d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);wiresSoon();return s};
   const edgeDist=()=>{const b=box.getBoundingClientRect();return (d0.cols?Math.min(b.right,innerWidth):Math.min(b.bottom,innerHeight))-d0.at};
   // the size at which the pane fills the panes area (less its padding and this handle)
   const fit=()=>{const cs=getComputedStyle(box);return d0.cols?box.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-g.offsetWidth:box.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)-g.offsetHeight};
@@ -1110,6 +1112,7 @@ function startDrag(e,g){
     snapTag(on,d0.cols?d0.at:d0.y,d0.cols?d0.y:d0.at,d0.cols);if(on)try{navigator.vibrate&&navigator.vibrate(12)}catch(_){}};
   // the snap: armed (ready), stuck (the pointer position where it stopped, and when), prev (the last size from the pointer)
   d0.armed=true;d0.stuck=null;d0.prev=raw();
+  const stopEdge=()=>{if(d0.raf){cancelAnimationFrame(d0.raf);d0.raf=0}d0.t=0;d0.in=0;d0.go=0};
   const size=()=>{
     const r=raw(),f=fit();
     if(d0.stuck!=null){
@@ -1133,7 +1136,7 @@ function startDrag(e,g){
     if(!d0.go)d0.go=t;
     const dt=d0.t?Math.min(.05,(t-d0.t)/1000):1/60;d0.t=t;
     const grow=EDGE_GROW*Math.min(1,(EDGE_ZONE-dist)/EDGE_ZONE)*Math.min(1,.15+(t-d0.go)/EDGE_EASE)*dt;
-    const was=parseFloat(d0.el.style.flex.split(' ')[2])||raw();
+    const was=d0.cur;
     d0.start-=grow;const now=set(size());
     if(d0.stuck!=null)d0.start=d0.at-(now-d0.size);   // stopped at the snap: no overshoot kept for later
     // scroll by as much, kept as an exact number: Safari rounds scrollLeft to whole pixels, so += a fraction each frame
@@ -1143,9 +1146,14 @@ function startDrag(e,g){
   };
   const edge=()=>{if(!d0.raf&&d0.sign===1&&edgeDist()<EDGE_ZONE){d0.t=0;d0.in=0;d0.go=0;d0.raf=requestAnimationFrame(tick)}};
   d0.y=d0.cols?e.clientY:e.clientX;
-  g.onpointermove=ev=>{d0.at=d0.cols?ev.clientX:ev.clientY;d0.y=d0.cols?ev.clientY:ev.clientX;set(size());edge()};
-  g.onpointerup=g.onpointercancel=()=>{cancelAnimationFrame(d0.raf);d0.raf=0;mark(false);g.classList.remove('drag');$('#panes').classList.remove('resizing');g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;save()};
-  edge();
+  g.onpointermove=ev=>{
+    const nextAt=d0.cols?ev.clientX:ev.clientY,prevAt=d0.at;
+    d0.at=nextAt;d0.y=d0.cols?ev.clientY:ev.clientX;
+    set(size());
+    if(nextAt<prevAt-1)stopEdge();
+    else edge();
+  };
+  g.onpointerup=g.onpointercancel=()=>{stopEdge();mark(false);g.classList.remove('drag');$('#panes').classList.remove('resizing');g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;save()};
 }
 
 /* ---------- connector wires (pane view) ---------- */
