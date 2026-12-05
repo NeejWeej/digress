@@ -71,8 +71,8 @@ async def main():
         check('Cards chip hidden when there are no flashcards', 'cards' not in chips0, chips0)
         await pg.keyboard.press('Escape')
 
-        # Seed 4 cards: 1 due active (k_due), 2 future active (k_little, k_amdahl), 1 inbox (k_inbox)
-        await pg.evaluate("""async ({cid, tid}) => {
+        # Seed 4 cards in the fake server store and reload so loadCards() + markCardButtons() run with cards OFF
+        await pg.evaluate("""({cid, tid}) => {
           const now = Date.now();
           const mk = (id, o) => ({ id, conv: cid, convTitle: 'Queueing Notes', thread: tid, status: 'active', created: now, due: now + 86400000, fsrs: null, reviews: [], ...o });
           const cards = [
@@ -81,9 +81,25 @@ async def main():
             mk('k_due', { due: now - 60000, front: 'What is queueing utilization?', back: 'Fraction of time a server is busy (rho = lambda / mu).', where: 'Branch' }),
             mk('k_inbox', { status: 'inbox', due: null, front: 'What is tail latency?', back: 'High-percentile response time such as p99.', where: 'Branch' }),
           ];
-          const appMod = window.__digress;
-          for (const c of cards) appMod.cards.set(c.id, c);
+          for (const c of cards) localStorage.setItem('fakesrv:cards/' + c.id, JSON.stringify(c));
         }""", {'cid': cid, 'tid': tid})
+        await pg.reload()
+        await booted(pg)
+        await pg.wait_for_function("()=>__digress.cards.size===4")
+        await settle(pg, 200)
+        # Check ... menu when cards are OFF on a conversation that already has cards (e.g. imported)
+        await pg.locator(f'.pane[data-tid="{tid}"] [data-act=pmenu]').click()
+        br_off_btn = pg.locator(f'.pane[data-tid="{tid}"] [data-act=mkcards]')
+        check('branch ... menu shows existing cards even when flashcards are off',
+              await br_off_btn.is_visible() and 'This branch’s cards · 3' in await br_off_btn.inner_text(),
+              await br_off_btn.inner_text() if await br_off_btn.is_visible() else 'hidden')
+        await br_off_btn.click()
+        await pg.locator('#cardsModal.show').wait_for()
+        check('clicking branch cards while off opens that branch’s cards without drafting',
+              await pg.locator('#cardsModal .kbranch').count() == 1)
+        await pg.locator('#cardsModal [data-kact=close]').click()
+        await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
+
         # Turn on flashcards for this conversation via the UI (triggers syncCardsUI -> markCardButtons)
         await pg.locator('.pane[data-tid=main] [data-act=pmenu]').click()
         await pg.locator('.pane[data-tid=main] [data-act=cards]').click()

@@ -770,7 +770,7 @@ async function importDigressData(d,kind='file',linkId=null){
     for(const k of ['rev','ui','trashed','archived','pinned','folder','dropCards','cards'])delete c[k];
     const {tMap,mMap}=remapConvIds(c,(p)=>p+rid());
     c.id=id;c.title=typeof c.title==='string'&&c.title?c.title:'Shared conversation';c.created=+c.created||Date.now();c.updated=Date.now();c.nextColor=+c.nextColor||0;
-    for(const m of Object.values(c.msgs)){for(const f of [...app.LOCAL_MSG,'run','runFrom','runSourceIds'])delete m[f];for(const im of m.images||[])await restore(im)}
+    for(const m of Object.values(c.msgs)){if(m.content==null&&typeof m.text==='string'){m.content=m.text;delete m.text}for(const f of [...app.LOCAL_MSG,'run','runFrom','runSourceIds'])delete m[f];for(const im of m.images||[])await restore(im)}
     if(c.doc){
       if(typeof c.doc!=='object'){delete c.doc}
       else{

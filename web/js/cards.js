@@ -187,8 +187,10 @@ export function createCards() {
 
   function makeCardsFor(tid) {
     if (draftingT.get(dKey(tid))) return;
-    if (!lastReply(tid)) { toast('Ask something in this branch first'); return; }
     const conv = getConv();
+    const n = [...CARDS.values()].filter((c) => c.conv === conv.id && c.thread === tid).length;
+    if (!cardsOn()) { if (n) openCards(conv.id, null, tid); return; }
+    if (!lastReply(tid)) { toast('Ask something in this branch first'); return; }
     const done = conv.cards && conv.cards.done && conv.cards.done[tid];
     if (done === lastReply(tid)) { openCards(conv.id, null, tid); return; }
     queueDraft(tid, { src: 'made', since: done && conv.msgs[done] ? done : null });
@@ -197,6 +199,7 @@ export function createCards() {
   function markCardButtons() {
     const conv = getConv();
     if (!conv) return;
+    const on = cardsOn();
     const done = (conv.cards && conv.cards.done) || {};
     const mainEl = paneEls.get('main');
     const mainBtn = mainEl && mainEl.querySelector('[data-act=cards]');
@@ -211,8 +214,10 @@ export function createCards() {
       if (!b) continue;
       const busy = !!draftingT.get(dKey(tid));
       const n = [...CARDS.values()].filter((c) => c.conv === conv.id && c.thread === tid).length;
-      const fresh = lastReply(tid) && done[tid] === lastReply(tid);
+      const viewOnly = !on && n > 0;
+      const fresh = viewOnly || (lastReply(tid) && done[tid] === lastReply(tid));
       b.classList.toggle('busy', busy);
+      b.classList.toggle('hascards', n > 0);
       b.disabled = busy;
       // a row of the pane's ⋯ menu: its title and the line under it say what a click does now
       const sub = busy
