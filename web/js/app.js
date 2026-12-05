@@ -666,13 +666,15 @@ async function openConv(id,o={}){
     return;
   }
   let data=null;
+  const layoutP=io.layout?io.layout.get(id).catch(()=>null):null;
   try{
-    data=await io.store.get(id);
+    data=o.prefetched?await o.prefetched:await io.store.get(id);
   }catch(e){console.warn(e)}
   if(!data){toast('Couldn\'t open that conversation.');return}
   // this window's layout for it; the first time here, the one last used on another device or window
   if(io.layout){try{
-    const d=(await io.layout.get(id)).devices||{},key=await layoutKey();
+    const lay=await layoutP;
+    const d=(lay&&lay.devices)||{},key=await layoutKey();
     // none of this window's own: another window of this device as it is, or else the latest from another device, but
     // without what's sized for that screen (a desktop's 800px panes are wider than a phone)
     const pick=d[key]?[key,d[key]]:Object.entries(d).sort((a,b)=>(b[1].at||0)-(a[1].at||0)).sort((a,b)=>(b[0].startsWith(DEVICE)?1:0)-(a[0].startsWith(DEVICE)?1:0))[0];
@@ -754,10 +756,10 @@ function setStatus(s){const el=$('#status');el.textContent=s;el.style.visibility
 clearTimeout(setStatus.t);setStatus.t=setTimeout(()=>el.textContent='',2500)}
 // toast(text) shows a note for 3 s; toast(text,{label,fn}) adds a button and stays 6 s (the button hides it)
 // act: one {label,fn} or a list of them, each a button after the message
-function toast(s,act){const el=$('#toast'),acts=act?[].concat(act):[];el.textContent=s;el.classList.toggle('act',acts.length>0);
+function toast(s,act,ms){const el=$('#toast'),acts=act?[].concat(act):[];el.textContent=s;el.classList.toggle('act',acts.length>0);
   for(const a of acts){const b=document.createElement('button');b.className='tact';b.textContent=a.label;
     b.onclick=()=>{el.classList.remove('show');clearTimeout(toast.t);a.fn()};el.append(' · ',b)}
-  el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),acts.length?6000:3000)}
+  el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),ms??(acts.length?6000:3000))}
 
 /* ---------- selection popover ---------- */
 const pop=$('#pop'),popIn=$('#popIn');
@@ -1776,16 +1778,37 @@ setConv(newConv());
 if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathReady();
 {const ta=paneEls.get('main')&&paneEls.get('main').querySelector('textarea');ta&&ta.focus()}
 
-if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(e=>console.warn('offline support unavailable',e));
+if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
+  const hadController=!!navigator.serviceWorker.controller;
+  let updateNotified=false;
+  const notifyUpdate=()=>{
+    if(!hadController||updateNotified)return;
+    updateNotified=true;
+    toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange',notifyUpdate);
+  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)notifyUpdate()}).catch(e=>console.warn('offline support unavailable',e));
+}
 io.ready=initConnectors().catch(e=>{console.warn('connector setup failed',e);noServer()});
-io.ready.then(async()=>{fillModelPicker();await loadList();await maybeOpenLatest();loadCards();guardBack()});
-async function maybeOpenLatest(){
+io.ready.then(async()=>{
+  try{
+    fillModelPicker();
+    const cardsP=loadCards();
+    const want=urlConv();
+    const prefetched=want&&io.store&&!hostedParts(location.hash)&&!parseShareHash(location.hash)?io.store.get(want).catch(()=>null):null;
+    await loadList();
+    await maybeOpenLatest(prefetched);
+    await cardsP;
+    guardBack();
+  }finally{window.__booted=true}
+});
+async function maybeOpenLatest(prefetched){
   const shareHash=(hostedParts(location.hash)||parseShareHash(location.hash))?location.hash:'';
   if(shareHash)try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
   try{
     if(!conv.order.main.length&&convList.length){
       const want=urlConv();
-      if(want&&convList.some(x=>x.id===want))await openConv(want);
+      if(want&&convList.some(x=>x.id===want))await openConv(want,{prefetched});
       else{
         if(want)toast('That conversation isn’t here (it may have been deleted), so here’s the latest.');
         const latest=convList.find(c=>!c.trashed);if(latest)await openConv(latest.id);

@@ -526,21 +526,45 @@ function submit(tid){
 /* Unsent text in a thread's message box: kept on this device (localStorage, never saved with the conversation or
    synced: a half-typed question belongs to the screen it was typed on), so a reload or another conversation in
    between doesn't lose it. One draft per conversation and thread, shared by the pane's composer and the canvas
-   card's box: typing in one fills in the other. Written straight through, read back fresh per key, so two windows
-   each typing in their own thread don't overwrite each other. Drafts untouched for DRAFT_DAYS are dropped. */
-const DRAFT_KEY='digress:drafts',DRAFT_DAYS=60;
+   card's box: typing in one fills in the other. Writes are debounced (250 ms idle, 1.25 s max-wait) and merged
+   into fresh localStorage on flush (plus immediately on clear, blur, tab hide, or pagehide), so two windows each
+   typing in their own thread don't overwrite each other. Drafts untouched for DRAFT_DAYS are dropped. */
+const DRAFT_KEY='digress:drafts',DRAFT_DAYS=60,DRAFT_DEBOUNCE_MS=250,DRAFT_MAX_WAIT_MS=1250;
+const pendingDrafts=new Map();
+let draftDebounceT=0,draftMaxT=0;
 function draftsRead(){try{const d=JSON.parse(localStorage.getItem(DRAFT_KEY)||'{}');return d&&typeof d==='object'?d:{}}catch(_){return {}}}
-function draftOf(tid,cid=state.conv&&state.conv.id){const d=cid&&draftsRead()[cid];return d&&d[tid]&&typeof d[tid].v==='string'?d[tid].v:''}
+function flushDrafts(){
+  clearTimeout(draftDebounceT);draftDebounceT=0;
+  clearTimeout(draftMaxT);draftMaxT=0;
+  if(!pendingDrafts.size)return;
+  const all=draftsRead(),cut=Date.now()-DRAFT_DAYS*864e5;
+  for(const c of Object.keys(all)){for(const t of Object.keys(all[c]||{}))if(!(all[c][t]&&all[c][t].at>cut))delete all[c][t];if(!Object.keys(all[c]||{}).length)delete all[c]}
+  for(const {cid,tid,v,at} of pendingDrafts.values()){
+    if(v.trim())(all[cid]=all[cid]||{})[tid]={v,at};
+    else if(all[cid]){delete all[cid][tid];if(!Object.keys(all[cid]).length)delete all[cid]}
+  }
+  pendingDrafts.clear();
+  try{localStorage.setItem(DRAFT_KEY,JSON.stringify(all))}catch(_){}
+}
+document.addEventListener('focusout',e=>{if(e.target&&e.target.matches&&e.target.matches('textarea'))flushDrafts()},true);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushDrafts()});
+window.addEventListener('pagehide',flushDrafts);
+function draftOf(tid,cid=state.conv&&state.conv.id){
+  if(!cid)return '';
+  const p=pendingDrafts.get(cid+'\0'+tid);
+  if(p)return p.v;
+  const d=draftsRead()[cid];return d&&d[tid]&&typeof d[tid].v==='string'?d[tid].v:'';
+}
 function draftBoxes(tid){const pe=paneEls.get(tid),c=document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`);return [pe&&pe.querySelector('.composer textarea'),c].filter(Boolean)}
 // set tid's draft to v (from: the box it was typed in, left alone); '' removes it
 function setDraft(tid,v,from){
   const cid=state.conv&&state.conv.id;if(!cid||!tid||tid==='doc')return;
   for(const ta of draftBoxes(tid))if(ta!==from&&ta.value!==v){ta.value=v;if(ta.closest('.cask'))app.autosizeCask(ta);else{autosize(ta);updateComposer(tid)}}
-  const all=draftsRead(),cut=Date.now()-DRAFT_DAYS*864e5;
-  for(const c of Object.keys(all)){for(const t of Object.keys(all[c]||{}))if(!(all[c][t]&&all[c][t].at>cut))delete all[c][t];if(!Object.keys(all[c]||{}).length)delete all[c]}
-  if(v.trim())(all[cid]=all[cid]||{})[tid]={v,at:Date.now()};
-  else if(all[cid]){delete all[cid][tid];if(!Object.keys(all[cid]).length)delete all[cid]}
-  try{localStorage.setItem(DRAFT_KEY,JSON.stringify(all))}catch(_){}
+  pendingDrafts.set(cid+'\0'+tid,{cid,tid,v,at:Date.now()});
+  if(!v.trim()){flushDrafts();return}
+  clearTimeout(draftDebounceT);
+  draftDebounceT=setTimeout(flushDrafts,DRAFT_DEBOUNCE_MS);
+  if(!draftMaxT)draftMaxT=setTimeout(flushDrafts,DRAFT_MAX_WAIT_MS);
 }
 function updateComposer(tid){
   const el=paneEls.get(tid);if(!el)return;const b=el.querySelector('.sendb');const s=streaming.has(tid);

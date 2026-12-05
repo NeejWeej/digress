@@ -6,7 +6,8 @@ import asyncio, base64, json, os, shutil, subprocess, sys, tempfile, time, urlli
 from playwright.async_api import async_playwright
 from common import OUT, launch_args, BOOT_WATCH, booted, soon, frames, poll, quiet
 
-CACHED = r"""async (asset) => { const c = await caches.open('digress-v1'), keys = new Set((await c.keys()).map(r => r.url));
+CACHED = r"""async (asset) => { const keys = new Set();
+  for (const name of await caches.keys()) { const c = await caches.open(name); for (const r of await c.keys()) keys.add(r.url); }
   const want = [new URL('./', location.href).href, location.origin + '/prompts.js', location.origin + '/threads.js', location.origin + '/api/files/' + asset,
     ...[...document.scripts].map(s => s.src).filter(u => /^https:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)\//.test(u))];
   return want.every(u => keys.has(u)) }"""   # the worker has kept the page, its scripts and the card's image
@@ -57,6 +58,16 @@ async def main():
             errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
             await pg.add_init_script(BOOT_WATCH); await pg.goto(base + '/'); await booted(pg)
+            # /sw.js injects a real BUILD hash + APP_ASSETS list and supports ETag 304
+            sw_res = await pg.evaluate("""async () => {
+              const r1 = await fetch('/sw.js');
+              const etag = r1.headers.get('etag') || '';
+              const txt = await r1.text();
+              const r2 = await fetch('/sw.js', { headers: { 'if-none-match': etag } });
+              return { status1: r1.status, status2: r2.status, etag, hasBuild: !txt.includes("const BUILD = 'dev';") && /const BUILD = "[a-f0-9]{12}";/.test(txt), hasAssets: txt.includes('"js/app.js"') };
+            }""")
+            check('/sw.js injects BUILD hash + APP_ASSETS and returns 304 on matching ETag',
+                  sw_res['status1'] == 200 and sw_res['status2'] == 304 and sw_res['hasBuild'] and sw_res['hasAssets'], sw_res)
             check('the service worker installs', await pg.evaluate("navigator.serviceWorker.ready.then(r=>!!r.active)"))
             await quiet(pg)   # WebKit reports a request cut off by a reload (the cards' images, fetched to keep offline) as a page error
             await pg.reload(); await booted(pg)   # now the page and its libraries go through the worker, which keeps them

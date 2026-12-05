@@ -143,6 +143,49 @@ async function sendStatic(req, res, file, contentType, headers = {}, transform =
   res.writeHead(200, { 'content-type': contentType, etag, 'content-length': st.size, ...headers });
   return createReadStream(file).pipe(res);
 }
+async function swBuildInfo() {
+  const webDir = path.join(ROOT, 'web');
+  const jsDir = path.join(webDir, 'js');
+  const jsFiles = (await fs.readdir(jsDir)).filter((f) => f.endsWith('.js')).sort();
+  const entries = [
+    ['./', path.join(webDir, 'index.html')],
+    ['styles.css', path.join(webDir, 'styles.css')],
+    ['prompts.js', path.join(webDir, 'prompts.js')],
+    ['threads.js', path.join(webDir, 'threads.js')],
+    ...jsFiles.map((f) => [`js/${f}`, path.join(jsDir, f)]),
+  ];
+  const swPath = path.join(webDir, 'sw.js');
+  const hash = crypto.createHash('sha256');
+  hash.update(DEV ? 'dev:' : 'prod:');
+  for (const [, fp] of [...entries, ['sw.js', swPath]]) {
+    const st = await fs.stat(fp);
+    hash.update(`${fp}:${st.size}:${Math.trunc(st.mtimeMs)}\n`);
+  }
+  const build = hash.digest('hex').slice(0, 12);
+  const assets = entries.map(([u]) => u);
+  return { build, assets, swPath };
+}
+async function sendSw(req, res) {
+  let info;
+  try { info = await swBuildInfo(); } catch { return fail(res, 404, 'Not found'); }
+  const etag = `W/"sw-${info.build}"`;
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+    return res.end();
+  }
+  let src = await fs.readFile(info.swPath, 'utf8');
+  src = src
+    .replace("const BUILD = 'dev';", `const BUILD = ${JSON.stringify(info.build)};`)
+    .replace('const APP_ASSETS = [];', `const APP_ASSETS = ${JSON.stringify(info.assets)};`);
+  const out = Buffer.from(src, 'utf8');
+  if (out.length >= 1024 && acceptsGzip(req)) {
+    const gz = await gzipAsync(out, { level: 1 });
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', etag, 'cache-control': 'no-cache', 'content-encoding': 'gzip', 'vary': 'accept-encoding', 'content-length': gz.length });
+    return res.end(gz);
+  }
+  res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', etag, 'cache-control': 'no-cache', 'content-length': out.length });
+  return res.end(out);
+}
 const fail = (res, status, error) => send(res, status, { error });
 
 // Past the limit the rest is read and thrown away, so the 413 reaches the page (destroying the socket at once
@@ -957,7 +1000,10 @@ async function route(req, res) {
   }
   // sw.js: the service worker that lets you review flashcards offline; prompts.js: what the page tells the
   // model; threads.js: how a conversation's threads fit together; js/*.js: client ES modules
-  if (req.method === 'GET' && ['/sw.js', '/prompts.js', '/threads.js', '/styles.css'].includes(url.pathname)) {
+  if (req.method === 'GET' && url.pathname === '/sw.js') {
+    return sendSw(req, res);
+  }
+  if (req.method === 'GET' && ['/prompts.js', '/threads.js', '/styles.css'].includes(url.pathname)) {
     const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
     return sendStatic(req, res, path.join(ROOT, 'web', url.pathname.slice(1)), type, { 'cache-control': 'no-cache' });
   }
