@@ -36,9 +36,13 @@ async def post_clip(pg, payload):
       window.postMessage({ digressClip: 1, id, payload }, location.origin);
     })""", payload)
 
-async def draft_in_store(pg, tid, cid=None):
-    d = await pg.evaluate(DRAFTS)
+async def draft_in_store(pg, tid, cid=None, expect=None):
     cid = cid or await pg.evaluate("__digress.conv.id")
+    if expect is not None:
+        await soon(pg, "({cid, tid, expect}) => { try { const d = JSON.parse(localStorage.getItem('digress:drafts') || '{}'); return ((d[cid] || {})[tid] || {}).v === expect; } catch { return false; } }", arg={'cid': cid, 'tid': tid, 'expect': expect})
+    else:
+        await pg.wait_for_timeout(320)
+    d = await pg.evaluate(DRAFTS)
     return ((d or {}).get(cid) or {}).get(tid, {}).get('v')
 
 async def view(pg, v):
