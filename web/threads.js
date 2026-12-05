@@ -11,6 +11,61 @@
 // a message sees, so tests/test_threads.py can run thousands of random operations and compare.
 //
 // Pure functions on a conversation object (and the flashcards list); no page globals. Loaded by index.html.
+//
+// Canonical data shapes (kept in code so agents/data-model.md doesn't duplicate field lists):
+//
+// @typedef {Object} Conv
+// @property {string} id
+// @property {string} title
+// @property {number} created
+// @property {number} updated
+// @property {number} rev
+// @property {Object<string, Thread>} threads   // 'main' is always the root (no parent)
+// @property {Object<string, Msg>} msgs
+// @property {Object<string, string[]>} order   // tid -> ordered message ids
+// @property {number} nextColor
+// @property {Object} [ui]                      // per-device layout (saved separately, stripped on export)
+// @property {{kind:string, name:string, assetId?:string, text?:string, source?:string, mark?:Array}} [doc]
+// @property {{on:boolean, auto?:boolean, suggest?:boolean, done?:Object<string,string>}} [cards]
+// @property {string} [folder]
+// @property {boolean} [pinned]
+// @property {boolean} [archived]
+// @property {number} [trashed]                 // ms timestamp when trashed; 0/absent otherwise
+// @property {Object} [views]                   // saved canvas views {vid:{name,cv,cam,at}}
+// @property {[string, string]} [llm]           // [modelId, effort]
+//
+// @typedef {Object} Thread
+// @property {string} id
+// @property {string} [parent]                  // parent thread id (absent on 'main')
+// @property {string} [anchorMsg]               // parent msg id, 'DOC', 'CLIP', or 'START'
+// @property {string} [anchorText]
+// @property {{s:number, e:number}} [anchorRange]
+// @property {number} [anchorPage]              // 0-based PDF page index
+// @property {{page:number, e:number, s?:number}} [anchorEnd]
+// @property {string} title
+// @property {number} colorIdx
+// @property {boolean} [resolved]
+// @property {boolean} [pinned]
+// @property {boolean} [hidden]
+// @property {boolean} [alt]                    // alternate version of a question/reply
+// @property {[string, string]} [llm]
+//
+// @typedef {Object} Msg
+// @property {string} id
+// @property {'user'|'assistant'|'note'} role   // 'note' = takeaway carried back from a branch
+// @property {string} thread                    // owning thread id
+// @property {string} content                   // message text (rendered for all roles)
+// @property {number} [ts]
+// @property {Array<{asset?:string, data?:string, type:string, w?:number, h?:number}>} [images]
+// @property {string} [fromThread]              // for role === 'note'
+// @property {string} [upTo]                    // last msg id seen when takeaway was made
+// @property {string} [model]
+// @property {string} [effort]
+// @property {Object} [usage]
+// @property {Object} [docSeen]
+// @property {Array} [reads]
+// @property {boolean} [cut]
+// @property {string} [error]
 
 const ThreadOps = (() => {
   const T = (c, id) => c.threads[id];

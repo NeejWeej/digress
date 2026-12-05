@@ -29,6 +29,7 @@ The client never calls the server directly. Everything goes through `io = {llm, 
 - **Modules call each other through `app`** (filled at the end of `web/js/app.js`), **and redraw each other through `invalidate('key')`** (`web/js/redraw.js`, synchronous on purpose). `tests/test_app_registry.py` catches a name or key nobody registered. `agents/layout.md`, `agents/ui.md`.
 - **Themes are CSS variables only**; no hard-coded colors, no `prefers-color-scheme`. `agents/ui.md`.
 - **The document pane is the pseudo-thread `'doc'`** and can be moved onto the canvas; never clone it. `agents/documents.md`, `agents/canvas.md`.
+- **Keep schemas in code, not prose.** `agents/*.md` captures invariants, traps, and pointers to code—never duplicate data-structure field lists by hand (canonical `Conv`/`Thread`/`Msg` shapes live in `web/threads.js`; storage in `server/db.mjs`). `tests/test_docs_sync.py` checks file paths, links, and backticked code symbols in `agents/*.md` so notes don't silently drift.
 - **Safari (WebKit) differs** (no scroll anchoring, scroll resets on hidden elements, …); a test that passes in Chromium can pass for the wrong reason. `agents/testing.md`.
 
 ## Index of `agents/`
