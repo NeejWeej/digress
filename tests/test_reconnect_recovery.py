@@ -44,6 +44,7 @@ async def main():
             await ticks(A, 2)
             run_id = await A.evaluate(f"({LAST_MAIN}).run")
             await A.context.set_offline(True)
+            await A.evaluate("window.dispatchEvent(new Event('offline'))")
             # Client should show calm "Waiting for connection" status, not a red error
             waiting = await soon(A, """()=>{
               const el=document.querySelector('.pane[data-tid=main] .msg.assistant:last-of-type .body');
@@ -64,40 +65,48 @@ async def main():
             check(len(s.convs()) == 1, '…and creates no conflict copy', list(s.convs().keys()))
 
             # 2. POST /api/chat returning 409 ("That reply is already running.") attaches seamlessly
-            hit409 = {'done': False}
-            async def intercept_409(route):
-                if route.request.method == 'POST' and route.request.url.endswith('/api/chat') and not hit409['done']:
-                    hit409['done'] = True
-                    body = json.loads(route.request.post_data)
-                    # Start the run on the real server, then reply 409 to the browser as if a duplicate POST raced
-                    st, _ = req(base, 'POST', '/api/chat', body)
-                    assert st == 200, f'expected 200 from direct POST, got {st}'
-                    return await route.fulfill(status=409, content_type='application/json',
-                                               body=json.dumps({'error': 'That reply is already running.'}))
-                await route.continue_()
-            await A.route('**/api/chat', intercept_409)
+            await A.evaluate("""()=>{
+              const orig = window.fetch.bind(window);
+              window.__origFetch = orig;
+              window.__hit409 = false;
+              window.fetch = async (url, opt) => {
+                const u = String(url);
+                if (!window.__hit409 && (opt && opt.method === 'POST') && u.endsWith('api/chat')) {
+                  window.__hit409 = true;
+                  const real = await orig(url, opt);
+                  real.body && real.body.cancel && real.body.cancel().catch(() => {});
+                  return new Response(JSON.stringify({ error: 'That reply is already running.' }), {
+                    status: 409, headers: { 'content-type': 'application/json' },
+                  });
+                }
+                return orig(url, opt);
+              };
+            }""")
             await s.ask(A, 'Normal question after 409')
-            await A.unroute('**/api/chat', intercept_409)
+            hit409 = await A.evaluate("(()=>{const h=window.__hit409;window.fetch=window.__origFetch;return h})()")
             m409 = await A.evaluate(f"(()=>{{const m={LAST_MAIN};return {{text:m.content,err:m.error||null}}}})()")
-            check(hit409['done'] and not m409['err'] and bool(m409['text'].strip()),
+            check(hit409 and not m409['err'] and bool(m409['text'].strip()),
                   '409 "That reply is already running." attaches to the run instead of showing an error', m409)
 
             # 3. Server genuinely lost the run (404 + SQLite still has m.run) -> clean error + labeled Retry button
-            block_once = {'active': True}
-            async def intercept_lost(route):
-                u = route.request.url
-                if block_once['active'] and (u.endswith('/api/chat') or '/api/chat/run/' in u):
-                    if u.endswith('/api/chat'):
-                        return await route.abort('failed')
-                    return await route.fulfill(status=404, content_type='application/json',
-                                               body=json.dumps({'error': 'Not found'}))
-                await route.continue_()
-            chat_re = re.compile(r'/api/chat(?:/run/|$)')
-            await A.route(chat_re, intercept_lost)
+            await A.evaluate("""()=>{
+              const orig = window.fetch.bind(window);
+              window.__origFetch = orig;
+              window.__blockLost = true;
+              window.fetch = async (url, opt) => {
+                const u = String(url);
+                if (window.__blockLost) {
+                  if ((opt && opt.method === 'POST') && u.endsWith('api/chat')) throw new TypeError('Failed to fetch');
+                  if (u.includes('api/chat/run/')) return new Response(JSON.stringify({ error: 'Not found' }), {
+                    status: 404, headers: { 'content-type': 'application/json' },
+                  });
+                }
+                return orig(url, opt);
+              };
+            }""")
             await s.ask(A, 'Question that never reached server', wait=False)
             got_err = await soon(A, f"()=>{{const m={LAST_MAIN};return !m.pending && !!m.error}}", timeout=12000)
-            block_once['active'] = False
-            await A.unroute(chat_re, intercept_lost)
+            await A.evaluate("(()=>{window.__blockLost=false;window.fetch=window.__origFetch})()")
             err_ui = await A.evaluate(f"""(()=>{{
               const m={LAST_MAIN};
               const btn=document.querySelector('.pane[data-tid=main] .msg.assistant:last-of-type [data-act=retry]');

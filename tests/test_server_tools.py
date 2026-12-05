@@ -118,7 +118,7 @@ console.log(JSON.stringify({
     check(not out['rList']['error'] and 'Transformer Notes' in out['rList']['parts'][0]['text'], 'server-side list_folder lists sibling conversations')
     check(not out['rFSearch']['error'] and 'Layer normalization' in out['rFSearch']['parts'][0]['text'], 'server-side search_folder searches SQLite FTS5')
     check(not out['rFRead']['error'] and 'stabilizes activations' in out['rFRead']['parts'][0]['text'], 'server-side read_source reads sibling thread')
-    check(not out['rSources']['error'] and 'Example' in out['rSources']['parts'][0]['text'] and 'example.com' in out['rSources']['parts'][0]['text'], 'server-side list_sources returns saved web references')
+    check(not out['rSources']['error'] and 'Example' in out['rSources']['parts'][0]['text'] and 'Original' in out['rSources']['parts'][0]['text'], 'server-side list_sources returns saved web references')
     check(not out['rCard1']['error'] and len(out['cards']) == 1 and out['cards'][0].get('quote', {}).get('page') == 1, f"server-side suggest_card writes card with matched page quote to SQLite ({out['cards']})")
     check(out['rCardDup']['error'] and 'already has a card' in out['rCardDup']['parts'][0]['text'], 'server-side suggest_card rejects duplicate fronts')
     check(all('toolDone' in ev for ev in out['events']) and not any('tool' in ev for ev in out['events']), 'server-executed tools emit {toolDone} directly without waiting on {tool}')
