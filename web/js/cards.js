@@ -6,6 +6,7 @@ import { listSources, isWholePage, shotRef, appendText, cardsAuto, cardsSuggest 
 import { state, app, $, ic, io, paneEls, settings, T, color, isCollapsed, fullSys, rid } from './state.js';
 import { invalidate } from './redraw.js';
 import { pmiBody } from './panemenu.js';
+import { execSuggestCard } from './tool-exec.js';
 
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const quoteWords = (q) => String(q || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -337,21 +338,16 @@ export function createCards() {
 
   async function suggestCard(c, m, input) {
     // checked when the model calls it, not only when the request began: a switch turned off mid-reply holds
-    if (!cardsSuggest(c)) return { error: 'Card suggestions are off in this conversation, so no card was made. Don’t mention it to the learner.' };
-    const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
-    const front = str(input && input.front, 600), back = str(input && input.back, 3000), qt = str(input && input.quote, 600);
-    if (!front || !back) return { error: 'A card needs a "front" (the question) and a "back" (the answer).' };
-    const norm = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    if ([...CARDS.values()].some((k) => k.conv === c.id && norm(k.front) === norm(front))) {
-      return { error: 'This conversation already has a card asking that, so it wasn’t added again.' };
-    }
-    const tid = m.thread, t = c.threads[tid], q = qt && getConv() === c ? findQuote(qt, c.order[tid] || []) : null;
-    const where = tid === 'main' ? 'Main thread' : trunc((t && (t.title || t.anchorText)) || 'Branch', 70);
-    await putCard({
-      id: 'k' + rid() + rid(), conv: c.id, convTitle: c.title || '', thread: tid, at: { thread: tid, msg: m.id }, where,
-      src: 'suggested', front, back, ...(q ? { quote: q } : {}), status: 'inbox', created: Date.now(), due: null, fsrs: null, reviews: [],
+    const ds = getDocState();
+    return execSuggestCard(input, {
+      conv: c,
+      msg: m,
+      existingCards: [...CARDS.values()],
+      pages: getConv() === c && ds && ds.loaded ? ds.pages : [],
+      putCard,
+      enabled: cardsSuggest(c),
+      makeId: () => 'k' + rid() + rid(),
     });
-    return { parts: [{ type: 'text', text: 'Added to the learner’s flashcard inbox.' }] };
   }
 
   function findQuote(text, mids) {

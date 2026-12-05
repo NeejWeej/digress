@@ -338,8 +338,29 @@ export function serverFiles(config = {}) {
   };
 }
 
-const LLM_RECONNECT_MS = 11 * 60e3, LLM_SILENT_MS = 40e3;
+const LLM_SILENT_MS = 40e3;
 export const runId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// Wait up to ms before retrying a dropped run, waking immediately if the browser comes back online or visible.
+function waitReconnect(ms, signal) {
+  return new Promise((ok, bad) => {
+    if (signal && signal.aborted) return bad(new DOMException('Aborted', 'AbortError'));
+    const done = (err) => {
+      clearTimeout(t);
+      if (typeof removeEventListener === 'function') removeEventListener('online', wake);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      err ? bad(err) : ok();
+    };
+    const wake = () => done();
+    const onVis = () => { if (document.visibilityState === 'visible') done(); };
+    const onAbort = () => done(new DOMException('Aborted', 'AbortError'));
+    const t = setTimeout(wake, ms);
+    if (typeof addEventListener === 'function') addEventListener('online', wake);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function serverLlm(info) {
   let models = [['auto', 'Default']];
@@ -411,7 +432,7 @@ export function serverLlm(info) {
       await okOrThrow(await fetch('api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ defaultModel: id }) }));
       await llm.loadModels();
     },
-    async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, tools, run, save, resume }) {
+    async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, onReconnect, tools, sourceLists, run, save, resume }) {
       if (!info.llm) throw { message: llm.why };
       const useTools = !!(tools && tools.names && tools.names.length && llm.supportsTools), chat = run || runId();
       const st = { text: '', model: null, truncated: false, searches: [], sources: [], n: 0, end: false, error: null };
@@ -430,18 +451,21 @@ export function serverLlm(info) {
           onSearch && onSearch({ searches: st.searches, sources: st.sources });
         }
         else if (ev.tool) { if (useTools || resume) { onTool && onTool(ev.tool, false); if (tools) answer(ev.tool); } }
-        else if (ev.toolDone) { onTool && onTool(ev.toolDone, true); }
+        else if (ev.toolDone) { onTool && onTool(ev.toolDone, true, ev); }
         else if (ev.error) { st.error = String(ev.error); st.end = true; }
         else if (ev.done) { st.model = ev.model || null; st.truncated = !!ev.truncated; st.usage = ev.usage && typeof ev.usage === 'object' ? ev.usage : null; st.end = true; }
         else if (ev.stopped) { st.stopped = String(ev.stopped); st.end = true; }
       };
       const read = async (r) => {
+        onReconnect && onReconnect(false);
         const rd = r.body.getReader(), dec = new TextDecoder();
         let buf = '', last = Date.now();
         const kick = () => { if (Date.now() - last > LLM_SILENT_MS) rd.cancel().catch(() => {}); };
         const dog = setInterval(kick, 3000);
         const vis = () => { if (document.visibilityState === 'visible' && Date.now() - last > 20000) rd.cancel().catch(() => {}); };
+        const off = () => { rd.cancel().catch(() => {}); };
         document.addEventListener('visibilitychange', vis);
+        if (typeof addEventListener === 'function') addEventListener('offline', off);
         try {
           for (;;) {
             const { value, done } = await rd.read();
@@ -457,7 +481,7 @@ export function serverLlm(info) {
             }
           }
         } catch (e) { if (signal && signal.aborted) throw e; }
-        finally { clearInterval(dog); document.removeEventListener('visibilitychange', vis); }
+        finally { clearInterval(dog); document.removeEventListener('visibilitychange', vis); if (typeof removeEventListener === 'function') removeEventListener('offline', off); }
         return st.end ? 'end' : 'lost';
       };
       const fail = (o) => Object.assign({ text: st.text, searches: st.searches, sources: st.sources }, o);
@@ -468,19 +492,22 @@ export function serverLlm(info) {
           r = await fetch('api/chat', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWeb), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) }),
+            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWeb), chat, ...(useTools ? { tools: tools.names } : {}), ...(Array.isArray(sourceLists) && sourceLists.length ? { sourceLists } : {}), ...(save ? { save } : {}) }),
             signal,
           });
         } catch (e) { if (signal && signal.aborted) throw e; }
-        if (r) { await okOrThrow(r); state = await read(r); }
+        if (r) {
+          if (r.status === 409) state = 'lost'; // server already started this run id: attach to it instead of failing
+          else { await okOrThrow(r); state = await read(r); }
+        }
       }
-      for (let wait = 400, until = Date.now() + LLM_RECONNECT_MS; state === 'lost'; wait = Math.min(wait * 2, 4000)) {
+      for (let wait = 400; state === 'lost'; wait = Math.min(wait * 2, 4000)) {
         if (signal && signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        if (Date.now() > until) throw fail({ message: 'Lost the connection to the server before the reply finished.', cut: true });
-        if (st.n || resume || wait > 400) await new Promise((ok) => setTimeout(ok, wait));
+        if (st.n || !resume || wait > 400) onReconnect && onReconnect(true);
+        if (st.n || resume || wait > 400) await waitReconnect(wait, signal);
         let g;
         try { g = await fetch('api/chat/run/' + chat + '?from=' + st.n, { signal, cache: 'no-store' }); } catch (e) { if (signal && signal.aborted) throw e; continue; }
-        if (g.status === 404) throw fail(st.n || resume ? { message: 'The server no longer has this reply, so it stops here.', cut: true } : { message: 'Couldn’t reach the server.' });
+        if (g.status === 404) throw fail({ runGone: true, hadData: !!(st.n || resume), message: st.n || resume ? 'The server no longer has this reply, so it stops here.' : 'Couldn’t reach the server.' });
         if (!g.ok) {
           if (g.status >= 500 && g.status !== 500) {
             let j = null;
@@ -491,6 +518,7 @@ export function serverLlm(info) {
         }
         state = await read(g);
       }
+      onReconnect && onReconnect(false);
       if (st.error) throw fail({ message: st.error });
       if (st.stopped) throw fail(st.stopped === 'away' ? { message: 'no page was connected to it for too long, so the server stopped it.', cut: true } : { message: 'Stopped.', stopped: true });
       return { text: st.text, truncated: st.truncated, model: st.model, usage: st.usage, searches: st.searches, sources: st.sources };

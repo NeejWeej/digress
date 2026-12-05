@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/4435b865-4ed3-46e9-b086-07de01d6515c
 
 ## Quick start
 
-Needs **Node 22.5+** and at least one model connection (your existing Claude or ChatGPT subscription, or an Anthropic / Gemini API key):
+Needs **Node 22.5+** and at least one model connection (your existing Claude or ChatGPT subscription, or an Anthropic / Gemini API key). *(Optional: install `poppler-utils` / `poppler` for `pdftoppm` if you want the server to render PDF pages for `view_page` even while your phone or tab is offline; otherwise it falls back to the browser.)*
 
 ```sh
 git clone https://github.com/NeejWeej/digress && cd digress

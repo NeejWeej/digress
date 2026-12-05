@@ -48,6 +48,7 @@ import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
 import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_TOOL_ROUNDS } from './doctools.mjs';
 import { openDb } from './db.mjs';
+import { makeServerToolExec } from './server-tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -525,9 +526,10 @@ async function handleChat(req, res) {
   // watching it. If the connection drops, the model keeps going and the page can reattach.
   const id = typeof payload.chat === 'string' && /^[a-f0-9]{32}$/.test(payload.chat) ? payload.chat : crypto.randomBytes(16).toString('hex');
   if (getRun(id)) return fail(res, 409, 'That reply is already running.');
-  payload.session = PROVIDERS[k].tools ? openSession(id, pickTools(payload.tools)) : null;
   const target = payload.save && validId(payload.save.conv) && validId(payload.save.msg) ? { conv: payload.save.conv, msg: payload.save.msg } : null;
-  delete payload.tools; delete payload.chat; delete payload.save;
+  const serverExec = target ? makeServerToolExec({ db, filesDir: path.join(DATA, 'files'), convId: target.conv, msgId: target.msg, sourceLists: payload.sourceLists }) : null;
+  payload.session = PROVIDERS[k].tools ? openSession(id, pickTools(payload.tools), serverExec ? { exec: serverExec } : {}) : null;
+  delete payload.tools; delete payload.chat; delete payload.save; delete payload.sourceLists;
   const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
   run.attach(res, 0);
   Promise.resolve().then(() => PROVIDERS[k].chat(payload, run)).catch((e) => {
@@ -549,6 +551,7 @@ async function saveOrphan({ conv, msg }, runId, r) {
     if (r.usage) m.usage = r.usage;
     if (r.searches.length) m.searches = r.searches;
     if (r.sources.length) m.sources = r.sources.slice(0, 30);
+    if (r.reads && r.reads.length) m.reads = [...(m.reads || []), ...r.reads];
     if (r.error) m.error = r.error;
     else if (r.cut) { m.cut = true; m.error = 'Cut off before it finished: no page came back to it within ' + Math.round(DETACH_MS / 60000) + ' minutes.'; }
     else if (r.truncated) m.error = 'Reply was cut off (length limit).';

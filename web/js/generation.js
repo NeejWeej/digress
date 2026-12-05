@@ -112,7 +112,7 @@ async function send(tid,text,imgs,onAccepted){
 // o.resume: reconnect to m.run instead of asking. o.prefix: text it carries on from (Continue).
 async function generate(m,ctx,lockTid,o={}){
   const ctrl=new AbortController(),run=o.resume?m.run:runId(),st={mid:m.id,ctrl,run,conv:state.conv};
-  streaming.set(lockTid,st);updateComposer(lockTid);markReplies();let tick=0;
+  streaming.set(lockTid,st);updateComposer(lockTid);markReplies();let tick=0,recovered=false;
   const prefix=o.prefix||'';
   try{
     if(!io.llm)await io.ready;
@@ -140,15 +140,20 @@ async function generate(m,ctx,lockTid,o={}){
       try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
     let nq=0;
     const keepSearch=(x)=>{if(x.searches&&x.searches.length){m.searches=[...x.searches];for(;nq<x.searches.length;nq++)step('globe',`searched the web for “${x.searches[nq]}”`,false)}if(x.sources&&x.sources.length)m.sources=x.sources.slice(0,30)};
-    const onTool=(call,done)=>step(call.name==='suggest_card'?'cards':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
+    const onTool=(call,done,ev)=>{
+      if(ev&&Array.isArray(ev.trail)&&ev.trail.length){trail.push(...ev.trail);m.reads=[...trail]}
+      if(ev&&ev.card&&ev.card.id&&!app.CARDS.has(ev.card.id)){app.CARDS.set(ev.card.id,ev.card);app.syncCardsUI&&app.syncCardsUI();nCards++}
+      step(call.name==='suggest_card'?'cards':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
+    };
     const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
+    const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
     let r;
-    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,tools});
+    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     else{
       const rc=await resolveContext(ctx,!!io.llm.supportsImages);
       if(rc.skipped)toast('This connection can’t send images, so the AI only gets a note where each image was.');
-      r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},
-        onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,tools});
+      r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},sourceLists:ctx.sourceLists,
+        onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     }
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);
     if(nCards){const c0=st.conv;toast(`The AI suggested ${nCards} flashcard${nCards>1?'s':''}: ${nCards>1?'they’re':'it’s'} in your inbox`,{label:'Open',fn:()=>{if(state.conv===c0)openCards(c0.id,'inbox')}})}
@@ -156,18 +161,43 @@ async function generate(m,ctx,lockTid,o={}){
     else if(!String(r.text||'').trim())m.error='No answer came back from the model. Retry, or ask something narrower.';   // never a blank reply that looks finished
   }catch(e){
     if(st.detached){clearInterval(tick);return}   // the page moved to another conversation: the reply carries on without it
+    delete m.reconnecting;
     if(e&&e.text!==undefined)m.content=prefix+e.text;
     if(e&&e.searches&&e.searches.length)m.searches=[...e.searches];if(e&&e.sources&&e.sources.length)m.sources=e.sources.slice(0,30);
-    if(e&&e.cut&&!st.stopped){m.cut=true;m.error='Cut off before it finished: '+e.message}
+    // Run is gone from server RAM (404): before treating it as failed, check if the server already finished and saved it.
+    if(e&&e.runGone&&!st.stopped&&!ctrl.signal.aborted){
+      let remote=null;
+      try{if(io.store&&io.store.get)remote=await io.store.get(st.conv.id)}catch(_){}
+      if(state.conv!==st.conv){clearInterval(tick);return}
+      const ord=state.conv.order[m.thread],undiverged=state.conv.msgs[m.id]===m&&m.run===run&&Array.isArray(ord)&&ord[ord.length-1]===m.id;
+      const rm=remote&&remote.msgs&&remote.msgs[m.id];
+      if(remote&&(!rm||!undiverged)){
+        // Thread diverged locally or message was deleted on the server: discard stale run without touching current state.
+        clearInterval(tick);streaming.delete(lockTid);updateComposer(lockTid);markReplies();app.catchUp(true);return;
+      }
+      if(rm&&rm.run!==run&&!rm.pending){
+        // Server already saved the finished reply (via saveOrphan): adopt it cleanly without overwriting or conflicting.
+        m.content=rm.content||'';
+        for(const k of ['model','effort','usage','searches','sources','reads','docSeen','error','cut']){
+          if(rm[k]!==undefined)m[k]=rm[k];else delete m[k];
+        }
+        recovered=true;
+      }else if(e.hadData&&String(m.content||'').trim()){
+        m.cut=true;m.error='Reply was interrupted before it finished.';
+      }else{
+        m.error='Could not reach the server to complete this reply.';
+      }
+    }else if(e&&e.cut&&!st.stopped){m.cut=true;m.error='Cut off before it finished: '+e.message}
     else m.error=st.stopped||ctrl.signal.aborted||(e&&e.stopped)?'Stopped.':(e&&e.code==='rate_limited'?'Rate limited. Wait a moment and retry.':(e&&e.message)||'Something went wrong.');
   }
   clearInterval(tick);
   if(state.conv!==st.conv)return;
-  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;streaming.delete(lockTid);
+  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;streaming.delete(lockTid);
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}
   cardsAfterReply(m);nameAfterReply(m);
-  renderPane(m.thread);updateComposer(lockTid);invalidate('map');save();
+  renderPane(m.thread);updateComposer(lockTid);invalidate('map');
+  if(recovered)app.catchUp(true);else save();
   if(state.conv.ui.view==='canvas')invalidate('canvas');
   markReplies();
 }
