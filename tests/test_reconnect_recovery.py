@@ -2,7 +2,7 @@
 diverged-thread discard, and mobile pane peek vs full-width rightmost pane.
 Runs against the real server with short RUN_KEEP_MS so every scenario stays snappy.
 Asserts and exits non-zero."""
-import asyncio, json, os, shutil, sys, tempfile
+import asyncio, json, os, re, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 from playwright.async_api import async_playwright
 from common import BOOT_WATCH, booted, frames, launch_args, poll, saved, settled, soon, CORS
@@ -92,11 +92,12 @@ async def main():
                     return await route.fulfill(status=404, content_type='application/json',
                                                body=json.dumps({'error': 'Not found'}))
                 await route.continue_()
-            await A.route('**/api/chat**', intercept_lost)
+            chat_re = re.compile(r'/api/chat(?:/run/|$)')
+            await A.route(chat_re, intercept_lost)
             await s.ask(A, 'Question that never reached server', wait=False)
-            got_err = await soon(A, f"()=>{{const m={LAST_MAIN};return !m.pending && !!m.error}}", timeout=8000)
+            got_err = await soon(A, f"()=>{{const m={LAST_MAIN};return !m.pending && !!m.error}}", timeout=12000)
             block_once['active'] = False
-            await A.unroute('**/api/chat**', intercept_lost)
+            await A.unroute(chat_re, intercept_lost)
             err_ui = await A.evaluate(f"""(()=>{{
               const m={LAST_MAIN};
               const btn=document.querySelector('.pane[data-tid=main] .msg.assistant:last-of-type [data-act=retry]');

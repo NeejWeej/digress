@@ -432,7 +432,7 @@ export function serverLlm(info) {
       await okOrThrow(await fetch('api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ defaultModel: id }) }));
       await llm.loadModels();
     },
-    async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, onReconnect, tools, sourceLists, run, save, resume }) {
+    async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, onReconnect, tools, run, save, resume }) {
       if (!info.llm) throw { message: llm.why };
       const useTools = !!(tools && tools.names && tools.names.length && llm.supportsTools), chat = run || runId();
       const st = { text: '', model: null, truncated: false, searches: [], sources: [], n: 0, end: false, error: null };
@@ -492,7 +492,7 @@ export function serverLlm(info) {
           r = await fetch('api/chat', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWeb), chat, ...(useTools ? { tools: tools.names } : {}), ...(Array.isArray(sourceLists) && sourceLists.length ? { sourceLists } : {}), ...(save ? { save } : {}) }),
+            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWeb), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) }),
             signal,
           });
         } catch (e) { if (signal && signal.aborted) throw e; }

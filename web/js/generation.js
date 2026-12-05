@@ -152,7 +152,7 @@ async function generate(m,ctx,lockTid,o={}){
     else{
       const rc=await resolveContext(ctx,!!io.llm.supportsImages);
       if(rc.skipped)toast('This connection can’t send images, so the AI only gets a note where each image was.');
-      r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},sourceLists:ctx.sourceLists,
+      r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},
         onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     }
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);

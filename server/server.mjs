@@ -527,9 +527,9 @@ async function handleChat(req, res) {
   const id = typeof payload.chat === 'string' && /^[a-f0-9]{32}$/.test(payload.chat) ? payload.chat : crypto.randomBytes(16).toString('hex');
   if (getRun(id)) return fail(res, 409, 'That reply is already running.');
   const target = payload.save && validId(payload.save.conv) && validId(payload.save.msg) ? { conv: payload.save.conv, msg: payload.save.msg } : null;
-  const serverExec = target ? makeServerToolExec({ db, filesDir: path.join(DATA, 'files'), convId: target.conv, msgId: target.msg, sourceLists: payload.sourceLists }) : null;
+  const serverExec = target ? makeServerToolExec({ db, filesDir: path.join(DATA, 'files'), convId: target.conv, msgId: target.msg }) : null;
   payload.session = PROVIDERS[k].tools ? openSession(id, pickTools(payload.tools), serverExec ? { exec: serverExec } : {}) : null;
-  delete payload.tools; delete payload.chat; delete payload.save; delete payload.sourceLists;
+  delete payload.tools; delete payload.chat; delete payload.save;
   const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
   run.attach(res, 0);
   Promise.resolve().then(() => PROVIDERS[k].chat(payload, run)).catch((e) => {

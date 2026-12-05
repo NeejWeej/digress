@@ -11,10 +11,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, isImage } from './content.mjs';
-import { cardsSuggest, folderSourcesOf, listSources } from '../web/js/context.js';
+import { MAX_IMAGE_BYTES, isImage } from './content.mjs';
+import { cardsSuggest, folderSourcesOf, listSources, resumeSourceLists } from '../web/js/context.js';
 import {
-  IMG_MARK, folderPeers, execDocSearch, execReadPages, execFolderTool, execSuggestCard,
+  folderPeers, execDocSearch, execReadPages, execFolderTool, execSuggestCard,
 } from '../web/js/tool-exec.js';
 
 const execFileAsync = promisify(execFile);
@@ -74,8 +74,22 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
     if (!conv) return null;
 
     if (name === 'list_sources') {
-      if (!Array.isArray(sourceLists)) return null;
-      return listSources(sourceLists, input || {});
+      let lists = Array.isArray(sourceLists) ? sourceLists : null;
+      if (!lists) {
+        const msg = conv.msgs && conv.msgs[msgId];
+        if (!msg || !Array.isArray(msg.runSourceIds) || !msg.runSourceIds.length) return null;
+        const current = [];
+        let lastQ = '';
+        ThreadOps.walk(conv, msg.thread, (x) => {
+          if (x.id === msgId) return;
+          if (x.role === 'user') lastQ = String(x.content || '');
+          else if (x.role === 'assistant' && Array.isArray(x.sources) && x.sources.length) {
+            current.push({ id: x.id, question: lastQ, refs: x.sources });
+          }
+        });
+        lists = resumeSourceLists(msg.runSourceIds, current);
+      }
+      return listSources(lists, input || {});
     }
 
     if (name === 'suggest_card') {
@@ -128,25 +142,8 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
       const n = typeof input?.page === 'number' ? input.page : (typeof input?.page === 'string' && /^\s*\d+\s*$/.test(input.page) ? +input.page : NaN);
       const N = st.pages.length;
       if (st.kind !== 'pdf') {
-        if (!Number.isInteger(n) || n < 1 || n > N) return { error: `There is no part ${input?.page}: the document has ${N} parts.` };
-        const re = new RegExp(`\\[Image: ([^\\]]*)\\]\\((\\S+) "${IMG_MARK}"\\)`, 'g');
-        const found = [...st.pages[n - 1].matchAll(re)];
-        if (!found.length) return { error: `Part ${n} has no pictures${conv.doc.article ? '' : ' (this is a text document)'}; read_pages has its text.` };
-        const imgs = (conv.doc && conv.doc.images) || {};
-        const parts = [{ type: 'text', text: `Part ${n} has ${found.length} picture${found.length > 1 ? 's' : ''}${found.length > 4 ? '; here are the first 4' : ''}:` }];
-        for (const [, desc, url] of found.slice(0, 4)) {
-          const rec = imgs[url];
-          if (!rec || !validAssetId(rec.asset) || !IMAGE_TYPES.has(rec.type)) return null; // not cached on disk: let browser fetch/ask
-          try {
-            const buf = await fs.readFile(path.join(filesDir, rec.asset));
-            if (!buf.length || buf.length > MAX_IMAGE_BYTES || !isImage(rec.type, buf)) return null;
-            parts.push({ type: 'text', text: `[Image: ${desc}]` });
-            parts.push({ type: 'image', mediaType: rec.type, data: buf.toString('base64') });
-          } catch {
-            return null;
-          }
-        }
-        return { parts, trail: [{ t: 'view', p: n, part: true }] };
+        // Indexed passages store plain() text without article image markdown links, so let the browser handle article view_page.
+        return null;
       }
       // PDF view_page: use pdftoppm if installed on the server, else fall back to browser pdf.js
       if (!Number.isInteger(n) || n < 1 || n > N) return { error: `There is no page ${input?.page}: the document has ${N} pages.` };
