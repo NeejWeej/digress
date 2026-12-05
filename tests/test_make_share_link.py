@@ -46,6 +46,11 @@ if (!Array.isArray(data.conversations) || data.conversations.length !== 1) {
 const conv = data.conversations[0];
 const problems = ThreadOps.check(conv, data.cards || []);
 if (problems.length) throw new Error('ThreadOps.check failed: ' + problems.join('; '));
+for (const [id, m] of Object.entries(conv.msgs)) {
+  if (typeof m.content !== 'string' || !m.content.trim()) {
+    throw new Error('message ' + id + ' is missing non-empty content field');
+  }
+}
 console.log(JSON.stringify({ title: conv.title, msgs: Object.keys(conv.msgs).length, cards: data.cards, doc: conv.doc || null }));
 """
     return subprocess.run(
