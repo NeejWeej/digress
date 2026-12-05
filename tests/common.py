@@ -136,7 +136,6 @@ BOOT_WATCH = r"""(() => {
   window.fetch = function (input, init) {
     try {
       const u = new URL(typeof input === 'string' ? input : input.url, location.href);
-      if (/\/api\/store\/cards$/.test(u.pathname) && !(init && init.method && init.method !== 'GET')) window.__booted = true;
       if (/\/api\/store\/convs\//.test(u.pathname) && u.searchParams.has('rev')) window.__revChecks = (window.__revChecks || 0) + 1;   // catchUp asking for the version
     } catch (e) { /* not a URL we care about */ }
     window.__inflight = (window.__inflight || 0) + 1;   // requests not yet answered (see quiet())

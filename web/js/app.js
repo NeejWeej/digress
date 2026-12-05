@@ -1791,14 +1791,16 @@ if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(locati
 }
 io.ready=initConnectors().catch(e=>{console.warn('connector setup failed',e);noServer()});
 io.ready.then(async()=>{
-  fillModelPicker();
-  const cardsP=loadCards();
-  const want=urlConv();
-  const prefetched=want&&io.store&&!hostedParts(location.hash)&&!parseShareHash(location.hash)?io.store.get(want).catch(()=>null):null;
-  await loadList();
-  await maybeOpenLatest(prefetched);
-  await cardsP;
-  guardBack();
+  try{
+    fillModelPicker();
+    const cardsP=loadCards();
+    const want=urlConv();
+    const prefetched=want&&io.store&&!hostedParts(location.hash)&&!parseShareHash(location.hash)?io.store.get(want).catch(()=>null):null;
+    await loadList();
+    await maybeOpenLatest(prefetched);
+    await cardsP;
+    guardBack();
+  }finally{window.__booted=true}
 });
 async function maybeOpenLatest(prefetched){
   const shareHash=(hostedParts(location.hash)||parseShareHash(location.hash))?location.hash:'';
