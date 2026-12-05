@@ -1,6 +1,6 @@
 // Search & navigation: per-conversation index, Cmd+K palette, Describe-it-instead, hit landing, and Back stack.
 import { esc, trunc, indexEntries, idxPages, sigOf, linedText } from './text.js';
-import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini } from './searchrank.js';
+import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards } from './searchrank.js';
 import { state, app, io, settings, saveSettings, paneEls, $, ic, T, color, ancestors } from './state.js';
 import { invalidate } from './redraw.js';
 
@@ -131,17 +131,25 @@ const PAL={results:[],sel:0,timer:0,q:'',scope:'all',stid:null};
    whose magnifier opened it; 'doc' = the document). Tab moves between them. */
 const scopeTid=()=>{const ok=t=>t&&state.conv&&(t==='doc'?!!state.conv.doc:!!T(t));const lp=app.CANVAS_MOD.lastPane;return lp&&state.conv&&lp.cid===state.conv.id&&ok(lp.tid)?lp.tid:'main'};
 function threadName(tid){return tid==='doc'?'The document':tid==='main'?'Main thread':'Thread “'+trunc(T(tid).title,32)+'”'}
+const hasCards=()=>!!(app.CARDS&&[...app.CARDS.values()].some(c=>!app.cardHeld(c)));
+function scopeOpts(){
+  const opts=state.conv?[['all','Everywhere'],['conv','This conversation'],['thread',threadName(PAL.stid)]]:hasCards()?[['all','Everywhere']]:[];
+  if(hasCards())opts.push(['cards','Cards']);
+  return opts;
+}
 function renderScope(){
-  const box=$('#palScope');if(!state.conv){box.innerHTML='';PAL.scope='all';return}
-  const opts=[['all','Everywhere'],['conv','This conversation'],['thread',threadName(PAL.stid)]];
-  box.innerHTML=opts.map(([v,l])=>`<button type="button" data-pscope="${v}" class="${PAL.scope===v?'on':''}"></button>`).join('');
-  [...box.children].forEach((b,i)=>{b.textContent=opts[i][1];b.title=i===2?'Search only this thread':i===1?'Search only this conversation':'Search every conversation'});
-  $('#palIn').placeholder=PAL.scope==='thread'?(PAL.stid==='doc'?'Search the document…':'Search this thread…'):PAL.scope==='conv'?'Search this conversation…':'Search conversations, highlights, takeaways, documents…';
+  const box=$('#palScope'),opts=scopeOpts();
+  if(!opts.length){box.innerHTML='';PAL.scope='all';$('#palIn').placeholder='Search conversations, highlights, takeaways, documents…';return}
+  if(!opts.some(([v])=>v===PAL.scope))PAL.scope='all';
+  box.innerHTML=opts.map(([v])=>`<button type="button" data-pscope="${v}" class="${PAL.scope===v?'on':''}"></button>`).join('');
+  const tips={all:'Search every conversation',conv:'Search only this conversation',thread:'Search only this thread',cards:'Search your flashcards'};
+  [...box.children].forEach((b,i)=>{b.textContent=opts[i][1];b.title=tips[opts[i][0]]||''});
+  $('#palIn').placeholder=PAL.scope==='cards'?'Search flashcards (front, back, quote, conversation)…':PAL.scope==='thread'?(PAL.stid==='doc'?'Search the document…':'Search this thread…'):PAL.scope==='conv'?'Search this conversation…':'Search conversations, highlights, takeaways, documents…';
 }
 function setScope(v){PAL.scope=v;renderScope();runSearch();$('#palIn').focus()}
 function openPalette(initial,scope,tid){
   hidePop();hideTip();PAL.marked=false;
-  PAL.stid=tid||scopeTid();PAL.scope=state.conv&&scope?scope:'all';renderScope();
+  PAL.stid=tid||scopeTid();PAL.scope=(scope==='cards'||(state.conv&&scope))?scope:'all';renderScope();
   const p=$('#pal');p.classList.add('show');const inp=$('#palIn');inp.value=initial||'';inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length);
   $('#palFoot').textContent='';
   runSearch();
@@ -247,8 +255,36 @@ async function queryIndex(q){
 function runSearch(){AIQ.seq++;PAL.ai=null;PAL.running=searchNow();return PAL.running}
 function scopeFilter(res){if(PAL.scope==='all'||!state.conv)return res;const id=state.conv.id,st=PAL.stid;return res.filter(r=>r.cid===id&&(PAL.scope==='conv'||(st==='doc'?r.k==='d':r.k!=='d'&&r.tid===st)))}
 const resultKey=r=>r.cid+'|'+(r.mid||'')+'|'+r.k+'|'+(r.k==='d'?r.p:r.k==='bt'||r.k==='h'?r.tid:'');
+async function searchCardsNow(q,box){
+  await app.loadCards();
+  if(q!==PAL.q||PAL.scope!=='cards')return;
+  const all=[...app.CARDS.values()].filter(c=>!app.cardHeld(c));
+  const list=q?matchCards(all,q):all.sort((a,b)=>((a.status==='suspended')-(b.status==='suspended'))||((a.due||0)-(b.due||0))||((b.created||0)-(a.created||0)));
+  PAL.results=[];PAL.sel=0;box.replaceChildren();
+  if(!list.length){box.innerHTML=q?`<div class="pempty">No flashcards match “${esc(q)}”.</div>`:'<div class="pempty">No flashcards yet.</div>';return}
+  const g=document.createElement('div');g.className='pgrp';
+  g.textContent=q?`Flashcards (${list.length})`:`Flashcards (${list.length})`;
+  box.appendChild(g);
+  const terms=q?qWords(q).filter(w=>!STOP.has(w)):[];
+  const effTerms=terms.length?terms:(q?[foldTerm(q)]:[]);
+  for(const card of list.slice(0,30)){
+    const i=PAL.results.length,r={k:'card',card,q};
+    PAL.results.push(r);
+    box.appendChild(cardResultRow(card,i,effTerms,q));
+  }
+  markSel();
+}
+function cardResultRow(c,i,terms,q){
+  const d=document.createElement('div');d.className='pr pcard';d.dataset.i=i;
+  const status=app.inInbox(c)?'Inbox':c.status==='suspended'?'Suspended':(c.due||0)<=Date.now()?'Due':'Card';
+  const where=[c.convTitle?trunc(c.convTitle,42):'',c.where||''].filter(Boolean).join(' · ');
+  d.innerHTML=`<span class="pk">${status}</span><div class="pm">${where?'<div class="pt"></div>':''}<div class="ps">${snippet(c.front||'',terms,q)}</div><div class="psb">${snippet(c.back||'',terms,q)}</div></div>`;
+  if(where)d.querySelector('.pt').textContent=where;
+  return d;
+}
 async function searchNow(){
   const q=$('#palIn').value.trim();PAL.q=q;const box=$('#palRes');
+  if(PAL.scope==='cards'){await searchCardsNow(q,box);return}
   if(!q&&PAL.scope!=='all'){PAL.results=[];box.innerHTML=`<div class="pempty">Type to search ${PAL.scope==='thread'?(PAL.stid==='doc'?'the document':'this thread'):'this conversation'}.</div>`;return}
   if(!q){
     const items=[...state.convList.map(c=>state.conv&&c.id===state.conv.id?metaOf(state.conv):c)];if(state.conv&&!items.find(c=>c.id===state.conv.id))items.unshift(metaOf(state.conv));
@@ -373,6 +409,12 @@ function markSel(){document.querySelectorAll('#palRes .pr').forEach(el=>el.class
 async function openResult(r,keep){
   if(!r)return;
   if(r.ai){if(r.ai==='expand')findExpand();else findPick();$('#palIn').focus();return}
+  if(r.k==='card'&&r.card){
+    if(!keep)closePalette();
+    app.KS.focus=r.card.id;
+    await app.openCards('all',app.inInbox(r.card)?'inbox':'all');
+    return;
+  }
   if(!keep)closePalette();
   if(!PAL.marked){PAL.marked=true;markBack()}   // one Back per search, however many results it opens
   if(!state.conv||state.conv.id!==r.cid)await openConv(r.cid);
@@ -462,7 +504,7 @@ async function goBack(){
   const inp=$('#palIn');
   inp.addEventListener('input',()=>{clearTimeout(PAL.timer);PAL.timer=setTimeout(()=>{PAL.timer=0;runSearch()},90)});
   inp.addEventListener('keydown',e=>{
-    if(e.key==='Tab'&&state.conv){e.preventDefault();const o=['all','conv','thread'],i=o.indexOf(PAL.scope);setScope(o[(i+(e.shiftKey?2:1))%3]);return}
+    if(e.key==='Tab'){const o=scopeOpts().map(([v])=>v);if(o.length>1){e.preventDefault();const i=o.indexOf(PAL.scope);setScope(o[(i+(e.shiftKey?o.length-1:1))%o.length]);return}}
     if(e.key==='ArrowDown'){e.preventDefault();PAL.sel=Math.min(PAL.results.length-1,PAL.sel+1);markSel()}
     else if(e.key==='ArrowUp'){e.preventDefault();PAL.sel=Math.max(0,PAL.sel-1);markSel()}
     else if(e.key==='Enter'){e.preventDefault();const keep=e.metaKey||e.ctrlKey;

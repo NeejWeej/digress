@@ -61,3 +61,35 @@ export function searchMini(ms, q) {
   if (!res.length) res = ms.search(q);
   return rankHits(res, q);
 }
+
+// Client-side flashcard search (shared by Cmd+K Cards scope and Cards -> All filter box).
+// Phrase match in front > phrase match elsewhere > all words in front > all words across fields.
+export function matchCards(cards, q) {
+  const raw = foldTerm(q || '').trim();
+  if (!raw) return [...cards];
+  const qw = qWords(q);
+  const terms = qw.length ? qw : [raw];
+  const ph = qw.length > 1 ? new RegExp(WB + qw.map(reEsc).join('[^\\p{L}\\p{N}]+'), 'u') : null;
+  const hits = [];
+  for (const c of cards) {
+    const fr = foldTerm(c.front || '');
+    const bk = foldTerm(c.back || '');
+    const qt = foldTerm((c.quote && c.quote.text) || '');
+    const mt = foldTerm(((c.convTitle || '') + ' ' + (c.where || '')).trim());
+    const all = fr + '\n' + bk + '\n' + qt + '\n' + mt;
+    if (!terms.every((w) => all.includes(w))) continue;
+    const tier =
+      ph && ph.test(fr) ? 4 :
+      ph && ph.test(all) ? 3 :
+      terms.every((w) => fr.includes(w)) ? 2 :
+      terms.every((w) => (fr + '\n' + bk).includes(w)) ? 1 : 0;
+    hits.push({ card: c, tier });
+  }
+  hits.sort((a, b) =>
+    b.tier - a.tier ||
+    ((a.card.status === 'suspended') - (b.card.status === 'suspended')) ||
+    ((a.card.due || 0) - (b.card.due || 0)) ||
+    ((b.card.created || 0) - (a.card.created || 0))
+  );
+  return hits.map((h) => h.card);
+}

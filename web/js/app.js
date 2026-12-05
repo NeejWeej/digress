@@ -100,7 +100,7 @@ initMediaListeners();
 /* ---------- flashcards (web/js/cards.js) ---------- */
 const {
   CARDS, KS, loadCards, putCard, dropCard, cardsSyncChanged, syncCardsUI, cardsOn,
-  inInbox, convInfo, cardsChoice, cardsAfterReply, makeCardsFor, suggestCard,
+  inInbox, cardHeld, convInfo, cardsChoice, cardsAfterReply, makeCardsFor, suggestCard,
   openCards, closeCards, showQuote, matchQuote, renderCards, markCardButtons,
 } = createCards();
 
@@ -1754,7 +1754,7 @@ Object.assign(app, {
   docBlobCache, isBlank, keyClose, modelMenuAnchor, metaOf, modelsOpen, openCards,
   openModelMenu, putCard, queueStream, refreshAll, refreshAnchorsFor, setZen,
   stickLlm, suggestCard, tabName, titleModel, toggleCollapse, trailText,
-  BACK, KS, LOCAL_MSG, SIDEBAR_MOD, cardsChoice, closeThemes, contentOf, convInfo,
+  BACK, KS, LOCAL_MSG, SIDEBAR_MOD, cardHeld, cardsChoice, closeThemes, contentOf, convInfo,
   deleteConv, fillModelPicker, fillPopChips, inInbox, kidsOf, loadCards, loadList,
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
