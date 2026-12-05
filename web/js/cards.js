@@ -7,7 +7,7 @@ import { state, app, $, ic, io, paneEls, settings, T, color, isCollapsed, fullSy
 import { invalidate } from './redraw.js';
 import { pmiBody } from './panemenu.js';
 import { execSuggestCard } from './tool-exec.js';
-import { matchCards } from './searchrank.js';
+import { matchCards, cardMatchesFront } from './searchrank.js';
 
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const quoteWords = (q) => String(q || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -436,10 +436,16 @@ export function createCards() {
     return true;
   }
 
-  const KS = { scope: 'all', thread: null, tab: 'review', shown: false, editing: null, fixing: null, skipped: [], reviewed: 0, q: '' };
+  const KS = { scope: 'all', thread: null, tab: 'review', shown: false, editing: null, fixing: null, skipped: [], reviewed: 0, q: '', first: null, showAll: false };
+  let revealedIds = new Set();
   const reviewQueue = (scope) => {
     const d = dueCards(scope), sk = KS.skipped;
-    return [...d.filter((c) => !sk.includes(c.id)), ...sk.map((id) => d.find((c) => c.id === id)).filter(Boolean)];
+    const q = [...d.filter((c) => !sk.includes(c.id)), ...sk.map((id) => d.find((c) => c.id === id)).filter(Boolean)];
+    if (KS.first) {
+      const i = q.findIndex((c) => c.id === KS.first);
+      if (i > 0) q.unshift(...q.splice(i, 1));
+    }
+    return q;
   };
 
   async function openCards(scope, tab, thread) {
@@ -449,7 +455,8 @@ export function createCards() {
     KS.thread = KS.scope !== 'all' && thread || null;
     KS.reviewed = 0; KS.tally = [0, 0, 0, 0, 0];
     KS.tab = tab || (dueCards(KS.scope).length ? 'review' : [...CARDS.values()].some((c) => inInbox(c) && inScope(c, KS.scope)) ? 'inbox' : KS.thread ? 'all' : 'review');
-    KS.shown = false; KS.editing = null; KS.fixing = null; KS.skipped = []; KS.pre = null; KS.q = '';
+    KS.shown = false; KS.editing = null; KS.fixing = null; KS.skipped = []; KS.pre = null; KS.q = ''; KS.showAll = false; revealedIds = new Set();
+    if (KS.tab !== 'review') KS.first = null;
     hideBackToReview();
     $('#cardsModal').classList.add('show');
     renderCards();
@@ -610,14 +617,16 @@ export function createCards() {
     if (!kept.length) { body.innerHTML = '<div class="kempty">No kept cards yet. Keep some from the inbox.</div>'; return; }
     if (KS.focus) KS.q = '';
     const bar = document.createElement('div'); bar.className = 'ksearch';
-    bar.innerHTML = `<input type="search" class="ksearch-in" placeholder="Filter cards…" aria-label="Filter cards"><span class="ksearch-n"></span>`;
-    const inp = bar.querySelector('.ksearch-in'), cnt = bar.querySelector('.ksearch-n');
+    bar.innerHTML = `<input type="search" class="ksearch-in" placeholder="Filter cards…" aria-label="Filter cards"><button type="button" class="kshowall" data-kact="showall"></button><span class="ksearch-n"></span>`;
+    const inp = bar.querySelector('.ksearch-in'), tog = bar.querySelector('.kshowall'), cnt = bar.querySelector('.ksearch-n');
     inp.value = KS.q || '';
+    const syncTog = () => { tog.textContent = KS.showAll ? 'Hide answers' : 'Show answers'; };
+    syncTog();
     const listEl = document.createElement('div'); listEl.className = 'klist';
     body.append(bar, listEl);
 
     const draw = () => {
-      const q = (KS.q || '').trim();
+      const q = (KS.q || '').trim(), now = Date.now();
       const shown = q ? matchCards(kept, q) : [...kept].sort((a, b) => (a.due || 0) - (b.due || 0));
       cnt.textContent = q ? `${shown.length} of ${kept.length}` : `${kept.length} card${kept.length === 1 ? '' : 's'}`;
       listEl.replaceChildren();
@@ -627,15 +636,19 @@ export function createCards() {
       }
       for (const c of shown) {
         if (KS.editing === c.id) { listEl.appendChild(cardEditor(c, false)); continue; }
-        const it = document.createElement('div'); it.className = 'kitem'; it.dataset.kid = c.id;
-        it.innerHTML = `<div class="kfr"></div><div class="kbk"></div><div class="kfoot"><span class="kmeta"></span><span class="sp"></span><button data-kact="edit" data-kid="${c.id}">Edit</button><button data-kact="suspend" data-kid="${c.id}">${c.status === 'suspended' ? 'Resume' : 'Suspend'}</button><button data-kact="del" data-kid="${c.id}">Delete</button></div>`;
+        const isDue = c.status === 'active' && !c.fix && (c.due || 0) <= now;
+        const autoRev = !!q && !cardMatchesFront(c, q);
+        const rev = KS.showAll || revealedIds.has(c.id) || autoRev;
+        const it = document.createElement('div'); it.className = 'kitem kall' + (rev ? ' revealed' : ''); it.dataset.kid = c.id;
+        it.innerHTML = `<div class="kfr" data-kact="toggleans" data-kid="${c.id}" title="Click to ${rev ? 'hide' : 'show'} answer"></div><div class="kbk"></div><div class="kfoot"><span class="kmeta"></span><span class="sp"></span>${isDue ? `<button class="krev-btn" data-kact="reviewcard" data-kid="${c.id}">Review</button>` : ''}<button data-kact="toggleans" data-kid="${c.id}">${rev ? 'Hide answer' : 'Show answer'}</button><button data-kact="edit" data-kid="${c.id}">Edit</button><button data-kact="suspend" data-kid="${c.id}">${c.status === 'suspended' ? 'Resume' : 'Suspend'}</button><button data-kact="del" data-kid="${c.id}">Delete</button></div>`;
         it.querySelector('.kfr').textContent = c.front; it.querySelector('.kbk').textContent = c.back;
-        it.querySelector('.kmeta').textContent = (c.status === 'suspended' ? 'suspended' : c.due <= Date.now() ? 'due now' : 'due in ' + ivlText(c.due - Date.now())) + ' · ';
+        it.querySelector('.kmeta').textContent = (c.status === 'suspended' ? 'suspended' : c.due <= now ? 'due now' : 'due in ' + ivlText(c.due - now)) + ' · ';
         it.querySelector('.kmeta').after(srcLink(c, KS.scope === 'all'));
         listEl.appendChild(it);
       }
     };
     inp.addEventListener('input', () => { KS.q = inp.value; draw(); });
+    tog.addEventListener('click', (e) => { e.stopPropagation(); KS.showAll = !KS.showAll; if (!KS.showAll) revealedIds.clear(); syncTog(); draw(); });
     draw();
     if (KS.focus) {
       const el = listEl.querySelector(`.kitem[data-kid="${CSS.escape(KS.focus)}"]`);
@@ -793,12 +806,13 @@ export function createCards() {
     }
   }
 
-  function skipCard(id) { KS.skipped = [...KS.skipped.filter((x) => x !== id), id]; KS.shown = false; renderCards(); }
+  function skipCard(id) { if (KS.first === id) KS.first = null; KS.skipped = [...KS.skipped.filter((x) => x !== id), id]; KS.shown = false; renderCards(); }
 
   async function rateCard(id, g) {
     const c = CARDS.get(id); if (!c) return;
     const now = Date.now(), n = fsrsNext(c.fsrs, g, now);
     c.fsrs = n.fsrs; c.due = n.due; (c.reviews = c.reviews || []).push({ at: now, g });
+    if (KS.first === id) KS.first = null;
     KS.shown = false; KS.reviewed++; (KS.tally = KS.tally || [0, 0, 0, 0, 0])[g]++;
     await putCard(c);
   }
@@ -910,6 +924,15 @@ export function createCards() {
     else if (a === 'acceptfix' && c && c.fix) await acceptFix(c, it);
     else if (a === 'saveedit' && c) { const x = edited(); if (!x.front) { toast('A card needs a front.'); return; } KS.editing = null; Object.assign(c, x); await putCard(c); }
     else if (a === 'suspend' && c) { c.status = c.status === 'suspended' ? 'active' : 'suspended'; await putCard(c); }
+    else if (a === 'reviewcard' && c) { KS.first = c.id; KS.tab = 'review'; KS.shown = false; KS.editing = null; renderCards(); }
+    else if (a === 'toggleans' && c && it) {
+      const open = it.classList.toggle('revealed');
+      if (open) revealedIds.add(c.id); else revealedIds.delete(c.id);
+      const tb = it.querySelector('button[data-kact=toggleans]');
+      if (tb) tb.textContent = open ? 'Hide answer' : 'Show answer';
+      const fr = it.querySelector('.kfr');
+      if (fr) fr.title = `Click to ${open ? 'hide' : 'show'} answer`;
+    }
   });
 
   $('#cardsModal').addEventListener('change', (e) => {
