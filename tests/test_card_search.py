@@ -71,13 +71,14 @@ async def main():
         check('Cards chip hidden when there are no flashcards', 'cards' not in chips0, chips0)
         await pg.keyboard.press('Escape')
 
-        # Seed 3 cards: 2 active (one on main, one on branch with quote) + 1 inbox
+        # Seed 4 cards: 1 due active (k_due), 2 future active (k_little, k_amdahl), 1 inbox (k_inbox)
         await pg.evaluate("""async ({cid, tid}) => {
           const now = Date.now();
           const mk = (id, o) => ({ id, conv: cid, convTitle: 'Queueing Notes', thread: tid, status: 'active', created: now, due: now + 86400000, fsrs: null, reviews: [], ...o });
           const cards = [
             mk('k_little', { front: "What is Little's Law?", back: 'L = lambda * W (avg items = arrival rate * avg wait time).', quote: { text: 'L equals lambda times W' }, where: 'Branch' }),
             mk('k_amdahl', { thread: 'main', front: "What does Amdahl's Law bound?", back: 'Maximum speedup from parallelizing a fixed workload.', where: 'Main thread' }),
+            mk('k_due', { due: now - 60000, front: 'What is queueing utilization?', back: 'Fraction of time a server is busy (rho = lambda / mu).', where: 'Branch' }),
             mk('k_inbox', { status: 'inbox', due: null, front: 'What is tail latency?', back: 'High-percentile response time such as p99.', where: 'Branch' }),
           ];
           const appMod = window.__digress;
@@ -95,44 +96,93 @@ async def main():
         # Check ... menu counts on main and branch (branch has cards + isn't marked done)
         await pg.locator('.pane[data-tid=main] [data-act=pmenu]').click()
         main_card_label = await pg.locator('.pane[data-tid=main] [data-act=cards]').inner_text()
-        check('main ... menu shows total card count', 'Flashcards · 3' in main_card_label, main_card_label)
+        check('main ... menu shows total card count', 'Flashcards · 4' in main_card_label, main_card_label)
         await pg.keyboard.press('Escape')
 
         await pg.locator(f'.pane[data-tid="{tid}"] [data-act=pmenu]').click()
         br_card_label = await pg.locator(f'.pane[data-tid="{tid}"] [data-act=mkcards]').inner_text()
-        check('branch ... menu shows existing card count even before done', '2 cards so far' in br_card_label, br_card_label)
+        check('branch ... menu shows existing card count even before done', '3 cards so far' in br_card_label, br_card_label)
         await pg.keyboard.press('Escape')
 
-        # Open Cmd+K -> Cards chip appears and searches cards
+        # Open Cmd+K -> Cards chip appears and hides back when front matches (no spoiler)
         await pg.keyboard.press('Control+k')
         await pg.locator('#pal.show').wait_for()
         chips1 = await pg.evaluate("[...document.querySelectorAll('#palScope button')].map(b=>b.dataset.pscope)")
         check('Cards chip appears in Cmd+K once cards exist', 'cards' in chips1, chips1)
 
         await pg.locator('#palScope [data-pscope=cards]').click()
-        await pg.locator('#palIn').fill('lambda')
+        await pg.locator('#palIn').fill('Little')
         await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
-        hit_text = await pg.locator('#palRes .pr.pcard').first.inner_text()
-        check('Cmd+K Cards finds card by back/quote text', "Little's Law" in hit_text and 'lambda' in hit_text, hit_text)
+        has_back_on_front = await pg.locator('#palRes .pr.pcard .psb').count()
+        check('Cmd+K Cards hides back preview when query matches front (no spoiler)', has_back_on_front == 0, has_back_on_front)
 
-        # Clicking the active card opens Cards -> All focused on k_little
+        # Searching back-only term reveals back preview
+        await pg.locator('#palIn').fill('arrival rate')
+        await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard .psb').length===1")
+        hit_text = await pg.locator('#palRes .pr.pcard').first.inner_text()
+        check('Cmd+K Cards shows back preview when query matches back', "Little's Law" in hit_text and 'arrival rate' in hit_text, hit_text)
+
+        # Clicking a non-due active card opens Cards -> All focused on k_little, with answers hidden by default
         await pg.locator('#palRes .pr.pcard').first.click()
         await pg.locator('#cardsModal.show').wait_for()
         focused_id = await pg.evaluate("document.querySelector('#cardsModal .kitem.kfocus')?.dataset.kid")
-        check('clicking active card hit opens Cards -> All focused on that card', focused_id == 'k_little', focused_id)
+        check('clicking non-due active card opens Cards -> All focused on that card', focused_id == 'k_little', focused_id)
 
-        # Filter box in Cards -> All tab
+        bk_vis0 = await pg.locator('#cardsModal .kitem[data-kid=k_little] .kbk').is_visible()
+        check('All cards hides answers by default', not bk_vis0)
+
+        # Clicking front toggles answer visibility
+        await pg.locator('#cardsModal .kitem[data-kid=k_little] .kfr').click()
+        bk_vis1 = await pg.locator('#cardsModal .kitem[data-kid=k_little] .kbk').is_visible()
+        check('clicking card front reveals its answer', bk_vis1)
+
+        # Show answers / Hide answers toggle works
+        await pg.locator('#cardsModal [data-kact=showall]').click()
+        check('Show answers reveals all backs', await pg.locator('#cardsModal .kitem[data-kid=k_amdahl] .kbk').is_visible())
+        await pg.locator('#cardsModal [data-kact=showall]').click()
+        check('Hide answers hides all backs again', not await pg.locator('#cardsModal .kitem[data-kid=k_amdahl] .kbk').is_visible())
+
+        # Due card has Review button in All cards; non-due does not
+        check('due card shows Review button in All cards', await pg.locator('#cardsModal .kitem[data-kid=k_due] [data-kact=reviewcard]').count() == 1)
+        check('non-due card does not show Review button in All cards', await pg.locator('#cardsModal .kitem[data-kid=k_little] [data-kact=reviewcard]').count() == 0)
+
+        # Filter box in Cards -> All tab (auto-reveals back when query matches back)
         flt = pg.locator('#cardsModal .ksearch-in')
         check('Cards -> All shows filter input', await flt.is_visible())
-        await flt.fill('Amdahl')
+        await flt.fill('parallelizing')
         await pg.wait_for_function("()=>document.querySelectorAll('#cardsModal .klist .kitem').length===1")
         cnt = await pg.locator('#cardsModal .ksearch-n').inner_text()
         only_id = await pg.evaluate("document.querySelector('#cardsModal .klist .kitem')?.dataset.kid")
-        check('Cards -> All filter narrows list and shows count', cnt == '1 of 2' and only_id == 'k_amdahl', f'{cnt} / {only_id}')
+        check('Cards -> All filter narrows list and shows count', cnt == '1 of 3' and only_id == 'k_amdahl', f'{cnt} / {only_id}')
+        check('Cards -> All auto-reveals back when filter matched back', await pg.locator('#cardsModal .kitem[data-kid=k_amdahl] .kbk').is_visible())
 
         await flt.fill('nonexistent_xyz')
         await pg.wait_for_function("()=>document.querySelector('#cardsModal .klist .kempty')!==null")
         check('Cards -> All filter shows empty state when nothing matches', 'No cards match' in await pg.locator('#cardsModal .klist .kempty').inner_text())
+
+        # Clear filter and click Review on due card -> jumps to Review tab with that card unflipped
+        await flt.fill('')
+        await pg.wait_for_function("()=>document.querySelectorAll('#cardsModal .klist .kitem').length===3")
+        await pg.locator('#cardsModal .kitem[data-kid=k_due] [data-kact=reviewcard]').click()
+        rev_tab = await pg.evaluate("document.querySelector('#cardsModal .ktabs button.on')?.dataset.ktab")
+        rev_face = await pg.locator('#cardsModal .kface').first.inner_text()
+        check('Review button in All cards jumps to Review tab on that card', rev_tab == 'review' and 'queueing utilization' in rev_face, f'{rev_tab} / {rev_face}')
+
+        await pg.locator('#cardsModal [data-kact=close]').click()
+        await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
+
+        # Clicking a DUE card from Cmd+K jumps straight to Review tab on that card
+        await pg.keyboard.press('Control+k')
+        await pg.locator('#pal.show').wait_for()
+        await pg.locator('#palScope [data-pscope=cards]').click()
+        await pg.locator('#palIn').fill('utilization')
+        await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
+        check('Cmd+K Cards hides back on due card front match', await pg.locator('#palRes .pr.pcard .psb').count() == 0)
+        await pg.locator('#palRes .pr.pcard').first.click()
+        await pg.locator('#cardsModal.show').wait_for()
+        rev_tab2 = await pg.evaluate("document.querySelector('#cardsModal .ktabs button.on')?.dataset.ktab")
+        rev_face2 = await pg.locator('#cardsModal .kface').first.inner_text()
+        check('clicking due card hit in Cmd+K jumps straight to Review tab', rev_tab2 == 'review' and 'queueing utilization' in rev_face2, f'{rev_tab2} / {rev_face2}')
 
         await pg.locator('#cardsModal [data-kact=close]').click()
         await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")

@@ -1,6 +1,6 @@
 // Search & navigation: per-conversation index, Cmd+K palette, Describe-it-instead, hit landing, and Back stack.
 import { esc, trunc, indexEntries, idxPages, sigOf, linedText } from './text.js';
-import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards } from './searchrank.js';
+import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards, cardMatchesFront } from './searchrank.js';
 import { state, app, io, settings, saveSettings, paneEls, $, ic, T, color, ancestors } from './state.js';
 import { invalidate } from './redraw.js';
 
@@ -278,7 +278,8 @@ function cardResultRow(c,i,terms,q){
   const d=document.createElement('div');d.className='pr pcard';d.dataset.i=i;
   const status=app.inInbox(c)?'Inbox':c.status==='suspended'?'Suspended':(c.due||0)<=Date.now()?'Due':'Card';
   const where=[c.convTitle?trunc(c.convTitle,42):'',c.where||''].filter(Boolean).join(' · ');
-  d.innerHTML=`<span class="pk">${status}</span><div class="pm">${where?'<div class="pt"></div>':''}<div class="ps">${snippet(c.front||'',terms,q)}</div><div class="psb">${snippet(c.back||'',terms,q)}</div></div>`;
+  const showBack=!!q&&!cardMatchesFront(c,q);
+  d.innerHTML=`<span class="pk">${status}</span><div class="pm">${where?'<div class="pt"></div>':''}<div class="ps">${snippet(c.front||'',terms,q)}</div>${showBack?`<div class="psb">${snippet(c.back||'',terms,q)}</div>`:''}</div>`;
   if(where)d.querySelector('.pt').textContent=where;
   return d;
 }
@@ -411,8 +412,14 @@ async function openResult(r,keep){
   if(r.ai){if(r.ai==='expand')findExpand();else findPick();$('#palIn').focus();return}
   if(r.k==='card'&&r.card){
     if(!keep)closePalette();
-    app.KS.focus=r.card.id;
-    await app.openCards('all',app.inInbox(r.card)?'inbox':'all');
+    const isDue=r.card.status==='active'&&!r.card.fix&&(r.card.due||0)<=Date.now();
+    if(isDue){
+      app.KS.first=r.card.id;
+      await app.openCards('all','review');
+    }else{
+      app.KS.focus=r.card.id;
+      await app.openCards('all',app.inInbox(r.card)?'inbox':'all');
+    }
     return;
   }
   if(!keep)closePalette();

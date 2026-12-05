@@ -62,6 +62,16 @@ export function searchMini(ms, q) {
   return rankHits(res, q);
 }
 
+// True when every query term matches the card's front (used to avoid spoiling answers in previews).
+export function cardMatchesFront(card, q) {
+  const raw = foldTerm(q || '').trim();
+  if (!raw) return true;
+  const qw = qWords(q);
+  const terms = qw.length ? qw : [raw];
+  const fr = foldTerm((card && card.front) || '');
+  return terms.every((w) => fr.includes(w));
+}
+
 // Client-side flashcard search (shared by Cmd+K Cards scope and Cards -> All filter box).
 // Phrase match in front > phrase match elsewhere > all words in front > all words across fields.
 export function matchCards(cards, q) {
