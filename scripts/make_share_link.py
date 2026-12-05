@@ -117,7 +117,7 @@ def build_payload(
 
         mid = f"m{idx}"
         order.append(mid)
-        msgs[mid] = {"id": mid, "role": role, "thread": "main", "text": text}
+        msgs[mid] = {"id": mid, "role": role, "thread": "main", "content": text}
 
     if not order:
         raise ValueError("messages must contain at least one message")
