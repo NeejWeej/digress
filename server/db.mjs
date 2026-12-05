@@ -657,6 +657,24 @@ export function openDb(dataDir) {
     return { total, pages };
   }
 
+  function getAllDocPages(cid) {
+    const tot = stDocPagesTotal.get(cid);
+    const total = Number((tot && tot.total) || 0);
+    if (!total) return null;
+    const by = new Map();
+    for (const r of stDocPagesRange.all(cid, 1, total)) {
+      const list = by.get(r.p) || [];
+      list.push(r);
+      by.set(r.p, list);
+    }
+    const pages = [];
+    for (let p = 1; p <= total; p++) {
+      const rows = by.get(p) || [];
+      pages.push(rows.map((r) => r.x.slice(r.o || 0)).join(' '));
+    }
+    return pages;
+  }
+
   return {
     db,
     dbPath,
@@ -691,6 +709,7 @@ export function openDb(dataDir) {
     purgeTrash,
     searchPassages,
     getDocPages,
+    getAllDocPages,
     close: () => db.close(),
   };
 }

@@ -123,10 +123,15 @@ const failed = (text) => ({ error: true, parts: [{ type: 'text', text }] });
 // chatId comes from the browser (it posts results under it); token is for Claude Code's MCP connection.
 // session.out is set by the provider once the reply's stream has started.
 // tools: the ones this reply offers (pickTools); none, no session.
-export function openSession(chatId, tools = DOC_TOOLS) {
+export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
   if (typeof chatId !== 'string' || !/^[a-f0-9]{32}$/.test(chatId) || byChat.has(chatId) || !tools.length) return null;
   const s = { chatId, token: randHex(24), calls: 0, cards: 0, tools, pending: new Map(), closed: false, out: null };
   const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name;
+  const withBudget = (name, r) => {
+    const left = isCard(name) ? 99 : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
+    if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} reading tool call${left > 1 ? 's' : ''} left for this answer.)` : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)' }] };
+    return r;
+  };
   s.call = async (name, input) => {
     if (s.closed) return failed('The reader stopped this reply.');
     if (!NAMES.has(name)) return failed(`There is no tool called "${name}". The tools are: ${[...NAMES].join(', ')}.`);
@@ -134,13 +139,26 @@ export function openSession(chatId, tools = DOC_TOOLS) {
     else if (++s.calls > MAX_TOOL_CALLS) return failed(`That is the limit of ${MAX_TOOL_CALLS} reading tool calls for one answer. Answer now with what you have, and say plainly which evidence you could not retrieve.`);
     if (!s.out) return failed('The tools are not connected for this reply.');
     const id = randHex(8);
-    s.out({ tool: { id, name, input: input && typeof input === 'object' && !Array.isArray(input) ? input : {} } });
+    const cleanInput = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (opts.exec) {
+      let sr = null;
+      try { sr = await opts.exec(name, cleanInput); } catch (e) { console.warn('server tool exec fallback:', name, e && e.message); }
+      if (sr) {
+        let res;
+        if (typeof sr.error === 'string') res = failed(sr.error.slice(0, 4000));
+        else {
+          const parts = checkParts(sr.parts);
+          res = parts ? { error: false, parts } : failed('The tool returned something that could not be read, so this result is missing.');
+        }
+        s.out({ toolDone: { id, name, input: cleanInput }, ...(sr.trail && sr.trail.length ? { trail: sr.trail } : {}), ...(sr.card ? { card: sr.card } : {}) });
+        return withBudget(name, res);
+      }
+    }
+    s.out({ tool: { id, name, input: cleanInput } });
     return new Promise((resolve) => {
       const done = (r) => {
         clearTimeout(done.timer); s.pending.delete(id);
-        const left = isCard(name) ? 99 : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
-        if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} reading tool call${left > 1 ? 's' : ''} left for this answer.)` : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)' }] };
-        resolve(r);
+        resolve(withBudget(name, r));
       };
       s.pending.set(id, done); arm(done);
     });
