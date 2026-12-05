@@ -90,11 +90,15 @@ function rowToMeta(r) {
   };
 }
 
-export function openDb(dataDir) {
-  mkdirSync(dataDir, { recursive: true });
-  const dbPath = path.join(dataDir, 'digress.db');
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
+export function openDb(dataDir, opts = {}) {
+  const readOnly = !!opts.readOnly;
+  const dbPath = opts.dbPath ? path.resolve(opts.dbPath) : path.join(dataDir, 'digress.db');
+  if (!readOnly) mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(dbPath, { readOnly });
+  if (readOnly) {
+    db.exec('PRAGMA busy_timeout = 5000;');
+  } else {
+    db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
@@ -170,8 +174,9 @@ export function openDb(dataDir) {
       INSERT INTO passages_fts(passages_fts, rowid, x) VALUES ('delete', old.rowid, old.x);
     END;
   `);
-  if (!db.prepare('PRAGMA table_info(hosted_shares)').all().some((c) => c.name === 'key')) {
-    db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
+    if (!db.prepare('PRAGMA table_info(hosted_shares)').all().some((c) => c.name === 'key')) {
+      db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
+    }
   }
 
   // Prepared statements
@@ -345,7 +350,7 @@ export function openDb(dataDir) {
     return migrated;
   }
 
-  const migratedCount = migrateLegacyJson();
+  const migratedCount = readOnly ? 0 : migrateLegacyJson();
 
   function listConvMeta() {
     return stListMeta.all().map((r) => ({ id: r.id, data: rowToMeta(r) }));
