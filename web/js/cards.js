@@ -7,6 +7,7 @@ import { state, app, $, ic, io, paneEls, settings, T, color, isCollapsed, fullSy
 import { invalidate } from './redraw.js';
 import { pmiBody } from './panemenu.js';
 import { execSuggestCard } from './tool-exec.js';
+import { matchCards } from './searchrank.js';
 
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const quoteWords = (q) => String(q || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -197,6 +198,14 @@ export function createCards() {
     const conv = getConv();
     if (!conv) return;
     const done = (conv.cards && conv.cards.done) || {};
+    const mainEl = paneEls.get('main');
+    const mainBtn = mainEl && mainEl.querySelector('[data-act=cards]');
+    if (mainBtn) {
+      const total = [...CARDS.values()].filter((c) => c.conv === conv.id).length;
+      mainBtn.innerHTML = pmiBody('cards',
+        total ? `Flashcards · ${total}` : 'Flashcards',
+        total ? 'Review, search, draft or manage' : 'Review, draft or turn them on');
+    }
     for (const [tid, el] of paneEls) {
       const b = el.querySelector('[data-act=mkcards]');
       if (!b) continue;
@@ -206,9 +215,18 @@ export function createCards() {
       b.classList.toggle('busy', busy);
       b.disabled = busy;
       // a row of the pane's ⋯ menu: its title and the line under it say what a click does now
+      const sub = busy
+        ? 'They go to your inbox'
+        : fresh
+          ? (n ? 'Review or edit them' : 'None came from it last time')
+          : n
+            ? `${n} card${n === 1 ? '' : 's'} so far · ${done[tid] ? 'draft from what’s new' : 'draft from this branch'}`
+            : done[tid]
+              ? 'From what’s new since last time'
+              : 'From this branch, into your inbox';
       b.innerHTML = pmiBody('cards',
         busy ? 'Drafting flashcards…' : fresh ? (n ? `This branch’s cards · ${n}` : 'Draft more flashcards') : 'Draft flashcards',
-        busy ? 'They go to your inbox' : fresh ? (n ? 'Review or edit them' : 'None came from it last time') : done[tid] ? 'From what’s new since last time' : 'From this branch, into your inbox');
+        sub);
       b.title = busy
         ? 'Drafting flashcards from this branch…'
         : fresh
@@ -418,7 +436,7 @@ export function createCards() {
     return true;
   }
 
-  const KS = { scope: 'all', thread: null, tab: 'review', shown: false, editing: null, fixing: null, skipped: [], reviewed: 0 };
+  const KS = { scope: 'all', thread: null, tab: 'review', shown: false, editing: null, fixing: null, skipped: [], reviewed: 0, q: '' };
   const reviewQueue = (scope) => {
     const d = dueCards(scope), sk = KS.skipped;
     return [...d.filter((c) => !sk.includes(c.id)), ...sk.map((id) => d.find((c) => c.id === id)).filter(Boolean)];
@@ -431,7 +449,7 @@ export function createCards() {
     KS.thread = KS.scope !== 'all' && thread || null;
     KS.reviewed = 0; KS.tally = [0, 0, 0, 0, 0];
     KS.tab = tab || (dueCards(KS.scope).length ? 'review' : [...CARDS.values()].some((c) => inInbox(c) && inScope(c, KS.scope)) ? 'inbox' : KS.thread ? 'all' : 'review');
-    KS.shown = false; KS.editing = null; KS.fixing = null; KS.skipped = []; KS.pre = null;
+    KS.shown = false; KS.editing = null; KS.fixing = null; KS.skipped = []; KS.pre = null; KS.q = '';
     hideBackToReview();
     $('#cardsModal').classList.add('show');
     renderCards();
@@ -572,6 +590,11 @@ export function createCards() {
     }
     body.innerHTML = inbox.some((c) => !c.fix) ? `<div class="kbar"><span>Keep the cards worth reviewing; edit them first if you like.</span><span class="sp"></span><button class="mbtn" data-kact="keepall">Keep all</button><button class="mbtn" data-kact="delall">Delete all</button></div>` : '';
     for (const c of inbox.sort((a, b) => (a.fix ? a.fix.at : a.created) - (b.fix ? b.fix.at : b.created))) body.appendChild(c.fix ? fixItem(c) : cardEditor(c, true));
+    if (KS.focus) {
+      const el = body.querySelector(`.kitem[data-kid="${CSS.escape(KS.focus)}"]`);
+      KS.focus = null;
+      if (el) { el.classList.add('kfocus'); requestAnimationFrame(() => el.scrollIntoView({ block: 'center' })); }
+    }
   }
 
   function cardEditor(c, isInbox) {
@@ -585,17 +608,37 @@ export function createCards() {
 
   function renderAllCards(body, kept) {
     if (!kept.length) { body.innerHTML = '<div class="kempty">No kept cards yet. Keep some from the inbox.</div>'; return; }
-    for (const c of kept.sort((a, b) => (a.due || 0) - (b.due || 0))) {
-      if (KS.editing === c.id) { body.appendChild(cardEditor(c, false)); continue; }
-      const it = document.createElement('div'); it.className = 'kitem'; it.dataset.kid = c.id;
-      it.innerHTML = `<div class="kfr"></div><div class="kbk"></div><div class="kfoot"><span class="kmeta"></span><span class="sp"></span><button data-kact="edit" data-kid="${c.id}">Edit</button><button data-kact="suspend" data-kid="${c.id}">${c.status === 'suspended' ? 'Resume' : 'Suspend'}</button><button data-kact="del" data-kid="${c.id}">Delete</button></div>`;
-      it.querySelector('.kfr').textContent = c.front; it.querySelector('.kbk').textContent = c.back;
-      it.querySelector('.kmeta').textContent = (c.status === 'suspended' ? 'suspended' : c.due <= Date.now() ? 'due now' : 'due in ' + ivlText(c.due - Date.now())) + ' · ';
-      it.querySelector('.kmeta').after(srcLink(c, KS.scope === 'all'));
-      body.appendChild(it);
-    }
+    if (KS.focus) KS.q = '';
+    const bar = document.createElement('div'); bar.className = 'ksearch';
+    bar.innerHTML = `<input type="search" class="ksearch-in" placeholder="Filter cards…" aria-label="Filter cards"><span class="ksearch-n"></span>`;
+    const inp = bar.querySelector('.ksearch-in'), cnt = bar.querySelector('.ksearch-n');
+    inp.value = KS.q || '';
+    const listEl = document.createElement('div'); listEl.className = 'klist';
+    body.append(bar, listEl);
+
+    const draw = () => {
+      const q = (KS.q || '').trim();
+      const shown = q ? matchCards(kept, q) : [...kept].sort((a, b) => (a.due || 0) - (b.due || 0));
+      cnt.textContent = q ? `${shown.length} of ${kept.length}` : `${kept.length} card${kept.length === 1 ? '' : 's'}`;
+      listEl.replaceChildren();
+      if (!shown.length) {
+        listEl.innerHTML = `<div class="kempty">No cards match “${esc(q)}”.</div>`;
+        return;
+      }
+      for (const c of shown) {
+        if (KS.editing === c.id) { listEl.appendChild(cardEditor(c, false)); continue; }
+        const it = document.createElement('div'); it.className = 'kitem'; it.dataset.kid = c.id;
+        it.innerHTML = `<div class="kfr"></div><div class="kbk"></div><div class="kfoot"><span class="kmeta"></span><span class="sp"></span><button data-kact="edit" data-kid="${c.id}">Edit</button><button data-kact="suspend" data-kid="${c.id}">${c.status === 'suspended' ? 'Resume' : 'Suspend'}</button><button data-kact="del" data-kid="${c.id}">Delete</button></div>`;
+        it.querySelector('.kfr').textContent = c.front; it.querySelector('.kbk').textContent = c.back;
+        it.querySelector('.kmeta').textContent = (c.status === 'suspended' ? 'suspended' : c.due <= Date.now() ? 'due now' : 'due in ' + ivlText(c.due - Date.now())) + ' · ';
+        it.querySelector('.kmeta').after(srcLink(c, KS.scope === 'all'));
+        listEl.appendChild(it);
+      }
+    };
+    inp.addEventListener('input', () => { KS.q = inp.value; draw(); });
+    draw();
     if (KS.focus) {
-      const el = body.querySelector(`.kitem[data-kid="${CSS.escape(KS.focus)}"]`);
+      const el = listEl.querySelector(`.kitem[data-kid="${CSS.escape(KS.focus)}"]`);
       KS.focus = null;
       if (el) { el.classList.add('kfocus'); requestAnimationFrame(() => el.scrollIntoView({ block: 'center' })); }
     }

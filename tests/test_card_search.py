@@ -1,0 +1,161 @@
+"""Flashcard search:
+  1. Cmd+K shows a Cards scope chip once cards exist, searches front/back/quote/convTitle
+     client-side (without cluttering Everywhere results), and clicking a hit opens the Cards
+     modal focused on that card (in All or Inbox).
+  2. Cards -> All tab has a live filter input with match counts and empty state.
+  3. Main pane ... menu shows total card count; branch ... menu keeps showing existing card
+     count even after new replies are added.
+Asserts and exits non-zero."""
+import asyncio, sys
+from playwright.async_api import async_playwright
+from common import ROOT, launch_args, goto_app, booted, answered, settle, CORS
+
+MAP = {
+    'marked.min.js': ROOT + 'marked/marked.min.js',
+    'purify.min.js': ROOT + 'dompurify/dist/purify.min.js',
+    'highlight.min.js': ROOT + '@highlightjs/cdn-assets/highlight.min.js',
+    'tex-svg-full.js': ROOT + 'mathjax/es5/tex-svg-full.js',
+    'mermaid.min.js': ROOT + 'mermaid/dist/mermaid.min.js',
+    'minisearch@7.1.0/dist/umd/index.js': ROOT + 'minisearch/dist/umd/index.js',
+}
+FAKE = r"""window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{
+  const q=input[input.length-1].content;
+  const out=q.includes('followup')?'A second reply on this branch.':'Little’s Law says L equals lambda times W.';
+  opts.onText&&opts.onText({text:out});
+  return {text:out,truncated:false};
+}};"""
+
+fails = []
+def check(name, ok, detail=''):
+    print(('ok   ' if ok else 'FAIL ') + name, '' if ok else str(detail)[:300])
+    if not ok:
+        fails.append(name)
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(**launch_args())
+        pg = await b.new_page(viewport={'width': 1300, 'height': 850})
+        errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+
+        async def route(r):
+            u = r.request.url
+            for k, v in MAP.items():
+                if u.endswith(k):
+                    return await r.fulfill(path=v, content_type='application/javascript', headers=CORS)
+            if 'fonts.g' in u:
+                return await r.fulfill(body='', content_type='text/css')
+            await r.continue_()
+
+        await pg.route('**/*', route)
+        await pg.add_init_script(FAKE)
+        await goto_app(pg)
+        await booted(pg)
+
+        # Create a conversation and a branch
+        ta = pg.locator('.pane[data-tid=main] textarea')
+        await ta.fill('Explain queueing theory')
+        await answered(pg, ta.press('Enter'))
+        cid = await pg.evaluate('__digress.conv.id')
+        await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await pg.wait_for_function('Object.keys(__digress.conv.threads).length>1')
+        tid = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
+        bt = pg.locator(f'.pane[data-tid="{tid}"] textarea')
+        await bt.fill('Tell me about Little’s Law')
+        await answered(pg, bt.press('Enter'))
+
+        # With 0 cards, Cards chip is hidden
+        await pg.keyboard.press('Control+k')
+        await pg.locator('#pal.show').wait_for()
+        chips0 = await pg.evaluate("[...document.querySelectorAll('#palScope button')].map(b=>b.dataset.pscope)")
+        check('Cards chip hidden when there are no flashcards', 'cards' not in chips0, chips0)
+        await pg.keyboard.press('Escape')
+
+        # Seed 3 cards: 2 active (one on main, one on branch with quote) + 1 inbox
+        await pg.evaluate("""async ({cid, tid}) => {
+          const now = Date.now();
+          const mk = (id, o) => ({ id, conv: cid, convTitle: 'Queueing Notes', thread: tid, status: 'active', created: now, due: now + 86400000, fsrs: null, reviews: [], ...o });
+          const cards = [
+            mk('k_little', { front: "What is Little's Law?", back: 'L = lambda * W (avg items = arrival rate * avg wait time).', quote: { text: 'L equals lambda times W' }, where: 'Branch' }),
+            mk('k_amdahl', { thread: 'main', front: "What does Amdahl's Law bound?", back: 'Maximum speedup from parallelizing a fixed workload.', where: 'Main thread' }),
+            mk('k_inbox', { status: 'inbox', due: null, front: 'What is tail latency?', back: 'High-percentile response time such as p99.', where: 'Branch' }),
+          ];
+          const appMod = window.__digress;
+          for (const c of cards) appMod.cards.set(c.id, c);
+        }""", {'cid': cid, 'tid': tid})
+        # Turn on flashcards for this conversation via the UI (triggers syncCardsUI -> markCardButtons)
+        await pg.locator('.pane[data-tid=main] [data-act=pmenu]').click()
+        await pg.locator('.pane[data-tid=main] [data-act=cards]').click()
+        await pg.locator('#cardsModal.show').wait_for()
+        await pg.locator('#cardsModal [data-kact=on]').click()
+        await pg.locator('#cardsModal [data-kact=close]').click()
+        await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
+        await settle(pg, 200)
+
+        # Check ... menu counts on main and branch (branch has cards + isn't marked done)
+        await pg.locator('.pane[data-tid=main] [data-act=pmenu]').click()
+        main_card_label = await pg.locator('.pane[data-tid=main] [data-act=cards]').inner_text()
+        check('main ... menu shows total card count', 'Flashcards · 3' in main_card_label, main_card_label)
+        await pg.keyboard.press('Escape')
+
+        await pg.locator(f'.pane[data-tid="{tid}"] [data-act=pmenu]').click()
+        br_card_label = await pg.locator(f'.pane[data-tid="{tid}"] [data-act=mkcards]').inner_text()
+        check('branch ... menu shows existing card count even before done', '2 cards so far' in br_card_label, br_card_label)
+        await pg.keyboard.press('Escape')
+
+        # Open Cmd+K -> Cards chip appears and searches cards
+        await pg.keyboard.press('Control+k')
+        await pg.locator('#pal.show').wait_for()
+        chips1 = await pg.evaluate("[...document.querySelectorAll('#palScope button')].map(b=>b.dataset.pscope)")
+        check('Cards chip appears in Cmd+K once cards exist', 'cards' in chips1, chips1)
+
+        await pg.locator('#palScope [data-pscope=cards]').click()
+        await pg.locator('#palIn').fill('lambda')
+        await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
+        hit_text = await pg.locator('#palRes .pr.pcard').first.inner_text()
+        check('Cmd+K Cards finds card by back/quote text', "Little's Law" in hit_text and 'lambda' in hit_text, hit_text)
+
+        # Clicking the active card opens Cards -> All focused on k_little
+        await pg.locator('#palRes .pr.pcard').first.click()
+        await pg.locator('#cardsModal.show').wait_for()
+        focused_id = await pg.evaluate("document.querySelector('#cardsModal .kitem.kfocus')?.dataset.kid")
+        check('clicking active card hit opens Cards -> All focused on that card', focused_id == 'k_little', focused_id)
+
+        # Filter box in Cards -> All tab
+        flt = pg.locator('#cardsModal .ksearch-in')
+        check('Cards -> All shows filter input', await flt.is_visible())
+        await flt.fill('Amdahl')
+        await pg.wait_for_function("()=>document.querySelectorAll('#cardsModal .klist .kitem').length===1")
+        cnt = await pg.locator('#cardsModal .ksearch-n').inner_text()
+        only_id = await pg.evaluate("document.querySelector('#cardsModal .klist .kitem')?.dataset.kid")
+        check('Cards -> All filter narrows list and shows count', cnt == '1 of 2' and only_id == 'k_amdahl', f'{cnt} / {only_id}')
+
+        await flt.fill('nonexistent_xyz')
+        await pg.wait_for_function("()=>document.querySelector('#cardsModal .klist .kempty')!==null")
+        check('Cards -> All filter shows empty state when nothing matches', 'No cards match' in await pg.locator('#cardsModal .klist .kempty').inner_text())
+
+        await pg.locator('#cardsModal [data-kact=close]').click()
+        await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
+
+        # Clicking an inbox card from Cmd+K opens Cards -> Inbox focused on k_inbox
+        await pg.keyboard.press('Control+k')
+        await pg.locator('#pal.show').wait_for()
+        await pg.locator('#palScope [data-pscope=cards]').click()
+        await pg.locator('#palIn').fill('p99')
+        await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
+        inbox_hit = await pg.locator('#palRes .pr.pcard').first.inner_text()
+        check('Cmd+K Cards finds inbox card and labels it Inbox', 'Inbox' in inbox_hit and 'tail latency' in inbox_hit, inbox_hit)
+
+        await pg.locator('#palRes .pr.pcard').first.click()
+        await pg.locator('#cardsModal.show').wait_for()
+        focused_inbox = await pg.evaluate("document.querySelector('#cardsModal .kitem.kfocus')?.dataset.kid")
+        active_tab = await pg.evaluate("document.querySelector('#cardsModal .ktabs button.on')?.dataset.ktab")
+        check('clicking inbox card hit opens Cards -> Inbox focused on that card', active_tab == 'inbox' and focused_inbox == 'k_inbox', f'{active_tab} / {focused_inbox}')
+
+        check('no page errors', not errs, errs[:3])
+        await b.close()
+
+    print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
+    sys.exit(1 if fails else 0)
+
+asyncio.run(main())
