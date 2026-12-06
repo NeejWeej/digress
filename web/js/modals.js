@@ -354,10 +354,9 @@ function editConvSystem(){
   if(!state.conv)return;const own=ownSys(state.conv);
   askConfirm('System prompt for this conversation',`<p class="ppnote">${own?'This conversation has its own.':'This conversation follows your default, shown here: change it to give it its own.'} ${sysScope()} A change applies from the next reply on; replies already written keep what they were written with.</p><textarea class="pptext" id="cSysEd" rows="14" spellcheck="false" aria-label="System prompt for this conversation"></textarea>${own?'<button class="elink" id="cSysDef" type="button">Put my default back</button>':''}`,
     ()=>{const was=ownSys(state.conv);setConvSystem($('#cSysEd').value);if(state.conv.order.main.length===0)renderPane('main');
-      toast(ownSys(state.conv)?'Saved: this conversation has its own system prompt, from the next reply.':was?'This conversation follows your default again.':'Unchanged: it follows your default.')},{ok:'Save',kind:'primary'});
+      toast(ownSys(state.conv)?'Saved: this conversation has its own system prompt, from the next reply.':was?'This conversation follows your default again.':'Unchanged: it follows your default.')},{ok:'Save',kind:'primary',focus:'#cSysEd'});
   $('#cSysEd').value=sysPrompt(state.conv);
   const d=$('#cSysDef');if(d)d.onclick=()=>{$('#cSysEd').value=defaultSys();$('#cSysEd').focus()};
-  setTimeout(()=>$('#cSysEd').focus(),30);
 }
 // a conversation's own system prompt: '' or the default puts it back to following your default
 // Debug: the request the next question in this thread would send, exactly as built (buildContext), before images are

@@ -512,12 +512,11 @@ function editFolderPrompt(f){
       convListSig='';renderConvList();
       setStatus(pre||src||v?'Folder settings saved':'Folder settings cleared');
     },
-    {ok:'Save',kind:'primary',wide:true});
+    {ok:'Save',kind:'primary',wide:true,focus:cur&&!meta.preamble?'#fSysEd':'#fPreEd'});
   const preEl=$('#fPreEd'),warnEl=$('#fPreWarn'),srcEl=$('#fSrcOn'),ta=$('#fSysEd');
   preEl.value=meta.preamble;srcEl.checked=meta.sources;ta.value=cur;ta.placeholder=defaultSys();
   const checkWarn=()=>{const n=preEl.value.trim().length;warnEl.hidden=n<=PRE_WARN;if(n>PRE_WARN)warnEl.textContent=`This background is ${n.toLocaleString()} characters — it’s sent with every question in this folder. Consider keeping it brief and putting reference material in documents instead.`};
   preEl.addEventListener('input',checkWarn);checkWarn();
-  setTimeout(()=>(cur&&!meta.preamble?ta:preEl).focus(),30);
 }
 function pickFilesForFolder(f){
   let inp=$('#folderFilePick');
@@ -589,7 +588,7 @@ function newFolderDialog(pre=[]){
   const items=allConvMeta().filter(c=>!c.trashed&&!c.archived),names=shownFolders(),has=(f)=>names.find(n=>n.toLowerCase()===f.toLowerCase());
   const order=[...items.filter(c=>pre.includes(c.id)),...items.filter(c=>!pre.includes(c.id))];
   askConfirm('New folder',`<input class="nfname" id="nfName" maxlength="60" autocomplete="off" spellcheck="false" placeholder="Name it: Statistics, Side projects…" aria-label="Folder name"><div class="nfhint" id="nfHint"></div>
-    <div class="nfsub"><span>Put in it</span><span id="nfCount"></span></div><div class="nflist" id="nfList"></div>`,()=>{},{ok:'Create folder',kind:'primary'});
+    <div class="nfsub"><span>Put in it</span><span id="nfCount"></span></div><div class="nflist" id="nfList"></div>`,()=>{},{ok:'Create folder',kind:'primary',focus:'#nfName'});
   const list=$('#nfList');
   for(const c of order){const r=document.createElement('label');r.className='nfrow';r.innerHTML=`<input type="checkbox" value="${esc(c.id)}"${pre.includes(c.id)?' checked':''}><span></span>${c.folder?'<small></small>':''}`;
     r.querySelector('span').textContent=c.title||'New conversation';if(c.folder)r.querySelector('small').textContent=c.folder;list.appendChild(r)}
@@ -606,7 +605,6 @@ function newFolderDialog(pre=[]){
     for(const cid of ids)await setConvFlag(cid,{folder:f});
     if(folderFolded.has(f))toggleFolder(f);const sf=app.sideFold;if(sf.folders){sf.folders=false;$('#foldWrap').classList.remove('folded');try{localStorage.setItem('sq:fold',JSON.stringify(sf))}catch(e){}}
     setStatus(`${ids.length===1?'Moved':ids.length+' conversations moved'} to “${f}”`);setTimeout(()=>offerFolderPrompt(f,ids),0)};   // after this dialog has closed
-  setTimeout(()=>nm.focus(),30);
 }
 const closeFolderMenu=()=>{const m=$('#folderMenu');if(m&&m.classList.contains('open')){m.classList.remove('open');return true}return false};
 const TRASH_DAYS=7;   // server.mjs TRASH_DAYS empties it
