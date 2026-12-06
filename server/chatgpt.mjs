@@ -322,8 +322,8 @@ export async function chat(payload, res, h) {
         sources((it.content || []).flatMap((c) => (c.annotations || []).filter((x) => x.type === 'url_citation')));
       }
     } else if (ev.type === 'response.completed') {
-      st.end = { done: true, truncated: false }; useRound(r && r.usage);
-    } else if (ev.type === 'response.incomplete') { st.end = { done: true, truncated: true }; useRound(r && r.usage); }
+      st.end = { done: true, truncated: false, status: r && r.status || 'completed' }; useRound(r && r.usage);
+    } else if (ev.type === 'response.incomplete') { st.end = { done: true, truncated: true, incomplete: (r && r.incomplete_details && r.incomplete_details.reason) || null }; useRound(r && r.usage); }
     else if (ev.type === 'response.failed') st.end = { error: errorMessage(r && r.error, 200, payload.web) };
     else if (ev.type === 'error') st.end = { error: errorMessage(ev.error || ev, 200, payload.web) };
   };
@@ -369,7 +369,14 @@ export async function chat(payload, res, h) {
   else if (st.end) {
     if (!windows.size) await listModels().catch(() => {});
     const w = windows.get(st.model) || windows.get(payload.model), u = st.usage;
-    out({ done: true, model: st.model || payload.model, truncated: st.end.truncated, ...(u ? { usage: { ctx: u.ctx, cached: u.cached, out: u.out, rounds: u.rounds, ...(w ? { window: w } : {}) } } : {}) });
+    let reason = null;
+    if (!st.any) {
+      if (st.end.incomplete) reason = `incomplete: ${st.end.incomplete}`;
+      else if (st.end.status && st.end.status !== 'completed') reason = `status: ${st.end.status}`;
+      else if (u && u.out > 0) reason = `spent ${u.out} reasoning/output tokens with no text`;
+      console.warn('[chatgpt] empty reply:', JSON.stringify({ model: st.model || payload.model, status: st.end.status || null, incomplete: st.end.incomplete || null, usage: u || null }));
+    }
+    out({ done: true, model: st.model || payload.model, truncated: st.end.truncated, ...(u ? { usage: { ctx: u.ctx, cached: u.cached, out: u.out, rounds: u.rounds, ...(w ? { window: w } : {}) } } : {}), ...(reason ? { reason } : {}) });
   }
   else out({ error: 'The connection to ChatGPT dropped before the reply finished.' });
   res.end();

@@ -435,7 +435,7 @@ export function serverLlm(info) {
     async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, onReconnect, tools, run, save, resume }) {
       if (!info.llm) throw { message: llm.why };
       const useTools = !!(tools && tools.names && tools.names.length && llm.supportsTools), chat = run || runId();
-      const st = { text: '', model: null, truncated: false, searches: [], sources: [], n: 0, end: false, error: null };
+      const st = { text: '', model: null, truncated: false, reason: null, searches: [], sources: [], n: 0, end: false, error: null };
       const answer = async (call) => {
         let res;
         try { res = await tools.run(call.name, call.input || {}); } catch (e) { res = { error: 'The tool failed: ' + ((e && e.message) || e) }; }
@@ -453,7 +453,7 @@ export function serverLlm(info) {
         else if (ev.tool) { if (useTools || resume) { onTool && onTool(ev.tool, false); if (tools) answer(ev.tool); } }
         else if (ev.toolDone) { onTool && onTool(ev.toolDone, true, ev); }
         else if (ev.error) { st.error = String(ev.error); st.end = true; }
-        else if (ev.done) { st.model = ev.model || null; st.truncated = !!ev.truncated; st.usage = ev.usage && typeof ev.usage === 'object' ? ev.usage : null; st.end = true; }
+        else if (ev.done) { st.model = ev.model || null; st.truncated = !!ev.truncated; st.reason = ev.reason ? String(ev.reason) : null; st.usage = ev.usage && typeof ev.usage === 'object' ? ev.usage : null; st.end = true; }
         else if (ev.stopped) { st.stopped = String(ev.stopped); st.end = true; }
       };
       const read = async (r) => {
@@ -521,7 +521,7 @@ export function serverLlm(info) {
       onReconnect && onReconnect(false);
       if (st.error) throw fail({ message: st.error });
       if (st.stopped) throw fail(st.stopped === 'away' ? { message: 'no page was connected to it for too long, so the server stopped it.', cut: true } : { message: 'Stopped.', stopped: true });
-      return { text: st.text, truncated: st.truncated, model: st.model, usage: st.usage, searches: st.searches, sources: st.sources };
+      return { text: st.text, truncated: st.truncated, reason: st.reason, model: st.model, usage: st.usage, searches: st.searches, sources: st.sources };
     },
     stop: (run) => fetch('api/chat/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: run }) }).catch(() => {}),
   };

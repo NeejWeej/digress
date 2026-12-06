@@ -144,7 +144,7 @@ export function createRenderer() {
       const match = quotedRef.exec(src);
       if (!match || ['(', '['].includes(src[match[0].length])) return;
       const doc = state.conv?.doc;
-      if (!/^earlier$/i.test(match[1]) && (!doc || /^p(?:p?\.|ages?)/i.test(match[1]) !== (doc.kind === 'pdf'))) return;
+      if (!/^earlier\b/i.test(match[1]) && (!doc || /^p(?:p?\.|ages?)/i.test(match[1]) !== (doc.kind === 'pdf'))) return;
       return { type: 'quotedReference', raw: match[0] };
     },
     renderer(token) {
@@ -660,7 +660,7 @@ export function createRenderer() {
     if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; delete el.__richMath; }
     const maths = [];
     let src = md || '';
-    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)\s*\d+|earlier|doc)\s+["“][^"”\n\]]*$/i, '[$1…]');
+    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)[^\]\n]*?\d+(?:\s*[–-]\s*\d+)?|earlier|doc)\s+["“][^"”\n\]]*$/i, (_, head) => `[${head.replace(/\s+["“][^"”\n\]]+["”]/g, '')}…]`);
     const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
     let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
     html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);

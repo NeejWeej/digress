@@ -598,6 +598,7 @@ async function saveOrphan({ conv, msg }, runId, r) {
     if (r.error) m.error = r.error;
     else if (r.cut) { m.cut = true; m.error = 'Cut off before it finished: no page came back to it within ' + Math.round(DETACH_MS / 60000) + ' minutes.'; }
     else if (r.truncated) m.error = 'Reply was cut off (length limit).';
+    else if (!String(r.text || '').trim()) m.error = r.reason ? `No answer came back from the model (${r.reason}). Retry, or ask something narrower.` : 'No answer came back from the model. Retry, or ask something narrower.';
     delete m.run;
     delete m.runFrom; delete m.runSourceIds;
     return true;
@@ -779,7 +780,14 @@ async function chatViaClaudeCode(payload, res) {
     let msg = resultErr || stderr.trim().split('\n').pop() || 'Claude Code exited with code ' + child.exitCode;
     if (/log ?in|auth|credential|api key/i.test(msg)) msg += ' — run `claude` on the server once and sign in with your Claude account.';
     out({ error: msg });
-  } else if (!st.failed) out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, st.window) });
+  } else if (!st.failed) {
+    let reason = null;
+    if (!st.any) {
+      if (st.stop && st.stop !== 'end_turn') reason = `stopped: ${st.stop}`;
+      console.warn('[claude-code] empty reply:', JSON.stringify({ model: st.model, stop: st.stop || null, exitCode: child.exitCode, stderrTail: stderr.trim().slice(-300) || null }));
+    }
+    out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, st.window), ...(reason ? { reason } : {}) });
+  }
   res.end();
 }
 
@@ -852,7 +860,12 @@ async function chatViaApi(payload, res) {
     }
     if (!st.failed) {
       if (!apiWindows.size) await anthropicModels().catch(() => {});
-      out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, apiWindows.get(st.model) || apiWindows.get(pickModel(payload.model))) });
+      let reason = null;
+      if (!st.any) {
+        if (st.stop && st.stop !== 'end_turn') reason = `stopped: ${st.stop}`;
+        console.warn('[anthropic] empty reply:', JSON.stringify({ model: st.model || pickModel(payload.model), stop: st.stop || null, usage: st.usage || null }));
+      }
+      out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, apiWindows.get(st.model) || apiWindows.get(pickModel(payload.model))), ...(reason ? { reason } : {}) });
     }
   } catch (e) {
     if (!ctrl.signal.aborted) out({ error: 'The connection to the model was interrupted.' });
