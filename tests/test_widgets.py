@@ -23,7 +23,7 @@ function median(a){ const b=[...a].sort((x,y)=>x-y); return b[2]; }
 const X=(v)=>20+v*5.6;
 function view(s){
   const m=mean(s.xs), md=median(s.xs);
-  let o='<svg aria-label="Dot plot ' + (s.phase || 'initial') + '" viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+  let o='<svg aria-label="Dot plot ' + (s.phase || 'initial') + ' ' + (s.drags || 0) + '" viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
   o+='<line x1="20" y1="100" x2="580" y2="100" stroke="var(--line)" stroke-width="2" marker-end="url(#tip)"/>';
   o+=`<line x1="${X(m)}" y1="40" x2="${X(m)}" y2="100" style="stroke:var(--c1)" stroke-width="3"/>`;
   s.xs.forEach((x,i)=>{ o+=`<circle data-drag="p${i}" cx="${X(x)}" cy="100" r="11" style="fill:var(--accent)"/>`; });
@@ -34,7 +34,7 @@ function view(s){
 function update(s,e){
   if(e.type==='click'&&e.id==='more') s.clicks++;
   if(e.type==='input'&&e.id==='k') s.k=e.value;
-  if(e.type==='drag'){ s.phase=e.phase; const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
+  if(e.type==='drag'){ s.phase=e.phase; if(e.phase==='end') s.drags=(s.drags||0)+1; const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
 }
 """
 
@@ -159,7 +159,7 @@ async def main():
         for i in range(1, 11): await pg.mouse.move(bb['x'] + bb['width'] / 2 + 25 * i, bb['y'] + bb['height'] / 2)
         await pg.mouse.up()
         # Worker events are queued. An intermediate move can change the mean before the final draw.
-        await good.locator('svg[aria-label="Dot plot end"]').wait_for()
+        await good.locator('svg[aria-label="Dot plot end 1"]').wait_for()
         after = await mean()
         check('dragging the right-most dot moves the mean', float(after) > float(before) + 5, (before, after))
         check('…and not the median', await good.locator('[id$="-median"] b').inner_text() == '21')
@@ -241,7 +241,7 @@ async def main():
         dot = good.locator('[data-drag=p2]'); await dot.scroll_into_view_if_needed(); bb = await dot.bounding_box()
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down()
         await pg.mouse.move(bb['x'] + bb['width'] / 2 + 5.6 * 1.5 * (w1 / 600) * 10, bb['y'] + bb['height'] / 2, steps=3); await pg.mouse.up()
-        await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b').textContent!=='21.2'")
+        await good.locator('svg[aria-label="Dot plot end 1"]').wait_for()
         check('…and a drag there still moves the point by what the pointer moved (10 units here)', await mean() == '23.2', await mean())
         await good.locator('.wg-zpct').click(); zi = good.locator('input.zin')
         await zi.fill('130'); await zi.press('Enter')
@@ -265,12 +265,15 @@ async def main():
         check('…and takes you back to that reply (it flashes), the panel staying open', await pg.locator('.dg-side').count() == 1)
         sd = pg.locator('.dg-side [data-drag=p0]'); bb = await sd.bounding_box()
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down(); await pg.mouse.move(bb['x'] + 60, bb['y'] + 5, steps=3); await pg.mouse.up()
-        await soon(pg, "h=>document.querySelector('.dg-side [id$=\"-mean\"] b').textContent!==h", here)
+        await pg.locator('.dg-side svg[aria-label="Dot plot end 2"]').wait_for()
         moved = await pg.locator('.dg-side [id$="-mean"] b').inner_text()
         check('…where it still works', moved != here)
         await away.locator('[data-wga=back]').click()
         await soon(pg, "()=>!document.querySelector('.dg-side')")
-        check('Put it back returns it to its place in the reply, as it was left', await pg.locator('.pane[data-tid=main] .wg-away').count() == 0 and await mean() == moved and await boxes.count() == 4)
+        back_mean = await mean()
+        check('Put it back returns it to its place in the reply, as it was left',
+              await pg.locator('.pane[data-tid=main] .wg-away').count() == 0 and back_mean == moved and await boxes.count() == 4,
+              (back_mean, moved))
         await good.locator('[data-wga=reset]').click()
         await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b')?.textContent==='21.2'")
 

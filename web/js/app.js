@@ -1145,12 +1145,21 @@ document.addEventListener('mouseover',e=>{
 /* ---------- confirm dialog ---------- */
 let modalOk=null;
 let modalCancel=null;
+let modalFocusT=0;
 function askConfirm(title,html,onOk,o={}){
+  clearTimeout(modalFocusT);
   if(modalCancel){const f=modalCancel;modalCancel=null;f()}   // (one still open: it's answered as cancelled)
   $('#mTitle').textContent=title;$('#mBody').innerHTML=html;modalOk=onOk;modalCancel=o.onCancel||null;$('#mCancel').textContent=o.cancel||'Cancel';hideTip();$('#mOk').textContent=o.ok||'Delete';$('#mOk').disabled=false;$('#mOk').className='mbtn '+(o.kind||'danger');$('#modal .mbox').classList.toggle('wide',!!o.wide);
-  $('#modal').classList.add('show');setTimeout(()=>$('#mOk').focus(),20);
+  $('#modal').classList.add('show');
+  modalFocusT=setTimeout(()=>{
+    if(!$('#modal').classList.contains('show'))return;
+    const ae=document.activeElement;
+    if(ae&&ae!==document.body&&$('#modal').contains(ae))return;
+    const target=typeof o.focus==='string'?$(o.focus):o.focus;
+    (target||$('#mOk')).focus();
+  },20);
 }
-function closeModal(){$('#modal').classList.remove('show');modalOk=null;const f=modalCancel;modalCancel=null;f&&f()}
+function closeModal(){clearTimeout(modalFocusT);$('#modal').classList.remove('show');modalOk=null;const f=modalCancel;modalCancel=null;f&&f()}
 $('#mCancel').onclick=closeModal;
 $('#mOk').onclick=()=>{const f=modalOk;modalCancel=null;closeModal();f&&f()};
 $('#modal').addEventListener('mousedown',e=>{if(e.target.id==='modal')closeModal()});
