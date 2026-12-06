@@ -82,6 +82,10 @@ test('texText turns common LaTeX into readable text', () => {
 test('stripCiteQuotes and plain clean markdown, math, and exact citations', () => {
   assert.equal(stripCiteQuotes('See [p. 4 "exact phrase"] and [earlier "prior reply"].'), 'See [p. 4] and [earlier].');
   assert.equal(stripCiteQuotes('[part 2 “smart quotes”] and [doc "intro"]'), '[part 2] and [doc]');
+  assert.equal(
+    stripCiteQuotes('A [p. 33 "higher volume, real time", p. 34, p. 35] and [p. 17–24, p. 25 "same rate!"] and [part 1, part 2 "x"].'),
+    'A [p. 33, p. 34, p. 35] and [p. 17–24, p. 25] and [part 1, part 2].',
+  );
   const md = '# Heading\n\n- item one\n- item two.\n\nSee [p. 3 "variance"] with $\\sqrt{d}$ and [link](https://example.com).\n\n```js\nconst x = 1;\n```\n';
   const out = plain(md);
   assert.equal(out, 'Heading. item one; item two. See [p. 3] with √d and link. [code]');

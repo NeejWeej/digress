@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../server/db.mjs';
 import { publicAddress, looksLikeHtml } from '../server/fetchdoc.mjs';
+import { decidePermission } from '../server/antigravity.mjs';
 
 let passed = 0;
 function test(name, fn) {
@@ -329,6 +330,27 @@ test('db: folder-scoped search and getDocPages reassemble indexed pages', () => 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('antigravity: decidePermission dynamically allows offered Digress MCP tools and blocks everything else', () => {
+  const options = [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }];
+  const pick = (toolCall, flags) => decidePermission({ toolCall, options }, flags).outcome.optionId;
+  // Default (omitted allowedTools) allows all ALL_TOOLS via mcp_digress_* / mcp__digress__*
+  for (const name of ['mcp_digress_view_page', 'mcp_digress_search', 'mcp_digress_read_pages', 'mcp_digress_suggest_card', 'mcp__digress__read_source']) {
+    assert.equal(pick({ name, title: `Run ${name}`, kind: 'other' }, { allowWeb: false, hasMcp: true }), 'allow', name);
+    assert.equal(pick({ name, title: `Run ${name}`, kind: 'other' }, { allowWeb: false, hasMcp: false }), 'deny', `${name} without MCP`);
+  }
+  // Dynamic allowedTools restricts to only the tools offered to that reply
+  assert.equal(pick({ name: 'mcp_digress_view_page', title: 'Run mcp_digress_view_page', kind: 'other' }, { allowWeb: false, hasMcp: true, allowedTools: ['view_page'] }), 'allow');
+  assert.equal(pick({ name: 'mcp_digress_suggest_card', title: 'Run mcp_digress_suggest_card', kind: 'other' }, { allowWeb: false, hasMcp: true, allowedTools: ['view_page'] }), 'deny');
+  assert.equal(pick({ name: 'mcp_digress_view_page', title: 'Run mcp_digress_view_page', kind: 'other' }, { allowWeb: false, hasMcp: true, allowedTools: [] }), 'deny');
+  // Title fallback only when tc.name is absent; never tricks a shell tool whose title mentions an MCP tool
+  assert.equal(pick({ title: 'Run mcp_digress_view_page', kind: 'other' }, { allowWeb: false, hasMcp: true, allowedTools: ['view_page'] }), 'allow');
+  assert.equal(pick({ name: 'run_command', title: 'Run mcp_digress_view_page', kind: 'other' }, { allowWeb: true, hasMcp: true, allowedTools: ['view_page'] }), 'deny');
+  assert.equal(pick({ name: 'run_command', title: 'Run ls digress', kind: 'other' }, { allowWeb: true, hasMcp: true }), 'deny');
+  assert.equal(pick({ name: 'read_file', title: 'Read digress/server/server.mjs', kind: 'read' }, { allowWeb: true, hasMcp: true }), 'deny');
+  assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: true, hasMcp: false }), 'allow');
+  assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: false, hasMcp: true }), 'deny');
 });
 
 console.log(`server_unit: ${passed} passed`);

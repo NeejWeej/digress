@@ -9,6 +9,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { groundedLinks } from './gemini.mjs';
+import { ALL_TOOLS } from './doctools.mjs';
 
 const agyBin = () => process.env.AGY_BIN || 'agy';
 const EFFORT_RE = /-(low|medium|high|xhigh|max)$/;
@@ -241,9 +242,14 @@ function toAcpPrompt(messages) {
   return blocks;
 }
 
-// Strict permission gate: allow ONLY Digress's ephemeral MCP tools (and search_web when Web is on).
-function decidePermission(params, { allowWeb, hasMcp }) {
+// Strict permission gate: allow ONLY Digress's ephemeral MCP tools offered to this reply
+// (and search_web when Web is on). Matches dynamically against `allowedTools` (defaulting to ALL_TOOLS).
+const DEFAULT_MCP_TOOLS = ALL_TOOLS.map((t) => t.name);
+const MCP_NAME_RE = /^(?:mcp_+)?digress_+([a-z0-9_]+)$/;
+const MCP_TITLE_RE = /(?:^|[^a-z0-9_])(?:mcp_+)?digress_+([a-z0-9_]+)(?:$|[^a-z0-9_])/;
+export function decidePermission(params, { allowWeb, hasMcp, allowedTools } = {}) {
   const tc = (params && params.toolCall) || {};
+  const name = String(tc.name || '').toLowerCase();
   const title = String(tc.title || tc.name || '').toLowerCase();
   const kind = String(tc.kind || '').toLowerCase();
   const opts = Array.isArray(params && params.options) ? params.options : [];
@@ -251,8 +257,13 @@ function decidePermission(params, { allowWeb, hasMcp }) {
     for (const k of kinds) { const o = opts.find((x) => x && x.kind === k); if (o) return { outcome: { outcome: 'selected', optionId: o.optionId } }; }
     return { outcome: { outcome: 'cancelled' } };
   };
-  const isDigressMcp = hasMcp && /\b(digress|search_folder|list_folder|read_source|read_pages|view_page|suggest_card|list_sources)\b/.test(title);
-  const isWeb = allowWeb && (kind === 'search' || /\bsearch_web\b|\bweb\s*search\b/.test(title));
+  let isDigressMcp = false;
+  if (hasMcp) {
+    const allowed = new Set(Array.from(allowedTools !== undefined ? allowedTools : DEFAULT_MCP_TOOLS, (t) => String(t || '').toLowerCase()).filter(Boolean));
+    const m = name ? name.match(MCP_NAME_RE) : title.match(MCP_TITLE_RE);
+    isDigressMcp = !!(m && allowed.has(m[1]));
+  }
+  const isWeb = allowWeb && (kind === 'search' || /\bsearch_web\b|\bweb\s*search\b/.test(`${name} ${title}`));
   if (isDigressMcp || isWeb) return pick(['allow_once', 'allow_always']);
   return pick(['reject_once', 'reject_always']);
 }
@@ -260,7 +271,8 @@ function decidePermission(params, { allowWeb, hasMcp }) {
 export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUrl, onLimits }) {
   if (!available()) return fail(res, 503, WHY);
   let acp = null, out = null, stopped = false, text = '', winSize = null;
-  const searched = new Set();
+  const searched = new Set(), calledTools = [], deniedTools = [];
+  const allowedTools = payload.session ? payload.session.tools.map((t) => t.name) : [];
   const captureQuota = (obj) => {
     if (!onLimits || !obj || typeof obj !== 'object') return;
     const buckets = obj.quota || obj.quotas || (obj._meta && (obj._meta.quota || (obj._meta.antigravity && obj._meta.antigravity.quota)));
@@ -286,7 +298,16 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
     acp = await startAcp({
       onRequest: (method, params) => {
         if (method === 'session/request_permission') {
-          return decidePermission(params, { allowWeb: !!payload.web, hasMcp: !!payload.session });
+          const decision = decidePermission(params, { allowWeb: !!payload.web, hasMcp: !!payload.session, allowedTools });
+          const tc = (params && params.toolCall) || {};
+          const opts = Array.isArray(params && params.options) ? params.options : [];
+          const picked = decision.outcome && decision.outcome.optionId ? opts.find((x) => x && x.optionId === decision.outcome.optionId) : null;
+          if (!picked || !/^allow/.test(String(picked.kind || ''))) {
+            const label = String(tc.name || tc.title || 'unknown');
+            deniedTools.push(label);
+            console.warn('[antigravity] denied tool:', JSON.stringify({ name: tc.name || null, kind: tc.kind || null, title: String(tc.title || '').slice(0, 120), allowWeb: !!payload.web, hasMcp: !!payload.session, allowedTools }));
+          }
+          return decision;
         }
         return { outcome: { outcome: 'cancelled' } };
       },
@@ -301,12 +322,16 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
           text += u.content.text;
           out({ d: u.content.text });
         }
-        if (u.sessionUpdate === 'tool_call' && payload.web && /search_web|web\s*search/i.test(String(u.title || ''))) {
-          const q = String((u.rawInput && (u.rawInput.query || u.rawInput.q)) || u.title || '').slice(0, 500);
-          if (q && !searched.has(q)) {
-            searched.add(q);
-            if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
-            out({ search: q });
+        if (u.sessionUpdate === 'tool_call') {
+          const tn = String(u.name || u.title || '').slice(0, 120);
+          if (tn && !calledTools.includes(tn)) calledTools.push(tn);
+          if (payload.web && /search_web|web\s*search/i.test(String(u.title || u.name || ''))) {
+            const q = String((u.rawInput && (u.rawInput.query || u.rawInput.q)) || u.title || '').slice(0, 500);
+            if (q && !searched.has(q)) {
+              searched.add(q);
+              if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
+              out({ search: q });
+            }
           }
         }
       },
@@ -335,18 +360,32 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
       if (found.length) { const sl = sourcesLine(found); if (sl) out(sl); }
     }
     const u = (result && result.usage) || null;
+    const thoughtTokens = Number((u && u.thoughtTokens) || 0);
+    const outputTokens = Number((u && u.outputTokens) || 0);
+    const stopReason = (result && result.stopReason) || null;
     const usage = u ? {
       ctx: Number(u.inputTokens || 0),
       cached: Number(u.cachedReadTokens || 0),
-      out: Number(u.outputTokens || 0) + Number(u.thoughtTokens || 0),
+      out: outputTokens + thoughtTokens,
       rounds: 1,
       ...(winSize ? { window: winSize } : {}),
     } : undefined;
+    let reason = null;
+    if (!text.trim()) {
+      if (deniedTools.length) reason = `blocked tool: ${deniedTools.join(', ')}`;
+      else if (stopReason && stopReason !== 'end_turn') reason = `stopped: ${stopReason}`;
+      else if (thoughtTokens > 0) reason = `spent ${thoughtTokens} thinking tokens with no output`;
+      console.warn('[antigravity] empty reply:', JSON.stringify({
+        model: acpModel, stopReason, inputTokens: Number((u && u.inputTokens) || 0), outputTokens, thoughtTokens,
+        calledTools, deniedTools, stderrTail: acp.stderr().trim().slice(-300) || null,
+      }));
+    }
     out({
       done: true,
       model: String(payload.model || 'gemini-4-neon').replace(EFFORT_RE, ''),
-      truncated: result && result.stopReason === 'max_tokens',
+      truncated: stopReason === 'max_tokens',
       ...(usage ? { usage } : {}),
+      ...(reason ? { reason } : {}),
     });
     res.end();
   } catch (e) {

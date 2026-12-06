@@ -79,6 +79,30 @@ async def main():
         }""")
         check('linkPages parses PDF, part, and earlier quoted citations (skipping code)',
               r2 == [['[p. 4]', '4', 'short exact phrase'], ['[part 2]', '2', 'second section'], ['[earlier]', '1', 'prior point']], r2)
+        # Mixed lists combining quoted and plain citations
+        r3 = await pg.evaluate("""() => {
+          const d = document.createElement('div');
+          d.innerHTML = 'A [p. 33 "Key Google Use Cases demand (1) higher volume servicing (2) real time", p. 34, p. 35] B [p. 17–24, p. 25 "same rate!"] C [part 1, part 2 "second"].';
+          __digress.linkPages(d);
+          const s3 = document.createElement('div');
+          __digress.renderRich(s3, 'Streaming [p. 36, p. 37 "5.7 seconds', false);
+          return {
+            text: d.textContent,
+            links: [...d.querySelectorAll('a.pref')].map(a => [a.textContent, a.dataset.page||a.dataset.part, a.dataset.cite || '']),
+            stub3: s3.textContent.trim(),
+          };
+        }""")
+        check('mixed quoted + plain list citations link each item and keep clean DOM text',
+              r3['text'] == 'A [p. 33, p. 34, p. 35] B [p. 17–24, p. 25] C [part 1, part 2].' and r3['links'] == [
+                  ['[p. 33', '33', 'Key Google Use Cases demand (1) higher volume servicing (2) real time'],
+                  ['p. 34', '34', ''],
+                  ['p. 35]', '35', ''],
+                  ['[p. 17–24', '17', ''],
+                  ['p. 25]', '25', 'same rate!'],
+                  ['[part 1', '1', ''],
+                  ['part 2]', '2', 'second'],
+              ], r3)
+        check('streaming unclosed mixed list hides raw quote behind stub', r3['stub3'] == 'Streaming [p. 36, p. 37…]', r3['stub3'])
         check('streaming unclosed [p. N "… hides raw quote behind stub', r['stub1'] == 'Streaming [p. 12…]', r['stub1'])
         check('streaming unclosed [earlier "… hides raw quote behind stub', r['stub2'] == 'Streaming [earlier…]', r['stub2'])
         check('plain() strips inline citation quotes', r['plain'] == 'See [p. 4] and [part 2] and [earlier].', r['plain'])

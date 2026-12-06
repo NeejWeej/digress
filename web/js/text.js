@@ -13,8 +13,18 @@ export const mathPlain = (s) => String(s || '')
   .replace(/\s+/g, ' ')
   .trim();
 
-export const CITE_Q_RE = /\[((?:pp?\.|pages?|parts?)\s*\d+(?:\s*[–-]\s*\d+)?|earlier|doc)\s+["“]([^"”\n\]]+)["”]\]/gi;
-export const stripCiteQuotes = (s) => String(s || '').replace(CITE_Q_RE, '[$1]');
+const PDF_ITEM_Q = String.raw`(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?(?:\s+["“][^"”\n\]]+["”])?`;
+const PART_ITEM_Q = String.raw`(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?(?:\s+["“][^"”\n\]]+["”])?`;
+export const CITE_Q_RE = new RegExp(
+  String.raw`\[(?=[^\]\n]*["“])(`
+  + String.raw`(?:pp?\.|pages?)\s*` + PDF_ITEM_Q + String.raw`(?:\s*[,;]\s*` + PDF_ITEM_Q + String.raw`)*`
+  + String.raw`|parts?\s*` + PART_ITEM_Q + String.raw`(?:\s*[,;]\s*` + PART_ITEM_Q + String.raw`)*`
+  + String.raw`|(?:earlier|doc)\s+["“][^"”\n\]]+["”]`
+  + String.raw`)\]`,
+  'gi',
+);
+const CITE_QUOTE_PART = /\s+["“][^"”\n\]]+["”]/g;
+export const stripCiteQuotes = (s) => String(s || '').replace(CITE_Q_RE, (m) => m.replace(CITE_QUOTE_PART, ''));
 
 export const plain = (md) => stripCiteQuotes(md)
   .replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, '')                     // --- rules

@@ -240,7 +240,7 @@ export async function chat(payload, io, key) {
       continue;
     }
     if (/SAFETY|RECITATION|PROHIBITED|BLOCKLIST|SPII/.test(finish || '') && !st.any) st.end = { error: 'Gemini didn’t answer this (its ' + finish.toLowerCase() + ' filter stopped it).' };
-    else st.end = { done: true, truncated: finish === 'MAX_TOKENS' };
+    else st.end = { done: true, truncated: finish === 'MAX_TOKENS', finish: finish || null };
     break;
   }
   if (st.end && st.end.error) out({ error: st.end.error });
@@ -255,7 +255,14 @@ export async function chat(payload, io, key) {
       }
     }
     const w = windows.get(payload.model), u = st.usage;
-    out({ done: true, model: payload.model, truncated: !!(st.end && st.end.truncated), ...(u ? { usage: { ctx: u.ctx, cached: u.cached, out: u.out, rounds: u.rounds, ...(w ? { window: w } : {}) } } : {}) });
+    let reason = null;
+    if (!st.any) {
+      const f = st.end && st.end.finish;
+      if (f && f !== 'STOP') reason = `stopped: ${f.toLowerCase()}`;
+      else if (u && u.out > 0) reason = `spent ${u.out} output/thinking tokens with no text`;
+      console.warn('[gemini] empty reply:', JSON.stringify({ model: payload.model, finish: f || null, usage: u || null }));
+    }
+    out({ done: true, model: payload.model, truncated: !!(st.end && st.end.truncated), ...(u ? { usage: { ctx: u.ctx, cached: u.cached, out: u.out, rounds: u.rounds, ...(w ? { window: w } : {}) } } : {}), ...(reason ? { reason } : {}) });
   }
   io.end();
 }

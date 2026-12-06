@@ -1084,23 +1084,24 @@ function citeInfo(link){
   return null;
 }
 function linkPages(root,opts){
-  // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
+  // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7], [p. 33 "…", p. 34]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
   const hasDoc=opts&&'doc' in opts;
   const allowPdf=!hasDoc||!!(opts.doc&&opts.doc.kind==='pdf');
   const allowPart=!hasDoc||!!(opts.doc&&opts.doc.kind!=='pdf');
-  const ITEM=String.raw`(?:pp?\.\s*)?\d+(?:\s*[–-]\s*\d+)?`;
+  const Q=String.raw`(?:\s+["“]([^"”\n\]]+)["”])?`;
+  const ITEM=String.raw`(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?`;
   const PITEM=String.raw`(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?`;
+  const ITEMQ=ITEM+String.raw`(?:\s+["“][^"”\n\]]+["”])?`;
+  const PITEMQ=PITEM+String.raw`(?:\s+["“][^"”\n\]]+["”])?`;
   const parts=[String.raw`\[earlier\s+["“]([^"”\n\]]+)["”]\]`];
   if(allowPdf){
-    parts.push(String.raw`\[((?:pp?\.|pages?)\s*\d+(?:\s*[–-]\s*\d+)?)\s+["“]([^"”\n\]]+)["”]\]`);
-    parts.push(String.raw`\[(?:pp?\.|pages?)\s*`+ITEM+String.raw`(?:\s*[,;]\s*`+ITEM+String.raw`)*\]`);
+    parts.push(String.raw`\[(?:pp?\.|pages?)\s*`+ITEMQ+String.raw`(?:\s*[,;]\s*`+ITEMQ+String.raw`)*\]`);
   }
   if(allowPart){
-    parts.push(String.raw`\[((?:parts?)\s*\d+(?:\s*[–-]\s*\d+)?)\s+["“]([^"”\n\]]+)["”]\]`);
     parts.push(String.raw`\[doc\s+["“]([^"”\n\]]+)["”]\]`);
-    parts.push(String.raw`\[parts?\s*`+PITEM+String.raw`(?:\s*[,;]\s*`+PITEM+String.raw`)*\]`);
+    parts.push(String.raw`\[parts?\s*`+PITEMQ+String.raw`(?:\s*[,;]\s*`+PITEMQ+String.raw`)*\]`);
   }
-  const re=new RegExp(parts.join('|'),'gi'),item=new RegExp(ITEM,'g'),pitem=new RegExp(PITEM,'gi');
+  const re=new RegExp(parts.join('|'),'gi'),item=new RegExp(`(${ITEM})`+Q,'gi'),pitem=new RegExp(`(${PITEM})`+Q,'gi');
   const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement&&n.parentElement.closest('pre,code,.math,svg,a,mjx-container')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
   const hits=[];let n;while((n=w.nextNode())){re.lastIndex=0;if(re.test(n.nodeValue))hits.push(n)}
   for(const node of hits){
@@ -1109,26 +1110,30 @@ function linkPages(root,opts){
     while((m=re.exec(s))){
       frag.append(s.slice(last,m.index));
       const c=m[0];
-      const qm=c.match(/^\[((?:pp?\.|pages?|parts?)\s*\d+(?:\s*[–-]\s*\d+)?|earlier|doc)\s+["“]([^"”\n\]]+)["”]\]$/i);
-      if(qm){
-        const head=qm[1],quote=qm[2].trim();
+      const sm=c.match(/^\[(earlier|doc)\s+["“]([^"”\n\]]+)["”]\]$/i);
+      if(sm){
+        const head=sm[1],quote=sm[2].trim();
         if(/^earlier$/i.test(head))frag.append(mk('[earlier]',{earlier:'1',cite:quote},`Show the earlier passage “${quote}”`));
-        else if(/^doc$/i.test(head))frag.append(mk('[doc]',{doccite:'1',cite:quote},`Show “${quote}” in the document`));
-        else if(/^parts?/i.test(head)){const num=head.match(/\d+/)[0];frag.append(mk(`[${head}]`,{part:num,cite:quote},`Show “${quote}” in part ${num}`))}
-        else{const num=head.match(/\d+/)[0];frag.append(mk(`[${head}]`,{page:num,cite:quote},`Show “${quote}” on page ${num}`))}
+        else frag.append(mk('[doc]',{doccite:'1',cite:quote},`Show “${quote}” in the document`));
       }else if(/^\[parts?/i.test(c)){
         const open=c.match(/^\[parts?\s*/i)[0],items=[];let it;pitem.lastIndex=open.length;
-        while((it=pitem.exec(c)))items.push({at:it.index,end:it.index+it[0].length,part:it[0].match(/\d+/)[0]});
+        while((it=pitem.exec(c)))items.push({at:it.index,end:it.index+it[0].length,headEnd:it.index+it[1].length,part:it[1].match(/\d+/)[0],quote:(it[2]||'').trim()});
         items.forEach((x,i)=>{
           if(i)frag.append(c.slice(items[i-1].end,x.at));
-          frag.append(mk((i===0?c.slice(0,x.at):'')+c.slice(x.at,x.end)+(i===items.length-1?c.slice(x.end):''),{part:x.part},`Show part ${x.part} in the document`));
+          const label=(i===0?c.slice(0,x.at):'')+c.slice(x.at,x.headEnd)+(i===items.length-1?c.slice(x.end):'');
+          const attrs=x.quote?{part:x.part,cite:x.quote}:{part:x.part};
+          const aria=x.quote?`Show “${x.quote}” in part ${x.part}`:`Show part ${x.part} in the document`;
+          frag.append(mk(label,attrs,aria));
         });
       }else{
         const open=c.match(/^\[(?:pp?\.|pages?)\s*/i)[0],items=[];let it;item.lastIndex=open.length;
-        while((it=item.exec(c)))items.push({at:it.index,end:it.index+it[0].length,page:it[0].match(/\d+/)[0]});
+        while((it=item.exec(c)))items.push({at:it.index,end:it.index+it[0].length,headEnd:it.index+it[1].length,page:it[1].match(/\d+/)[0],quote:(it[2]||'').trim()});
         items.forEach((x,i)=>{
           if(i)frag.append(c.slice(items[i-1].end,x.at));
-          frag.append(mk((i===0?c.slice(0,x.at):'')+c.slice(x.at,x.end)+(i===items.length-1?c.slice(x.end):''),{page:x.page},`Show page ${x.page} in the document`));
+          const label=(i===0?c.slice(0,x.at):'')+c.slice(x.at,x.headEnd)+(i===items.length-1?c.slice(x.end):'');
+          const attrs=x.quote?{page:x.page,cite:x.quote}:{page:x.page};
+          const aria=x.quote?`Show “${x.quote}” on page ${x.page}`:`Show page ${x.page} in the document`;
+          frag.append(mk(label,attrs,aria));
         });
       }
       last=m.index+c.length;

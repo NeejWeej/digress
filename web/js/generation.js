@@ -158,7 +158,7 @@ async function generate(m,ctx,lockTid,o={}){
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);
     if(nCards){const c0=st.conv;toast(`The AI suggested ${nCards} flashcard${nCards>1?'s':''}: ${nCards>1?'they’re':'it’s'} in your inbox`,{label:'Open',fn:()=>{if(state.conv===c0)openCards(c0.id,'inbox')}})}
     if(r.truncated)m.error='Reply was cut off (length limit).';
-    else if(!String(r.text||'').trim())m.error='No answer came back from the model. Retry, or ask something narrower.';   // never a blank reply that looks finished
+    else if(!String(r.text||'').trim())m.error=r.reason?`No answer came back from the model (${r.reason}). Retry, or ask something narrower.`:'No answer came back from the model. Retry, or ask something narrower.';   // never a blank reply that looks finished
   }catch(e){
     if(st.detached){clearInterval(tick);return}   // the page moved to another conversation: the reply carries on without it
     delete m.reconnecting;
