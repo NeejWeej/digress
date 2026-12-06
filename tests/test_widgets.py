@@ -7,7 +7,7 @@ reaches a fake attacker site or carries the app's own data- attributes and class
 without stopping the others. Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, soon, answered, new_conv, frames
+from common import ROOT, OUT, launch_args, goto_app, booted, soon, answered, new_conv, frames, widgets_idle
 from common import CORS
 
 MAP = {
@@ -23,7 +23,7 @@ function median(a){ const b=[...a].sort((x,y)=>x-y); return b[2]; }
 const X=(v)=>20+v*5.6;
 function view(s){
   const m=mean(s.xs), md=median(s.xs);
-  let o='<svg aria-label="Dot plot ' + (s.phase || 'initial') + ' ' + (s.drags || 0) + '" viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+  let o='<svg viewBox="0 0 600 170"><defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><path d="M0 0L10 5L0 10z"/></marker></defs>';
   o+='<line x1="20" y1="100" x2="580" y2="100" stroke="var(--line)" stroke-width="2" marker-end="url(#tip)"/>';
   o+=`<line x1="${X(m)}" y1="40" x2="${X(m)}" y2="100" style="stroke:var(--c1)" stroke-width="3"/>`;
   s.xs.forEach((x,i)=>{ o+=`<circle data-drag="p${i}" cx="${X(x)}" cy="100" r="11" style="fill:var(--accent)"/>`; });
@@ -34,7 +34,7 @@ function view(s){
 function update(s,e){
   if(e.type==='click'&&e.id==='more') s.clicks++;
   if(e.type==='input'&&e.id==='k') s.k=e.value;
-  if(e.type==='drag'){ s.phase=e.phase; if(e.phase==='end') s.drags=(s.drags||0)+1; const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
+  if(e.type==='drag'){ const i=+e.id.slice(1); s.xs[i]=Math.max(0,Math.min(100,Math.round((e.x-20)/5.6))); }
 }
 """
 
@@ -158,8 +158,7 @@ async def main():
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down()
         for i in range(1, 11): await pg.mouse.move(bb['x'] + bb['width'] / 2 + 25 * i, bb['y'] + bb['height'] / 2)
         await pg.mouse.up()
-        # Worker events are queued. An intermediate move can change the mean before the final draw.
-        await good.locator('svg[aria-label="Dot plot end 1"]').wait_for()
+        await widgets_idle(pg)
         after = await mean()
         check('dragging the right-most dot moves the mean', float(after) > float(before) + 5, (before, after))
         check('…and not the median', await good.locator('[id$="-median"] b').inner_text() == '21')
@@ -241,7 +240,7 @@ async def main():
         dot = good.locator('[data-drag=p2]'); await dot.scroll_into_view_if_needed(); bb = await dot.bounding_box()
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down()
         await pg.mouse.move(bb['x'] + bb['width'] / 2 + 5.6 * 1.5 * (w1 / 600) * 10, bb['y'] + bb['height'] / 2, steps=3); await pg.mouse.up()
-        await good.locator('svg[aria-label="Dot plot end 1"]').wait_for()
+        await widgets_idle(pg)
         check('…and a drag there still moves the point by what the pointer moved (10 units here)', await mean() == '23.2', await mean())
         await good.locator('.wg-zpct').click(); zi = good.locator('input.zin')
         await zi.fill('130'); await zi.press('Enter')
@@ -265,7 +264,7 @@ async def main():
         check('…and takes you back to that reply (it flashes), the panel staying open', await pg.locator('.dg-side').count() == 1)
         sd = pg.locator('.dg-side [data-drag=p0]'); bb = await sd.bounding_box()
         await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down(); await pg.mouse.move(bb['x'] + 60, bb['y'] + 5, steps=3); await pg.mouse.up()
-        await pg.locator('.dg-side svg[aria-label="Dot plot end 2"]').wait_for()
+        await widgets_idle(pg)
         moved = await pg.locator('.dg-side [id$="-mean"] b').inner_text()
         check('…where it still works', moved != here)
         await away.locator('[data-wga=back]').click()
@@ -349,9 +348,14 @@ async def main():
         await soon(pg, "()=>/n 2/.test(document.querySelector('.pane[data-tid=main] .wg-box button[data-click=n]').textContent)", timeout=15000)
         check('…and the others, in a new worker, carry on from their state', True)
         await pg.evaluate("delete window.__digressWgLimits")
+        await sb.nth(3).locator('[data-wga=reset]').click()
+        await widgets_idle(pg)
+        await sb.nth(3).locator('button[data-click=go]').click()
 
         # ---- assorted: patching, selects, step+tick, and state per widget, not per source
         await new_conv(pg)
+        await widgets_idle(pg)
+        check('widgets_idle settles cleanly after a widget is swept with a worker call in flight', True)
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('misc?'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function("[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].length===5&&[...document.querySelectorAll('.pane[data-tid=main] .wg-box')].every(b=>!b.classList.contains('wg-wait'))", timeout=20000)
@@ -378,11 +382,11 @@ async def main():
         check('a widget with step() and tick() doesn’t animate before Play', (await st()).split()[1] == '0', await st())
         await mb.nth(1).locator('[data-wga=play]').click()
         await soon(pg, "()=>+document.querySelectorAll('.pane[data-tid=main] .wg-box')[1].querySelector('[id$=\"-st\"]').textContent.split(' ')[1]>3")
-        await mb.nth(1).locator('[data-wga=play]').click(); await frames(pg, 3)
+        await mb.nth(1).locator('[data-wga=play]').click(); await widgets_idle(pg)
         t1 = (await st()).split()[1]; await frames(pg, 20)
         check('…animates while playing, and Pause stops it', (await st()).split()[1] == t1, [t1, await st()])
         await mb.nth(2).locator('select').select_option('b')
-        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[2].querySelector('[id$=\"-sn\"]').textContent!=='0'"); await frames(pg, 5)
+        await widgets_idle(pg)
         check('choosing in a <select> is one event, not two', await mb.nth(2).locator('[id$="-sn"]').inner_text() == '1')
         await mb.nth(3).locator('button[data-click=n]').click(); await mb.nth(3).locator('button[data-click=n]').click()
         await soon(pg, "()=>/twin 2/.test(document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].textContent)")

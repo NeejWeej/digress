@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import new_conv, soon, ROOT, OUT, launch_args, goto_app, booted, answered, frames
+from common import new_conv, soon, calm, ROOT, OUT, launch_args, goto_app, booted, answered, frames
 from common import CORS
 
 MAP = {
@@ -70,7 +70,10 @@ async def main():
         check('…in place: the box keeps its height', abs(s2['bh'] - s1['bh']) < 1 and abs(s2['vh'] - s1['vh']) < 1, [s1['bh'], s2['bh']])
         check('…and the arrows that lead somewhere come on', not s2['dn'] and not s2['out'] and not s2['fit'], s2)
         await box.locator('[data-mmz=in]').click(); await frames(pg)
-        await box.locator('[data-mmz=d]').click(); await pg.wait_for_timeout(600)
+        st0 = (await pg.evaluate(STATE, SEL))['st']
+        await box.locator('[data-mmz=d]').click()
+        await soon(pg, f"b => document.querySelector('{SEL} .mm-view').scrollTop > b", st0)
+        await calm(pg)
         s3 = await pg.evaluate(STATE, SEL)
         check('↓ moves the view by about half its height', abs((s3['st'] - s2['st'] * 1) - s3['vh'] / 2) < s3['vh'] * 0.2 or s3['st'] > s2['st'] + 50, [s2['st'], s3['st'], s3['vh']])
         check('…and ↑ comes on', not s3['u'], s3)
@@ -94,7 +97,7 @@ async def main():
         pane_top = "document.querySelector('.pane[data-tid=main] .msgs, .pane[data-tid=main] .scroll')"
         before = await pg.evaluate("(()=>{const v=document.querySelector('" + SEL + " .mm-view');let e=v.parentElement;while(e&&!(e.scrollHeight>e.clientHeight+5&&/auto|scroll/.test(getComputedStyle(e).overflowY)))e=e.parentElement;window.__sc=e;return [e.scrollTop,v.scrollTop]})()")
         vb = await box.locator('.mm-view').bounding_box()
-        await pg.mouse.move(vb['x'] + vb['width'] / 2, vb['y'] + vb['height'] / 2); await pg.mouse.wheel(0, 300); await pg.wait_for_timeout(400)
+        await pg.mouse.move(vb['x'] + vb['width'] / 2, vb['y'] + vb['height'] / 2); await pg.mouse.wheel(0, 300); await soon(pg, "b => window.__sc.scrollTop !== b", before[0])
         after = await pg.evaluate("[window.__sc.scrollTop, document.querySelector('" + SEL + " .mm-view').scrollTop]")
         check('scrolling over the diagram scrolls the conversation, not the diagram', after[0] != before[0] and after[1] == before[1], [before, after])
         await box.scroll_into_view_if_needed(); await frames(pg)

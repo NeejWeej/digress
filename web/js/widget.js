@@ -238,12 +238,13 @@ export function createWidgets(host = {}) {
   }
 
   function req(wk, w, msg) {
-    return new Promise((ok, no) => {
-      const s = seq++;
-      pending.set(s, { w, ok, no, op: msg.op });
-      if (pending.size === 1) arm();
-      wk.postMessage({ ...msg, seq: s });
-    });
+    let ok, no;
+    const p = new Promise((res, rej) => { ok = res; no = rej; });
+    const s = seq++;
+    pending.set(s, { w, ok, no, op: msg.op, p: p.catch(() => {}) });
+    if (pending.size === 1) arm();
+    wk.postMessage({ ...msg, seq: s });
+    return p;
   }
 
   let currentEnv = '{}';
@@ -813,5 +814,16 @@ export function createWidgets(host = {}) {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
 
-  return { makeBox, renderWidgets, mountFloating, mountPreview, sweep, setEnv, widgetSrc: (box) => srcOf.get(box) };
+  async function idle() {
+    for (;;) {
+      if (later) { await new Promise((r) => requestAnimationFrame(r)); continue; }
+      const snap = [...live.values()].map((w) => [w, w.chain]);
+      const inflight = [...pending.values()].map((x) => x.p);
+      await Promise.all([...snap.map(([, c]) => c), ...inflight]);
+      const same = snap.length === live.size && snap.every(([w, c]) => live.get(w.id) === w && w.chain === c);
+      if (same && pending.size === 0 && !later) return;
+    }
+  }
+
+  return { makeBox, renderWidgets, mountFloating, mountPreview, sweep, setEnv, idle, widgetSrc: (box) => srcOf.get(box) };
 }

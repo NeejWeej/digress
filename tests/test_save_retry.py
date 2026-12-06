@@ -7,7 +7,7 @@
 Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, frames, soon, OUT
+from common import launch_args, goto_app, booted, frames, soon, quiet, OUT
 
 fails = []
 def check(name, ok, detail=''):
@@ -73,7 +73,7 @@ async def main():
 
         # hidden tab: saved at once, not 0.7 s later
         await pg.evaluate("document.querySelector('#clist .citem[data-conv=cs], #plist .citem[data-conv=cs]').click()")
-        await pg.wait_for_function("__digress.conv.id === 'cs'"); await pg.wait_for_timeout(300)
+        await pg.wait_for_function("__digress.conv.id === 'cs'"); await quiet(pg)
         n0 = await pg.evaluate("window.__saves || 0")
         await rename(pg, 'Hidden right away')
         await pg.evaluate("Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'}); document.dispatchEvent(new Event('visibilitychange'))")
