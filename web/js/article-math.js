@@ -21,6 +21,15 @@ export function protectArticleTex(doc) {
     size += block.length;
     el.remove();
   }
+  for (const el of doc.querySelectorAll('mjx-container[data-digress-tex]')) {
+    const tex = (el.getAttribute('data-digress-tex') || '').trim();
+    if (!tex) continue;
+    const escaped = tex.replace(/(^|[^\\])\$/g, '$1\\$');
+    const display = el.getAttribute('data-digress-display') === '1' || el.getAttribute('display') === 'true';
+    const raw = display ? `\n\n$$${escaped}$$\n\n` : `$${escaped.replace(/\s+/g, ' ')}$`;
+    formulas.push(raw);
+    el.replaceWith(doc.createTextNode(prefix + formulas.length + 'Z'));
+  }
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
     if (!/[$\\]/.test(node.data) || node.parentElement.closest('pre,code,script,style,textarea,math,mjx-container,.katex,.katex-display,.mwe-math-element')) continue;

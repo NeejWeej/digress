@@ -288,6 +288,76 @@ async def main():
               ackD.get('ok') and ackD.get('threadId') == 'main' and ackD.get('convId') == ack3['convId']
               and 'Quote while reading the document.' in await pg.evaluate(ta_val_of, 'main') and (await n_msgs_threads()) == n7, ackD)
 
+        # 8. MathJax v3 tagging + extract.js (full page & math selection) and <details> preservation
+        bg_src = open(os.path.join(REPO, 'extension/background.js'), encoding='utf8').read()
+        tag_fn = bg_src[bg_src.index('function tagMathJaxNodes()'):bg_src.index('\nasync function extractFromTab')]
+        extract_src = open(os.path.join(REPO, 'extension/extract.js'), encoding='utf8').read()
+
+        src_pg = await b.new_page(viewport={'width': 1024, 'height': 700})
+        await src_pg.set_content("""<!doctype html><html><head><title>Scaling Notes | Book</title></head><body>
+          <article><h1>Transformer Math</h1>
+            <p id="p1">Compute scales as <mjx-container class="MathJax"><span>O(N3)</span></mjx-container> while memory scales as <mjx-container class="MathJax"><span>O(N2)</span></mjx-container>. This paragraph has enough words so Readability keeps the whole article cleanly.</p>
+            <p>More prose about rooflines, arithmetic intensity, accelerator utilization, and batching so Readability is confident this is the main article body.</p>
+            <mjx-container class="MathJax" display="true"><span>F = 6ND</span></mjx-container>
+            <details><summary>Click here for the answer.</summary><p>The answer is <mjx-container class="MathJax"><span>2D</span></mjx-container> per token.</p></details>
+          </article>
+          <script>
+            const nodes = document.querySelectorAll('mjx-container');
+            window.MathJax = {
+              config: { tex: { macros: { reals: '\\\\mathbb{R}' } } },
+              startup: {
+                document: {
+                  math: [
+                    { math: 'O(N^3)', display: false, typesetRoot: nodes[0] },
+                    { math: 'O(N^2)', display: false, typesetRoot: nodes[1] },
+                    { math: 'F = 6 N D \\\\in \\\\reals', display: true, typesetRoot: nodes[2] },
+                    { math: '2D', display: false, typesetRoot: nodes[3] },
+                  ],
+                },
+              },
+            };
+          </script>
+        </body></html>""")
+        await src_pg.evaluate(f"() => {{ {tag_fn}; tagMathJaxNodes(); }}")
+        full_mjx = await src_pg.evaluate(extract_src)
+        leftover = await src_pg.evaluate("() => document.querySelectorAll('[data-digress-tex], #digress-mjx-macros').length")
+        check('extract.js cleans up temporary MathJax attributes and macro holder', leftover == 0, leftover)
+        check('extract.js full-page clip preserves tagged MathJax HTML',
+              not full_mjx['hasSelection'] and 'data-digress-tex="O(N^3)"' in full_mjx['html'], full_mjx.get('html', '')[:200])
+
+        await src_pg.evaluate("""() => {
+          const r = document.createRange();
+          r.selectNodeContents(document.getElementById('p1'));
+          const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        }""")
+        await src_pg.evaluate(f"() => {{ {tag_fn}; tagMathJaxNodes(); }}")
+        sel_mjx = await src_pg.evaluate(extract_src)
+        check('extract.js selection clip recovers inline TeX from MathJax nodes',
+              sel_mjx['hasSelection'] and '$O(N^3)$' in sel_mjx['text'] and '$O(N^2)$' in sel_mjx['text'], sel_mjx)
+        await src_pg.close()
+
+        ack_mjx = await post_clip(pg, {
+            'mode': 'doc', 'title': full_mjx['title'],
+            'url': 'https://example.com/scaling/transformers/',
+            'html': full_mjx['html'],
+        })
+        check('MathJax clipped page opens as a document conversation', ack_mjx.get('ok'), ack_mjx)
+        await pg.wait_for_selector('.docbody .katex')
+        mjx_doc = await pg.evaluate("""() => ({
+          md: __digress.docState.text,
+          katex: document.querySelectorAll('.docbody .katex').length,
+          details: document.querySelectorAll('.docbody details').length,
+          detailsOpen: document.querySelectorAll('.docbody details[open]').length,
+          summary: (document.querySelector('.docbody details > summary') || {}).textContent || '',
+          defs: (__digress.conv.doc && __digress.conv.doc.mathDefinitions) || '',
+        })""")
+        check('MathJax clip restores inline & display TeX, renders with KaTeX, and keeps macros',
+              '$O(N^3)$' in mjx_doc['md'] and '$$F = 6 N D \\in \\reals$$' in mjx_doc['md']
+              and mjx_doc['katex'] >= 4 and '\\reals' in mjx_doc['defs'], mjx_doc)
+        check('clipped <details> exercise box stays collapsible with its summary',
+              mjx_doc['details'] == 1 and mjx_doc['detailsOpen'] == 0
+              and 'Click here for the answer.' in mjx_doc['summary'], mjx_doc)
+
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

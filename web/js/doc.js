@@ -1408,6 +1408,14 @@ async function articleToMarkdown(html,url){
     const m=articleTex(n);return m.d?`\n\n$$${m.t}$$\n\n`:`$${m.t.replace(/\s+/g,' ')}$`;
   }});
   td.addRule('figcaption',{filter:'figcaption',replacement:(c)=>c.trim()?`\n\n*${c.trim()}*\n\n`:''});
+  td.addRule('summary',{filter:(n)=>n.nodeName==='SUMMARY'&&n.parentElement&&n.parentElement.nodeName==='DETAILS',replacement:(c)=>{
+    const t=c.replace(/\s+/g,' ').trim();
+    return t?`<summary>${t}</summary>\n\n`:'';
+  }});
+  td.addRule('details',{filter:'details',replacement:(c)=>{
+    const b=c.trim();
+    return b?`\n\n<details>\n${b}\n\n</details>\n\n`:'';
+  }});
   td.addRule('link',{filter:(n)=>n.nodeName==='A'&&!!n.getAttribute('href'),replacement:(c,n)=>{
     if(c.includes(IMG_MARK))return c;   // an image wrapped in a link: keep the image
     const h=abs(n.getAttribute('href'));return /^(https?|mailto):/i.test(h)&&c.trim()?`[${c}](${safe(h)})`:c;
@@ -1419,7 +1427,7 @@ async function articleToMarkdown(html,url){
   const meta=[a.byline,a.siteName,date].map(x=>String(x||'').replace(/\s+/g,' ').trim()).filter(Boolean).filter((x,i,l)=>l.indexOf(x)===i);
   let body=td.turndown(a.content).replace(/\n{3,}/g,'\n\n').trim();
   if(title&&body.startsWith('# '+title))body=body.slice(title.length+2).trim();
-  body=tex.restore(body);
+  body=tex.restore(body).replace(/\n{3,}/g,'\n\n').trim();
   return {mathDefinitions:tex.definitionsFor(body),md:`${title?`# ${title}\n\n`:''}${meta.length?`*${meta.join(' · ')}*\n\n`:''}${body}\n`,title};
 }
 // A note clipped with a web clipper (Obsidian Web Clipper and the like) starts with YAML front matter:
