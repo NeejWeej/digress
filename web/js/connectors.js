@@ -913,12 +913,16 @@ export function cachedLayout(base, cache, opts = {}) {
       }
     },
     async put(id, ui) {
-      const key = await layoutKey();
-      const cur = (await cache.getLayout(id)) || { devices: {} };
-      cur.devices = { ...(cur.devices || {}), [key]: { ui, at: Date.now() } };
-      cache.putLayout(id, cur).catch(() => {});
-      if (isOff()) return;
-      await base.put(id, ui);
+      const mirror = async () => {
+        const key = await layoutKey();
+        const cur = (await cache.getLayout(id)) || { devices: {} };
+        cur.devices = { ...(cur.devices || {}), [key]: { ui, at: Date.now() } };
+        await cache.putLayout(id, cur);
+      };
+      if (isOff()) { await mirror(); return; }
+      const p = base.put(id, ui);
+      mirror().catch(() => {});
+      await p;
     },
   };
 }
