@@ -11,7 +11,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import FIX, ROOT, CORS, launch_args, goto_app, booted, settle, soon, quiet
+from common import FIX, ROOT, CORS, launch_args, goto_app, booted, settle, soon, quiet, saved
 
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -104,7 +104,7 @@ async def main():
 
         # 3. Closing focused pane after a reload still restores the saved layout
         await pg.locator('.pane[data-tid=t4] [data-act=focus]').click(); await settle(pg, 200)
-        await quiet(pg); await pg.reload(); await booted(pg)
+        await saved(pg, layout=True); await quiet(pg); await pg.reload(); await booted(pg)
         await pg.wait_for_function("__digress.conv&&__digress.conv.id==='cFOC'"); await settle(pg, 200)
         await pg.locator('.pane[data-tid=t4] [data-act=close]').click(); await settle(pg, 150)
         check('closing focused t4 after reload restores main expanded and t2, t3 collapsed',
