@@ -11,6 +11,48 @@ function isXUrl(url) {
   return /^https:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(String(url || ''));
 }
 
+// Runs in the page's MAIN world on demand to tag rendered MathJax nodes with their original TeX
+// so extract.js (ISOLATED world) can capture them without needing MathJax in Digress or the extension.
+function tagMathJaxNodes() {
+  try {
+    const mj = window.MathJax;
+    const math = mj && mj.startup && mj.startup.document && mj.startup.document.math;
+    if (math) {
+      for (const item of math) {
+        const el = item && item.typesetRoot;
+        if (el && el.setAttribute && typeof item.math === 'string' && item.math.trim()) {
+          el.setAttribute('data-digress-tex', item.math);
+          if (item.display) el.setAttribute('data-digress-display', '1');
+        }
+      }
+    }
+    const macros = mj && mj.config && mj.config.tex && mj.config.tex.macros;
+    if (macros && typeof macros === 'object' && document.body) {
+      const lines = [];
+      for (const [name, val] of Object.entries(macros)) {
+        if (!/^[A-Za-z]+$/.test(name)) continue;
+        if (typeof val === 'string') {
+          lines.push(`\\newcommand{\\${name}}{${val}}`);
+        } else if (Array.isArray(val) && typeof val[0] === 'string') {
+          const argc = Number(val[1]) || 0;
+          const opt = typeof val[2] === 'string' ? `[${val[2]}]` : '';
+          lines.push(`\\newcommand{\\${name}}${argc ? `[${argc}]` : ''}${opt}{${val[0]}}`);
+        }
+      }
+      if (lines.length) {
+        let holder = document.getElementById('digress-mjx-macros');
+        if (!holder) {
+          holder = document.createElement('div');
+          holder.id = 'digress-mjx-macros';
+          holder.hidden = true;
+          document.body.prepend(holder);
+        }
+        holder.textContent = lines.join('\n');
+      }
+    }
+  } catch (_) {}
+}
+
 async function extractFromTab(tab, opts) {
   const includeThread = !!(opts && opts.includeThread);
   if (isXUrl(tab.url)) {
@@ -19,6 +61,7 @@ async function extractFromTab(tab, opts) {
       if (r && r.ok && r.payload) return r.payload;
     } catch (_) { /* fall through to generic extractor */ }
   }
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: tagMathJaxNodes }).catch(() => {});
   const res = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['extract.js'] });
   return (res && res[0] && res[0].result) || { title: tab.title || '', url: tab.url || '', text: '' };
 }
