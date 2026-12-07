@@ -244,10 +244,33 @@ async function openFolderHit(ref){
   await openResult(r,true);
   PAL.marked=false;
 }
+async function idxLoadOfflineCache(){
+  if(!io.cache)return;
+  const cached=await io.cache.listConvs();
+  let changed=false;
+  for(const {id,data} of cached){
+    if(!data||data.trashed)continue;
+    const prev=IDX.map.get(id);
+    if(prev&&prev.v===IDXV&&(prev.updated||0)>=(data.updated||0))continue;
+    const entries=indexEntries({...data,id},null);
+    const sig=String(data.updated||0);
+    IDX.map.set(id,{v:IDXV,sig,updated:data.updated||0,entries});
+    IDX.lastSig.set(id,sig);
+    changed=true;
+  }
+  if(changed){IDX.dirty=true;IDX.loaded=true}
+}
 async function queryIndex(q){
   if(io.index&&io.index.search){
-    return await io.index.search(q,{scope:PAL.scope,cid:state.conv?state.conv.id:'',tid:PAL.stid||''});
+    try{
+      return await io.index.search(q,{scope:PAL.scope,cid:state.conv?state.conv.id:'',tid:PAL.stid||''});
+    }catch(e){
+      if(!io.cache)throw e;
+      await idxLoadOfflineCache();
+      return searchMini(await idxEngine(),q);
+    }
   }
+  if(io.offline&&io.cache)await idxLoadOfflineCache();
   // the exact phrase first, then more of the typed words as typed, then BM25 (./searchrank.js; the server's own
   // search, above, follows the same rules in server/db.mjs)
   return searchMini(await idxEngine(),q);

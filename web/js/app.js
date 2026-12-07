@@ -8,7 +8,9 @@ import {
   shareConnector, memoryStore, noLlm, noFiles, findServer, okOrThrow, offlineCards, serverStore,
   otherScreen, DEVICE, layoutKey, serverLayout, WINDOWS, toldWindows,
   serverFiles, runId, serverLlm,
+  cachedStore, cachedFiles, cachedLayout, cachedSimpleStore,
 } from './connectors.js';
+import { openLocalCache, FILE_CAP_PRESETS_MB } from './localcache.js';
 import {
   state, app, io, settings, saveSettings, CUSTOM, quickList,
   MODELS, EFFORTS, modelLabel, PALETTE, ic, $, rid, qid,
@@ -52,12 +54,29 @@ window.__digress = { get conv() { return conv; }, get sync() { return (conv && s
    io.index  search index entries, same shape as io.store
    io.files  upload(blob, type) -> {id}, fetch(id, 'text'|'arrayBuffer'), remove(id), canUpload
    They come from the Digress server (server/server.mjs); nothing else in the app should call the server directly. */
+function mergeOfflineConv(base,mine,theirs){
+  if(!base)return null;
+  const t={...theirs};delete t.ui;
+  try{
+    const res=ThreadOps.merge(base,mine,t,{newId:(k)=>(k==='t'?'b':'m')+rid()+rid().slice(0,3)});
+    return res&&res.conv?res.conv:null;
+  }catch(e){return null}
+}
+function offlineSyncChanged(pending){
+  if(io.offline&&pending>0)setStatus(`${pending} offline edit${pending===1?'':'s'} pending`);
+  if($('#settingsPage').classList.contains('show'))renderSettingsPage();
+}
 async function initConnectors(){
   const srv=await findServer();
   io.sharing=shareConnector(srv?.sharing);
-  $('#sharedLinks').style.display=io.sharing.list?'':'none';
   if(srv){
-    io.llm=serverLlm(srv);io.store=toldWindows(serverStore('convs','Saved'));io.layout=serverLayout();
+    io.llm=serverLlm(srv);
+    const useCache=!srv.demo;
+    const cache=useCache?openLocalCache():null;
+    io.cache=cache;
+    const baseConvs=serverStore('convs','Saved');
+    io.store=toldWindows(cache?cachedStore(baseConvs,cache,{offline:()=>!!io.offline,onSyncChange:offlineSyncChanged}):baseConvs);
+    io.layout=cache?cachedLayout(serverLayout(),cache,{offline:()=>!!io.offline}):serverLayout();
     io.index=srv.search?Object.assign(serverStore('index'),{
       search:async(q,o={})=>{
         const p=new URLSearchParams({q});
@@ -74,20 +93,50 @@ async function initConnectors(){
         return await (await okOrThrow(await fetch(`api/doc-pages/${encodeURIComponent(cid)}?`+p))).json();
       },
     }):serverStore('index');
-    io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;io.files=serverFiles(srv);
-    io.skills=serverStore('skills');io.prompts=serverStore('prompts');
+    io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;
+    io.files=cache?cachedFiles(serverFiles(srv),cache,{offline:()=>!!io.offline}):serverFiles(srv);
+    io.skills=cache?cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline}):serverStore('skills');
+    io.prompts=cache?cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline}):serverStore('prompts');
+    if(cache&&io.store.flushDirty){
+      const drain=()=>io.store.flushDirty(mergeOfflineConv).then((ok)=>{if(ok)loadList()}).catch(()=>{});
+      drain();
+      addEventListener('online',()=>{if(!io.offline&&io.store.pending())drain()});
+      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!io.offline&&io.store.pending())drain()});
+    }
     await Promise.all([io.llm.loadModels(),loadCustom()]);
     if(!srv.llm)showBanner(true,io.llm.why);
     return;
   }
-  if(/^https?:$/.test(location.protocol))offlineMode();else noServer();
+  if(/^https?:$/.test(location.protocol))await offlineMode();else noServer();
 }
-// served over http(s) but the server can't be reached: flashcards only, from this browser's copy
+// served over http(s) but the server can't be reached: cached conversations + flashcards from this browser's copy
 const OFFLINE='You’re offline: the Digress server can’t be reached. Your flashcards still work (Review, in the sidebar); changes are sent once it’s back.';
-function offlineMode(){
-  io.offline=true;io.llm=noLlm(OFFLINE);io.store=memoryStore();io.index=memoryStore();io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;io.files=serverFiles();
-  showBanner(true,OFFLINE);
-  const tryBack=async()=>{if(!await findServer())return;clearInterval(t);await io.cards.flush();const b=$('#banner');b.textContent='Back online. Click here to reload and chat again.';b.style.cursor='pointer';b.onclick=()=>location.reload()};
+const OFFLINE_CACHED='You’re offline: showing cached conversations and flashcards. Edits sync automatically once the server is back.';
+async function offlineMode(){
+  const cache=openLocalCache();
+  io.cache=cache;
+  const hasCached=await cache.hasData();
+  io.offline=true;io.llm=noLlm(OFFLINE);
+  io.store=toldWindows(cachedStore(serverStore('convs','Saved offline'),cache,{offline:()=>!!io.offline,onSyncChange:offlineSyncChanged}));
+  io.layout=cachedLayout(serverLayout(),cache,{offline:()=>!!io.offline});
+  io.index=memoryStore();
+  io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;
+  io.files=cachedFiles(serverFiles(),cache,{offline:()=>!!io.offline});
+  io.skills=cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline});
+  io.prompts=cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline});
+  showBanner(true,hasCached?OFFLINE_CACHED:OFFLINE);
+  const tryBack=async()=>{
+    if(!await findServer())return;
+    clearInterval(t);
+    await Promise.all([
+      io.cards.flush(),
+      io.store.flushDirty?io.store.flushDirty(mergeOfflineConv):Promise.resolve(),
+    ]);
+    const b=$('#banner');
+    b.textContent='Back online. Click here to reload and chat again.';
+    b.style.cursor='pointer';
+    b.onclick=()=>location.reload();
+  };
   const t=setInterval(tryBack,15000);addEventListener('online',tryBack);
 }
 // opened without its server (e.g. the HTML file on its own): nothing is saved and there's no model
@@ -109,7 +158,7 @@ const {
   openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
   isDigressFile, convMarkdown, openExport, openSharedLinks, importDigress, importShareHash,
-  connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+  connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
@@ -479,7 +528,8 @@ function flushJob(j){
 // -> true once saved. Merges and tries again when another device saved first.
 async function saveContent(j,c,content){
   for(let tries=0;tries<4;tries++){
-    const r=await io.store.save(c.id,content,j.rev||null);
+    const r=await io.store.save(c.id,content,j.rev||null,{base:j.base});
+    if(r.offline){j.sent=contentKey(content);if(c===conv)setStatus('Saved offline');return true}
     if(r.rev){c.rev=r.rev;j.rev=r.rev;j.base=content;j.sent=contentKey(content);if(c===conv)showInUrl();return true}
     if(r.deleted){await deletedElsewhere(j,c,contentOf(c));return false}
     if(!r.current)throw new Error('unexpected answer from the store');
@@ -977,6 +1027,7 @@ document.addEventListener('keydown',e=>{
     if(isD&&(e.key==='Escape'||e.key==='ArrowDown')){e.preventDefault();restoreCard(tid);return}
   }
   if(e.key==='Escape'){
+    if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}
     if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
@@ -1328,8 +1379,8 @@ for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
-$('#newConv').innerHTML=ic('plus')+'New chat';$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune');$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
-$('#sharedLinks').insertAdjacentHTML('afterbegin',ic('link'));$('#sharedLinks').onclick=openSharedLinks;
+$('#newConv').innerHTML=ic('plus')+'New chat';$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
+$('#status').classList.add('clickable');$('#status').title='App & data: offline storage and sync';$('#status').onclick=()=>openSettingsPage('storage');
 ['cols','rows','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
 MODELS.forEach(([v,l])=>mSel.add(new Option(l,v)));EFFORTS.forEach(([v,l])=>eSel.add(new Option(l,v)));
@@ -1389,6 +1440,7 @@ function closeTopmost(){
   if($('#cardsModal').classList.contains('show')){closeCards();return true}
   if(closeSkillMenu())return true;
   if($('#promptsPage').classList.contains('show')){closePrompts();return true}
+  if($('#settingsPage').classList.contains('show')){closeSettingsPage();return true}
   if($('#activity').classList.contains('show')){closeActivity();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
@@ -1822,10 +1874,91 @@ async function maybeOpenLatest(prefetched){
       if(want&&convList.some(x=>x.id===want))await openConv(want,{prefetched});
       else{
         if(want)toast('That conversation isn’t here (it may have been deleted), so here’s the latest.');
-        const latest=convList.find(c=>!c.trashed);if(latest)await openConv(latest.id);
+        const latest=(io.offline&&io.store&&io.store.isCached?convList.find(c=>!c.trashed&&io.store.isCached(c.id)):null)||convList.find(c=>!c.trashed);
+        if(latest)await openConv(latest.id);
       }
     }
   }finally{urlOn=true;showInUrl()}
   if(shareHash)await importShareHash(shareHash);
 }
 function showBanner(on,msg){const b=$('#banner');b.textContent=msg||NO_SERVER;b.style.display=on?'block':'none'}
+
+/* ---------- Settings page (App & data: offline storage, sync, connections, shared links) ---------- */
+const fmtMB=(b)=>b<1024*1024?`${Math.max(0,Math.round(b/1024))} KB`:`${(b/(1024*1024)).toFixed(1)} MB`;
+function closeSettingsPage(){$('#settingsPage').classList.remove('show')}
+async function openSettingsPage(section){
+  await renderSettingsPage();
+  $('#settingsPage').classList.add('show');
+  if(section){const el=$('#settingsPage .st-'+section);el&&el.scrollIntoView({block:'start'})}
+}
+async function renderSettingsPage(){
+  const w=$('#settingsPage .acwrap');
+  if(!w)return;
+  const s=io.cache?await io.cache.stats():null;
+  const curCapMB=s?Math.round(s.files.cap/(1024*1024)):0;
+  const pending=s?(s.dirtyCount+s.tombstoneCount):0;
+  const hasShares=!!(io.sharing&&io.sharing.list);
+  const canConns=!!(io.llm&&io.llm.connections);
+  w.innerHTML=`
+    <div class="achead"><h1>Settings</h1><span class="sp"></span><button class="ib" data-st="close" title="Close (Esc)">${ic('x')}</button></div>
+    <p class="st-sub">App &amp; data — offline storage, sync, connections, and shared links. For AI &amp; model behavior, open <b>Prompts</b>.</p>
+    <section class="acsec st-storage">
+      <h2>Offline storage &amp; sync</h2>
+      ${s?`
+        <p class="cm-note">Digress keeps a bounded copy of recent conversations and opened documents in this browser’s disk storage (IndexedDB) so reading and edits keep working on flaky connections.</p>
+        <div class="cm-grid">
+          <span class="cm-k">Conversations cached</span>
+          <span class="cm-v">${s.convs.count} · ${fmtMB(s.convs.bytes)} / ${Math.round(s.convs.cap/(1024*1024))} MB</span>
+          <span class="cm-k">Documents &amp; files cached</span>
+          <span class="cm-v">${s.files.count} · ${fmtMB(s.files.bytes)} / ${curCapMB} MB${s.files.pinnedCount?` (+${s.files.pinnedCount} pinned, ${fmtMB(s.files.pinnedBytes)})`:''}</span>
+          <span class="cm-k">Sync status</span>
+          <span class="cm-v">${pending?`${pending} change${pending===1?'':'s'} waiting to sync`:(io.offline?'Offline (reading from cache)':'All caught up')}</span>
+        </div>
+        <div class="cm-k" style="font-size:12.5px">Document cache limit (this device)</div>
+        <div class="cm-caps">${FILE_CAP_PRESETS_MB.map(mb=>`<button type="button" class="cm-cap${mb===curCapMB?' on':''}" data-cap="${mb}">${mb} MB</button>`).join('')}</div>
+        <div class="st-acts">
+          ${pending&&!io.offline?'<button type="button" class="mbtn primary" data-st="sync">Sync now</button>':''}
+          <button type="button" class="mbtn" data-st="clearFiles">Clear cached files</button>
+          <button type="button" class="mbtn danger" data-st="clearAll">Clear cache</button>
+        </div>
+      `:`<p class="cm-note">This browser demo already stores all your data locally in IndexedDB.</p>`}
+    </section>
+    ${canConns?`
+    <section class="acsec st-conns">
+      <h2>Model connections</h2>
+      <div class="st-row">
+        <p class="cm-note" style="margin:0">Manage connected providers, API keys, and active model routes.</p>
+        <button type="button" class="mbtn" data-st="conns">Manage connections</button>
+      </div>
+    </section>`:''}
+    ${hasShares?`
+    <section class="acsec st-shares">
+      <h2>Shared links</h2>
+      <div class="st-row">
+        <p class="cm-note" style="margin:0">View, copy, or retire hosted conversation snapshots published from this server.</p>
+        <button type="button" class="mbtn" id="sharedLinks" data-st="shares">${ic('link')} Manage shared links</button>
+      </div>
+    </section>`:''}`;
+}
+$('#settingsPage').addEventListener('click',async(e)=>{
+  const capBtn=e.target.closest('[data-cap]');
+  if(capBtn&&io.cache){
+    await io.cache.setFileCapBytes(Number(capBtn.dataset.cap)*1024*1024);
+    await renderSettingsPage();
+    return;
+  }
+  const act=e.target.closest('[data-st]');
+  if(!act)return;
+  const k=act.dataset.st;
+  if(k==='close')closeSettingsPage();
+  else if(k==='conns'){openConnections()}
+  else if(k==='shares'){openSharedLinks()}
+  else if(k==='clearFiles'&&io.cache){await io.cache.clearFiles({keepPinned:false});toast('Cleared cached documents.');await renderSettingsPage()}
+  else if(k==='clearAll'&&io.cache){await io.cache.clearAll({includeDirty:false});toast('Cleared offline cache (pending edits kept).');await renderSettingsPage()}
+  else if(k==='sync'&&io.store&&io.store.flushDirty){
+    const ok=await io.store.flushDirty(mergeOfflineConv);
+    toast(ok?'All offline changes synced.':'Couldn’t reach the server yet.');
+    if(ok)loadList();
+    await renderSettingsPage();
+  }
+});

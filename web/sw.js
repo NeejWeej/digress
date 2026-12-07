@@ -45,6 +45,23 @@ async function cacheFirst(req, cacheName, key) {
   return res;
 }
 
+const MAX_SW_FILE_BYTES = 5 * 1024 * 1024;   // only small images live in SW cache; PDFs live in capped IndexedDB
+
+async function cacheFirstImage(req, cacheName) {
+  const c = await caches.open(cacheName);
+  const hit = await c.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) {
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const len = Number(res.headers.get('content-length') || 0);
+    if (ct.startsWith('image/') && (!len || len <= MAX_SW_FILE_BYTES)) {
+      c.put(req, res.clone());
+    }
+  }
+  return res;
+}
+
 async function networkFirst(req, cacheName, key) {
   const c = await caches.open(cacheName);
   try {
@@ -68,6 +85,6 @@ self.addEventListener('fetch', (e) => {
   const appStrategy = BUILD !== 'dev' ? cacheFirst : networkFirst;
   if (req.mode === 'navigate') return e.respondWith(appStrategy(req, APP_CACHE, new URL('./', self.registration.scope).href));
   if (/\/(prompts|threads)\.js$|\/js\/[^/]+\.js$|\/styles\.css$/.test(url.pathname)) return e.respondWith(appStrategy(req, APP_CACHE, url.origin + url.pathname));
-  if (/\/api\/files\/[a-f0-9]{32}$/.test(url.pathname)) return e.respondWith(cacheFirst(req, STATIC_CACHE));
+  if (/\/api\/files\/[a-f0-9]{32}$/.test(url.pathname)) return e.respondWith(cacheFirstImage(req, STATIC_CACHE));
   if (/\/lib\/[^/]+@/.test(url.pathname) || /\/lib\/@[^/]+\/[^/]+@/.test(url.pathname)) return e.respondWith(cacheFirst(req, STATIC_CACHE));
 });

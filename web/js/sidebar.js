@@ -383,7 +383,8 @@ function renderConvList(){
   const names={};for(const c of items)if(!c.trashed){const n=c.title||'New conversation';names[n]=(names[n]||0)+1}
   convListSig=sig;
   const row=(c,extra)=>{
-    const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'');d.dataset.conv=c.id;
+    const uncached=!!(io.offline&&io.store&&io.store.isCached&&!io.store.isCached(c.id));
+    const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'')+(uncached?' uncached':'');d.dataset.conv=c.id;if(uncached)d.title='Not cached offline yet';
     const k=kc[c.id],kt=k&&`Flashcards from this conversation: ${k.due?k.due+' due':'none due'}${k.inbox?`, ${k.inbox} in the inbox`:''}`;
     d.innerHTML=`${c.doc?`<span class="docico" style="color:var(--faint)">${ic('doc').replace('class="i"','class="i" style="width:13px;height:13px"')}</span>`:''}<span class="t"></span>${extra||''}`+
       (k?`<span class="cbadge${k.due?' due':''}" title="${esc(kt)}">${ic('cards')}${k.due||''}</span>`:'')+`<span class="acts">`+
@@ -435,7 +436,8 @@ function renderConvList(){
   // the trash: restore, or delete for good now; on its own after TRASH_DAYS
   const xl=$('#xlist');xl.replaceChildren();
   for(const c of trash){
-    const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'');d.dataset.conv=c.id;
+    const uncached=!!(io.offline&&io.store&&io.store.isCached&&!io.store.isCached(c.id));
+    const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'')+(uncached?' uncached':'');d.dataset.conv=c.id;if(uncached)d.title='Not cached offline yet';
     const left=trashLeft(c),when=left<=1?'goes today':`${left} days left`;
     d.innerHTML=`<span class="t"></span><span class="xleft">${when}</span><span class="acts"><button class="ib" data-restore="${esc(c.id)}" title="Restore: move back to your conversations">${ic('back')}</button><button class="ib dz" data-delnow="${esc(c.id)}" title="Delete for good now">${ic('trash')}</button></span>`;
     d.querySelector('.t').textContent=c.title||'New conversation';const df=docFate(c.id);d.dataset.tip=(c.title||'New conversation')+` · in the trash, deleted for good ${left<=1?'today':'in '+left+' days'}`+(df&&!df.shared?`, with its document “${df.name}”`:'')+(c.dropCards?`, and its flashcards`:'');d.dataset.clip='';

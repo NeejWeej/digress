@@ -527,3 +527,437 @@ export function serverLlm(info) {
   };
   return llm;
 }
+
+/* ---------- capped IndexedDB offline cache + outbox sync wrappers ---------- */
+const isNetErr = (e) => !e || (e.status == null && e.code !== 'too_large' && e.code !== 'quota_exceeded');
+
+function raceTimeout(promise, ms) {
+  if (!ms) return promise;
+  return new Promise((ok, no) => {
+    const t = setTimeout(() => no(Object.assign(new Error('Request timed out'), { timeout: true })), ms);
+    promise.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); no(e); });
+  });
+}
+
+function convMetaLite(id, c) {
+  return {
+    id,
+    _meta: true,
+    title: c.title || 'New conversation',
+    updated: c.updated || c.created || 0,
+    created: c.created || 0,
+    pinned: !!c.pinned,
+    archived: !!c.archived,
+    trashed: c.trashed || 0,
+    dropCards: !!c.dropCards,
+    folder: c.folder || '',
+    hasDoc: !!c.doc,
+    docName: c.doc && c.doc.name ? c.doc.name : '',
+    docKind: c.doc && c.doc.kind ? c.doc.kind : '',
+    threads: Object.keys(c.threads || {}).length,
+    pinnedBranches: Object.values(c.threads || {}).filter((t) => t && t.pinned && !t.hidden).map((t) => ({ id: t.id, title: t.title || '' })),
+  };
+}
+
+export function cachedStore(base, cache, opts = {}) {
+  const isOff = () => (typeof opts.offline === 'function' ? !!opts.offline() : !!opts.offline);
+  const metaTimeout = opts.metaTimeout ?? 2500;
+  const getTimeout = opts.getTimeout ?? 2500;
+  let pending = 0;
+  let flushing = null;
+  let retryT = 0;
+  const cachedIds = new Set();
+
+  const notify = async () => {
+    try {
+      const [d, t] = await Promise.all([cache.listDirty(), cache.listTombstones()]);
+      pending = d.length + t.length;
+    } catch (e) {}
+    if (opts.onSyncChange) opts.onSyncChange(pending);
+  };
+
+  const refreshCachedIds = async () => {
+    try {
+      const ids = await cache.listConvIds();
+      cachedIds.clear();
+      for (const id of ids) cachedIds.add(id);
+    } catch (e) {}
+  };
+  refreshCachedIds();
+  notify();
+
+  async function overlayLocalMeta(rows) {
+    const [dirty, tombs] = await Promise.all([cache.listDirty(), cache.listTombstones()]);
+    const tombSet = new Set(tombs.map((t) => t.id));
+    const byId = new Map();
+    for (const r of rows || []) {
+      if (!r || !r.id || tombSet.has(r.id)) continue;
+      byId.set(r.id, r);
+    }
+    for (const d of dirty) {
+      if (tombSet.has(d.id) || !d.local) continue;
+      byId.set(d.id, { id: d.id, data: convMetaLite(d.id, d.local) });
+    }
+    return [...byId.values()];
+  }
+
+  async function cachedMetaList() {
+    const saved = await cache.getMeta('convs:meta');
+    if (Array.isArray(saved) && saved.length) return overlayLocalMeta(saved);
+    const convs = await cache.listConvs();
+    return overlayLocalMeta(convs.map(({ id, data }) => ({ id, data: convMetaLite(id, data) })));
+  }
+
+  const withSyncLock = (fn) => {
+    if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) {
+      return navigator.locks.request('digress:conv-sync', fn);
+    }
+    return fn();
+  };
+
+  const st = {
+    kind: base.kind || 'server',
+    label: base.label || '',
+    cache,
+    isCached: (id) => cachedIds.has(id),
+    pending: () => pending,
+
+    async listMeta() {
+      await refreshCachedIds();
+      if (isOff()) return cachedMetaList();
+      const cached = await cache.getMeta('convs:meta');
+      const hasCached = Array.isArray(cached) && cached.length > 0;
+      try {
+        const req = base.listMeta ? base.listMeta() : base.list();
+        const rows = await (hasCached ? raceTimeout(req, metaTimeout) : req);
+        cache.putMeta('convs:meta', rows).catch(() => {});
+        const valid = new Set(rows.map((r) => r.id));
+        cache.pruneConvsNotIn(valid).then(refreshCachedIds).catch(() => {});
+        return overlayLocalMeta(rows);
+      } catch (e) {
+        if (!isNetErr(e) && !e.timeout) throw e;
+        return cachedMetaList();
+      }
+    },
+
+    async list() {
+      if (isOff()) return cache.listConvs();
+      try {
+        return await base.list();
+      } catch (e) {
+        if (!isNetErr(e)) throw e;
+        return cache.listConvs();
+      }
+    },
+
+    async get(id) {
+      const dirty = await cache.getDirty(id);
+      if (isOff()) {
+        if (dirty && dirty.local) return dirty.local;
+        return cache.getConv(id);
+      }
+      const cached = await cache.getConv(id);
+      try {
+        const req = base.get(id);
+        const data = await (cached ? raceTimeout(req, getTimeout) : req);
+        if (data) {
+          if (!dirty) {
+            cachedIds.add(id);
+            cache.putConv(id, data, data.rev).catch(() => {});
+          }
+          return dirty && dirty.local ? dirty.local : data;
+        }
+        if (!dirty) {
+          cachedIds.delete(id);
+          cache.deleteConv(id).catch(() => {});
+        }
+        return dirty && dirty.local ? dirty.local : null;
+      } catch (e) {
+        if (!isNetErr(e) && !e.timeout) throw e;
+        if (dirty && dirty.local) return dirty.local;
+        if (cached) return cached;
+        throw e;
+      }
+    },
+
+    rev: (id) => base.rev(id),
+
+    async save(id, data, baseRev, saveOpts = {}) {
+      if (isOff()) {
+        await cache.markDirty(id, data, saveOpts.base || null, baseRev);
+        cachedIds.add(id);
+        await notify();
+        return { rev: baseRev || data.rev || 1, offline: true };
+      }
+      try {
+        const r = await base.save(id, data, baseRev);
+        if (r && r.rev) {
+          cachedIds.add(id);
+          await cache.clearDirty(id, r.rev, { ...data, rev: r.rev });
+          await notify();
+        }
+        return r;
+      } catch (e) {
+        if (isNetErr(e)) {
+          await cache.markDirty(id, data, saveOpts.base || null, baseRev);
+          cachedIds.add(id);
+          await notify();
+        }
+        throw e;
+      }
+    },
+
+    async put(id, data) {
+      if (isOff()) {
+        await cache.markDirty(id, data, null, 0);
+        cachedIds.add(id);
+        await notify();
+        return;
+      }
+      await base.put(id, data);
+      cachedIds.add(id);
+      await cache.clearDirty(id, data.rev || 1, data);
+      await notify();
+    },
+
+    async update(id, patch) {
+      if (isOff()) {
+        const cur = (await cache.getDirty(id))?.local || (await cache.getConv(id));
+        if (!cur) throw new Error('This conversation isn’t cached offline.');
+        const next = { ...cur, ...patch, updated: Date.now() };
+        await cache.markDirty(id, next, cur, cur.rev || 0);
+        cachedIds.add(id);
+        await notify();
+        return;
+      }
+      await base.update(id, patch);
+      cache.getConv(id).then((cur) => {
+        if (cur) return cache.putConv(id, { ...cur, ...patch }, cur.rev);
+      }).catch(() => {});
+    },
+
+    async remove(id) {
+      if (isOff()) {
+        await cache.addTombstone(id);
+        cachedIds.delete(id);
+        await notify();
+        return;
+      }
+      try {
+        await base.remove(id);
+        cachedIds.delete(id);
+        Promise.all([cache.deleteConv(id), cache.clearDirty(id), cache.clearTombstone(id)]).then(() => notify()).catch(() => {});
+      } catch (e) {
+        if (!isNetErr(e)) throw e;
+        await cache.addTombstone(id);
+        cachedIds.delete(id);
+        await notify();
+      }
+    },
+
+    async discardDirty(id) {
+      const d = await cache.getDirty(id);
+      if (d && d.base) {
+        await cache.clearDirty(id, d.baseRev || 0, { ...d.base, rev: d.baseRev || 0 });
+      } else {
+        await cache.clearDirty(id);
+      }
+      await notify();
+    },
+
+    flushDirty(mergeFn) {
+      if (flushing) return flushing;
+      flushing = withSyncLock(async () => {
+        let allOk = true;
+        const tombs = await cache.listTombstones();
+        for (const t of tombs) {
+          try {
+            await base.remove(t.id);
+          } catch (e) {
+            if (isNetErr(e)) { allOk = false; break; }
+            if (e.status !== 404 && e.status !== 410) { allOk = false; break; }
+          }
+          await cache.clearTombstone(t.id);
+          cachedIds.delete(t.id);
+          tellWindows(t.id);
+        }
+        if (!allOk) return false;
+
+        const dirty = await cache.listDirty();
+        for (const d of dirty) {
+          let payload = d.local;
+          let baseRev = d.baseRev || null;
+          let synced = false;
+          for (let tries = 0; tries < 4; tries++) {
+            let r;
+            try {
+              r = await base.save(d.id, payload, baseRev);
+            } catch (e) {
+              if (isNetErr(e)) { allOk = false; break; }
+              // Non-network error (e.g. 413 too large): keep dirty for user to resolve, move on
+              allOk = false;
+              break;
+            }
+            if (r && r.rev) {
+              await cache.clearDirty(d.id, r.rev, { ...payload, rev: r.rev });
+              cachedIds.add(d.id);
+              tellWindows(d.id);
+              synced = true;
+              break;
+            }
+            if (r && r.deleted) {
+              const added = !d.base || Object.keys(payload.msgs || {}).some((mid) => !(d.base.msgs && d.base.msgs[mid]));
+              if (added) {
+                const copyId = 'c' + Date.now().toString(36) + randId().slice(0, 4);
+                const copy = { ...JSON.parse(JSON.stringify(payload)), id: copyId, title: (payload.title || 'Conversation') + ' (from this device)', titleKept: true, updated: Date.now() };
+                try { await base.put(copyId, copy); } catch (e) { allOk = false; break; }
+                await cache.putConv(copyId, copy, 1);
+                cachedIds.add(copyId);
+                tellWindows(copyId);
+              }
+              await cache.clearDirty(d.id);
+              await cache.deleteConv(d.id);
+              cachedIds.delete(d.id);
+              synced = true;
+              break;
+            }
+            if (r && r.current) {
+              const merged = mergeFn ? await mergeFn(d.base, payload, r.current) : null;
+              if (merged) {
+                payload = merged;
+                baseRev = r.current.rev || null;
+                continue;
+              }
+              // Conflict: keep local as separate copy and adopt server version
+              const copyId = 'c' + Date.now().toString(36) + randId().slice(0, 4);
+              const copy = { ...JSON.parse(JSON.stringify(payload)), id: copyId, title: (payload.title || 'Conversation') + ' (from this device)', titleKept: true, updated: Date.now() };
+              try { await base.put(copyId, copy); } catch (e) { allOk = false; break; }
+              await cache.putConv(copyId, copy, 1);
+              await cache.clearDirty(d.id, r.current.rev || 1, r.current);
+              cachedIds.add(copyId);
+              cachedIds.add(d.id);
+              tellWindows(d.id);
+              tellWindows(copyId);
+              synced = true;
+              break;
+            }
+            allOk = false;
+            break;
+          }
+          if (!synced && !allOk) break;
+        }
+        await notify();
+        return allOk;
+      }).then((ok) => {
+        clearTimeout(retryT);
+        if (!ok && pending > 0) {
+          retryT = setTimeout(() => { if (!isOff()) st.flushDirty(mergeFn); }, 30000);
+          if (retryT && retryT.unref) retryT.unref();
+        }
+        return ok;
+      }).finally(() => { flushing = null; });
+      return flushing;
+    },
+  };
+
+  return st;
+}
+
+export function cachedFiles(base, cache, opts = {}) {
+  const isOff = () => (typeof opts.offline === 'function' ? !!opts.offline() : !!opts.offline);
+  return {
+    ...base,
+    cache,
+    hasCached: (id) => cache.hasFile(id),
+    setPinned: (id, pinned) => cache.setFilePinned(id, pinned),
+    async upload(blob, type) {
+      const res = await base.upload(blob, type);
+      if (res && res.id && blob && blob.arrayBuffer) {
+        blob.arrayBuffer().then((ab) => cache.putFile(res.id, ab, type || blob.type || '')).catch(() => {});
+      }
+      return res;
+    },
+    async fetch(id, as) {
+      const hit = await cache.getFile(id);
+      if (hit && hit.buf) {
+        return as === 'text' ? new TextDecoder().decode(hit.buf) : hit.buf.slice(0);
+      }
+      if (isOff()) throw new Error('This document isn’t cached for offline reading.');
+      const r = await okOrThrow(await fetch('api/files/' + encodeURIComponent(id)));
+      const type = r.headers.get('content-type') || '';
+      const buf = await r.arrayBuffer();
+      cache.putFile(id, buf.slice(0), type).catch(() => {});
+      return as === 'text' ? new TextDecoder().decode(buf) : buf;
+    },
+    async remove(id) {
+      await base.remove(id);
+      await cache.deleteFile(id);
+    },
+  };
+}
+
+export function cachedLayout(base, cache, opts = {}) {
+  const isOff = () => (typeof opts.offline === 'function' ? !!opts.offline() : !!opts.offline);
+  return {
+    async get(id) {
+      if (isOff()) return (await cache.getLayout(id)) || { devices: {} };
+      const cached = await cache.getLayout(id);
+      try {
+        const req = base.get(id);
+        const data = await (cached ? raceTimeout(req, 2000) : req);
+        if (data) cache.putLayout(id, data).catch(() => {});
+        return data;
+      } catch (e) {
+        if (!isNetErr(e) && !e.timeout) throw e;
+        return cached || { devices: {} };
+      }
+    },
+    async put(id, ui) {
+      const mirror = async () => {
+        const key = await layoutKey();
+        const cur = (await cache.getLayout(id)) || { devices: {} };
+        cur.devices = { ...(cur.devices || {}), [key]: { ui, at: Date.now() } };
+        await cache.putLayout(id, cur);
+      };
+      if (isOff()) { await mirror(); return; }
+      const p = base.put(id, ui);
+      mirror().catch(() => {});
+      await p;
+    },
+  };
+}
+
+export function cachedSimpleStore(base, cache, metaKey, opts = {}) {
+  const isOff = () => (typeof opts.offline === 'function' ? !!opts.offline() : !!opts.offline);
+  return {
+    ...base,
+    async list() {
+      if (isOff()) return (await cache.getMeta(metaKey)) || [];
+      const cached = await cache.getMeta(metaKey);
+      try {
+        const rows = await (cached ? raceTimeout(base.list(), 2500) : base.list());
+        cache.putMeta(metaKey, rows).catch(() => {});
+        return rows;
+      } catch (e) {
+        if (!isNetErr(e) && !e.timeout) throw e;
+        return cached || [];
+      }
+    },
+    async get(id) {
+      if (isOff()) {
+        const all = (await cache.getMeta(metaKey)) || [];
+        const hit = all.find((x) => x.id === id);
+        return hit ? hit.data : null;
+      }
+      try {
+        const data = await base.get(id);
+        return data;
+      } catch (e) {
+        if (!isNetErr(e)) throw e;
+        const all = (await cache.getMeta(metaKey)) || [];
+        const hit = all.find((x) => x.id === id);
+        return hit ? hit.data : null;
+      }
+    },
+  };
+}

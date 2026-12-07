@@ -70,6 +70,8 @@ async def main():
           r['b'.repeat(32)]={id:'b'.repeat(32),title:'Older share',bytes:512,expires:Date.now()+86400000};
           localStorage.setItem('fakesrv:shares',JSON.stringify(r));
         }""")
+        await sender.locator('#settingsBtn').click()
+        await sender.locator('#settingsPage.show').wait_for()
         await sender.locator('#sharedLinks').click()
         older = sender.locator('.share-entry', has_text='Older share')
         assert await older.get_by_role('button', name='Copy link').is_disabled()
@@ -87,7 +89,10 @@ async def main():
         await recipient.route(path, lambda r: r.fulfill(body=ciphertext, content_type='application/octet-stream',
                                                         headers={'X-Share-Expires': '2000000000000'}))
         await goto_app(recipient); await booted(recipient)
+        await recipient.locator('#settingsBtn').click()
+        await recipient.locator('#settingsPage.show').wait_for()
         assert not await recipient.locator('#sharedLinks').is_visible()
+        await recipient.keyboard.press('Escape')
         await recipient.evaluate('hash=>history.replaceState(null,"","#"+hash)', urlsplit(url).fragment)
         await recipient.reload()
         await recipient.get_by_text('Open shared conversation?', exact=True).wait_for()
