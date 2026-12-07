@@ -54,11 +54,10 @@ export function createModals() {
 /* ---------- Activity: what you did each day, what you remember, where you dug deepest ----------
    All of it is worked out from what's already saved (messages' ts, threads' created, cards' reviews); nothing
    new is recorded. Conversations come from io.store.list() (the open one from memory, which is newer). */
-const ACT={kind:'all',day:null,data:null};
+const ACT={kind:'all',day:null,data:null,seq:0};
 const dayKey=(t)=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const ACT_KINDS=[['all','Everything'],['q','Questions'],['b','Branches'],['r','Reviews']];
-async function actGather(){
-  await loadCards();let list=[];try{list=(await io.store.list()).map(x=>x.data)}catch(e){console.warn(e)}
+function actCompute(list,cards,conns,limits){
   const convs=list.filter(c=>c&&c.threads&&!c.trashed).map(c=>state.conv&&c.id===state.conv.id?state.conv:c);
   const days=new Map(),bump=(t,k,cid)=>{if(!t)return;const key=dayKey(+t);let d=days.get(key);if(!d)days.set(key,d={q:0,b:0,r:0,convs:new Map()});d[k]++;if(cid){const e=d.convs.get(cid)||{q:0,b:0,r:0};e[k]++;d.convs.set(cid,e)}};
   const now=Date.now(),H5=5*3600e3,D7=7*DAY;
@@ -77,17 +76,40 @@ async function actGather(){
     }
     for(const t of Object.values(c.threads))if(t.parent&&!t.alt)bump(t.created,'b',c.id);
   }
-  const cards=[...app.CARDS.values()];
   for(const k of cards)for(const r of k.reviews||[])bump(r.at,'r',k.conv);
-  let conns=null,limits={};
-  try{if(io.llm&&io.llm.connections)conns=(await io.llm.connections()).providers}catch(e){}
-  try{if(io.llm&&io.llm.limits)limits=((await io.llm.limits())||{}).limits||{}}catch(e){}
   return {convs,days,cards,byId:new Map(convs.map(c=>[c.id,c])),usage,conns,limits};
+}
+async function actGather(){
+  const [_,rows,connsRes,limRes]=await Promise.all([
+    loadCards().catch(()=>{}),
+    io.store.list().catch(e=>{console.warn(e);return []}),
+    io.llm&&io.llm.connections?io.llm.connections().catch(()=>null):Promise.resolve(null),
+    io.llm&&io.llm.limits?io.llm.limits().catch(()=>null):Promise.resolve(null),
+  ]);
+  const list=(rows||[]).map(x=>x.data);
+  const cards=[...app.CARDS.values()];
+  const conns=connsRes&&Array.isArray(connsRes.providers)?connsRes.providers:null;
+  const limits=(limRes&&limRes.limits)||{};
+  return actCompute(list,cards,conns,limits);
 }
 async function openActivity(){
   $('#activity').classList.add('show');ACT.day=null;
-  $('#activity .acwrap').innerHTML='<div class="achead"><h1>Activity</h1></div><div class="acskel" aria-label="Gathering your history…"><i style="height:300px"></i><i style="height:340px"></i><i style="height:260px"></i></div>';
-  ACT.data=await actGather();renderActivity();
+  const seq=++ACT.seq;
+  if(ACT.data){
+    renderActivity();
+  }else{
+    $('#activity .acwrap').innerHTML='<div class="achead"><h1>Activity</h1><span class="sp"></span><button class="ib" data-aact="close" title="Close (Esc)">'+ic('x')+'</button></div><div class="acskel" aria-label="Gathering your history…"><i style="height:300px"></i><i style="height:340px"></i><i style="height:260px"></i></div>';
+    if(io.cache){
+      io.cache.listConvs().then(rows=>{
+        if(ACT.seq!==seq||!$('#activity').classList.contains('show')||!rows.length)return;
+        if(!ACT.data){ACT.data=actCompute(rows.map(x=>x.data),[...app.CARDS.values()],null,{});renderActivity()}
+      }).catch(()=>{});
+    }
+  }
+  const fresh=await actGather();
+  if(ACT.seq!==seq)return;
+  ACT.data=fresh;
+  if($('#activity').classList.contains('show'))renderActivity();
 }
 function closeActivity(){$('#activity').classList.remove('show')}
 const actCount=(d,k)=>!d?0:k==='all'?d.q+d.b+d.r:d[k];
@@ -473,6 +495,7 @@ function renderPrompts(){
   const w=$('#promptsPage .acwrap'),cp=CUSTOM.prompts,can=!!io.prompts;
   PP.q=JSON.parse(JSON.stringify(quickList()));PP.editing=null;
   w.innerHTML=`<div class="achead"><h1>Prompts, skills &amp; tools</h1><span class="sp"></span><button class="ib" data-pp="close" title="Close (Esc)">${ic('x')}</button></div>
+  <p class="st-sub">AI &amp; model behavior — what the model is told, quick questions, reusable skills, and the tools it can use.</p>
   ${can?'':'<section class="acsec"><div class="acnone">Changing these needs the Digress server; here you can only read them.</div></section>'}
   <section class="acsec ppsys"><h2>Your default system prompt <span class="pptag">${cp.system?'Yours':'Digress’s'}</span></h2>
     <p class="ppnote">Who the tutor is and how it writes: what the model is told before every question, in every conversation that doesn’t have its own (<b>Prompt</b> in the top bar gives one its own), on every device. After it Digress always adds how the app works (below), then the conversation’s skills and its document. A change applies from the next reply.</p>
@@ -1167,6 +1190,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }
