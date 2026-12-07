@@ -1842,7 +1842,39 @@ a.pref.fref:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .aculink{color:var(--accent);text-decoration:none;white-space:nowrap;font-size:12.5px}
 .aculink:hover{text-decoration:underline}
 .acupct.mid b{color:var(--accent)}
-.acupct.low b{color:var(--bad)}
+.acupct.low b{color:var(--danger)}
+
+/* Quick Plan limits modal (Mod+U) */
+.lmbox{width:500px;max-height:calc(100vh - 32px);display:flex;flex-direction:column;padding:16px 18px 12px}
+.lmhd{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.lmhd .mt{margin:0;flex:1 1 auto}
+.lmlist{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}
+.lmcard{border:1px solid var(--line);border-radius:10px;background:var(--panel-2);padding:10px 12px}
+.lmcard.off{opacity:.62}
+.lmtop{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.lmname{font-weight:600;font-size:13.5px;color:var(--ink)}
+.lmroute{font-size:11.5px;color:var(--muted);margin-left:6px}
+.lmmeta{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.lmwhen{font-size:11px;color:var(--faint)}
+.lmref{padding:2px 8px;font-size:11.5px}
+.lmgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lmm{display:flex;flex-direction:column;gap:4px}
+.lmmh{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:12px}
+.lmmlbl{color:var(--muted)}
+.lmmval{color:var(--ink);font-size:12.5px}
+.lmmval.mid b{color:var(--accent)}
+.lmmval.low b{color:var(--danger)}
+.lmbar{height:5px;border-radius:999px;background:var(--line);overflow:hidden}
+.lmfill{height:100%;border-radius:999px;background:var(--hs);transition:width .2s ease}
+.lmfill.mid{background:var(--accent)}
+.lmfill.low{background:var(--danger)}
+.lmreset{font-size:11px;color:var(--faint)}
+.lmfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
+.lmkeys{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lmact{border:0;background:none;color:var(--accent);font:500 12px var(--sans);cursor:pointer;padding:2px 4px;border-radius:6px}
+.lmact:hover{text-decoration:underline}
+.lmload{padding:18px 0;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:520px){.lmgrid{grid-template-columns:1fr}.lmtop{flex-wrap:wrap}}
 
 /* Floating mini-widget corner pill & drawer */
 .fw-pill{position:fixed;top:56px;right:14px;z-index:45;display:inline-flex;align-items:center;height:30px;border:1px solid var(--line2);border-radius:999px;background:var(--panel);color:var(--ink);font:500 12.5px var(--sans);box-shadow:var(--shadow);opacity:.88;user-select:none;-webkit-user-select:none;touch-action:none;transition:opacity .15s,border-color .15s,background .15s}

@@ -106,7 +106,7 @@ const {
 
 /* ---------- modals & panels (web/js/modals.js) ---------- */
 const {
-  openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys,
+  openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
   isDigressFile, convMarkdown, openExport, openSharedLinks, importDigress, importShareHash,
   connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
@@ -283,6 +283,7 @@ const KEYS=[
     [['Mod+K'],'Search',['Mod+KeyK']],
     [['Mod+Shift+K'],'Branches popup',['Mod+Shift+KeyK']],
     [['Mod+B'],'Show or hide the sidebar',['Mod+KeyB']],
+    [['Mod+U'],'Plan limits popup',['Mod+KeyU']],
     [[IS_IPAD?'Ctrl+.':'Mod+.'],'Zen: just the panes'+(IS_IPAD?' (on an iPad, ⌘. is taken by iPadOS)':''),['Mod+Period']],
     [["Mod+'"],'Canvas, or back to the panes',['Mod+Quote']],
     [["Mod+Shift+'"],'Switch Columns and Rows',['Mod+Shift+Quote']],
@@ -1366,6 +1367,7 @@ function closeTopmost(){
   const lb=document.querySelector('.lightbox');if(lb){lb.click();return true}
   const fo=document.querySelector('.dg-over,.wg-over');if(fo&&fo.__close){fo.__close();return true}
   if($('#modal').classList.contains('show')){closeModal();return true}
+  if($('#limitsModal').classList.contains('show')){closeLimits();return true}
   if($('#docModal').classList.contains('show')){closeDocModal();return true}
   if($('#pal').classList.contains('show')){closePalette();return true}
   if($('#brPal').classList.contains('show')){closeBranchesPop();return true}
@@ -1739,7 +1741,7 @@ eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs(
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
   focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText,
-  imageBlob, imageURL, storeImages, openActivity,
+  imageBlob, imageURL, storeImages, openActivity, openLimits, closeLimits,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,
   trashLeft, openConv, restoreConv, dockCard, openDocPane, goToPage, focusCard,
