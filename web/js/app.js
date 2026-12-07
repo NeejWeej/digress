@@ -277,7 +277,7 @@ const {
   msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
   updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
-  paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom,
+  paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
 } = PANES_MOD;
@@ -1121,6 +1121,9 @@ document.addEventListener('click',e=>{
       case 'zin':stepPaneZoom(tid,1);break;
       case 'zout':stepPaneZoom(tid,-1);break;
       case 'zedit':editZoom(act,paneZoom(tid),z=>setPaneZoom(tid,Math.abs(z-1)<.005?1:z));break;
+      case 'wnarrow':stepPaneWidth(tid,-1);break;
+      case 'wwide':stepPaneWidth(tid,1);break;
+      case 'wreset':if(!(act.__dragged&&Date.now()-act.__dragged<250))resetPaneWidth(tid);break;
       case 'zfit':setPaneZoom(tid,1);break;
       case 'snip':setSnip(!pane.classList.contains('snipping'));break;
       case 'cards':openCards('conv');break;

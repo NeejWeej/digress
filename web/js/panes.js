@@ -268,7 +268,7 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneMenu(isMain
+    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div><div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>${paneMenu(isMain
       ?pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
@@ -1027,9 +1027,75 @@ function layout(){
     pb.__tw=pb.clientWidth;
   }
   syncViewSeg();
+  for(const tid of visible)syncPaneWidthLbl(tid);
   wiresSoon();markCur();invalidate('badges');markCardButtons();
   if(inDock)placeDocPane();
 }
+const WIDTH_STEPS=[0.55,0.75,1];
+function paneAvailWidth(){const w=$('#panes');return Math.max(220,(w?w.clientWidth:innerWidth)-16)}
+function syncPaneWidthLbl(tid){
+  const el=paneEls.get(tid),lbl=el&&el.querySelector(':scope>.ph .pwl');
+  if(!lbl)return;
+  const sz=state.conv.ui.sizes&&state.conv.ui.sizes[tid],avail=paneAvailWidth();
+  if(!sz){lbl.textContent='Full';return}
+  const pct=Math.round((sz/avail)*100);
+  lbl.textContent=pct>=97&&pct<=103?'Full':pct+'%';
+}
+function resetPaneWidth(tid){
+  if(!state.conv.ui.sizes||!state.conv.ui.sizes[tid])return;
+  delete state.conv.ui.sizes[tid];
+  layout();save();
+}
+function stepPaneWidth(tid,dir){
+  const avail=paneAvailWidth(),sz=state.conv.ui.sizes&&state.conv.ui.sizes[tid];
+  const cur=sz?sz/avail:1;
+  let target=1;
+  if(dir<0){
+    const lower=WIDTH_STEPS.filter(f=>f<cur-0.04);
+    target=lower.length?lower[lower.length-1]:WIDTH_STEPS[0];
+  }else{
+    const higher=WIDTH_STEPS.filter(f=>f>cur+0.04);
+    target=higher.length?higher[0]:1;
+  }
+  if(target>=0.99){delete state.conv.ui.sizes[tid]}
+  else{state.conv.ui.sizes[tid]=Math.max(220,Math.round(avail*target))}
+  layout();save();
+}
+// Dragging the center of .pwidth resizes the pane smoothly without touching the phone's screen edge
+$('#panes').addEventListener('pointerdown',e=>{
+  const lbl=e.target.closest('.pwidth .pwl');
+  if(!lbl||e.button>0)return;
+  const pane=lbl.closest('.pane');
+  const tid=pane&&pane.dataset.tid;
+  if(!tid||state.conv.ui.layout!=='cols')return;
+  e.preventDefault();e.stopPropagation();
+  const pw=lbl.closest('.pwidth'),x0=e.clientX,w0=pane.getBoundingClientRect().width,avail=paneAvailWidth();
+  let moved=false;
+  const onMove=ev=>{
+    const dx=ev.clientX-x0;
+    if(!moved&&Math.abs(dx)<5)return;
+    if(!moved){
+      moved=true;pw.classList.add('drag');$('#panes').classList.add('resizing');pane.classList.add('sized');
+      getSelection().removeAllRanges();
+    }
+    const next=Math.max(220,Math.min(avail,Math.round(w0+dx)));
+    if(next>=avail-4){delete state.conv.ui.sizes[tid];pane.style.flex='';pane.classList.remove('sized')}
+    else{state.conv.ui.sizes[tid]=next;pane.style.flex=`0 0 ${next}px`;pane.classList.add('sized')}
+    syncPaneWidthLbl(tid);wiresSoon();
+  };
+  const onEnd=()=>{
+    lbl.removeEventListener('pointermove',onMove);
+    lbl.removeEventListener('pointerup',onEnd);
+    lbl.removeEventListener('pointercancel',onEnd);
+    pw.classList.remove('drag');
+    $('#panes').classList.remove('resizing');
+    if(moved){lbl.__dragged=Date.now();layout();save()}
+  };
+  try{lbl.setPointerCapture(e.pointerId)}catch(_){}
+  lbl.addEventListener('pointermove',onMove);
+  lbl.addEventListener('pointerup',onEnd);
+  lbl.addEventListener('pointercancel',onEnd);
+});
 /* Reorder panes by dragging the grip at the left of a pane's header, or a collapsed strip itself (Columns / Rows). The drag starts after a
    few pixels, so a click on the grip does nothing. Only the grip drags: the header's crumbs, quote, title and
    buttons are left to clicks, and a swipe on the header scrolls. The order is state.conv.ui.open. */
@@ -1234,6 +1300,6 @@ function wires(){
 
 
   return {
-    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }
