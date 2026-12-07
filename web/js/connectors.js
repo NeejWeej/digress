@@ -731,10 +731,9 @@ export function cachedStore(base, cache, opts = {}) {
         return;
       }
       await base.update(id, patch);
-      const cur = await cache.getConv(id);
-      if (cur) {
-        await cache.putConv(id, { ...cur, ...patch }, cur.rev);
-      }
+      cache.getConv(id).then((cur) => {
+        if (cur) return cache.putConv(id, { ...cur, ...patch }, cur.rev);
+      }).catch(() => {});
     },
 
     async remove(id) {

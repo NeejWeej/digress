@@ -119,12 +119,15 @@ async def main():
             check('file hard cap evicts oldest unpinned file, keeps pinned, and skips oversized',
                   (not cap_res['f1']) and cap_res['f2'] and cap_res['f3'] and cap_res['fpin'] and (cap_res['oversized'] is False) and cap_res['fileBytes'] <= 1000, cap_res)
 
-            # 2. Wait for SW + open c1 (auto-opened as latest) so c1 & its PDF cache in IndexedDB
+            # 2. Wait for SW + open c1 (auto-opened as latest) so c1, its PDF, and MiniSearch cache for offline
             await pg.evaluate("navigator.serviceWorker.ready")
             await quiet(pg); await pg.reload(); await booted(pg)
+            await pg.wait_for_function("!!navigator.serviceWorker.controller")
             await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c1'")
             await soon(pg, "() => document.querySelector('.docpane') !== null")
             await soon(pg, f"async () => {{ const {{ openLocalCache }} = await import('/js/localcache.js'); return await openLocalCache().hasFile('{pdf_id}'); }}")
+            # Warm MiniSearch script in SW cache while online so offline search works in WebKit without network
+            await pg.evaluate("fetch('/lib/minisearch@7.1.0/dist/umd/index.js').catch(()=>{})")
 
             # Verify PDF is NOT in SW STATIC_CACHE (only in capped IndexedDB)
             in_sw = await pg.evaluate("""async (id) => {
@@ -175,7 +178,7 @@ async def main():
                   await soon(pg, "async () => { const { openLocalCache } = await import('/js/localcache.js'); const d = await openLocalCache().listDirty(); return d.length === 1 && d[0].local.title === 'Edited on subway'; }"))
 
             # Reload while STILL offline: edit must persist!
-            await pg.reload(); await booted(pg)
+            await quiet(pg); await pg.reload(); await booted(pg)
             check('offline edit survives reload while still offline',
                   await soon(pg, "() => __digress.conv && __digress.conv.title === 'Edited on subway'"),
                   await pg.evaluate("__digress.conv && __digress.conv.title"))
