@@ -110,32 +110,93 @@ function fmtCheckedAt(ts){
   const t=new Date(ts).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
   return `${ago} · ${t}`;
 }
+const fmtReset=(ts,wk)=>{
+  if(!ts)return '';
+  const d=new Date(ts);
+  return wk?d.toLocaleString(undefined,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+};
+const routeNote=(conns,fam)=>{
+  const on=conns.filter(p=>p.on&&((fam==='claude'&&(p.id==='claude-code'||p.id==='anthropic'))||(fam==='gpt'&&p.id==='chatgpt')||(fam==='google'&&(p.id==='antigravity'||p.id==='gemini'))));
+  return on.length?on.map(p=>p.name).join(', '):'Not connected';
+};
+const canRefreshLim=(conns,fam)=>(fam==='google'&&conns.some(p=>p.id==='antigravity'&&p.on))||(fam==='claude'&&conns.some(p=>p.id==='claude-code'&&p.on))||(fam==='gpt'&&conns.some(p=>p.id==='chatgpt'&&p.on));
 function actUsage(el,D){
   const lim=D.limits||{},conns=Array.isArray(D.conns)?D.conns:[];
-  const fmtReset=(ts,wk)=>{
-    if(!ts)return '';
-    const d=new Date(ts);
-    return wk?d.toLocaleString(undefined,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
-  };
   const cell=(b,wk)=>{
     if(!b||typeof b.leftPct!=='number')return '<span class="acnone-inline">—</span>';
     const cls=b.leftPct<=15?' low':b.leftPct<=40?' mid':'';
     const rs=fmtReset(b.resetsAt,wk);
     return `<span class="acupct${cls}"><b>${b.leftPct}%</b> left</span>${rs?`<div class="acusub">resets ${esc(rs)}</div>`:''}`;
   };
-  const routeNote=(fam)=>{
-    const on=conns.filter(p=>p.on&&((fam==='claude'&&(p.id==='claude-code'||p.id==='anthropic'))||(fam==='gpt'&&p.id==='chatgpt')||(fam==='google'&&(p.id==='antigravity'||p.id==='gemini'))));
-    return on.length?on.map(p=>p.name).join(', '):'Not connected';
-  };
-  const canRefresh=(fam)=>(fam==='google'&&conns.some(p=>p.id==='antigravity'&&p.on))||(fam==='claude'&&conns.some(p=>p.id==='claude-code'&&p.on))||(fam==='gpt'&&conns.some(p=>p.id==='chatgpt'&&p.on));
-  const anyRef=USAGE_META.some(([fam])=>canRefresh(fam));
+  const anyRef=USAGE_META.some(([fam])=>canRefreshLim(conns,fam));
   const rows=USAGE_META.map(([fam,label])=>{
     const f=lim[fam]||{};
-    const btn=canRefresh(fam)?`<button type="button" class="mbtn cnkbtn" data-alimit="${fam}">Refresh</button>`:'';
-    return `<tr><td><b>${esc(label)}</b><div class="acusub">${esc(routeNote(fam))}</div></td><td>${cell(f.h5,false)}</td><td>${cell(f.d7,true)}</td><td><div class="acusub">${esc(fmtCheckedAt(f.at))}</div>${btn}</td></tr>`;
+    const btn=canRefreshLim(conns,fam)?`<button type="button" class="mbtn cnkbtn" data-alimit="${fam}">Refresh</button>`:'';
+    return `<tr><td><b>${esc(label)}</b><div class="acusub">${esc(routeNote(conns,fam))}</div></td><td>${cell(f.h5,false)}</td><td>${cell(f.d7,true)}</td><td><div class="acusub">${esc(fmtCheckedAt(f.at))}</div>${btn}</td></tr>`;
   }).join('');
   el.innerHTML=`<div class="acuhd"><h2>Plan limits</h2>${anyRef?'<button type="button" class="mbtn cnkbtn" data-alimit="1">Refresh all</button>':''}</div><p class="acsub">Latest 5-hour and weekly quota remaining reported by each connected CLI.</p><div class="acutblw"><table class="acutbl"><thead><tr><th>Provider</th><th>5-hour limit</th><th>Weekly limit</th><th>Last checked</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+// --- Quick Plan limits modal (Mod+U) ---
+const LIM={conns:null,limits:null,busy:null,seq:0},LIM_STALE_MS=60000;
+const LIM_MOD=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent)?'⌘':'Ctrl+';
+function renderLimitsModal(loading=false){
+  const box=$('#limitsModal .lmbox');if(!box)return;
+  const conns=Array.isArray(LIM.conns)?LIM.conns:[],lim=LIM.limits||{};
+  const anyRef=!loading&&USAGE_META.some(([fam])=>canRefreshLim(conns,fam));
+  const allBusy=LIM.busy==='1';
+  const refAllBtn=anyRef?`<button type="button" class="mbtn cnkbtn lmref" data-lmlimit="1"${LIM.busy?' disabled':''}>${allBusy?'Checking…':'Refresh all'}</button>`:'';
+  const meter=(title,b,wk)=>{
+    if(!b||typeof b.leftPct!=='number')return `<div class="lmm"><div class="lmmh"><span class="lmmlbl">${title}</span><span class="acnone-inline">—</span></div><div class="lmbar"></div></div>`;
+    const pct=Math.max(0,Math.min(100,Math.round(b.leftPct)));
+    const cls=pct<=15?' low':pct<=40?' mid':'';
+    const rs=fmtReset(b.resetsAt,wk);
+    return `<div class="lmm"><div class="lmmh"><span class="lmmlbl">${title}</span><span class="lmmval${cls}"><b>${pct}%</b> left</span></div><div class="lmbar"><div class="lmfill${cls}" style="width:${pct}%"></div></div>${rs?`<div class="lmreset">resets ${esc(rs)}</div>`:''}</div>`;
+  };
+  const body=loading?'<div class="lmload">Checking plan limits…</div>':`<div class="lmlist">${USAGE_META.map(([fam,label])=>{
+    const f=lim[fam]||{},route=routeNote(conns,fam),on=route!=='Not connected';
+    const canRef=canRefreshLim(conns,fam),isBusy=allBusy||LIM.busy===fam;
+    const refBtn=canRef?`<button type="button" class="mbtn cnkbtn lmref" data-lmlimit="${fam}"${LIM.busy?' disabled':''}>${isBusy?'Checking…':'Refresh'}</button>`:'';
+    return `<div class="lmcard${on?'':' off'}" data-lmfam="${fam}"><div class="lmtop"><div><span class="lmname">${esc(label)}</span><span class="lmroute">${esc(route)}</span></div><div class="lmmeta"><span class="lmwhen">${esc(fmtCheckedAt(f.at))}</span>${refBtn}</div></div><div class="lmgrid">${meter('5-hour',f.h5,false)}${meter('Weekly',f.d7,true)}</div></div>`;
+  }).join('')}</div>`;
+  box.innerHTML=`<div class="lmhd"><div class="mt">Plan limits</div>${refAllBtn}<button type="button" class="ib" data-lmact="close" title="Close (Esc)">${ic('x')}</button></div>${body}<div class="lmfoot"><span class="lmkeys"><span><kbd class="k">${LIM_MOD}U</kbd> toggle</span><span><kbd class="k">Esc</kbd> close</span></span><button type="button" class="lmact" data-lmact="activity">Activity →</button></div>`;
+}
+async function refreshLimits(which='1'){
+  if(!io.llm||!io.llm.limits)return;
+  const seq=++LIM.seq;LIM.busy=which;
+  if($('#limitsModal').classList.contains('show'))renderLimitsModal();
+  try{
+    const r=await io.llm.limits(which);
+    if(seq!==LIM.seq)return;
+    if(r&&r.limits)LIM.limits=r.limits;
+    if(ACT.data){ACT.data.limits=LIM.limits;if($('#activity').classList.contains('show'))actUsage($('#activity .acusage'),ACT.data)}
+  }catch(e){}
+  finally{
+    if(seq===LIM.seq){LIM.busy=null;if($('#limitsModal').classList.contains('show'))renderLimitsModal()}
+  }
+}
+async function openLimits(){
+  const modal=$('#limitsModal');if(!modal)return;
+  app.hideTip();modal.classList.add('show');
+  const seq=++LIM.seq;LIM.busy=null;
+  renderLimitsModal(!LIM.limits);
+  let conns=LIM.conns,limits=LIM.limits||{};
+  try{
+    const [c,l]=await Promise.all([
+      io.llm&&io.llm.connections?io.llm.connections().catch(()=>null):null,
+      io.llm&&io.llm.limits?io.llm.limits().catch(()=>null):null,
+    ]);
+    if(seq!==LIM.seq)return;
+    if(c&&Array.isArray(c.providers))conns=c.providers;
+    if(l&&l.limits)limits=l.limits;
+  }catch(e){}
+  LIM.conns=conns||[];LIM.limits=limits||{};
+  if(!modal.classList.contains('show'))return;
+  renderLimitsModal();
+  const now=Date.now();
+  const stale=USAGE_META.some(([fam])=>canRefreshLim(LIM.conns,fam)&&(!LIM.limits[fam]||!LIM.limits[fam].at||now-LIM.limits[fam].at>LIM_STALE_MS));
+  if(stale)refreshLimits('1');
+}
+function closeLimits(){const modal=$('#limitsModal');if(!modal||!modal.classList.contains('show'))return;modal.classList.remove('show');LIM.seq++;LIM.busy=null}
 // --- a year of days ---
 function actGridSection(el,D){
   const k=ACT.kind,today=new Date();today.setHours(0,0,0,0);
@@ -248,7 +309,15 @@ $('#activity').addEventListener('click',async e=>{
   else if(t.dataset.aconv)actGo(t.dataset.aconv,t.dataset.athread);
   else if(t.dataset.acard){const c=app.CARDS.get(t.dataset.acard);if(c){closeActivity();app.KS.focus=c.id;openCards(c.conv,'all')}}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&$('#activity').classList.contains('show')&&!$('#cardsModal').classList.contains('show')){e.preventDefault();closeActivity()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&$('#limitsModal').classList.contains('show')){e.preventDefault();closeLimits()}});
+$('#limitsModal').addEventListener('mousedown',e=>{if(e.target.id==='limitsModal')closeLimits()});
+$('#limitsModal').addEventListener('click',e=>{
+  const t=e.target.closest('[data-lmact],[data-lmlimit]');if(!t)return;
+  if(t.dataset.lmact==='close')closeLimits();
+  else if(t.dataset.lmact==='activity'){closeLimits();openActivity()}
+  else if(t.dataset.lmlimit)refreshLimits(t.dataset.lmlimit);
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&$('#activity').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')){e.preventDefault();closeActivity()}});
 $('#actBtn').addEventListener('click',openActivity);
 /* ---------- Prompts & skills (the sidebar's Prompts & skills; the top bar's Skills) ----------
    The reader's own system prompt and quick questions (the store's prompts/custom: {system?, quick?}, only what differs
@@ -1098,6 +1167,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }

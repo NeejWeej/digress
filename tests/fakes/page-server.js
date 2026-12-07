@@ -107,6 +107,12 @@
       const act = conn.routeGoogle && gOpts.some((o) => o.id === conn.routeGoogle) ? conn.routeGoogle : (conn.antigravity ? 'antigravity' : (activeGem() ? 'gemini:' + activeGem().id : null));
       return { google: { active: act, options: gOpts }, claude: { active: 'claude-code', options: [{ id: 'claude-code', label: 'Claude Code' }] } };
     };
+    if (p[1] === 'limits' && method === 'GET') {
+      const ref = url.searchParams.get('refresh') || '';
+      const f = window.fakeLimits;
+      if (typeof f === 'function') return json(await f(ref));
+      return json({ limits: (f && typeof f === 'object') ? f : {} });
+    }
     if (p[1] === 'connections') {
       const list = () => {
         const g = activeGem(), r = fakeRoutes();
