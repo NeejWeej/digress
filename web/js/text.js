@@ -315,3 +315,53 @@ export function linedText(root, skip, hyphens, sourceMath = false) {
   }
   return { nodes, text };
 }
+
+// Lightweight conversation preview stats for metadata lists (Library cards, sidebar): message count,
+// visible non-alt branch count, primary model id, and a brief opening snippet that avoids repeating the title.
+export function convPreviewStats(c) {
+  const msgsObj = (c && c.msgs) || {};
+  const threadsObj = (c && c.threads) || {};
+  const orderObj = (c && c.order) || {};
+  let msgCount = 0;
+  let lastModel = '';
+  let lastModelTs = -1;
+  for (const m of Object.values(msgsObj)) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+    msgCount++;
+    if (m.role === 'assistant' && m.model && !m.pending) {
+      const ts = Number(m.ts || 0);
+      if (ts >= lastModelTs) { lastModelTs = ts; lastModel = String(m.model); }
+    }
+  }
+  const branchCount = Object.values(threadsObj).filter((t) => t && t.parent && !t.alt && !t.hidden).length;
+  const model = (Array.isArray(c && c.llm) && c.llm[0] && typeof c.llm[0] === 'string') ? c.llm[0] : lastModel;
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const titleN = norm(c && c.title);
+  const cleanText = (s) => trunc(plain(s || ''), 180);
+  const mainIds = Array.isArray(orderObj.main) ? orderObj.main : [];
+  let firstUser = null, firstAsst = null;
+  for (const mid of mainIds) {
+    const m = msgsObj[mid];
+    if (!m) continue;
+    if (!firstUser && m.role === 'user' && (m.content || '').trim()) firstUser = m;
+    if (!firstAsst && m.role === 'assistant' && (m.content || '').trim()) firstAsst = m;
+    if (firstUser && firstAsst) break;
+  }
+  if (!firstUser) {
+    const allUsers = Object.values(msgsObj)
+      .filter((m) => m && m.role === 'user' && (m.content || '').trim())
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    firstUser = allUsers[0] || null;
+  }
+  let snippet = '';
+  if (firstUser) {
+    const u = cleanText(firstUser.content);
+    const uN = norm(u);
+    const dup = !!titleN && (uN === titleN || (uN.length <= titleN.length + 6 && titleN.startsWith(uN)));
+    if (!dup) snippet = u;
+    else if (firstAsst) snippet = cleanText(firstAsst.content);
+  } else if (firstAsst) {
+    snippet = cleanText(firstAsst.content);
+  }
+  return { msgCount, branchCount, model, snippet };
+}

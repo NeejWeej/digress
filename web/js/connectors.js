@@ -1,5 +1,6 @@
 import { HOSTED_LIMIT, boundedBytes, shareId } from './hosted-share.js';
 import { PUBLIC_DEMO_URL } from './share.js';
+import { convPreviewStats } from './text.js';
 
 export function shareConnector(config = {}) {
   return {
@@ -540,6 +541,7 @@ function raceTimeout(promise, ms) {
 }
 
 function convMetaLite(id, c) {
+  const st = convPreviewStats(c);
   return {
     id,
     _meta: true,
@@ -551,11 +553,17 @@ function convMetaLite(id, c) {
     trashed: c.trashed || 0,
     dropCards: !!c.dropCards,
     folder: c.folder || '',
+    doc: !!c.doc,
     hasDoc: !!c.doc,
     docName: c.doc && c.doc.name ? c.doc.name : '',
     docKind: c.doc && c.doc.kind ? c.doc.kind : '',
     threads: Object.keys(c.threads || {}).length,
+    pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title || '', ci: t.colorIdx })),
     pinnedBranches: Object.values(c.threads || {}).filter((t) => t && t.pinned && !t.hidden).map((t) => ({ id: t.id, title: t.title || '' })),
+    msgCount: st.msgCount,
+    branchCount: st.branchCount,
+    model: st.model,
+    snippet: st.snippet,
   };
 }
 

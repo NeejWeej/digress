@@ -61,7 +61,7 @@ Digress keeps them apart. Every question about a passage becomes a **branch** an
 
 - **Optional spaced-repetition flashcards (FSRS):** turn on per conversation to draft cards from highlights, snips, and takeaways into an inbox, review offline, jump back to the exact source sentence, or ask the model to **Fix…** a card ([docs/flashcards.md](docs/flashcards.md)).
 - **Search everything (`⌘K`):** typo-tolerant BM25 search across all conversations and documents, plus **Describe it instead** (two-step LLM search when you only half-remember).
-- **Folders, prompts & skills:** organize chats into folders (with optional starting system prompts), customize your system prompt and quick chips, load `SKILL.md` skills, inspect **What the model sees**, track learning in **Activity**, sync across devices with automatic 3-way merge, and export/import `.digress`, `.md`, or Anki `.csv`.
+- **Library, folders, prompts & skills:** browse all folders, documents, and chats in the full-screen **Library** view, organize chats into folders (with optional starting system prompts), customize your system prompt and quick chips, load `SKILL.md` skills, inspect **What the model sees**, track learning in **Activity**, sync across devices with automatic 3-way merge, and export/import `.digress`, `.md`, or Anki `.csv`.
 
 For the full walkthrough of every feature, theme, and setting, see the **[Feature guide](docs/guide.md)** (or click **?** beside *How it works* in the sidebar for **Ask about Digress**).
 
