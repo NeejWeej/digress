@@ -108,6 +108,34 @@ async def main():
         check('plain() strips inline citation quotes', r['plain'] == 'See [p. 4] and [part 2] and [earlier].', r['plain'])
         check('convMarkdown() strips inline citation quotes', 'Claim [p. 4] and [earlier].' in r['md'], r['md'])
 
+        # Nested quotes and nested brackets in renderRich + linkPages + streaming stub
+        r4 = await pg.evaluate("""() => {
+          const prev = __digress.conv.doc;
+          __digress.conv.doc = { kind: 'text', name: 'Essay.md' };
+          const d = document.createElement('div');
+          __digress.renderRich(
+            d,
+            'They [part 3 "summarize this as a “country of geniuses in a datacenter”"] and [part 4 "see [1] and [link](https://example.com) for **details**"] and [earlier "she called it "geniuses" [note 2]"].',
+            true,
+          );
+          const s = document.createElement('div');
+          __digress.renderRich(s, 'Streaming [part 3 "summarize this as a “country of geniuses”', false);
+          __digress.conv.doc = prev;
+          return {
+            text: d.textContent.trim(),
+            links: [...d.querySelectorAll('a.pref')].map(a => [a.textContent, a.dataset.part || a.dataset.earlier, a.dataset.cite || '']),
+            stub: s.textContent.trim(),
+          };
+        }""")
+        check('nested quotes and brackets link cleanly through renderRich + linkPages',
+              r4['text'] == 'They [part 3] and [part 4] and [earlier].' and r4['links'] == [
+                  ['[part 3]', '3', 'summarize this as a “country of geniuses in a datacenter”'],
+                  ['[part 4]', '4', 'see [1] and [link](https://example.com) for **details**'],
+                  ['[earlier]', '1', 'she called it "geniuses" [note 2]'],
+              ], r4)
+        check('streaming unclosed citation with nested curly quotes stays stubbed',
+              r4['stub'] == 'Streaming [part 3…]', r4['stub'])
+
         # 2. PDF exact-passage jump, sticky highlight, Esc & click clearing, and honest fallback
         await pg.locator('#newDoc').click()
         await pg.set_input_files('#docFile', FIX + '/paper.pdf')

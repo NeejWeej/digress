@@ -1,6 +1,6 @@
 // Markdown, MathJax, Mermaid, remote-content sanitization, diagram/image zoom, and code-copy rendering for Digress.
 import { formulaDefinitions, TEX_DELIMITERS } from './article-math.js';
-import { CITE_Q_RE, esc, mathSource, trunc } from './text.js';
+import { esc, findQuotedCiteStart, mathSource, parseCitationAt, stubTrailingCite, trunc } from './text.js';
 import { state, app, ic, rid, memoSet } from './state.js';
 import { invalidate } from './redraw.js';
 import { sandboxWorker, libText } from './sandbox.js';
@@ -136,16 +136,18 @@ export function createRenderer() {
   marked.setOptions({ gfm: true, breaks: false });
   // Keep quoted references in one text node until linkPages can turn them into
   // links. Otherwise Markdown emphasis or a typeset variable splits the syntax.
-  const quotedRef = new RegExp('^' + CITE_Q_RE.source, 'i');
   const replyMarkdown = new marked.Marked({ gfm: true, breaks: false, extensions: [{
     name: 'quotedReference', level: 'inline',
-    start(src) { return src.search(CITE_Q_RE); },
+    start(src) { return findQuotedCiteStart(src); },
     tokenizer(src) {
-      const match = quotedRef.exec(src);
-      if (!match || ['(', '['].includes(src[match[0].length])) return;
       const doc = state.conv?.doc;
-      if (!/^earlier\b/i.test(match[1]) && (!doc || /^p(?:p?\.|ages?)/i.test(match[1]) !== (doc.kind === 'pdf'))) return;
-      return { type: 'quotedReference', raw: match[0] };
+      const cite = parseCitationAt(src, 0, {
+        quotedOnly: true,
+        allowPdf: doc?.kind === 'pdf',
+        allowPart: !!doc && doc.kind !== 'pdf',
+      });
+      if (!cite || ['(', '['].includes(src[cite.end])) return;
+      return { type: 'quotedReference', raw: src.slice(0, cite.end) };
     },
     renderer(token) {
       return esc(token.raw.replace(/@@M(\d+)@@/g, (key, i) => this.parser.options.citationMaths[i]?.raw ?? key));
@@ -660,7 +662,7 @@ export function createRenderer() {
     if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; delete el.__richMath; }
     const maths = [];
     let src = md || '';
-    if (!final && !o.doc) src = src.replace(/\[((?:pp?\.|pages?|parts?)[^\]\n]*?\d+(?:\s*[–-]\s*\d+)?|earlier|doc)\s+["“][^"”\n\]]*$/i, (_, head) => `[${head.replace(/\s+["“][^"”\n\]]+["”]/g, '')}…]`);
+    if (!final && !o.doc) src = stubTrailingCite(src);
     const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
     let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
     html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);

@@ -1,6 +1,6 @@
 // Document mode: PDF.js rendering, Markdown/article reader, reading mark, document tools,
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
-import { esc, trunc, pdfTitleOk, plain } from './text.js';
+import { esc, trunc, pdfTitleOk, plain, findCitations } from './text.js';
 import { articleDefinitions, protectArticleTex } from './article-math.js';
 import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
 import { textWalker, flatLen, charPos, charAt } from './anchors.js';
@@ -1086,57 +1086,38 @@ function citeInfo(link){
 function linkPages(root,opts){
   // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7], [p. 33 "…", p. 34]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
   const hasDoc=opts&&'doc' in opts;
-  const allowPdf=!hasDoc||!!(opts.doc&&opts.doc.kind==='pdf');
-  const allowPart=!hasDoc||!!(opts.doc&&opts.doc.kind!=='pdf');
-  const Q=String.raw`(?:\s+["“]([^"”\n\]]+)["”])?`;
-  const ITEM=String.raw`(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?`;
-  const PITEM=String.raw`(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?`;
-  const ITEMQ=ITEM+String.raw`(?:\s+["“][^"”\n\]]+["”])?`;
-  const PITEMQ=PITEM+String.raw`(?:\s+["“][^"”\n\]]+["”])?`;
-  const parts=[String.raw`\[earlier\s+["“]([^"”\n\]]+)["”]\]`];
-  if(allowPdf){
-    parts.push(String.raw`\[(?:pp?\.|pages?)\s*`+ITEMQ+String.raw`(?:\s*[,;]\s*`+ITEMQ+String.raw`)*\]`);
-  }
-  if(allowPart){
-    parts.push(String.raw`\[doc\s+["“]([^"”\n\]]+)["”]\]`);
-    parts.push(String.raw`\[parts?\s*`+PITEMQ+String.raw`(?:\s*[,;]\s*`+PITEMQ+String.raw`)*\]`);
-  }
-  const re=new RegExp(parts.join('|'),'gi'),item=new RegExp(`(${ITEM})`+Q,'gi'),pitem=new RegExp(`(${PITEM})`+Q,'gi');
+  const citeOpts={allowPdf:!hasDoc||!!(opts.doc&&opts.doc.kind==='pdf'),allowPart:!hasDoc||!!(opts.doc&&opts.doc.kind!=='pdf')};
   const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement&&n.parentElement.closest('pre,code,.math,svg,a,mjx-container')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
-  const hits=[];let n;while((n=w.nextNode())){re.lastIndex=0;if(re.test(n.nodeValue))hits.push(n)}
-  for(const node of hits){
-    const s=node.nodeValue,frag=document.createDocumentFragment();let last=0,m;re.lastIndex=0;
+  const hits=[];let n;while((n=w.nextNode())){const cs=findCitations(n.nodeValue,citeOpts);if(cs.length)hits.push([n,cs])}
+  for(const [node,cites] of hits){
+    const s=node.nodeValue,frag=document.createDocumentFragment();let last=0;
     const mk=(text,attrs,aria)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.setAttribute('aria-label',aria);if(attrs.part||attrs.doccite)labelPartLink(a);return a};
-    while((m=re.exec(s))){
-      frag.append(s.slice(last,m.index));
-      const c=m[0];
-      const sm=c.match(/^\[(earlier|doc)\s+["“]([^"”\n\]]+)["”]\]$/i);
-      if(sm){
-        const head=sm[1],quote=sm[2].trim();
-        if(/^earlier$/i.test(head))frag.append(mk('[earlier]',{earlier:'1',cite:quote},`Show the earlier passage “${quote}”`));
-        else frag.append(mk('[doc]',{doccite:'1',cite:quote},`Show “${quote}” in the document`));
-      }else if(/^\[parts?/i.test(c)){
-        const open=c.match(/^\[parts?\s*/i)[0],items=[];let it;pitem.lastIndex=open.length;
-        while((it=pitem.exec(c)))items.push({at:it.index,end:it.index+it[0].length,headEnd:it.index+it[1].length,part:it[1].match(/\d+/)[0],quote:(it[2]||'').trim()});
-        items.forEach((x,i)=>{
-          if(i)frag.append(c.slice(items[i-1].end,x.at));
-          const label=(i===0?c.slice(0,x.at):'')+c.slice(x.at,x.headEnd)+(i===items.length-1?c.slice(x.end):'');
-          const attrs=x.quote?{part:x.part,cite:x.quote}:{part:x.part};
-          const aria=x.quote?`Show “${x.quote}” in part ${x.part}`:`Show part ${x.part} in the document`;
+    for(const c of cites){
+      frag.append(s.slice(last,c.start));
+      if(c.kind==='earlier'){
+        const quote=c.items[0].quote;
+        frag.append(mk('[earlier]',{earlier:'1',cite:quote},`Show the earlier passage “${quote}”`));
+      }else if(c.kind==='doc'){
+        const quote=c.items[0].quote;
+        frag.append(mk('[doc]',{doccite:'1',cite:quote},`Show “${quote}” in the document`));
+      }else if(c.kind==='part'){
+        c.items.forEach((x,i)=>{
+          if(i)frag.append(s.slice(c.items[i-1].end,x.at));
+          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end):'');
+          const attrs=x.quote?{part:x.num,cite:x.quote}:{part:x.num};
+          const aria=x.quote?`Show “${x.quote}” in part ${x.num}`:`Show part ${x.num} in the document`;
           frag.append(mk(label,attrs,aria));
         });
       }else{
-        const open=c.match(/^\[(?:pp?\.|pages?)\s*/i)[0],items=[];let it;item.lastIndex=open.length;
-        while((it=item.exec(c)))items.push({at:it.index,end:it.index+it[0].length,headEnd:it.index+it[1].length,page:it[1].match(/\d+/)[0],quote:(it[2]||'').trim()});
-        items.forEach((x,i)=>{
-          if(i)frag.append(c.slice(items[i-1].end,x.at));
-          const label=(i===0?c.slice(0,x.at):'')+c.slice(x.at,x.headEnd)+(i===items.length-1?c.slice(x.end):'');
-          const attrs=x.quote?{page:x.page,cite:x.quote}:{page:x.page};
-          const aria=x.quote?`Show “${x.quote}” on page ${x.page}`:`Show page ${x.page} in the document`;
+        c.items.forEach((x,i)=>{
+          if(i)frag.append(s.slice(c.items[i-1].end,x.at));
+          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end):'');
+          const attrs=x.quote?{page:x.num,cite:x.quote}:{page:x.num};
+          const aria=x.quote?`Show “${x.quote}” on page ${x.num}`:`Show page ${x.num} in the document`;
           frag.append(mk(label,attrs,aria));
         });
       }
-      last=m.index+c.length;
+      last=c.end;
     }
     frag.append(s.slice(last));node.replaceWith(frag);
   }
