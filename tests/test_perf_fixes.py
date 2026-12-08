@@ -176,7 +176,7 @@ async def test_demo_idb_meta(p):
         meta_convs = [k for k in keys['all'] if k.startswith('meta/convs/')]
         meta_files = [k for k in keys['all'] if k.startswith('meta/file/')]
         check('demo IDB writes meta/convs/*, meta/file/*, and metaV',
-              keys['mv'] == 1 and len(meta_convs) >= 2 and len(meta_files) >= 1,
+              keys['mv'] == 2 and len(meta_convs) >= 2 and len(meta_files) >= 1,
               {'mv': keys['mv'], 'mc': meta_convs, 'mf': meta_files})
 
         # Verify ?meta response strips internal _refs and reflects PATCH immediately

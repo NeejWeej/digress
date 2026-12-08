@@ -28,6 +28,7 @@ import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
 import { createSidebar } from './sidebar.js';
 import { createModals } from './modals.js';
+import { createLibrary } from './library.js';
 
 /* ---------- state bindings (live bridge into state.js S while app.js is being split) ---------- */
 let conv = null, convList = [];
@@ -160,6 +161,11 @@ const {
   isDigressFile, convMarkdown, openExport, openSharedLinks, importDigress, importShareHash,
   connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
+
+/* ---------- full-screen library (web/js/library.js) ---------- */
+const {
+  openLibrary, closeLibrary, renderLibrary, syncLibraryUI,
+} = createLibrary();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
 const {
@@ -412,7 +418,7 @@ const SIDEBAR_MOD = createSidebar();
 const {
   renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap,
   toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, renderConvList, toggleFolder,
-  folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu,
+  folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
   toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
@@ -1016,7 +1022,7 @@ function paneReadingKey(e){
 document.addEventListener('keydown',e=>{
   if(paneReadingKey(e))return;
   if(e.key==='Tab'&&pop.classList.contains('show')&&document.activeElement!==popIn){e.preventDefault();popIn.focus();return}
-  if(conv&&conv.ui.view==='canvas'&&!e.target.closest('input,textarea,select,[contenteditable="true"]')&&!$('#pal').classList.contains('show')&&!pop.classList.contains('show')){
+  if(conv&&conv.ui.view==='canvas'&&!e.target.closest('input,textarea,select,[contenteditable="true"]')&&!$('#pal').classList.contains('show')&&!pop.classList.contains('show')&&!$('#libraryPage').classList.contains('show')){
     const S=cvState(),tid=S.sel,isD=tid&&S.dock&&S.dock[tid];
     if(tid&&(e.ctrlKey||e.metaKey)&&e.altKey&&/^Arrow/.test(e.key)){
       e.preventDefault();
@@ -1027,7 +1033,9 @@ document.addEventListener('keydown',e=>{
     if(isD&&(e.key==='Escape'||e.key==='ArrowDown')){e.preventDefault();restoreCard(tid);return}
   }
   if(e.key==='Escape'){
+    if(closeFolderMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
+    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){closeLibrary();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}
     if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
@@ -1151,10 +1159,7 @@ document.addEventListener('click',e=>{
     return}
   const del=e.target.closest('[data-del]');if(del){e.stopPropagation();trashConv(del.dataset.del);return}
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
-  const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();const id=dn.dataset.delnow;const c=convList.find(x=>x.id===id)||(conv.id===id?conv:null);
-    const nk=[...CARDS.values()].filter(k=>k.conv===id).length,dropK=!!(convInfo(id)||{}).dropCards;
-    const df=docFate(id),dt=!df?'':df.shared?` Its document <b>${esc(df.name)}</b> stays: another conversation uses it.`:` <b>Its document, ${esc(df.name)}, is deleted too</b>: no other conversation uses it.`;
-    askConfirm('Delete for good?',`<b>${esc((c&&c.title)||'This conversation')}</b> and all of its branches will be permanently deleted.${dt}${nk?(dropK?` <b>Its ${nk} flashcard${nk>1?'s are':' is'} deleted too</b>, as you chose when you moved it to the trash.`:` Its ${nk} flashcard${nk>1?'s stay':' stays'} in your review, as you chose when you moved it to the trash.`):''} This can’t be undone.`,()=>deleteConv(id));return}
+  const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
@@ -1187,6 +1192,12 @@ document.addEventListener('click',e=>{
 });
 // ⌘/Ctrl-click or middle-click a conversation in the sidebar: open it in a new window (#c=ID)
 function openWindow(id){window.open(location.pathname+location.search+'#c='+encodeURIComponent(id),'_blank','noopener')}
+function confirmDeleteConvNow(id){
+  const c=convList.find(x=>x.id===id)||(conv.id===id?conv:null);
+  const nk=[...CARDS.values()].filter(k=>k.conv===id).length,dropK=!!(convInfo(id)||{}).dropCards;
+  const df=docFate(id),dt=!df?'':df.shared?` Its document <b>${esc(df.name)}</b> stays: another conversation uses it.`:` <b>Its document, ${esc(df.name)}, is deleted too</b>: no other conversation uses it.`;
+  askConfirm('Delete for good?',`<b>${esc((c&&c.title)||'This conversation')}</b> and all of its branches will be permanently deleted.${dt}${nk?(dropK?` <b>Its ${nk} flashcard${nk>1?'s are':' is'} deleted too</b>, as you chose when you moved it to the trash.`:` Its ${nk} flashcard${nk>1?'s stay':' stays'} in your review, as you chose when you moved it to the trash.`):''} This can’t be undone.`,()=>deleteConv(id));
+}
 document.addEventListener('auxclick',e=>{const ci=e.button===1&&!e.target.closest('.acts')&&e.target.closest('.citem[data-conv]');if(ci&&!ci.classList.contains('renaming')){e.preventDefault();openWindow(ci.dataset.conv)}});
 document.addEventListener('mouseover',e=>{
   document.querySelectorAll('.pane.hl').forEach(p=>p.classList.remove('hl'));
@@ -1382,7 +1393,7 @@ for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
-$('#newConv').innerHTML=ic('plus')+'New chat';$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
+$('#newConv').innerHTML=ic('plus')+'New chat';$('#libraryBtn').innerHTML=ic('library')+'<span>Library</span><span class="lib-btncnt"></span>';$('#libraryBtn').onclick=()=>openLibrary();$('#foldLibBtn').innerHTML=ic('expand');$('#foldLibBtn').onclick=(e)=>{e.stopPropagation();openLibrary()};$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
 $('#status').classList.add('clickable');$('#status').title='App & data: offline storage and sync';$('#status').onclick=()=>openSettingsPage('storage');
 ['cols','rows','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
@@ -1445,6 +1456,7 @@ function closeTopmost(){
   if($('#promptsPage').classList.contains('show')){closePrompts();return true}
   if($('#settingsPage').classList.contains('show')){closeSettingsPage();return true}
   if($('#activity').classList.contains('show')){closeActivity();return true}
+  if($('#libraryPage').classList.contains('show')){closeLibrary();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
   if(closeFloatPeek())return true;
@@ -1827,6 +1839,10 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosizeCask, saveLayoutNow,
+  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport,
+  confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
+  newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
+  setConvFlag, openPinnedBranch, unpinRemoteBranch,
 });
 Object.defineProperty(app, 'zen', { get: () => zen, enumerable: true, configurable: true });
 syncPick();

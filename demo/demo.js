@@ -57,10 +57,43 @@
 
   // ---- small metadata projections (updated in the same transaction as convs/ and file/) ----
   // Keeps sidebar ?meta, startup trash expiry, and file cleanup from loading full conversations or file bytes.
-  const META_V = 1;
+  const META_V = 2;
   const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
   const assetRefs = (d) => [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
+  const cleanSnip = (s) => {
+    const t = String(s || '').replace(/```[\s\S]*?```/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#>*_`~]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return t.length > 180 ? t.slice(0, 179) + '…' : t;
+  };
+  function previewStats(c) {
+    const msgsObj = (c && c.msgs) || {}, threadsObj = (c && c.threads) || {}, orderObj = (c && c.order) || {};
+    let msgCount = 0, lastModel = '', lastTs = -1;
+    for (const m of Object.values(msgsObj)) {
+      if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+      msgCount++;
+      if (m.role === 'assistant' && m.model && !m.pending && Number(m.ts || 0) >= lastTs) { lastTs = Number(m.ts || 0); lastModel = String(m.model); }
+    }
+    const branchCount = Object.values(threadsObj).filter((t) => t && t.parent && !t.alt && !t.hidden).length;
+    const model = (Array.isArray(c && c.llm) && c.llm[0] && typeof c.llm[0] === 'string') ? c.llm[0] : lastModel;
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const titleN = norm(c && c.title);
+    let firstUser = null, firstAsst = null;
+    for (const mid of (Array.isArray(orderObj.main) ? orderObj.main : [])) {
+      const m = msgsObj[mid]; if (!m) continue;
+      if (!firstUser && m.role === 'user' && (m.content || '').trim()) firstUser = m;
+      if (!firstAsst && m.role === 'assistant' && (m.content || '').trim()) firstAsst = m;
+      if (firstUser && firstAsst) break;
+    }
+    if (!firstUser) firstUser = Object.values(msgsObj).filter((m) => m && m.role === 'user' && (m.content || '').trim()).sort((a, b) => (a.ts || 0) - (b.ts || 0))[0] || null;
+    let snippet = '';
+    if (firstUser) {
+      const u = cleanSnip(firstUser.content), uN = norm(u);
+      const dup = !!titleN && (uN === titleN || (uN.length <= titleN.length + 6 && titleN.startsWith(uN)));
+      snippet = !dup ? u : (firstAsst ? cleanSnip(firstAsst.content) : '');
+    } else if (firstAsst) snippet = cleanSnip(firstAsst.content);
+    return { msgCount, branchCount, model, snippet };
+  }
   function convSummary(id, c) {
+    const st = previewStats(c);
     return {
       _meta: true,
       dropCards: !!c.dropCards,
@@ -77,6 +110,10 @@
       docName: c.doc ? c.doc.name || '' : '',
       asset: (c.doc && c.doc.assetId) || '',
       pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })),
+      msgCount: st.msgCount,
+      branchCount: st.branchCount,
+      model: st.model,
+      snippet: st.snippet,
       _refs: assetRefs(c),
     };
   }

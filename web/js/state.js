@@ -97,6 +97,10 @@ export const I = {
   ad: '<path d="M6 9l6 6 6-6"/>',
   zen: '<path d="M18.4 8.2A7 7 0 1 0 19 12"/>',
   mark: '<path d="M7 4h10v16l-5-3.6L7 20z"/>',
+  library: '<path d="M4 19.5V5.5A1.5 1.5 0 0 1 5.5 4h2A1.5 1.5 0 0 1 9 5.5v14"/><path d="M9 19.5V7.5A1.5 1.5 0 0 1 10.5 6h2A1.5 1.5 0 0 1 14 7.5v12"/><path d="M14.5 19.5l-1-12 3.2-.8 2.8 12.8"/><path d="M3 19.5h18"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+  chat: '<path d="M5 5.5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4.5 3.5v-3.5H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/>',
 };
 export const ic = (n) => `<svg class="i" viewBox="0 0 24 24">${I[n]}</svg>`;
 export const $ = (s, r = document) => r.querySelector(s);

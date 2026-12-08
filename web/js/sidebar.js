@@ -1,5 +1,5 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
-import { esc, trunc, mathPlain } from './text.js';
+import { esc, trunc, mathPlain, convPreviewStats } from './text.js';
 import { isDocBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming,
@@ -360,8 +360,10 @@ function treeAll(){
   renderMap();save();
 }
 function metaOf(c){
+  const st=convPreviewStats(c);
   return {dropCards:!!c.dropCards,id:c.id,title:c.title,updated:c.updated,created:c.created,pinned:!!c.pinned,archived:!!c.archived,trashed:c.trashed||0,folder:c.folder||'',system:typeof c.system==='string'?c.system:'',doc:!!c.doc,docName:c.doc?c.doc.name||'':'',asset:(c.doc&&c.doc.assetId)||'',
-    pins:Object.values(c.threads||{}).filter(t=>t.pinned).map(t=>({tid:t.id,title:t.title,ci:t.colorIdx}))};
+    pins:Object.values(c.threads||{}).filter(t=>t.pinned).map(t=>({tid:t.id,title:t.title,ci:t.colorIdx})),
+    msgCount:st.msgCount,branchCount:st.branchCount,model:st.model,snippet:st.snippet};
 }
 let convFilt='all';try{convFilt=localStorage.getItem('digress:cfilt')||'all'}catch(e){}
 let archOpen=false;try{archOpen=localStorage.getItem('sq:arch')==='1'}catch(e){}
@@ -445,6 +447,7 @@ function renderConvList(){
   }
   $('#trashWrap').style.display=trash.length?'':'none';$('#trashLbl').textContent=`Trash · ${trash.length}`;
   $('#trashToggle').classList.toggle('open',trashOpen);xl.classList.toggle('show',trashOpen);
+  if(app.syncLibraryUI)app.syncLibraryUI();
 }
 var listCur=null;   // var: renderConvList may run before this line
 /* Folders: state.conv.folder is a name (one per conversation, no nesting). A folder exists while something is in it,
@@ -568,7 +571,7 @@ function dropFolder(name){const n=allConvMeta().filter(c=>c.folder===name&&!c.tr
 // the menu from a row's folder button: the folders there are, a new one, or out of the one it's in
 function openFolderMenu(btn,id){
   let menu=$('#folderMenu');if(!menu){menu=document.createElement('div');menu.className='thmenu';menu.id='folderMenu';menu.setAttribute('role','menu');document.body.appendChild(menu);
-    document.addEventListener('pointerdown',e=>{if(menu.classList.contains('open')&&!menu.contains(e.target)&&!e.target.closest('[data-folderconv]'))menu.classList.remove('open')},true);
+    document.addEventListener('pointerdown',e=>{if(menu.classList.contains('open')&&!menu.contains(e.target)&&!e.target.closest('[data-folderconv],[data-lfolder]'))menu.classList.remove('open')},true);
     menu.onclick=(e)=>{const b=e.target.closest('[data-fm]');if(!b)return;const cid=menu.dataset.cid,a=b.dataset.fm;menu.classList.remove('open');
       if(a==='new')newFolderDialog([cid]);else if(a==='out')setFolder(cid,'');else if(a==='arch')archiveConv(cid);else setFolder(cid,a.slice(2))}}
   if(menu.classList.contains('open')&&menu.dataset.cid===id){menu.classList.remove('open');return}
@@ -731,6 +734,6 @@ async function openPinnedBranch(cid,tid){
 
 
   return {
-    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, editFolderPrompt, pickFilesForFolder, newChatIn, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
   };
 }
