@@ -4,7 +4,7 @@ import worker from '../demo/shares-worker.mjs';
 import { sealSnapshot, openSnapshot, HOSTED_LIMIT } from '../web/js/hosted-share.js';
 import assert from 'node:assert/strict';
 import { DAY, MIN, fsrsNext, ivlText } from '../web/js/fsrs.js';
-import { esc, trunc, texText, stripCiteQuotes, plain, pdfTitleOk, passages, indexEntries, idxPages, sigOf } from '../web/js/text.js';
+import { esc, trunc, texText, stripCiteQuotes, stubTrailingCite, findCitations, plain, pdfTitleOk, passages, indexEntries, idxPages, sigOf } from '../web/js/text.js';
 import {
   PUBLIC_DEMO_URL, SHARE_GOOD_LEN, SHARE_MAX_LEN,
   encodeSharePayload, decodeSharePayload, buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
@@ -89,6 +89,72 @@ test('stripCiteQuotes and plain clean markdown, math, and exact citations', () =
   const md = '# Heading\n\n- item one\n- item two.\n\nSee [p. 3 "variance"] with $\\sqrt{d}$ and [link](https://example.com).\n\n```js\nconst x = 1;\n```\n';
   const out = plain(md);
   assert.equal(out, 'Heading. item one; item two. See [p. 3] with √d and link. [code]');
+});
+
+test('citations handle nested quotes, nested brackets, streaming stubs, and bounds', () => {
+  // Nested curly quotes inside straight quotes (and vice versa), plus same-type and escaped quotes
+  assert.equal(
+    stripCiteQuotes('They [part 3 "summarize this as a “country of geniuses in a datacenter”"].'),
+    'They [part 3].',
+  );
+  assert.deepEqual(
+    findCitations('They [part 3 "summarize this as a “country of geniuses in a datacenter”"].').map(c => c.items.map(i => [i.num, i.quote])),
+    [[['3', 'summarize this as a “country of geniuses in a datacenter”']]],
+  );
+  assert.deepEqual(
+    findCitations('[part 3 “summarize this as a "country of geniuses"”]').map(c => c.items[0].quote),
+    ['summarize this as a "country of geniuses"'],
+  );
+  assert.deepEqual(
+    findCitations('[part 3 "he called it "country of geniuses" in the essay"]').map(c => c.items[0].quote),
+    ['he called it "country of geniuses" in the essay'],
+  );
+  assert.deepEqual(
+    findCitations('[part 3 "summarize this as a "country of geniuses""]').map(c => c.items[0].quote),
+    ['summarize this as a "country of geniuses"'],
+  );
+  assert.deepEqual(
+    findCitations('[part 3 “he called it “country of geniuses” in the essay”]').map(c => c.items[0].quote),
+    ['he called it “country of geniuses” in the essay'],
+  );
+  assert.deepEqual(
+    findCitations('[p. 4 "he said \\"hello\\" loudly"]').map(c => c.items[0].quote),
+    ['he said "hello" loudly'],
+  );
+
+  // Nested brackets: balanced, unbalanced intervals, brackets with nested quotes, and mixed lists
+  assert.deepEqual(
+    findCitations('[p. 4 "see [1] and [2] for details"]').map(c => c.items[0].quote),
+    ['see [1] and [2] for details'],
+  );
+  assert.deepEqual(
+    findCitations('[p. 4 "the half-open [0, 1) is compact"] and [p. 5 "also (0, 1] works"]').map(c => [c.items[0].num, c.items[0].quote]),
+    [['4', 'the half-open [0, 1) is compact'], ['5', 'also (0, 1] works']],
+  );
+  assert.deepEqual(
+    findCitations('[p. 4 "notes [see "Appendix A"] here"] and [p. 5 "next"]').map(c => [c.items[0].num, c.items[0].quote]),
+    [['4', 'notes [see "Appendix A"] here'], ['5', 'next']],
+  );
+  assert.deepEqual(
+    findCitations('[p. 3 "he said "yes", 2024"]').map(c => c.items.map(i => [i.num, i.quote])),
+    [[['3', 'he said "yes", 2024']]],
+  );
+  assert.equal(
+    stripCiteQuotes('[p. 33 "higher volume [1], “real time”", p. 34, p. 35] and [earlier "she said “hi” [note 2]"]'),
+    '[p. 33, p. 34, p. 35] and [earlier]',
+  );
+
+  // Bounds: unclosed quote doesn't swallow a following valid citation; overly long quote is rejected
+  const unclosed = findCitations('Broken [part 3 "unclosed quote and then [part 4 "real quote"].');
+  assert.deepEqual(unclosed.map(c => [c.items[0].num, c.items[0].quote]), [['4', 'real quote']]);
+  assert.equal(findCitations(`[p. 4 "${'a'.repeat(450)}"]`).length, 0);
+
+  // Streaming stubs with nested quotes and brackets
+  assert.equal(stubTrailingCite('Streaming [part 3 "summarize this as a “country of geniuses”'), 'Streaming [part 3…]');
+  assert.equal(stubTrailingCite('Streaming [part 3 "see [1] for'), 'Streaming [part 3…]');
+  assert.equal(stubTrailingCite('Streaming [p. 36 "done [1]", p. 37 "half “typed”'), 'Streaming [p. 36, p. 37…]');
+  assert.equal(stubTrailingCite('Streaming [p. 12 "done"] and [p. 13 "half'), 'Streaming [p. 12 "done"] and [p. 13…]');
+  assert.equal(stubTrailingCite('Streaming [p. 12 "done"] and normal text'), 'Streaming [p. 12 "done"] and normal text');
 });
 
 test('pdfTitleOk rejects junk metadata and keeps real titles', () => {

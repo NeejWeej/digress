@@ -13,18 +13,213 @@ export const mathPlain = (s) => String(s || '')
   .replace(/\s+/g, ' ')
   .trim();
 
-const PDF_ITEM_Q = String.raw`(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?(?:\s+["“][^"”\n\]]+["”])?`;
-const PART_ITEM_Q = String.raw`(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?(?:\s+["“][^"”\n\]]+["”])?`;
-export const CITE_Q_RE = new RegExp(
-  String.raw`\[(?=[^\]\n]*["“])(`
-  + String.raw`(?:pp?\.|pages?)\s*` + PDF_ITEM_Q + String.raw`(?:\s*[,;]\s*` + PDF_ITEM_Q + String.raw`)*`
-  + String.raw`|parts?\s*` + PART_ITEM_Q + String.raw`(?:\s*[,;]\s*` + PART_ITEM_Q + String.raw`)*`
-  + String.raw`|(?:earlier|doc)\s+["“][^"”\n\]]+["”]`
-  + String.raw`)\]`,
-  'gi',
-);
-const CITE_QUOTE_PART = /\s+["“][^"”\n\]]+["”]/g;
-export const stripCiteQuotes = (s) => String(s || '').replace(CITE_Q_RE, (m) => m.replace(CITE_QUOTE_PART, ''));
+const MAX_CITE_QUOTE = 400;
+const MAX_CITE_ITEMS = 20;
+const CITE_HEAD_RE = /^(earlier|doc)\s+(?=["“])|^((?:pp?\.|pages?)\s*)(?=\d)|^(parts?\s*)(?=\d)/i;
+const PDF_ITEM_HEAD_RE = /^(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?/i;
+const PART_ITEM_HEAD_RE = /^(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?/i;
+const CITE_SEP_RE = /^\s*[,;]\s*/;
+const CITE_WS_QUOTE_RE = /^\s+(?=["“])/;
+
+function parseQuoteAndTail(src, qStart, parseTail, allowMismatch = false) {
+  const openCh = src[qStart];
+  const exactClose = openCh === '“' ? '”' : '"';
+  const altClose = openCh === '“' ? '"' : '”';
+  const limit = Math.min(src.length, qStart + 1 + MAX_CITE_QUOTE);
+  let bracketDepth = 0, curlyDepth = 0, fallback = null;
+  for (let i = qStart + 1; i < limit; i++) {
+    const ch = src[i];
+    if (ch === '\n') break;
+    if (ch === '\\' && i + 1 < limit && (src[i + 1] === '"' || src[i + 1] === '”' || src[i + 1] === '\\')) {
+      i++;
+      continue;
+    }
+    const isClose = allowMismatch
+      ? (ch === altClose && curlyDepth === 0)
+      : (ch === exactClose && (openCh !== '“' || curlyDepth === 0));
+    if (isClose && i > qStart + 1) {
+      const tail = parseTail(i + 1);
+      if (tail) {
+        const res = { quoteEnd: i, quote: src.slice(qStart + 1, i), ...tail };
+        if (bracketDepth === 0) return res;
+        if (!fallback) fallback = res;
+      }
+    }
+    if (ch === '“') curlyDepth++;
+    else if (ch === '”' && curlyDepth > 0) curlyDepth--;
+    if (ch === '[') {
+      if (CITE_HEAD_RE.test(src.slice(i + 1))) break;
+      bracketDepth++;
+    } else if (ch === ']' && bracketDepth > 0) {
+      bracketDepth--;
+    }
+  }
+  return fallback;
+}
+
+function parseListItems(src, pos, itemRe, failed, depth) {
+  if (depth >= MAX_CITE_ITEMS || failed.has(pos)) return null;
+  const hm = itemRe.exec(src.slice(pos));
+  if (!hm) { failed.add(pos); return null; }
+  const headEnd = pos + hm[0].length;
+  const num = hm[0].match(/\d+/)[0];
+  const afterHead = src.slice(headEnd);
+  const wq = CITE_WS_QUOTE_RE.exec(afterHead);
+  if (wq) {
+    const qStart = headEnd + wq[0].length;
+    const tryTail = (afterQ) => {
+      if (src[afterQ] === ']') return { end: afterQ + 1, items: [] };
+      const sm = CITE_SEP_RE.exec(src.slice(afterQ));
+      if (!sm) return null;
+      return parseListItems(src, afterQ + sm[0].length, itemRe, failed, depth + 1);
+    };
+    const q = parseQuoteAndTail(src, qStart, tryTail, false)
+      || parseQuoteAndTail(src, qStart, tryTail, true);
+    if (q) {
+      return {
+        end: q.end,
+        items: [{ at: pos, headEnd, end: q.quoteEnd + 1, num, quote: q.quote.replace(/\\"/g, '"').trim() }, ...q.items],
+      };
+    }
+    failed.add(pos);
+    return null;
+  }
+  if (src[headEnd] === ']') {
+    return { end: headEnd + 1, items: [{ at: pos, headEnd, end: headEnd, num, quote: '' }] };
+  }
+  const sm = CITE_SEP_RE.exec(afterHead);
+  if (sm) {
+    const tail = parseListItems(src, headEnd + sm[0].length, itemRe, failed, depth + 1);
+    if (tail) {
+      return { end: tail.end, items: [{ at: pos, headEnd, end: headEnd, num, quote: '' }, ...tail.items] };
+    }
+  }
+  failed.add(pos);
+  return null;
+}
+
+export function parseCitationAt(src, start, opts = {}) {
+  if (!src || src[start] !== '[') return null;
+  const allowPdf = opts.allowPdf !== false;
+  const allowPart = opts.allowPart !== false;
+  const allowEarlier = opts.allowEarlier !== false;
+  const hm = CITE_HEAD_RE.exec(src.slice(start + 1));
+  if (!hm) return null;
+  if (hm[1]) {
+    const isEarlier = /^earlier$/i.test(hm[1]);
+    if (isEarlier ? !allowEarlier : !allowPart) return null;
+    const qStart = start + 1 + hm[0].length;
+    const tryEnd = (afterQ) => (src[afterQ] === ']' ? { end: afterQ + 1 } : null);
+    const q = parseQuoteAndTail(src, qStart, tryEnd, false)
+      || parseQuoteAndTail(src, qStart, tryEnd, true);
+    if (!q) return null;
+    const item = { at: start + 1, headEnd: start + 1 + hm[1].length, end: q.quoteEnd + 1, num: '', quote: q.quote.replace(/\\"/g, '"').trim() };
+    return { start, end: q.end, kind: isEarlier ? 'earlier' : 'doc', hasQuote: true, items: [item] };
+  }
+  const isPdf = !!hm[2];
+  if (isPdf ? !allowPdf : !allowPart) return null;
+  const prefix = hm[2] || hm[3];
+  const itemRe = isPdf ? PDF_ITEM_HEAD_RE : PART_ITEM_HEAD_RE;
+  const parsed = parseListItems(src, start + 1 + prefix.length, itemRe, new Set(), 0);
+  if (!parsed) return null;
+  const hasQuote = parsed.items.some((x) => x.end > x.headEnd);
+  if (opts.quotedOnly && !hasQuote) return null;
+  return { start, end: parsed.end, kind: isPdf ? 'pdf' : 'part', hasQuote, items: parsed.items };
+}
+
+export function findCitations(src, opts = {}) {
+  const s = String(src || ''), out = [];
+  let pos = 0;
+  while ((pos = s.indexOf('[', pos)) !== -1) {
+    const c = parseCitationAt(s, pos, opts);
+    if (c) { out.push(c); pos = c.end; }
+    else pos++;
+  }
+  return out;
+}
+
+export function findQuotedCiteStart(src) {
+  const s = String(src || '');
+  let pos = 0;
+  while ((pos = s.indexOf('[', pos)) !== -1) {
+    if (parseCitationAt(s, pos, { quotedOnly: true })) return pos;
+    pos++;
+  }
+  return -1;
+}
+
+export function stripCiteQuotes(s) {
+  const src = String(s || '');
+  const cites = findCitations(src, { quotedOnly: true });
+  if (!cites.length) return src;
+  let out = '', last = 0;
+  for (const c of cites) {
+    out += src.slice(last, c.start);
+    out += src.slice(c.start, c.items[0].at);
+    c.items.forEach((x, i) => {
+      if (i) out += src.slice(c.items[i - 1].end, x.at);
+      out += src.slice(x.at, x.headEnd);
+    });
+    out += src.slice(c.items[c.items.length - 1].end, c.end);
+    last = c.end;
+  }
+  return out + src.slice(last);
+}
+
+function parseIncompleteListTail(src, pos, itemRe, depth) {
+  if (depth >= MAX_CITE_ITEMS) return null;
+  const im = itemRe.exec(src.slice(pos));
+  if (!im) return null;
+  const headEnd = pos + im[0].length;
+  const wq = CITE_WS_QUOTE_RE.exec(src.slice(headEnd));
+  if (wq) {
+    const qStart = headEnd + wq[0].length;
+    const tryNext = (afterQ) => {
+      const sm = CITE_SEP_RE.exec(src.slice(afterQ));
+      if (!sm) return null;
+      const tail = parseIncompleteListTail(src, afterQ + sm[0].length, itemRe, depth + 1);
+      return tail ? { sep: sm[0], tail } : null;
+    };
+    const next = parseQuoteAndTail(src, qStart, tryNext, false)
+      || parseQuoteAndTail(src, qStart, tryNext, true);
+    if (next) return im[0] + next.sep + next.tail;
+    if (src.length - qStart > MAX_CITE_QUOTE + 1 || src.indexOf('\n', qStart) !== -1) return null;
+    return im[0];
+  }
+  const sm = CITE_SEP_RE.exec(src.slice(headEnd));
+  if (!sm) return null;
+  const tail = parseIncompleteListTail(src, headEnd + sm[0].length, itemRe, depth + 1);
+  return tail ? im[0] + sm[0] + tail : null;
+}
+
+function parseIncompleteCiteAt(src, start) {
+  if (src[start] !== '[') return null;
+  const hm = CITE_HEAD_RE.exec(src.slice(start + 1));
+  if (!hm) return null;
+  if (hm[1]) {
+    const qStart = start + 1 + hm[0].length;
+    if (src.length - qStart > MAX_CITE_QUOTE + 1 || src.indexOf('\n', qStart) !== -1) return null;
+    return `[${hm[1]}…]`;
+  }
+  const prefix = hm[2] || hm[3];
+  const itemRe = hm[2] ? PDF_ITEM_HEAD_RE : PART_ITEM_HEAD_RE;
+  const tail = parseIncompleteListTail(src, start + 1 + prefix.length, itemRe, 0);
+  return tail ? `[${prefix}${tail}…]` : null;
+}
+
+export function stubTrailingCite(src) {
+  const s = String(src || '');
+  const lineStart = s.lastIndexOf('\n') + 1;
+  let pos = lineStart;
+  while ((pos = s.indexOf('[', pos)) !== -1) {
+    const full = parseCitationAt(s, pos);
+    if (full) { pos = full.end; continue; }
+    const stub = parseIncompleteCiteAt(s, pos);
+    if (stub) return s.slice(0, pos) + stub;
+    pos++;
+  }
+  return s;
+}
 
 export const plain = (md) => stripCiteQuotes(md)
   .replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, '')                     // --- rules
