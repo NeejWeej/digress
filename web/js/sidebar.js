@@ -685,12 +685,17 @@ $('#side').addEventListener('dblclick',e=>{const r=e.target.closest('.citem[data
 async function setConvFlag(id,patch){
   await io.ready;
   const m=state.convList.find(c=>c.id===id);
-  if(state.conv&&state.conv.id===id){Object.assign(state.conv,patch);save()}
-  else{
-    try{
-      await io.store.update(id,patch);
-    }catch(e){console.warn(e);toast('Couldn\'t update that conversation.');return}
+  if(state.conv&&state.conv.id===id){
+    const cur=state.conv;
+    Object.assign(cur,patch);
+    if(m)Object.assign(m,patch);
+    renderConvList();updateHeader('main');
+    save(cur);await flushNow(cur);
+    return;
   }
+  try{
+    await io.store.update(id,patch);
+  }catch(e){console.warn(e);toast('Couldn\'t update that conversation.');return}
   if(m)Object.assign(m,patch);
   renderConvList();updateHeader('main');
 }
