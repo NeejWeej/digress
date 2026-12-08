@@ -118,11 +118,13 @@ async def goto_app(pg, page=PAGE):
         if not os.path.isfile(f): return await r.fulfill(status=404, body='not found')
         await r.fulfill(path=f, content_type='text/javascript; charset=utf-8')
     await pg.route(APP_URL + 'js/**', serve_js)
-    async def serve_frame(r):   # the widgets' sandboxed frame, with its policy as a header, as the server sends it
-        f = os.path.join(REPO, 'web', 'widget-frame.html')
+    async def serve_frame(r):   # the widgets' & wiki's sandboxed frames, with their policy as a header, as the server sends it
+        name = 'wiki-frame.html' if r.request.url.endswith('wiki-frame.html') else 'widget-frame.html'
+        f = os.path.join(REPO, 'web', name)
         csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', open(f).read()).group(1)
         await r.fulfill(path=f, content_type='text/html; charset=utf-8', headers={'Content-Security-Policy': csp + "; frame-ancestors 'self'"})
     await pg.route(APP_URL + 'widget-frame.html', serve_frame)
+    await pg.route(APP_URL + 'wiki-frame.html', serve_frame)
     await pg.route(APP_URL + 'lib/**', serve_lib)   # the libraries, as the server serves them from node_modules
     await pg.goto(APP_URL)
 

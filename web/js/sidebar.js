@@ -60,11 +60,11 @@ let brPop=null;   // {tid, el, btn}
 function closeBrList(){if(!brPop)return;brPop.el.remove();brPop.btn&&brPop.btn.classList.remove('on');brPop=null}
 function fillBrList(){
   if(!brPop)return;const {tid,el}=brPop;
-  if(!state.conv||brPop.conv!==state.conv.id||(tid!=='doc'&&!T(tid))||(tid==='doc'&&!state.conv.doc)){closeBrList();return}
-  const kids=tid==='doc'?docBranches().filter(b=>!hiddenNow(b.id)):kidsOf(tid);
+  if(!state.conv||brPop.conv!==state.conv.id||(tid!=='doc'&&tid!=='wiki'&&!T(tid))||(tid==='doc'&&!state.conv.doc)){closeBrList();return}
+  const kids=tid==='doc'?docBranches().filter(b=>!hiddenNow(b.id)):tid==='wiki'?app.wikiBranches():kidsOf(tid);
   if(!kids.length&&tid!=='doc'&&!(tid==='main'&&state.conv.doc)){closeBrList();return}
-  const n=tid==='doc'?kids.reduce((n,b)=>n+1+descendants(b.id).length,0):descendants(tid).length;
-  const h=document.createElement('div');h.className='brhead';h.textContent=`${n} branch${n===1?'':'es'} off ${tid==='doc'?'the document':tid==='main'?'the main thread':'“'+trunc(T(tid).title,40)+'”'}`;
+  const n=(tid==='doc'||tid==='wiki')?kids.reduce((n,b)=>n+1+descendants(b.id).length,0):descendants(tid).length;
+  const h=document.createElement('div');h.className='brhead';h.textContent=`${n} branch${n===1?'':'es'} off ${tid==='doc'?'the document':tid==='wiki'?'the Wiki':tid==='main'?'the main thread':'“'+trunc(T(tid).title,40)+'”'}`;
   const ul=document.createElement('ul');ul.className='brtop';sortBranches(kids,tid).forEach(c=>ul.appendChild(mapNode(c.id,{lite:true})));
   // the document's list starts with the main thread (and main's starts with the document): the other head of the
   // conversation, one tap away even when its pane is closed or scrolled offscreen. Just its row, not its branches.
@@ -215,6 +215,14 @@ function buildBranchTree(){
   const hiddenBadge=(id)=>{const n=descendants(id).length;return fold.includes(id)&&n?`<span class="hid" title="${n} hidden branch${n===1?'':'es'}">+${n}</span>`:''};
   const build=tid=>mapNode(tid,{fold,chev,hiddenBadge});
   const ul=document.createElement('ul');
+  if(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length){
+    const wli=document.createElement('li'),wn=document.createElement('div');
+    const np=Object.keys(state.conv.wiki.pages).length;
+    wn.className='mnode'+(state.conv.ui.open.includes('wiki')&&!isCollapsed('wiki')?' open':'');wn.dataset.mapwiki='1';wn.title='Open this conversation’s living Wiki';
+    wn.innerHTML=`<span class="tchev none"></span><span class="docico" style="color:var(--accent)">${ic('wiki')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div><span class="mc">${np}p</span>`;
+    wn.querySelector('.mt').textContent=(state.conv.wiki.title)||'Wiki';
+    wli.appendChild(wn);ul.appendChild(wli);
+  }
   if(state.conv.doc){
     const li=document.createElement('li'),n=document.createElement('div');
     n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';n.title='Show the document';
@@ -363,7 +371,7 @@ function metaOf(c){
   const st=convPreviewStats(c);
   return {dropCards:!!c.dropCards,id:c.id,title:c.title,updated:c.updated,created:c.created,pinned:!!c.pinned,archived:!!c.archived,trashed:c.trashed||0,folder:c.folder||'',system:typeof c.system==='string'?c.system:'',doc:!!c.doc,docName:c.doc?c.doc.name||'':'',asset:(c.doc&&c.doc.assetId)||'',
     pins:Object.values(c.threads||{}).filter(t=>t.pinned).map(t=>({tid:t.id,title:t.title,ci:t.colorIdx})),
-    msgCount:st.msgCount,branchCount:st.branchCount,model:st.model,snippet:st.snippet};
+    msgCount:st.msgCount,branchCount:st.branchCount,wikiPages:st.wikiPages,model:st.model,snippet:st.snippet};
 }
 let convFilt='all';try{convFilt=localStorage.getItem('digress:cfilt')||'all'}catch(e){}
 let archOpen=false;try{archOpen=localStorage.getItem('sq:arch')==='1'}catch(e){}

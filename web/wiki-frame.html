@@ -1,0 +1,253 @@
+<!doctype html>
+<!-- Sandboxed renderer for bespoke HTML Wiki pages (web/js/wiki.js).
+     Mounted in an <iframe sandbox="allow-scripts"> (never allow-same-origin): opaque origin with no cookies,
+     storage, or /api access, and a strict CSP with zero network access (connect-src 'none', img-src data:).
+     The server and demo also send this meta tag as an HTTP Content-Security-Policy header plus frame-ancestors 'self'. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Digress Wiki</title>
+<style id="dgBaseCss">
+  :root {
+    --bg: #f5f3ee; --panel: #fffdf9; --panel-2: #faf8f3; --ink: #1f1d19; --muted: #6d695f; --faint: #a29d92;
+    --line: #e7e2d8; --line2: #d7d0c3; --user-bg: #efebe3; --code-bg: #f4f1ea; --accent: #c4643c; --danger: #c0392b;
+    --hk: #a0439a; --hs: #3b7d3b; --hn: #b5562a; --ht: #2d6cb5; --hy: #9a6a00; --hm: #8a6d3b;
+    --c1: #c4643c; --c2: #2d6cb5; --c3: #3b7d3b; --c4: #a0439a; --c5: #9a6a00;
+    --good: #3b7d3b; --bad: #c0392b;
+    --surface: var(--panel); --fg: var(--ink); --border: var(--line);
+    --sans: system-ui, -apple-system, sans-serif;
+    --serif: Georgia, serif;
+    --uiserif: Georgia, serif;
+    --mono: ui-monospace, SFMono-Regular, monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--panel); color: var(--ink);
+    font: 15px/1.62 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  #wikiRoot {
+    max-width: 920px; margin: 0 auto; padding: 22px 24px 56px;
+    zoom: var(--pz, 1);
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--uiserif); color: var(--ink); line-height: 1.25;
+    margin: 1.3em 0 .5em; letter-spacing: -.01em;
+  }
+  #wikiRoot > h1:first-child, .hero h1:first-child { margin-top: 0; }
+  h1 { font-size: clamp(24px, 3vw, 32px); font-weight: 600; }
+  h2 { font-size: 20px; font-weight: 600; }
+  h3 { font-size: 16.5px; font-weight: 600; }
+  p { margin: 0 0 .9em; font-family: var(--serif); }
+  ul, ol { margin: 0 0 1em; padding-left: 1.4em; font-family: var(--serif); }
+  li { margin: .25em 0; }
+  a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 2px; cursor: pointer; }
+  a:hover { text-decoration-color: var(--accent); }
+  a.wref, a.wpage {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 0 6px; border-radius: 6px; text-decoration: none;
+    font: 500 12.5px/1.6 var(--sans); vertical-align: baseline;
+  }
+  a.wref {
+    background: color-mix(in srgb, var(--accent) 11%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+    color: var(--accent);
+  }
+  a.wref:hover { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+  a.wpage {
+    background: color-mix(in srgb, var(--ht) 11%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--ht) 26%, var(--line));
+    color: color-mix(in srgb, var(--ht) 85%, var(--ink));
+  }
+  a.wpage:hover { background: color-mix(in srgb, var(--ht) 18%, var(--panel)); }
+  code { font: 13px/1.45 var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font: 13px/1.5 var(--mono); }
+  pre code { background: none; padding: 0; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 22px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; color: var(--muted); background: var(--panel-2); }
+  button, .btn {
+    font: 500 13px var(--sans); color: var(--ink);
+    background: var(--panel); border: 1px solid var(--line2); border-radius: 9px;
+    padding: 6px 12px; cursor: pointer; transition: border-color .12s, background .12s;
+  }
+  button:hover, .btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  input[type="range"] { accent-color: var(--accent); }
+  .wrap { display: flex; flex-direction: column; gap: 16px; }
+  .hero {
+    padding: 20px 22px; border-radius: 16px;
+    background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 9%, var(--panel)) 0%, var(--panel) 70%);
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .card {
+    padding: 15px 16px; border-radius: 13px;
+    background: var(--panel); border: 1px solid var(--line);
+  }
+  .callout {
+    padding: 13px 16px; border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+    border-left: 3px solid var(--accent); border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 999px; font: 500 11.5px var(--sans);
+    background: color-mix(in srgb, var(--accent) 13%, var(--panel)); color: var(--accent);
+  }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); }
+  #dgSelAsk {
+    position: fixed; z-index: 9999; display: none;
+    align-items: center; gap: 3px; padding: 3px; border-radius: 999px;
+    background: var(--panel); color: var(--ink);
+    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line2));
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+  #dgSelAsk.show { display: inline-flex; }
+  #dgSelAsk button {
+    border: 0; border-radius: 999px; padding: 5px 10px;
+    background: transparent; color: var(--ink);
+    font: 500 12px/1 var(--sans); cursor: pointer; white-space: nowrap;
+  }
+  #dgSelAsk button:hover { background: var(--accent-soft); color: var(--accent); }
+  #dgSelAsk button[data-sel="edit"] { background: var(--accent-soft); color: var(--accent); }
+  #dgSelAsk button[data-sel="edit"]:hover { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
+</style>
+<div id="wikiRoot"></div>
+<div id="dgSelAsk" role="toolbar" aria-label="Selection actions">
+  <button type="button" data-sel="ask">Ask branch</button>
+  <button type="button" data-sel="edit">Edit Wiki</button>
+</div>
+<script>
+(function () {
+  'use strict';
+  var root = document.getElementById('wikiRoot');
+  var askBtn = document.getElementById('dgSelAsk');
+  var pageId = '';
+  var lastSel = '';
+
+  function post(msg) {
+    try { parent.postMessage(Object.assign({ wikiFrame: true, pageId: pageId }, msg), '*'); } catch (e) {}
+  }
+
+  window.digress = {
+    goPage: function (slug) { post({ type: 'goPage', slug: String(slug || '') }); },
+    openRef: function (href, newWindow) { post({ type: 'openRef', href: String(href || ''), newWindow: !!newWindow }); },
+    ask: function (text, question) { post({ type: 'ask', text: String(text || ''), question: question ? String(question) : '' }); },
+  };
+
+  function applyTheme(vars, mode) {
+    var r = document.documentElement;
+    if (mode) r.dataset.mode = mode;
+    if (vars && typeof vars === 'object') {
+      Object.keys(vars).forEach(function (k) {
+        if (/^--[a-z0-9-]+$/i.test(k) && typeof vars[k] === 'string') {
+          r.style.setProperty(k, vars[k]);
+        }
+      });
+    }
+  }
+
+  function renderHtml(html) {
+    askBtn.classList.remove('show');
+    lastSel = '';
+    root.innerHTML = String(html || '');
+    // Re-run inline scripts inside this sealed opaque-origin frame; never allow external src scripts.
+    var scripts = Array.prototype.slice.call(root.querySelectorAll('script'));
+    scripts.forEach(function (old) {
+      if (old.hasAttribute('src')) { old.remove(); return; }
+      var s = document.createElement('script');
+      s.textContent = old.textContent;
+      old.parentNode.replaceChild(s, old);
+    });
+    window.scrollTo(0, 0);
+  }
+
+  document.addEventListener('click', function (e) {
+    var dp = e.target && e.target.closest ? e.target.closest('[data-wiki-page]') : null;
+    if (dp) {
+      e.preventDefault();
+      post({ type: 'goPage', slug: dp.getAttribute('data-wiki-page') || '', newWindow: !!(e.metaKey || e.ctrlKey) });
+      return;
+    }
+    var dr = e.target && e.target.closest ? e.target.closest('[data-wiki-ref]') : null;
+    if (dr) {
+      e.preventDefault();
+      post({ type: 'openRef', href: dr.getAttribute('data-wiki-ref') || '', newWindow: !!(e.metaKey || e.ctrlKey) });
+      return;
+    }
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    if (href.indexOf('#wiki/') === 0) {
+      e.preventDefault();
+      post({ type: 'goPage', slug: decodeURIComponent(href.slice(6)), newWindow: !!(e.metaKey || e.ctrlKey) });
+      return;
+    }
+    if (href.indexOf('#ref=') === 0) {
+      e.preventDefault();
+      post({ type: 'openRef', href: href, newWindow: !!(e.metaKey || e.ctrlKey) });
+      return;
+    }
+    if (/^https?:/i.test(href)) {
+      e.preventDefault();
+      post({ type: 'externalBlocked', href: href });
+    }
+  });
+
+  function checkSel() {
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+      askBtn.classList.remove('show');
+      lastSel = '';
+      return;
+    }
+    var txt = sel.toString().replace(/\s+/g, ' ').trim();
+    if (txt.length < 2) { askBtn.classList.remove('show'); lastSel = ''; return; }
+    lastSel = txt.slice(0, 1200);
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    var top = Math.max(8, rect.bottom + 8);
+    if (top > window.innerHeight - 40) top = Math.max(8, rect.top - 36);
+    var left = Math.min(Math.max(8, rect.left + rect.width / 2 - 70), window.innerWidth - 156);
+    askBtn.style.top = top + 'px';
+    askBtn.style.left = left + 'px';
+    askBtn.classList.add('show');
+  }
+  document.addEventListener('mouseup', function () { setTimeout(checkSel, 10); });
+  document.addEventListener('keyup', function (e) { if (e.shiftKey) checkSel(); });
+  document.addEventListener('pointerdown', function (e) {
+    if (!askBtn.contains(e.target)) askBtn.classList.remove('show');
+  });
+  askBtn.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-sel]') : null;
+    if (!b) return;
+    e.stopPropagation();
+    var r = askBtn.getBoundingClientRect();
+    askBtn.classList.remove('show');
+    if (lastSel) {
+      post({
+        type: b.getAttribute('data-sel') === 'edit' ? 'editSel' : 'askSel',
+        text: lastSel,
+        rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+      });
+    }
+  });
+
+  addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data) return;
+    var d = e.data;
+    if (d.type === 'wiki:theme') {
+      applyTheme(d.vars, d.mode);
+    } else if (d.type === 'wiki:render') {
+      pageId = String(d.pageId || '');
+      applyTheme(d.vars, d.mode);
+      renderHtml(d.html || '');
+    }
+  });
+
+  post({ type: 'ready' });
+})();
+</script>

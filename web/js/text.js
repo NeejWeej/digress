@@ -334,6 +334,7 @@ export function convPreviewStats(c) {
     }
   }
   const branchCount = Object.values(threadsObj).filter((t) => t && t.parent && !t.alt && !t.hidden).length;
+  const wikiPages = (c && c.wiki && c.wiki.pages && typeof c.wiki.pages === 'object') ? Object.keys(c.wiki.pages).length : 0;
   const model = (Array.isArray(c && c.llm) && c.llm[0] && typeof c.llm[0] === 'string') ? c.llm[0] : lastModel;
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const titleN = norm(c && c.title);
@@ -363,5 +364,5 @@ export function convPreviewStats(c) {
   } else if (firstAsst) {
     snippet = cleanText(firstAsst.content);
   }
-  return { msgCount, branchCount, model, snippet };
+  return { msgCount, branchCount, wikiPages, model, snippet };
 }

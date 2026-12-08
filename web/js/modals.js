@@ -561,12 +561,14 @@ const TOOL_INFO=[
   ['Folder sources',['list_folder','search_folder','read_source'],'Folder sources on in this folder’s settings.','Read-only lookup across sibling chats and documents in the same folder.'],
   ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
+  ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, and in branches started from a Wiki page.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
+  ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages','wiki_resolve_branch'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki and retires branches folded into it.'],
 ];
 async function renderToolList(){
   const box=$('#ppTools');if(!box)return;
   let d=null;try{if(io.llm&&io.llm.toolList)d=await io.llm.toolList()}catch(e){console.warn(e)}
   if(!box.isConnected)return;
-  const lim={search:d&&d.maxCalls,suggest_card:d&&d.maxCards};
+  const lim={search:d&&d.maxCalls,suggest_card:d&&d.maxCards,wiki_write_page:d&&d.maxWikiWrites};
   box.innerHTML=`<table class="pptools"><tr><th>Tool</th><th>On when</th><th>What it does</th></tr>${TOOL_INFO.map(([name,ids,on,what])=>`<tr><td><b>${esc(name)}</b>${ids?`<br><code>${esc(ids.join(', '))}</code>`:''}</td><td>${esc(on)}</td><td>${esc(what)}${ids&&lim[ids[0]]?` Up to ${lim[ids[0]]} calls per answer.`:''}</td></tr>`).join('')}</table>`+
     (d&&d.tools?`<details class="pptool"><summary>What the model reads about each</summary><pre class="ppsrc">${esc(d.tools.map(t=>`${t.name}\n${t.description}\nTakes: ${JSON.stringify(t.schema.properties)}`).join('\n\n'))}</pre></details>`:'<div class="acnone">The descriptions the model reads come from the Digress server, which isn’t answering.</div>');
 }
@@ -653,6 +655,10 @@ async function digressFile(id,o={}){
       if(!withImgs)delete c.doc.images;
     }else{delete c.doc.assetId;delete c.doc.text;delete c.doc.images;c.doc.left=true}
   }
+  if(c.wiki){
+    if(o.wiki===false)delete c.wiki;
+    else if(o.wikiChats===false){delete c.wiki.chats;delete c.wiki.activeChat;delete c.wiki.edits}
+  }
   if(withImgs)for(const im of imageRecs(c))if(im.asset)await grab(im.asset,im.type).catch(e=>{console.warn('image left out',e);delete im.asset});
   let cards=[];
   if(o.cards){await loadCards();
@@ -670,10 +676,23 @@ function convMarkdown(c){
   const say=(m)=>stripCiteQuotes(String(m.content||m.text||'')).trim(),out=[`# ${c.title||'Conversation'}`,''];
   const meta=[`Exported from Digress, ${new Date().toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})}`,c.doc&&`about “${c.doc.name||'a document'}”`].filter(Boolean).join(', ');
   out.push(`*${meta}.*`,'');
+  const wPages=c.wiki&&c.wiki.pages&&typeof c.wiki.pages==='object'?(Array.isArray(c.wiki.order)?c.wiki.order:Object.keys(c.wiki.pages)).map(id=>c.wiki.pages[id]).filter(Boolean):[];
+  if(wPages.length){
+    out.push('## Wiki','');
+    for(const p of wPages){
+      out.push(`### ${p.title||p.id}`,'');
+      if(p.kind==='html'){
+        const txt=String(p.content||'').replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+        out.push('*(Interactive HTML Wiki page)*','',txt,'');
+      }else if(p.content){
+        out.push(String(p.content).trim(),'');
+      }
+    }
+  }
   const walk=(tid,depth)=>{
     const t=c.threads[tid];if(!t)return;const h='#'.repeat(Math.min(6,2+depth));
     out.push(`${h} ${tid==='main'?'Main thread':(t.title||'Branch')}`,'');
-    if(t.parent){const p=c.threads[t.parent],from=t.anchorMsg==='DOC'?`the document${t.anchorPage!=null?`, ${docPagesLabel(t)}`:''}`:t.anchorMsg==='CLIP'?`${t.anchorTitle?`“${t.anchorTitle}”`:'a clipping'}${t.anchorUrl?` (${t.anchorUrl})`:''}`:(t.parent==='main'?'the main thread':`“${(p&&p.title)||'a branch'}”`);
+    if(t.parent){const p=c.threads[t.parent],wPg=t.anchorMsg==='WIKI'&&t.anchorWikiPage&&c.wiki&&c.wiki.pages&&c.wiki.pages[t.anchorWikiPage],from=t.anchorMsg==='DOC'?`the document${t.anchorPage!=null?`, ${docPagesLabel(t)}`:''}`:t.anchorMsg==='WIKI'?`Wiki${wPg?` “${wPg.title}”`:t.anchorWikiTitle?` “${t.anchorWikiTitle}”`:''}`:t.anchorMsg==='CLIP'?`${t.anchorTitle?`“${t.anchorTitle}”`:'a clipping'}${t.anchorUrl?` (${t.anchorUrl})`:''}`:(t.parent==='main'?'the main thread':`“${(p&&p.title)||'a branch'}”`);
       out.push(t.anchorText?`> ${String(t.anchorText).replace(/\s+/g,' ').trim()}`:'',`*Branched from ${from}${t.anchorText?'':' (the whole reply)'}.*`,'')}
     for(const id of c.order[tid]||[]){const m=c.msgs[id];if(!m)continue;const x=say(m);
       if(m.role==='user')out.push(`**You:** ${x}${(m.images||[]).length?` *(${m.images.length} image${m.images.length>1?'s':''})*`:''}`,'');
@@ -745,21 +764,25 @@ function showHostedLink(url,expires,caption,tracked,manual=false){
   $('#hostedUrl').select();
 }
 async function openExport(id,branch){
-  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,scope=null,title=m.title||'this conversation';
-  try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
+  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,wikiPages=0,scope=null,title=m.title||'this conversation';
+  try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');wikiPages=scope.wiki&&scope.wiki.pages&&typeof scope.wiki.pages==='object'?Object.keys(scope.wiki.pages).length:0;if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
   try{await loadCards();nCards=[...app.CARDS.values()].filter(k=>k.conv===id&&!k.fix&&(!branch||cardInScope(k,scope))).length}catch(e){}
   const kept=[...app.CARDS.values()].filter(k=>k.conv===id&&k.status!=='inbox'&&(!branch||cardInScope(k,scope))).length;
   const curBase=location.origin+location.pathname,publicBase=io.sharing.viewerUrl,onPublic=curBase===publicBase;
   const defaultDocSrc=isQueryFreeUrl(docSource);
   let docSrcHost='';try{docSrcHost=docSource?new URL(docSource).hostname:''}catch(_){}
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
+  const fileOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nCards?1:0);
+  const linkOptN=(hasDoc?1:0)+(wikiPages?1:0)+(hasImgs?1:0)+(nCards?1:0);
   let linkUrl='',linkOk=false,linkSeq=0,sealed=null;
   askConfirm(`${branch?'Export branch':'Export'} “${trunc(title,60)}”`,`<div class="xopts">
-    <label class="xopt"><input type="radio" name="xfmt" value="digress"><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':'Everything: every branch, highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.'}</small></span></label>
-    <div class="xsub off" id="xFileSub">${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
+    <label class="xopt"><input type="radio" name="xfmt" value="digress"><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':`Everything: every branch, ${wikiPages?'Wiki, ':''}highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.`}</small></span></label>
+    <div class="xsub off" id="xFileSub">${fileOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xFileAll">Include everything (document, Wiki, flashcards)</button></div>':''}${wikiPages?`<label><input type="checkbox" id="xWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with links back into the chats.</small></span></label>`:''}${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
     <label class="xopt"><input type="radio" name="xfmt" value="link"><span><span><b>Shareable link</b> <i class="xext">#share=…</i></span><small>Paste in a message to share with one click. The conversation lives in the URL’s <code>#</code> fragment, which browsers never send to any server.</small></span></label>
     ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires.</small></span></label>':''}
     <div class="xsub off" id="xLinkSub">
+      ${linkOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xLinkAll">Include everything</button></div>':''}
+      ${wikiPages?`<label><input type="checkbox" id="xLWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with working links into the chats.</small></span></label>`:''}
       ${hasDoc?`<label><input type="checkbox" id="xLDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}${isPdf?' (PDFs are usually too large for a link)':''}. Without it, whoever opens the link attaches their own copy.</small></span></label>`:''}
       ${hasDoc&&docSource?`<label id="xLDocSrcRow"><input type="checkbox" id="xLDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}
       ${hasImgs?`<label><input type="checkbox" id="xLImg"><span>Include images <small>Pasted screenshots and snips make links much longer.</small></span></label>`:''}
@@ -768,7 +791,7 @@ async function openExport(id,branch){
       <label><input type="checkbox" id="xCopyTitle"><span>Copy title above the link</span></label>
       <div class="xsize" id="xLSize">Select Shareable link to estimate size.</div>
     </div>
-    <label class="xopt"><input type="radio" name="xfmt" value="md"><span><span><b>Markdown</b> <i class="xext">.md</i></span><small>To read in another app: each branch a section, under the passage it came from.</small></span></label>
+    <label class="xopt"><input type="radio" name="xfmt" value="md"><span><span><b>Markdown</b> <i class="xext">.md</i></span><small>To read in another app: ${wikiPages?'the Wiki pages plus ':''}each branch a section, under the passage it came from.</small></span></label>
     ${kept?`<label class="xopt"><input type="radio" name="xfmt" value="anki"><span><span><b>Flashcards for Anki</b> <i class="xext">.csv</i></span><small>Your ${kept} kept card${kept>1?'s':''}, with the sentence each came from. In Anki: File → Import.</small></span></label>`:''}
     <div class="xnote">${ic('check')}Made in your browser and saved to this device. Nothing is uploaded.</div></div>`,
   async()=>{const f=document.querySelector('[name=xfmt]:checked')?.value;
@@ -788,8 +811,8 @@ async function openExport(id,branch){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
         const p=copyText(caption?caption+'\n'+linkUrl:linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
       }else{
-        const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked;
-        await exportDigress(id,{doc,docSource,cards,branch});setStatus('Exported');
+        const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked,wiki=$('#xWiki')?$('#xWiki').checked:true;
+        await exportDigress(id,{doc,docSource,cards,wiki,branch});setStatus('Exported');
       }
     }catch(e){setStatus('Export failed');console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
   const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk');
@@ -800,14 +823,15 @@ async function openExport(id,branch){
     if(sizeEl){sizeEl.className='xsize';sizeEl.textContent=hosted?'Preparing encrypted snapshot…':'Estimating link size…'}
     if(okBtn)okBtn.disabled=true;
     try{
-      const doc=!!($('#xLDoc')||{}).checked,docSource=!!($('#xLDocSrc')||{}).checked,images=!!($('#xLImg')||{}).checked,cards=!!($('#xLCards')||{}).checked;
+      const doc=!!($('#xLDoc')||{}).checked,docSource=!!($('#xLDocSrc')||{}).checked,images=!!($('#xLImg')||{}).checked,cards=!!($('#xLCards')||{}).checked,wiki=$('#xLWiki')?$('#xLWiki').checked:true;
       const pub=!!($('#xLPub')||{}).checked;
-      const {file}=await digressFile(id,{doc,docSource,images,cards,branch,inlineText:true});
+      const {file}=await digressFile(id,{doc,docSource,images,cards,wiki,wikiChats:false,branch,inlineText:true});
       if(hosted){
         const snapshot=await sealSnapshot(file);
         if(seq!==linkSeq||!sizeEl.isConnected)return;
         sealed=snapshot;okBtn.disabled=false;
-        sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(doc?' · includes the full document':'');
+        const extras=[doc&&'full document',wiki&&wikiPages&&`Wiki (${wikiPages}p)`,images&&'images',cards&&'flashcards'].filter(Boolean);
+        sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(extras.length?' · includes '+extras.join(', '):'');
         return;
       }
       const {token}=await encodeSharePayload(file);
@@ -833,6 +857,16 @@ async function openExport(id,branch){
     if(okBtn){okBtn.textContent=hosted?'Create hosted link':v==='link'?($('#xCopyTitle').checked?'Copy title and link':'Copy link'):'Export';okBtn.disabled=v==='link'&&!linkOk}
     if(link)estimateLink(hosted);else ++linkSeq;
   };
+  const wireSelectAll=(btn,sub,ids,onDone)=>{
+    if(!btn||!sub)return;
+    const boxes=ids.map(k=>sub.querySelector('#'+k)).filter(Boolean);
+    const syncBtn=()=>{const all=boxes.every(b=>b.checked);btn.textContent=all?'Everything included ✓':'Include everything';btn.classList.toggle('on',all)};
+    btn.onclick=()=>{boxes.forEach(b=>{b.checked=true});syncBtn();if(onDone)onDone()};
+    boxes.forEach(b=>b.addEventListener('change',syncBtn));
+    syncBtn();
+  };
+  wireSelectAll($('#xFileAll'),fileSub,['xWiki','xDoc','xDocSrc','xCards']);
+  wireSelectAll($('#xLinkAll'),linkSub,['xLWiki','xLDoc','xLDocSrc','xLImg','xLCards'],syncFmt);
   document.querySelectorAll('#mBody [name=xfmt]').forEach(r=>r.addEventListener('change',syncFmt));
   linkSub.querySelectorAll('input[type=checkbox]:not(#xCopyTitle)').forEach(cb=>cb.addEventListener('change',syncFmt));
   $('#xCopyTitle').onchange=e=>{if(document.querySelector('[name=xfmt]:checked')?.value==='link')okBtn.textContent=e.target.checked?'Copy title and link':'Copy link'};
@@ -883,8 +917,36 @@ async function importDigressData(d,kind='file',linkId=null){
       }
       for(const im of t.anchorImages||[])await restore(im);
     }
+    if(c.wiki){
+      if(typeof c.wiki!=='object'||!c.wiki.pages||typeof c.wiki.pages!=='object'){delete c.wiki}
+      else{
+        const cleanPages={};
+        for(const [pid,p] of Object.entries(c.wiki.pages)){
+          if(!p||typeof p!=='object'||typeof p.content!=='string')continue;
+          cleanPages[pid]={id:String(p.id||pid),title:typeof p.title==='string'&&p.title?p.title:pid,kind:p.kind==='html'?'html':'md',content:p.content,updated:+p.updated||Date.now()};
+        }
+        const ids=Object.keys(cleanPages);
+        if(!ids.length){delete c.wiki}
+        else{
+          const ord=(Array.isArray(c.wiki.order)?c.wiki.order:ids).filter(pid=>!!cleanPages[pid]);
+          for(const pid of ids)if(!ord.includes(pid))ord.push(pid);
+          const done={};
+          if(c.wiki.done&&typeof c.wiki.done==='object'){for(const [k,v] of Object.entries(c.wiki.done))if(c.threads[k]&&c.msgs[v])done[k]=v}
+          const chats={};
+          if(c.wiki.chats&&typeof c.wiki.chats==='object'){
+            for(const [cid,ch] of Object.entries(c.wiki.chats)){
+              if(!ch||typeof ch!=='object'||!Array.isArray(ch.msgs))continue;
+              const ms=ch.msgs.filter(x=>x&&(x.role==='user'||x.role==='assistant')&&typeof x.content==='string').map(x=>({role:x.role,content:x.content,...(Array.isArray(x.steps)?{steps:x.steps.filter(s=>s&&typeof s.label==='string').map(s=>({label:s.label,done:true}))}:{})}));
+              if(ms.length)chats[cid]={id:String(ch.id||cid),title:typeof ch.title==='string'?ch.title:'Wiki edit',created:+ch.created||Date.now(),updated:+ch.updated||Date.now(),msgs:ms};
+            }
+          }
+          const edits=Array.isArray(c.wiki.edits)?c.wiki.edits.filter(ed=>ed&&typeof ed==='object'&&typeof ed.pageId==='string'&&typeof ed.after==='string').slice(0,25).map(ed=>({id:String(ed.id||'we_'+rid()),ts:+ed.ts||Date.now(),pageId:ed.pageId,pageTitle:typeof ed.pageTitle==='string'?ed.pageTitle:ed.pageId,pageKind:ed.pageKind==='html'?'html':'md',quote:typeof ed.quote==='string'?ed.quote:'',label:typeof ed.label==='string'?ed.label:'Updated page',before:typeof ed.before==='string'?ed.before:'',after:ed.after,chatId:typeof ed.chatId==='string'?ed.chatId:''})):[];
+          c.wiki={pages:cleanPages,order:ord,done,updated:+c.wiki.updated||Date.now(),...(typeof c.wiki.title==='string'&&c.wiki.title?{title:c.wiki.title}:{}),...(Object.keys(chats).length?{chats,activeChat:chats[c.wiki.activeChat]?c.wiki.activeChat:''}:{}),...(edits.length?{edits}:{})};
+        }
+      }
+    }
     try{const r=await io.store.save(id,c,0);if(linkId&&r?.current){toast('This link has already been imported.');continue}if(!r||!r.rev)throw new Error('not saved')}catch(e){console.warn(e);toast('Couldn’t save the imported conversation.');continue}
-    n++;first=first||{id,title:c.title};
+    n++;first=first||{id,title:c.title,hasWiki:!!(c.wiki&&c.wiki.pages&&Object.keys(c.wiki.pages).length)};
     for(const k of Array.isArray(d.cards)?d.cards:[]){
       if(!k||typeof k.front!=='string'||typeof k.back!=='string'||!k.front.trim()||(k.conv&&k.conv!==old))continue;
       const newThread=(k.thread&&tMap.get(k.thread))||'main';
@@ -897,6 +959,7 @@ async function importDigressData(d,kind='file',linkId=null){
   }
   if(!first)return false;
   await loadList();invalidate('conv-list');await openConv(first.id,{atTop:true});
+  if(first.hasWiki)app.openWikiPane();
   toast(`Opened “${trunc(first.title,50)}”${n>1?` and ${n-1} more`:''}${nc?`, with ${nc} card${nc>1?'s':''} in your inbox`:''}.${window.DemoReplies?' It’s kept only in this browser; delete it from the sidebar to remove it.':''}`);
   return true;
 }

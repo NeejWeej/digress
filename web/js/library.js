@@ -28,6 +28,7 @@ export function createLibrary() {
   const openExport = (...a) => app.openExport(...a);
   const openFolderMenu = (...a) => app.openFolderMenu(...a);
   const openPinnedBranch = (...a) => app.openPinnedBranch(...a);
+  const openWikiPane = (...a) => app.openWikiPane(...a);
   const unpinRemoteBranch = (...a) => app.unpinRemoteBranch(...a);
   const openWindow = (...a) => app.openWindow(...a);
   const pickFilesForFolder = (...a) => app.pickFilesForFolder(...a);
@@ -62,9 +63,10 @@ export function createLibrary() {
     if (g === '0' || g === '1') LIB.grouped = g === '1';
   } catch (e) {}
 
-  // Extensible type definitions: future item types (such as Wikis) add one entry here and in section order.
+  // Extensible type definitions: Wikis, Documents, and Chats can be filtered and grouped cleanly apart.
   const TYPE_DEFS = [
     { id: 'all', label: 'All', match: () => true },
+    { id: 'wiki', label: 'Wikis', icon: 'wiki', match: (c) => Number(c.wikiPages || 0) > 0 },
     { id: 'doc', label: 'Documents', icon: 'doc', match: (c) => !!c.doc },
     { id: 'chat', label: 'Chats', icon: 'branch', match: (c) => !c.doc },
   ];
@@ -400,6 +402,21 @@ export function createLibrary() {
       return;
     }
 
+    const wkbtn = e.target.closest('[data-lwiki]');
+    if (wkbtn) {
+      e.stopPropagation();
+      const id = wkbtn.dataset.lwiki;
+      closeLibrary();
+      app.BACK.length = 0;
+      renderBack();
+      if (!state.conv || state.conv.id !== id) await openConv(id);
+      if (state.conv && state.conv.id === id) {
+        if (innerWidth < 760) $('#app').classList.remove('sideopen');
+        openWikiPane();
+      }
+      return;
+    }
+
     const kbtn = e.target.closest('[data-lcards]');
     if (kbtn) {
       e.stopPropagation();
@@ -491,6 +508,7 @@ export function createLibrary() {
     const snippet = (c.snippet || '').trim();
     const msgN = Number(c.msgCount || 0);
     const brN = Number(c.branchCount || 0);
+    const wikiN = Number(c.wikiPages || 0);
     const modLbl = c.model ? modelLabel(c.model) : '';
     const when = inTrash ? `${trashLeft(c) <= 1 ? 'Deletes today' : `${trashLeft(c)}d left in trash`}` : relTime(c.updated || c.created);
     const cardTip = k ? `Flashcards: ${k.n} total${k.due ? `, ${k.due} due` : ''}${k.inbox ? `, ${k.inbox} in inbox` : ''}` : '';
@@ -535,6 +553,7 @@ export function createLibrary() {
       ${statsHtml}
       <div class="lib-cfoot">
         ${c.folder && !inFolder && !inTrash ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
+        ${wikiN && !inTrash ? `<button type="button" class="lib-wbadge" data-lwiki="${esc(c.id)}" title="Open this conversation’s living Wiki (${wikiN} page${wikiN === 1 ? '' : 's'})">${ic('wiki')}<span>Wiki · ${wikiN}p</span></button>` : ''}
         ${k && !inTrash ? `<button type="button" class="lib-kbadge${k.due ? ' due' : ''}" data-lcards="${esc(c.id)}" title="${esc(cardTip)}">${ic('cards')}<span>${k.due ? `${k.due} due` : `${k.n} card${k.n === 1 ? '' : 's'}`}</span></button>` : ''}
         <span class="sp"></span>
         <span class="lib-when">${esc(when)}</span>
@@ -653,9 +672,11 @@ export function createLibrary() {
     } else {
       titleEl.textContent = 'Library';
     }
+    const nWikis = pool.filter((c) => Number(c.wikiPages || 0) > 0).length;
     const nDocs = pool.filter((c) => c.doc).length;
     const nChats = pool.length - nDocs;
     const subParts = [];
+    if (nWikis) subParts.push(`${nWikis} wiki${nWikis === 1 ? '' : 's'}`);
     if (nDocs) subParts.push(`${nDocs} document${nDocs === 1 ? '' : 's'}`);
     if (nChats) subParts.push(`${nChats} chat${nChats === 1 ? '' : 's'}`);
     if (inPinned && pinBranches.length) subParts.push(`${pinBranches.length} pinned branch${pinBranches.length === 1 ? '' : 'es'}`);
@@ -758,8 +779,11 @@ export function createLibrary() {
           rest = rest.filter((c) => !c.pinned);
         }
       }
-      const docs = rest.filter((c) => c.doc);
-      const chats = rest.filter((c) => !c.doc);
+      const wikis = rest.filter((c) => Number(c.wikiPages || 0) > 0);
+      const nonWiki = rest.filter((c) => !Number(c.wikiPages || 0));
+      const docs = nonWiki.filter((c) => c.doc);
+      const chats = nonWiki.filter((c) => !c.doc);
+      if (wikis.length) sections.push(renderSection('Wikis', 'wiki', wikis, kc, opts));
       if (docs.length) sections.push(renderSection('Documents', 'doc', docs, kc, opts));
       if (chats.length) sections.push(renderSection('Chats', 'branch', chats, kc, opts));
       if (inPinned && shownPinBranches.length) {

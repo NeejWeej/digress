@@ -2,7 +2,7 @@
 import { trunc, plain, mathPlain } from './text.js';
 import { textWalker, nonWs } from './anchors.js';
 import {
-  listSources, resumeSourceLists, DOC_TOOL_NAMES, FOLDER_TOOL_NAMES, isDocBranch, joinParts,
+  listSources, resumeSourceLists, DOC_TOOL_NAMES, FOLDER_TOOL_NAMES, WIKI_READ_TOOL_NAMES, isDocBranch, isWikiBranch, joinParts,
   appendText, buildContext as buildContextPure, cardsSuggest,
 } from './context.js';
 import { runId } from './connectors.js';
@@ -132,10 +132,11 @@ async function generate(m,ctx,lockTid,o={}){
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
     const step=(icon,text,done)=>{const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
-    const toolText=(name,input)=>name==='list_sources'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_folder'?'listed this folder':name==='search_folder'?`searched folder for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source in this folder`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
+    const toolText=(name,input)=>name==='list_sources'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_folder'?'listed this folder':name==='search_folder'?`searched folder for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source in this folder`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
-    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document or suggesting a card: run the call here, show what it's doing
+    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, or suggesting a card: run the call here, show what it's doing
       if(name==='list_sources')return listSources(ctx.sourceLists,input);
+      if(WIKI_READ_TOOL_NAMES.includes(name)){try{return await app.runWikiReadTool(name,input,st.conv)}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
       if(name==='suggest_card'){try{const r=await suggestCard(st.conv,m,input);if(!r.error)nCards++;return r}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
       try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
     let nq=0;
@@ -143,7 +144,7 @@ async function generate(m,ctx,lockTid,o={}){
     const onTool=(call,done,ev)=>{
       if(ev&&Array.isArray(ev.trail)&&ev.trail.length){trail.push(...ev.trail);m.reads=[...trail]}
       if(ev&&ev.card&&ev.card.id&&!app.CARDS.has(ev.card.id)){app.CARDS.set(ev.card.id,ev.card);app.syncCardsUI&&app.syncCardsUI();nCards++}
-      step(call.name==='suggest_card'?'cards':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
+      step(call.name==='suggest_card'?'cards':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
     };
     const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
@@ -716,11 +717,12 @@ function crossPageText(rng,tl1,p1,p2){
 
 /* ---------- branching ---------- */
 function createBranch(mid,anchorText,question,title,range,page,img){
-  const isDoc=mid==='DOC';const m=isDoc?null:state.conv.msgs[mid];const parent=isDoc?'main':m.thread;
+  const isDoc=mid==='DOC',isWiki=mid==='WIKI';const m=(isDoc||isWiki)?null:state.conv.msgs[mid];const parent=(isDoc||isWiki)?'main':m.thread;
   const t={id:'t'+rid(),parent,anchorMsg:mid,anchorText:anchorText||'',created:Date.now(),colorIdx:state.conv.nextColor++};
   if(anchorText&&range)t.anchorRange=range;
   if(img?.math)t.anchorMath=img.math;
   if(isDoc)t.anchorPage=page||0;
+  if(isWiki&&img){if(img.wikiPage)t.anchorWikiPage=img.wikiPage;if(img.wikiTitle)t.anchorWikiTitle=img.wikiTitle;if(img.wikiSnap)t.anchorWikiSnap=img.wikiSnap}
   if(isDoc&&range&&img&&img.end&&img.end.page>t.anchorPage)t.anchorEnd={page:img.end.page,e:img.end.e,...(img.end.s>0?{s:img.end.s}:{})};   // runs on to a later page (from s on it, when a header comes first)
   const r4=(v)=>Math.round(v*1e4)/1e4;
   if(isDoc&&img&&img.region){const g=img.region;t.anchorRegion={x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)};if(img.regionText)t.regionText=img.regionText}
@@ -729,8 +731,8 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near;if(img.box)t.anchorBox=img.box}
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(mathPlain(anchorText),40):'Side question';t.autoTitle=!anchorText}
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];
-  if(isDoc)refreshDocAnchors(t.anchorPage);else{m.ver++;renderPane(parent)}
-  openThread(t.id,isDoc?'doc':parent);invalidate('map');save();
+  if(isDoc)refreshDocAnchors(t.anchorPage);else if(isWiki)app.renderWikiPane();else{m.ver++;renderPane(parent)}
+  openThread(t.id,isDoc?'doc':isWiki?'wiki':parent);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
   if(question)send(t.id,question);
   else setTimeout(()=>{const ta=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${t.id}"] .cask textarea`):paneEls.get(t.id)&&paneEls.get(t.id).querySelector('textarea');ta&&ta.focus({preventScroll:state.conv.ui.view==='canvas'})},30);
@@ -740,7 +742,7 @@ function deleteBranch(tid){
   const kill=[tid,...Object.keys(state.conv.threads).filter(x=>isDesc(x,tid))];
   for(const k of kill)stopReply(streaming.get(k));
   for(const k of kill){for(const mid of state.conv.order[k]||[]){delete state.conv.msgs[mid];msgCache.delete(mid)}delete state.conv.order[k];delete state.conv.threads[k]}
-  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc)||x==='slot',ui=state.conv.ui;
+  const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc)||x==='wiki'||x==='wiki-chat'||x==='slot',ui=state.conv.ui;
   const swapKilled=ui.swap&&kill.includes(ui.swap);
   if(swapKilled&&ui.open.includes(ui.swap)&&!isCollapsed(ui.swap)){
     const idx=ui.open.indexOf(ui.swap);
@@ -776,7 +778,7 @@ function activeSwap(){
   return ui&&ui.swap&&ui.open.includes(ui.swap)&&!isCollapsed(ui.swap)?ui.swap:null;
 }
 function toggleSwap(tid){
-  if(!state.conv||tid==='doc'||tid==='slot')return;
+  if(!state.conv||tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot')return;
   const ui=state.conv.ui;
   if(ui.swap===tid){delete ui.swap}
   else{
@@ -794,7 +796,7 @@ function openThread(tid,from){
   const ui=state.conv.ui;
   noteBranch(tid);
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
-  const sw=tid!=='doc'&&tid!=='slot'?activeSwap():null;
+  const sw=tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot'?activeSwap():null;
   if(sw){
     const idx=ui.open.indexOf(sw);
     ui.open[idx]=tid;
@@ -804,8 +806,8 @@ function openThread(tid,from){
     invalidate('panes');invalidate('map');revealPane(tid);save();
     return;
   }
-  const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&t.parent);
-  if(src&&src!=='main'&&src!=='doc'&&!ui.open.includes(src))openThread(src);   // a closed main or document stays closed: you closed it
+  const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&isWikiBranch(t)?'wiki':t&&t.parent);
+  if(src&&src!=='main'&&src!=='doc'&&src!=='wiki'&&src!=='wiki-chat'&&!ui.open.includes(src))openThread(src);   // a closed main, doc, or wiki stays closed: you closed it
   let i=ui.open.indexOf(src);
   if(tid==='main')i=ui.open.indexOf('doc');   // main comes back first (after the document)
   else if(i<0)i=ui.open.length-1;
@@ -819,7 +821,7 @@ function closeThread(tid,o={}){
   const toSlot=ui.swap===tid&&tid!=='slot'&&!isCollapsed(tid);
   if(ui.open.length<2&&!toSlot){if(tid==='main'&&isBlank(state.conv)){discardBlank();return}toast('At least one pane stays open');return}
   if(ui.open.length<2&&toSlot&&tid==='main'&&isBlank(state.conv)){discardBlank();return}
-  const kids=tid==='main'||tid==='doc'||tid==='slot'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
+  const kids=tid==='main'||tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'?[]:ui.open.filter(x=>isDesc(x,tid));   // open branches under it stay open (each one's crumb reopens this pane)
   const before={open:[...ui.open],collapsed:[...ui.collapsed],swap:ui.swap,sizes:{...(ui.sizes||{})},focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null};
   const wasFocused=isFocused(tid);
   if(toSlot){
@@ -846,9 +848,9 @@ function closeThread(tid,o={}){
   invalidate('panes');invalidate('map');save();   // only closes: no scrolling to where it came from (that's Back, in the branch)
   if(o.quiet)return;
   // Undo puts the panes back as they were: a ✕ tapped by mistake (or a pane closed without knowing how to reopen it)
-  const c0=state.conv,name=tid==='doc'?'the document':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
+  const c0=state.conv,name=tid==='doc'?'the document':tid==='wiki'?'the Wiki':tid==='wiki-chat'?'the Wiki editor':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(t.title||'branch',40)}”`;
   const undo={label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
-    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='wiki'||x==='wiki-chat'||x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
     u.sizes={...before.sizes};
     if(before.swap&&u.open.includes(before.swap))u.swap=before.swap;else delete u.swap;
     if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
@@ -879,7 +881,7 @@ function markReplies(){
     if(!b.classList.contains(st)){b.className='rbadge '+st;b.innerHTML=st==='ready'?'Ready':'<i></i><i></i><i></i>'}b.title=st==='ready'?'A reply is ready: open it to read':'Writing a reply…';
     if(wrap)wrap.classList.toggle('rready',st==='ready')};
   const st=(tid)=>seenNow(tid)?'':replyState(tid);
-  for(const [tid,el] of paneEls){if(tid==='doc'||tid==='slot')continue;const lb=el.querySelector('.rail-label');put(lb,lb&&lb.querySelector('.rl'),el.classList.contains('rail')?st(tid):'',el)}
+  for(const [tid,el] of paneEls){if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot')continue;const lb=el.querySelector('.rail-label');put(lb,lb&&lb.querySelector('.rl'),el.classList.contains('rail')?st(tid):'',el)}
   document.querySelectorAll('#panes .rail-stack[data-stack]').forEach(el=>{
     const ids=(el.dataset.stack||'').split(',').filter(Boolean);
     const sts=ids.map(st);
@@ -888,7 +890,7 @@ function markReplies(){
     put(host,host&&host.querySelector('.rs-count'),agg,el);
   });
   // the open stack's popover: each row its own (writing, or Ready), at the row's end
-  document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'||n.dataset.rstid==='slot'?'':st(n.dataset.rstid))});
+  document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'||n.dataset.rstid==='wiki'||n.dataset.rstid==='wiki-chat'||n.dataset.rstid==='slot'?'':st(n.dataset.rstid))});
   document.querySelectorAll('#cv .cnode[data-ctid]').forEach(n=>{const ch=n.querySelector('.ch');put(ch,ch&&ch.querySelector('.ct')&&ch.querySelector('.ct').nextSibling,st(n.dataset.ctid),n)});
   document.querySelectorAll('#tree .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map)));
 }
@@ -896,7 +898,7 @@ function toggleCollapse(tid){
   const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now
   if(isCollapsed(tid))ui.collapsed=ui.collapsed.filter(x=>x!==tid);
   else{
-    if(ui.swap===tid&&tid!=='slot')delete ui.swap;   // manually stashing a swap pane promotes it to a safe strip
+    if(ui.swap===tid&&tid!=='slot'&&tid!=='wiki'&&tid!=='wiki-chat')delete ui.swap;   // manually stashing a swap pane promotes it to a safe strip
     ui.collapsed.push(tid);
   }
   invalidate('panes');save();
@@ -930,6 +932,7 @@ function revealPane(tid){
 function revealAnchor(tid,quiet){
   const t=T(tid);if(!t||!t.parent)return;
   if(isDocBranch(t)){revealDocAnchor(t,quiet);return}
+  if(isWikiBranch(t)){app.revealWikiAnchor(t);return}
   if(state.conv.ui.view==='canvas')setView(state.conv.ui.layout);
   const wasOpen=state.conv.ui.open.includes(t.parent)&&!isCollapsed(t.parent);
   if(!state.conv.ui.open.includes(t.parent))openThread(t.parent);
@@ -953,7 +956,7 @@ function revealAnchor(tid,quiet){
 }
 function syncVisibleSource(tid){
   const t=T(tid),ui=state.conv.ui;if(!t||!t.parent||ui.view==='canvas')return;
-  const src=isDocBranch(t)?'doc':t.parent;
+  const src=isDocBranch(t)?'doc':isWikiBranch(t)?'wiki':t.parent;
   if(!ui.open.includes(src)||isCollapsed(src))return;
   const se=paneEls.get(src),te=paneEls.get(tid),p=$('#panes');
   if(!se||!te||!se.isConnected||!te.isConnected||!p)return;

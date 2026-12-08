@@ -293,7 +293,8 @@ function docPaneEl(){
   const el=document.createElement('section');el.className='pane docpane';el.dataset.tid='doc';
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span><span class="docico">${ic('doc')}</span><div class="ph-main"><div class="ph-title"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
     <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><button class="ib" data-act="jsearch" title="Search this document">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div><div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>${paneMenu(
-      pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.'))}</div>
+      pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.')
+      +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this entire conversation (document, Wiki, and chats)'))}</div>
     ${paneWin('Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source).')}</div>
     <div class="pb"><div class="docwrap"></div></div>
     <div class="jumpw"><div class="jump"><button class="ib jm" data-act="jmark" title="Mark where you got up to">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
@@ -1126,6 +1127,7 @@ function linkPages(root,opts){
 const FREF_RE=/^#ref=c\/([^/?#]+)(?:\/p\/(\d+)|\/t\/([^/?#]+)(?:\/m\/([^/?#]+))?)?(?:\?q=([^#]*))?$/;
 function linkFolderRefs(root){
   const dec=(s)=>{try{return decodeURIComponent(s||'')}catch(e){return s||''}};
+  if(root.classList&&root.classList.contains('wk-md'))return;
   for(const a of [...root.querySelectorAll('a[href^="#ref="]')]){
     const m=FREF_RE.exec(a.getAttribute('href')||'');
     if(!m){a.replaceWith(document.createTextNode(a.textContent));continue}

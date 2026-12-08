@@ -167,7 +167,7 @@ export function sliceBranch(c, tid) {
   for (const id of keep) threads[id] = JSON.parse(JSON.stringify(c.threads[id]));
   for (let i = 0; i < anc.length - 1; i++) {
     const a = anc[i], child = c.threads[anc[i + 1]], ids = c.order[a] || [];
-    if (!child || !child.anchorMsg || child.anchorMsg === 'DOC' || child.anchorMsg === 'CLIP' || child.anchorMsg === 'START') {
+    if (!child || !child.anchorMsg || child.anchorMsg === 'DOC' || child.anchorMsg === 'WIKI' || child.anchorMsg === 'CLIP' || child.anchorMsg === 'START') {
       order[a] = [];
     } else {
       const idx = ids.indexOf(child.anchorMsg);
@@ -196,9 +196,9 @@ export function cardInScope(card, scope) {
   if (!card || !scope || !scope.threads || !scope.threads[card.thread]) return false;
   if (card.at) {
     if (card.at.thread && !scope.threads[card.at.thread]) return false;
-    if (card.at.msg && card.at.msg !== 'DOC' && card.at.msg !== 'CLIP' && (!scope.msgs || !scope.msgs[card.at.msg])) return false;
+    if (card.at.msg && card.at.msg !== 'DOC' && card.at.msg !== 'WIKI' && card.at.msg !== 'CLIP' && (!scope.msgs || !scope.msgs[card.at.msg])) return false;
   }
-  if (card.quote && card.quote.msg && card.quote.msg !== 'DOC' && card.quote.msg !== 'CLIP' && (!scope.msgs || !scope.msgs[card.quote.msg])) return false;
+  if (card.quote && card.quote.msg && card.quote.msg !== 'DOC' && card.quote.msg !== 'WIKI' && card.quote.msg !== 'CLIP' && (!scope.msgs || !scope.msgs[card.quote.msg])) return false;
   return true;
 }
 
@@ -244,5 +244,42 @@ export function remapConvIds(c, makeId) {
   c.threads = threads;
   c.order = order;
   c.msgs = msgs;
+  // Remap thread & message IDs inside Wiki deep links (#ref=t/<tid>[/m/<mid>]) and catch-up checkpoints (wiki.done)
+  if (c.wiki && typeof c.wiki === 'object') {
+    const rewriteRefs = (text) => typeof text !== 'string' ? text : text.replace(/#ref=t\/([^/?#"'`\s)]+)(?:\/m\/([^/?#"'`\s)]+))?/g, (full, rawTid, rawMid) => {
+      let tid = rawTid, mid = rawMid;
+      try { tid = decodeURIComponent(rawTid); } catch (_) {}
+      if (rawMid) { try { mid = decodeURIComponent(rawMid); } catch (_) {} }
+      const nt = tMap.get(tid);
+      if (!nt) return full;
+      if (mid) {
+        const nm = mMap.get(mid);
+        if (!nm) return `#ref=t/${encodeURIComponent(nt)}`;
+        return `#ref=t/${encodeURIComponent(nt)}/m/${encodeURIComponent(nm)}`;
+      }
+      return `#ref=t/${encodeURIComponent(nt)}`;
+    });
+    if (c.wiki.pages && typeof c.wiki.pages === 'object') {
+      for (const p of Object.values(c.wiki.pages)) {
+        if (p && typeof p.content === 'string') p.content = rewriteRefs(p.content);
+      }
+    }
+    if (c.wiki.chats && typeof c.wiki.chats === 'object') {
+      for (const ch of Object.values(c.wiki.chats)) {
+        if (!ch || !Array.isArray(ch.msgs)) continue;
+        for (const m of ch.msgs) {
+          if (m && typeof m.content === 'string') m.content = rewriteRefs(m.content);
+        }
+      }
+    }
+    if (c.wiki.done && typeof c.wiki.done === 'object') {
+      const done = {};
+      for (const [oldTid, oldMid] of Object.entries(c.wiki.done)) {
+        const nt = tMap.get(oldTid), nm = mMap.get(oldMid);
+        if (nt && nm) done[nt] = nm;
+      }
+      c.wiki.done = done;
+    }
+  }
   return { tMap, mMap };
 }

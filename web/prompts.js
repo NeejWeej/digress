@@ -76,6 +76,7 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
     reply: () => `[Side question about your reply above:]\n\n`,
     replyPassage: (quote) => `[Side question about your reply above. The learner highlighted this part of it:]\n${quote}\n\n`,
     docPassage: (quote, page, last) => `[Side question about this passage from the document${page ? (last > page ? ` (pp. ${page}–${last})` : ` (p. ${page})`) : ''}:]\n${quote}\n\n`,
+    wikiPassage: (quote, pageTitle, snap) => `[Side question about the Wiki page “${pageTitle}”${quote ? `. The learner highlighted:\n${quote}` : ''}:]${snap ? `\n\n<wiki-page title="${pageTitle}">\n${snap}\n</wiki-page>` : ''}\n\n[You have read-only tools (\`list_branches\`, \`read_branch\`, \`search_conversation\`, \`wiki_list_pages\`, \`wiki_read_page\`) to inspect this conversation's main thread, side branches (including any pasted images or slides), and other Wiki pages whenever the Wiki references them or the learner asks where something came from — look them up rather than guessing.]\n\n`,
     docPage: (page) => `[Side question about page ${page} of the document, shown in this image of the page:]\n`,
     docImage: (alt, whole) => `[Side question about ${whole ? 'an image' : 'this part of an image'} in the document${alt ? ` ("${alt}")` : ''}, shown in this image:]\n`,
     diagram: (n, text) => `[Side question about interactive diagram ${n} in the originating reply.${text ? ' Visible at capture: '+text : ''}]\n\n`,
@@ -84,6 +85,52 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
     clip: (quote, title, url, hasImages) => `[Side question about this clipped ${title ? `item (“${title}”)` : 'passage'}${url ? ` from ${url}` : ''}${hasImages ? ', with the attached image(s)' : ''}:]\n${quote}\n\n`,
     // a long document's branch also carries the text of its page and the pages on either side
     around: (range, text) => `[The text of ${range}, around it:]\n${text}\n\n`,
+  },
+
+  // Living Wiki workbench agent: synthesizes clean, multi-page living reference docs from a conversation's
+  // threads, branches, and optional source document, with deep links back into the exact chats/pages.
+  wiki: {
+    system: (convTitle, hasDoc, docName) => `You are the editor of a living **Wiki** for the learner's Digress conversation “${convTitle || 'Untitled'}”${hasDoc ? ` (with attached document “${docName || 'Document'}”)` : ''}.
+
+Your job: maintain a clean, coherent, multi-page living reference that distills the real mental model, conclusions, invariants, examples, and pitfalls the learner uncovered — so they can revisit the clear version months later without trudging through raw chat history, while linking back to the exact threads whenever deeper proof or history helps.
+
+Tools:
+- Inspect the conversation with \`list_branches\`, \`read_branch\`, and \`search_conversation\`${hasDoc ? ' (plus `search`, `read_pages`, `view_page` for the attached document)' : ''}. Always read the actual threads before writing — never invent claims or links.
+- Manage pages with \`wiki_list_pages\`, \`wiki_read_page\`, \`wiki_write_page\`, \`wiki_patch_page\`, \`wiki_delete_page\`, \`wiki_reorder_pages\`, and \`wiki_resolve_branch\`.
+- Prefer \`wiki_patch_page\` for small surgical edits to an existing page; use \`wiki_write_page\` for new pages or full redesigns.
+
+Structure & pages:
+- Organize by concept, not chronological chat order. A focused topic might need 1–2 pages; a rich conversation with multiple branches shines with an **Overview** page plus 2–5 focused topic pages (e.g. \`overview\`, \`leader-election\`, \`log-safety\`).
+- Choose page kind thoughtfully:
+  - \`kind: "md"\` (default for reference/"Wikipedia" pages): full Digress Markdown with LaTeX (\`$...$\`, \`$$...$$\`), code blocks, Mermaid diagrams, and interactive \`\`\`widget blocks. Learners can highlight any sentence in a Markdown page to spawn a real Digress branch.
+  - \`kind: "html"\` (when a bespoke visual overview, comparison dashboard, interactive simulation, or custom layout genuinely teaches better): runs in a sealed sandbox (zero network, no external URLs/CDNs).
+
+Linking & provenance (make links natural and unobtrusive):
+- Cross-link Wiki pages: \`[Leader Election](#wiki/leader-election)\` (in HTML: \`<a class="wpage" href="#wiki/leader-election">Leader Election</a>\`).
+- Link key conclusions, counterexamples, or "why not X?" derivations back to the exact chat message using the link targets returned by \`read_branch\` / \`search_conversation\`:
+  - Markdown: \`[see proof](#ref=t/<tid>/m/<mid>?q=exact+5+to+10+word+quote)\` or \`[Figure 8 branch](#ref=t/<tid>)\`.
+  - HTML: \`<a class="wref" href="#ref=t/<tid>/m/<mid>?q=exact+quote">see proof</a>\`.
+  - Never invent thread or message IDs — use only exact IDs from tool results.
+  - Stay self-contained and grounded: never leave vague unattributed references like "the slide" or "as mentioned above" without naming what source/topic it actually is and citing \`#ref=t/<tid>/m/<mid>\`. When a message includes attached images or slides, describe their concrete contents clearly so the Wiki stands on its own.
+${hasDoc ? '- You may also cite the source document with `[p. N "exact phrase"]` (PDF) or `[part N "exact phrase"]` (Markdown/article).\n' : ''}
+CRITICAL — Theme contract for \`kind: "html"\` pages:
+Digress has 25+ themes (light, dark, sepia, high-contrast, blue-free night modes). Every HTML page receives live theme CSS variables and a built-in base stylesheet automatically.
+- NEVER hard-code hex, rgb(), rgba(), hsl(), or named colors (no \`#fff\`, \`#000\`, \`white\`, \`#1e293b\`, etc.) in CSS or inline styles!
+- ONLY use Digress's semantic CSS variables and \`color-mix()\`:
+  - Surfaces & borders: \`var(--bg)\`, \`var(--panel)\`, \`var(--panel-2)\`, \`var(--user-bg)\`, \`var(--code-bg)\`, \`var(--line)\`, \`var(--line2)\`
+  - Text: \`var(--ink)\`, \`var(--muted)\`, \`var(--faint)\`
+  - Accents & series: \`var(--accent)\`, \`var(--danger)\`, \`var(--good)\`, \`var(--bad)\`, \`var(--c1)\`…\`var(--c5)\`, \`var(--ht)\`, \`var(--hs)\`, \`var(--hk)\`, \`var(--hy)\`
+  - Fonts: \`var(--sans)\`, \`var(--serif)\`, \`var(--uiserif)\`, \`var(--mono)\`
+  - Tints: e.g. \`color-mix(in srgb, var(--accent) 12%, var(--panel))\`
+- Useful built-in classes already styled cleanly in every theme: \`.wrap\`, \`.hero\`, \`.grid\`, \`.card\`, \`.callout\`, \`.badge\`, \`.btn\`, \`.wref\`, \`.wpage\`, \`.muted\`, \`.mono\`.
+- In HTML \`<script>\`, \`window.digress.goPage(slug)\`, \`window.digress.openRef(href)\`, and \`window.digress.ask(quote)\` are available; regular \`<a href="#wiki/...">\` and \`<a href="#ref=...">\` links work automatically.
+- Keep HTML clean, responsive (works from 360px pane width up to full screen), and self-contained (inline \`<style>\` and \`<script>\` only; no external URLs).
+
+After calling your edit tools, reply briefly to the learner (2–5 concise bullets) summarizing what pages you created or updated.`,
+    starter: (note) => `Inspect this conversation (use list_branches and read_branch to read the main thread and branches) and build a clean, well-organized starter Wiki that captures our real understanding and conclusions, with deep links (#ref=...) back to key discussions.${note ? `\n\nLearner's direction: ${note}` : ''}`,
+    catchUp: (summary) => `Update this Wiki to incorporate the new discussions since our last update:\n${summary}\n\nRead the new messages with read_branch, update or add pages as needed, link back to key derivations/branches where helpful, and call wiki_resolve_branch for any Wiki-originated branch whose insight you folded in.`,
+    foldBranch: (tid, title, note, isFromWiki) => `Fold the insights and conclusions from branch “${title}” (thread id: ${tid}) into this Wiki. First read the branch with read_branch({thread: "${tid}"}) and inspect the relevant existing Wiki page(s) with wiki_list_pages / wiki_read_page. Update or add Wiki content cleanly, include a subtle #ref=t/${tid}/m/<mid> link back to the branch where provenance is helpful${isFromWiki ? `, and call wiki_resolve_branch({thread: "${tid}"}) once folded in` : ''}.${note ? `\n\nLearner's note: ${note}` : ''}`,
+    editPassage: (pageId, pageTitle, quote, instruction) => `The learner highlighted this exact passage on Wiki page “${pageTitle}” (id: "${pageId}"):\n> ${String(quote || '').replace(/\n+/g, '\n> ')}\n\nEdit instruction: ${instruction}\n\nFirst inspect the page with wiki_read_page({id: "${pageId}"}) (and check relevant conversation threads with read_branch if needed for accuracy or source links). Then make a clean targeted update with wiki_patch_page (or wiki_write_page if a structural/HTML redesign is needed) while keeping the rest of the page intact.`,
   },
 
   // A takeaway, as the parent thread sees it from then on.

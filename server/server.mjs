@@ -11,7 +11,7 @@
 //   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini)
 //   GET /api/limits                    latest passively captured 5h/7d plan usage percentages per provider family
 //   GET  /api/guide                    {docs:[{name,file,text}]}: Digress's own documentation (Ask about Digress)
-//   GET  /api/tools                    {tools:[{name,description,schema}], maxCalls, maxCards}: what the model can be given
+//   GET  /api/tools                    {tools:[{name,description,schema}], maxCalls, maxCards, maxWikiWrites}: what the model can be given
 //   POST /api/chat                     {system, messages, model, effort, web} -> streamed lines: {d}, {search}, {sources},
 //                                      then {done,model,truncated} or {error}  (see PROVIDERS)
 //   GET  /api/store/:coll              [{id, data}]          (coll: convs | index | cards | skills | prompts)
@@ -46,7 +46,7 @@ import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImag
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
-import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
 import { openDb } from './db.mjs';
 import { makeServerToolExec } from './server-tools.mjs';
 
@@ -1022,10 +1022,10 @@ async function route(req, res) {
   }
   // the interactive diagrams' sandboxed engine room (web/js/widget.js): its policy, from its own meta tag (the one place
   // it's written), goes out as a header too: no connections at all, inherited by the worker it starts
-  if (req.method === 'GET' && url.pathname === '/widget-frame.html') {
-    const f = path.join(ROOT, 'web', 'widget-frame.html');
+  if (req.method === 'GET' && (url.pathname === '/widget-frame.html' || url.pathname === '/wiki-frame.html')) {
+    const f = path.join(ROOT, 'web', url.pathname.slice(1));
     const csp = (readFileSync(f, 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
-    if (!csp) return fail(res, 500, 'widget-frame.html has no policy');
+    if (!csp) return fail(res, 500, url.pathname.slice(1) + ' has no policy');
     return sendStatic(req, res, f, 'text/html; charset=utf-8', { 'cache-control': 'no-cache', 'content-security-policy': csp + "; frame-ancestors 'self'", 'x-frame-options': 'SAMEORIGIN', 'x-content-type-options': 'nosniff' });
   }
   if (req.method === 'GET' && /^\/js\/[a-z0-9_-]+\.js$/i.test(url.pathname)) {
@@ -1104,7 +1104,7 @@ async function route(req, res) {
   }
   // GET /api/tools: the tools the model can be given (doctools.mjs), as it sees them, for the Prompts page
   if (parts[1] === 'tools' && req.method === 'GET') {
-    return send(res, 200, { tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS });
+    return send(res, 200, { tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxWikiWrites: MAX_WIKI_WRITES });
   }
   // PUT /api/prefs {defaultModel?: id | null, routes?: {google?, claude?}}
   if (parts[1] === 'prefs' && parts.length === 2) {

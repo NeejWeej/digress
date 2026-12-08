@@ -69,6 +69,7 @@ function extractConvMeta(id, c) {
     ),
     msg_count: stats.msgCount,
     branch_count: stats.branchCount,
+    wiki_pages: stats.wikiPages,
     model_id: stats.model,
     snippet: stats.snippet,
   };
@@ -95,6 +96,7 @@ function rowToMeta(r) {
     pins,
     msgCount: Number(r.msg_count || 0),
     branchCount: Number(r.branch_count || 0),
+    wikiPages: Number(r.wiki_pages || 0),
     model: r.model_id || '',
     snippet: r.snippet || '',
   };
@@ -131,6 +133,7 @@ export function openDb(dataDir, opts = {}) {
       pins_json TEXT NOT NULL DEFAULT '[]',
       msg_count INTEGER NOT NULL DEFAULT 0,
       branch_count INTEGER NOT NULL DEFAULT 0,
+      wiki_pages INTEGER NOT NULL DEFAULT 0,
       model_id TEXT NOT NULL DEFAULT '',
       snippet TEXT NOT NULL DEFAULT '',
       data TEXT NOT NULL
@@ -195,9 +198,10 @@ export function openDb(dataDir, opts = {}) {
     if (!convCols.has('msg_count')) {
       db.exec("ALTER TABLE convs ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0");
       db.exec("ALTER TABLE convs ADD COLUMN branch_count INTEGER NOT NULL DEFAULT 0");
+      db.exec("ALTER TABLE convs ADD COLUMN wiki_pages INTEGER NOT NULL DEFAULT 0");
       db.exec("ALTER TABLE convs ADD COLUMN model_id TEXT NOT NULL DEFAULT ''");
       db.exec("ALTER TABLE convs ADD COLUMN snippet TEXT NOT NULL DEFAULT ''");
-      const stBackfill = db.prepare('UPDATE convs SET msg_count=?, branch_count=?, model_id=?, snippet=? WHERE id=?');
+      const stBackfill = db.prepare('UPDATE convs SET msg_count=?, branch_count=?, wiki_pages=?, model_id=?, snippet=? WHERE id=?');
       db.exec('BEGIN IMMEDIATE');
       try {
         for (const r of db.prepare('SELECT id, data FROM convs').all()) {
@@ -205,7 +209,24 @@ export function openDb(dataDir, opts = {}) {
           try { parsed = JSON.parse(r.data); } catch { /* ignore */ }
           if (!parsed || typeof parsed !== 'object') continue;
           const st = convPreviewStats(parsed);
-          stBackfill.run(st.msgCount, st.branchCount, st.model, st.snippet, r.id);
+          stBackfill.run(st.msgCount, st.branchCount, st.wikiPages, st.model, st.snippet, r.id);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw e;
+      }
+    } else if (!convCols.has('wiki_pages')) {
+      db.exec("ALTER TABLE convs ADD COLUMN wiki_pages INTEGER NOT NULL DEFAULT 0");
+      const stBackfillW = db.prepare('UPDATE convs SET wiki_pages=? WHERE id=?');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of db.prepare('SELECT id, data FROM convs').all()) {
+          let parsed = null;
+          try { parsed = JSON.parse(r.data); } catch { /* ignore */ }
+          if (!parsed || typeof parsed !== 'object') continue;
+          const st = convPreviewStats(parsed);
+          if (st.wikiPages) stBackfillW.run(st.wikiPages, r.id);
         }
         db.exec('COMMIT');
       } catch (e) {
@@ -216,11 +237,11 @@ export function openDb(dataDir, opts = {}) {
   }
 
   // Prepared statements
-  const hasStatsCols = db.prepare('PRAGMA table_info(convs)').all().some((c) => c.name === 'msg_count');
+  const hasStatsCols = db.prepare('PRAGMA table_info(convs)').all().some((c) => c.name === 'wiki_pages');
   const stListMeta = db.prepare(hasStatsCols ? `
     SELECT id, title, updated, created, pinned, archived, trashed, drop_cards,
            folder, has_doc, doc_name, asset, system_text, pins_json,
-           msg_count, branch_count, model_id, snippet
+           msg_count, branch_count, wiki_pages, model_id, snippet
     FROM convs
   ` : `
     SELECT id, title, updated, created, pinned, archived, trashed, drop_cards,
@@ -234,15 +255,15 @@ export function openDb(dataDir, opts = {}) {
   const stUpsertConv = db.prepare(`
     INSERT INTO convs (id, rev, updated, created, title, pinned, archived, trashed, drop_cards,
                        folder, has_doc, doc_name, asset, system_text, pins_json,
-                       msg_count, branch_count, model_id, snippet, data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       msg_count, branch_count, wiki_pages, model_id, snippet, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       rev=excluded.rev, updated=excluded.updated, created=excluded.created, title=excluded.title,
       pinned=excluded.pinned, archived=excluded.archived, trashed=excluded.trashed,
       drop_cards=excluded.drop_cards, folder=excluded.folder, has_doc=excluded.has_doc,
       doc_name=excluded.doc_name, asset=excluded.asset, system_text=excluded.system_text,
       pins_json=excluded.pins_json, msg_count=excluded.msg_count, branch_count=excluded.branch_count,
-      model_id=excluded.model_id, snippet=excluded.snippet, data=excluded.data
+      wiki_pages=excluded.wiki_pages, model_id=excluded.model_id, snippet=excluded.snippet, data=excluded.data
   `);
   const stDeleteConv = db.prepare('DELETE FROM convs WHERE id = ?');
   const stExpiredTrash = db.prepare('SELECT id, trashed, drop_cards FROM convs WHERE trashed > 0 AND trashed <= ?');
@@ -311,7 +332,7 @@ export function openDb(dataDir, opts = {}) {
     stUpsertConv.run(
       id, m.rev, m.updated, m.created, m.title, m.pinned, m.archived, m.trashed, m.drop_cards,
       m.folder, m.has_doc, m.doc_name, m.asset, m.system_text, m.pins_json,
-      m.msg_count, m.branch_count, m.model_id, m.snippet, JSON.stringify(d)
+      m.msg_count, m.branch_count, m.wiki_pages, m.model_id, m.snippet, JSON.stringify(d)
     );
   }
 

@@ -173,7 +173,7 @@
       return json(prefs());
     }
     if (p[1] === 'chat' && p[2] === 'tool' && method === 'POST') { const b = JSON.parse(init.body), r = toolWait.get(b.id); toolWait.delete(b.id); if (!r) return json({ error: 'No tool call is waiting for that result.' }, 404); r(b.error ? { error: b.error } : { parts: b.parts }); return json({ ok: true }); }
-    if (p[1] === 'tools') return json({ tools: [{ name: 'list_sources', description: 'Read saved web references.', schema: {type:'object',properties:{reply:{type:'string'}}} }, { name: 'suggest_card', description: 'Suggest one flashcard (fake).', schema: { type: 'object', properties: { front: {}, back: {} } } }], maxCalls: 30, maxCards: 10 });
+    if (p[1] === 'tools') return json({ tools: [{ name: 'list_sources', description: 'Read saved web references.', schema: {type:'object',properties:{reply:{type:'string'}}} }, { name: 'suggest_card', description: 'Suggest one flashcard (fake).', schema: { type: 'object', properties: { front: {}, back: {} } } }, { name: 'wiki_write_page', description: 'Create or update a Wiki page (fake).', schema: { type: 'object', properties: { slug: {}, title: {}, kind: {}, content: {} } } }], maxCalls: 30, maxCards: 10, maxWikiWrites: 25 });
     if (p[1] === 'chat' && p[2] === 'stop' && method === 'POST') { const c = runs.get(JSON.parse(init.body).chat); if (c) c.abort(); return json({ ok: true }); }
     if (p[1] === 'chat' && p[2] === 'run') return json({ error: 'Not found' }, 404);   // reconnecting isn't faked (test_runs.py covers the real server)
     if (p[1] === 'chat' && method === 'POST') {
@@ -209,6 +209,7 @@
               if (m.role === 'assistant' && m.model && !m.pending && Number(m.ts || 0) >= lastTs) { lastTs = Number(m.ts || 0); lastModel = String(m.model); }
             }
             const branchCount = Object.values(threadsObj).filter((t) => t && t.parent && !t.alt && !t.hidden).length;
+            const wikiPages = (c && c.wiki && c.wiki.pages && typeof c.wiki.pages === 'object') ? Object.keys(c.wiki.pages).length : 0;
             const model = (Array.isArray(c && c.llm) && c.llm[0] && typeof c.llm[0] === 'string') ? c.llm[0] : lastModel;
             const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
             const titleN = norm(c && c.title);
@@ -226,11 +227,11 @@
               const dup = !!titleN && (uN === titleN || (uN.length <= titleN.length + 6 && titleN.startsWith(uN)));
               snippet = !dup ? u : (firstAsst ? cleanSnip(firstAsst.content) : '');
             } else if (firstAsst) snippet = cleanSnip(firstAsst.content);
-            return { msgCount, branchCount, model, snippet };
+            return { msgCount, branchCount, wikiPages, model, snippet };
           };
           return json(rows.map(({ id: i, data: c }) => {
             const st = statsOf(c);
-            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })), msgCount: st.msgCount, branchCount: st.branchCount, model: st.model, snippet: st.snippet } };
+            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })), msgCount: st.msgCount, branchCount: st.branchCount, wikiPages: st.wikiPages, model: st.model, snippet: st.snippet } };
           }));
         }
         return json(rows);
