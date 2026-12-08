@@ -531,7 +531,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 #branchWrap{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
 .help{font-size:12.5px;color:var(--muted);line-height:1.5;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:18px}
 .help b{font-weight:600;color:var(--ink)}
-.backchip{display:none;flex:0 1 auto;align-items:center;min-width:0;max-width:260px;background:var(--panel);border:1px solid var(--line2);border-radius:999px;margin-left:2px}
+.backchip{display:none;flex:0 0 auto;align-items:center;min-width:0;max-width:min(260px,42vw);background:var(--panel);border:1px solid var(--line2);border-radius:999px;margin-left:2px}
 .backchip.show{display:flex}
 .backchip .bgo{display:flex;align-items:center;gap:6px;padding:3px 4px 3px 10px;font-size:12.5px;color:var(--ink);min-width:0}
 .backchip .bgo .bt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

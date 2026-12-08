@@ -189,6 +189,7 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 | `MAX_SEARCHES` | `5` | Searches per reply (API path) |
 | `MAX_TOOL_CALLS` | `30` | Document tool calls (search, read, view) per reply |
 | `MAX_CARD_CALLS` | `10` | Flashcards the model may suggest (`suggest_card`) per reply |
+| `MAX_WIKI_WRITES` | `25` | Wiki edit tool calls per Wiki editor turn |
 | `RUN_DETACH_MS` | `600000` (10 min) | How long a reply keeps going with no page watching before it's stopped and offers **Continue** |
 | `LAYOUT_DAYS` | `90` | A device's saved layout for a conversation is forgotten after this many days unused |
 | `PORT` | `8787` | Port to listen on |

@@ -237,7 +237,7 @@ export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
   const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name, isWikiWrite = (name) => WIKI_WRITE_NAMES.has(name);
   const withBudget = (name, r) => {
     const left = isCard(name) ? 99 : isWikiWrite(name) ? MAX_WIKI_WRITES - s.wikiWrites : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
-    if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} ${isWikiWrite(name) ? 'wiki edit' : 'reading tool'} call${left > 1 ? 's' : ''} left for this answer.)` : '(That was the last tool call for this answer: summarize what you updated now.)' }] };
+    if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} ${isWikiWrite(name) ? 'wiki edit' : 'reading tool'} call${left > 1 ? 's' : ''} left for this answer.)` : (isWikiWrite(name) ? '(That was the last wiki edit call for this answer: summarize what you updated now.)' : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)') }] };
     return r;
   };
   s.call = async (name, input) => {

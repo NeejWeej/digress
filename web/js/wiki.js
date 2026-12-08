@@ -234,12 +234,16 @@ export function createWiki() {
     );
   }
 
+  function htmlToText(html) {
+    const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    doc.querySelectorAll('script,style').forEach((n) => n.remove());
+    return (doc.body ? doc.body.textContent || '' : '').replace(/\s+/g, ' ').trim();
+  }
+
   function wikiPageSnap(pageId, c = state.conv) {
     const p = c && c.wiki && c.wiki.pages && c.wiki.pages[pageId];
     if (!p) return '';
-    const raw = p.kind === 'html'
-      ? String(p.content || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-      : String(p.content || '');
+    const raw = p.kind === 'html' ? htmlToText(p.content) : String(p.content || '');
     return raw.length > SNAP_MAX ? raw.slice(0, SNAP_MAX) + '\n…' : raw;
   }
 
@@ -1120,9 +1124,7 @@ export function createWiki() {
     if (!q) return [];
     const out = [];
     for (const p of wikiPagesList(c)) {
-      const txt = p.kind === 'html'
-        ? String(p.content || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-        : plain(p.content || '');
+      const txt = p.kind === 'html' ? htmlToText(p.content) : plain(p.content || '');
       const low = txt.toLowerCase();
       let pos = 0, hits = 0;
       while ((pos = low.indexOf(q, pos)) >= 0 && hits < 4) {

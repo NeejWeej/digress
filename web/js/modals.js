@@ -682,7 +682,9 @@ function convMarkdown(c){
     for(const p of wPages){
       out.push(`### ${p.title||p.id}`,'');
       if(p.kind==='html'){
-        const txt=String(p.content||'').replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+        const d=new DOMParser().parseFromString(String(p.content||''),'text/html');
+        d.querySelectorAll('script,style').forEach(n=>n.remove());
+        const txt=(d.body?d.body.textContent||'':'').replace(/\s+/g,' ').trim();
         out.push('*(Interactive HTML Wiki page)*','',txt,'');
       }else if(p.content){
         out.push(String(p.content).trim(),'');
