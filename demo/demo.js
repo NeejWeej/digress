@@ -542,6 +542,7 @@
       return activeKey ? chatGemini({ ...b, messages: msgs }) : chatDemo(b);
     }
     if (p[0] === 'fetch-doc') return json({ error: 'The browser demo can’t fetch web links (CORS). Upload a PDF, Markdown or text file, or paste text instead.' }, 502);
+    if (p[0] === 'fetch-x') return json({ error: 'The browser demo can’t fetch posts from X (CORS). Run your own Digress server to clip links from mobile.' }, 502);
     if (p[0] === 'layout') {
       const k = 'layout/' + p[1], d = (await kv.get(k)) || { devices: {} };
       if (method === 'GET') return json(d);

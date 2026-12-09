@@ -20,6 +20,7 @@
 //   POST /api/chat/tool                {chat, id, parts|error}: the page's answer to a tool call it was sent ({tool})
 //   * /api/mcp/:token                  Claude Code calling those tools, for one reply (doctools.mjs)
 //   POST /api/fetch-doc                {url} -> a document from a link, fetched strictly (fetchdoc.mjs)
+//   POST /api/fetch-x                  {url} -> an X/Twitter thread upward from a status link (xclip.mjs)
 //   GET  /api/search?q=&scope=&cid=&tid=&folder=&limit=   {results}: FTS5 search (db.mjs), ranked by web/js/searchrank.js,
 //                                      as the page's own search is (tests/search_parity.mjs keeps them agreeing)
 //   GET  /api/doc-pages/:id?from=&to=  {total, pages}: reassembled indexed document pages (db.mjs)
@@ -42,6 +43,7 @@ import * as chatgpt from './chatgpt.mjs';
 import * as gemini from './gemini.mjs';
 import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
+import { fetchXThread } from './xclip.mjs';
 import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImage, sourcesLine } from './content.mjs';
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
@@ -941,6 +943,21 @@ async function handleFetchDoc(req, res) {
   }
 }
 
+async function handleFetchX(req, res) {
+  const p = await readJson(req);
+  if (!p || typeof p.url !== 'string' || p.url.length > 4000) return fail(res, 400, 'An X/Twitter link is required.');
+  const ctrl = new AbortController();
+  req.on('close', () => { if (!res.writableFinished) ctrl.abort(); });
+  try {
+    const out = await fetchXThread(p.url, { signal: ctrl.signal, testBase: process.env.XCLIP_TEST_BASE || '' });
+    return send(res, 200, out);
+  } catch (e) {
+    if (ctrl.signal.aborted) return res.destroy();
+    if (!e.status) { console.error('fetch-x:', e); return fail(res, 502, 'Could not fetch that post from X.'); }
+    return fail(res, e.status, e.message);
+  }
+}
+
 // ---- who may talk to this server ----------------------------------------------
 // The server has no login: anything that can reach it can read and change every conversation.
 // Listening on 127.0.0.1 keeps other machines out, but not web pages open in your own browser.
@@ -1242,6 +1259,7 @@ async function fetchClaudeLimits() {
   }
   if (parts[1] === 'mcp' && parts.length === 3) return handleMcp(parts[2], req, res, readJson);   // Claude Code calling the document tools
   if (parts[1] === 'fetch-doc' && req.method === 'POST' && parts.length === 2) return handleFetchDoc(req, res);
+  if (parts[1] === 'fetch-x' && req.method === 'POST' && parts.length === 2) return handleFetchX(req, res);
 
   if (parts[1] === 'search' && req.method === 'GET' && parts.length === 2) {
     const q = url.searchParams.get('q') || '';

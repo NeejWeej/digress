@@ -21,6 +21,7 @@ import { createRenderer } from './render.js';
 import { createCards } from './cards.js';
 import { regionRef, imageBlob, imageURL, clearImgMemo, storeImages, lightbox, setSnip, regionText, initMediaListeners } from './media.js';
 import { createDoc } from './doc.js';
+import { createShareTarget, parseSharedQuery, stripSharedQuery } from './share-target.js';
 import { createPanes } from './panes.js';
 import { togglePaneMenu, closePaneMenu } from './panemenu.js';
 import { createCanvas } from './canvas.js';
@@ -326,8 +327,9 @@ const {
   sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
-  docBoxText, docImageRec, ingestClip,
+  docBoxText, docImageRec, ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob,
 } = DOC_MOD;
+const { openShareClip, closeShareClip } = createShareTarget();
 
 /* ---------- search (web/js/search.js) ---------- */
 const {
@@ -1530,6 +1532,7 @@ function closeTopmost(){
   const fo=document.querySelector('.dg-over,.wg-over');if(fo&&fo.__close){fo.__close();return true}
   if($('#modal').classList.contains('show')){closeModal();return true}
   if($('#limitsModal').classList.contains('show')){closeLimits();return true}
+  if($('#shareClipModal').classList.contains('show')){closeShareClip();return true}
   if($('#docModal').classList.contains('show')){closeDocModal();return true}
   if($('#pal').classList.contains('show')){closePalette();return true}
   if($('#brPal').classList.contains('show')){closeBranchesPop();return true}
@@ -1938,6 +1941,7 @@ Object.assign(app, {
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
   openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport,
+  ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
   setConvFlag, openPinnedBranch, unpinRemoteBranch,
@@ -1974,6 +1978,8 @@ if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(locati
   navigator.serviceWorker.addEventListener('controllerchange',notifyUpdate);
   navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)notifyUpdate()}).catch(e=>console.warn('offline support unavailable',e));
 }
+const pendingShare = parseSharedQuery(location.search);
+if (pendingShare) stripSharedQuery();
 io.ready=initConnectors().catch(e=>{console.warn('connector setup failed',e);noServer()});
 io.ready.then(async()=>{
   try{
@@ -1985,6 +1991,7 @@ io.ready.then(async()=>{
     await maybeOpenLatest(prefetched);
     await cardsP;
     guardBack();
+    if(pendingShare)openShareClip(pendingShare);
   }finally{window.__booted=true}
 });
 async function maybeOpenLatest(prefetched){
