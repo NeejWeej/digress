@@ -26,6 +26,7 @@ function test(name, fn) {
 const UNDOCUMENTED = {
   DEV: "npm run dev's live reload; documented in docs/development.md",
   DOC_FETCH_TEST_ALLOW: 'lets tests fetch from a local fake; not for users',
+  XCLIP_TEST_BASE: 'points the X thread fetcher at a local test fake; not for users',
   CHATGPT_API_BASE: 'points the ChatGPT provider at a test fake',
   CHATGPT_AUTH_BASE: 'points the ChatGPT sign-in at a test fake',
   GEMINI_WAIT_MS: 'timing knob the tests shorten',

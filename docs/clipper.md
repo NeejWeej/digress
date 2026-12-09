@@ -32,3 +32,11 @@ In **Settings**, click **Detect open tab** or **Test** to connect to your Digres
 - **New document conversation**,
 
 plus whether to focus the Digress tab or clip silently in the background. Use ↑/↓ to reorder rules—first matching rule wins; everything else uses the default fallback rule.
+
+## Clipping on Android (installed PWA)
+
+When Digress is installed to your Android home screen from Chrome (over HTTPS, e.g. Tailscale Serve), **Digress** appears directly in Android’s native **Share** menu—no extra app or browser extension needed.
+
+- **X / Twitter threads:** Scroll to the tweet where you want to stop, tap **Share → Digress**, and Digress opens an in-app Share Sheet while fetching that tweet and everything above it in the thread (plus quoted tweets and up to 4 images, with no X login required). By default it pre-selects **Thread up to here → Branch → Twitter clippings**; you can switch to **Just this tweet**, pick another conversation or existing branch, or expand **More options** to set a branch title, add a starting question, or remember a destination for that site on your phone.
+- **Articles, PDFs, and plain text:** Sharing any web link defaults to **New document** (with a one-tap toggle to clip it as a **Branch** into any conversation instead). Sharing highlighted text with no URL clips it immediately as a branch.
+- **Refreshing the Share menu:** If Digress was already installed before this update, uninstall the home-screen shortcut and tap **Install app** in Chrome again to register the Share target right away (your conversations live on the server, so nothing is lost).

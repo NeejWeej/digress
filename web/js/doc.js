@@ -1921,6 +1921,18 @@ window.addEventListener('message',async e=>{
 });
 
 
+async function openPdfFromBlob(blob,name,source){
+  const nm=String(name||'Document').trim()||'Document';
+  const c=newConv();c.title=nm;c.autoTitle=nm;c.doc={kind:'pdf',name:nm};
+  if(source)c.doc.source=source;
+  c.ui.open=['doc','main'];
+  const stored=await storeDocFile(c,'pdf',blob,null);
+  cacheDocBlob(c.id,await blob.arrayBuffer());
+  setConv(c);state.dirty=true;await flushNow();
+  toast(`Opened “${trunc(nm,40)}”`);
+  if(!stored)toast('The document couldn’t be stored here, so you’ll need to attach it again after a reload.');
+  return {convId:c.id,convTitle:c.title};
+}
   return {
     DOC_STARTERS, get docState() { return docState; }, set docState(v) { docState = v; },
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
@@ -1930,6 +1942,6 @@ window.addEventListener('message',async e=>{
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
-    docBoxText, docImageRec, ingestClip,
+    docBoxText, docImageRec, ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob,
   };
 }

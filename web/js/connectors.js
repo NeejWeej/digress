@@ -313,13 +313,17 @@ export function serverFiles(config = {}) {
     kind: 'server',
     canUpload: true,
     canLoadArticleImages: config.remoteImages !== false,
-    fromLink: async (url, confirm) => {
-      const r = await fetch('api/fetch-doc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, confirm: confirm || [] }) });
+    fromLink: async (url, confirm, signal) => {
+      const r = await fetch('api/fetch-doc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, confirm: confirm || [] }), signal });
       if (r.status === 409) { const j = await r.json(); throw { message: j.error, warnings: j.warnings || [], url: j.url }; }
       await okOrThrow(r);
       const dec = (h) => { try { return decodeURIComponent(r.headers.get(h) || ''); } catch (e) { return ''; } };
       const k = r.headers.get('x-doc-kind');
       return { blob: await r.blob(), kind: k === 'pdf' ? 'pdf' : k === 'html' ? 'html' : 'text', name: dec('x-doc-name'), url: dec('x-doc-url') };
+    },
+    fetchX: async (url, signal) => {
+      const r = await fetch('api/fetch-x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }), signal });
+      return (await okOrThrow(r)).json();
     },
     fetchImage: async (url, confirm) => {
       const r = await fetch('api/fetch-doc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, confirm: confirm || [], image: true }) });

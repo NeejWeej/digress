@@ -263,11 +263,31 @@
       const f = JSON.parse(v);
       return new Response(unb64(f.data), { headers: { 'content-type': f.type } });
     }
-    if (p[1] === 'fetch-doc') {   // images only, from window.fakeImages ({url: base64 PNG}); opening documents from links isn't faked here (see test_server.py)
+    if (p[1] === 'fetch-doc') {   // images from window.fakeImages ({url: base64 PNG}); optional links from window.fakeLinks ({url: {kind, name, body, type, url, warnings}})
       const b = JSON.parse(init.body || '{}'), img = b.image && window.fakeImages && window.fakeImages[b.url];
       (window.__fetchedImages = window.__fetchedImages || []).push(b.url);
       if (img) return new Response(unb64(img), { headers: { 'content-type': 'image/png' } });
+      const lnk = !b.image && window.fakeLinks && window.fakeLinks[b.url];
+      if (lnk) {
+        const confirmed = new Set(Array.isArray(b.confirm) ? b.confirm : []);
+        const pending = (lnk.warnings || []).filter((w) => !confirmed.has(w.code));
+        if (pending.length) return json({ error: lnk.warnMessage || 'This link needs your OK first.', warnings: pending, url: lnk.url || b.url }, 409);
+        const bytes = lnk.base64 ? unb64(lnk.base64) : String(lnk.body || '');
+        return new Response(bytes, { headers: {
+          'content-type': lnk.type || 'text/plain; charset=utf-8',
+          'x-doc-kind': lnk.kind || 'text',
+          'x-doc-name': encodeURIComponent(lnk.name || 'Link'),
+          'x-doc-url': encodeURIComponent(lnk.url || b.url),
+        } });
+      }
       return json({ error: 'Opening links isn’t faked in the UI tests (see test_server.py).' }, 502);
+    }
+    if (p[1] === 'fetch-x') {
+      const b = JSON.parse(init.body || '{}');
+      const entry = window.fakeXClips && window.fakeXClips[b.url];
+      if (entry && entry.error) return json({ error: entry.error }, entry.status || 502);
+      if (entry) return json(entry);
+      return json({ error: 'X clip isn’t faked for this URL in the UI tests.' }, 502);
     }
     return json({ error: 'Not found' }, 404);
   };
