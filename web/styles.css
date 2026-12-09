@@ -666,7 +666,6 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .pane>.ph>.ph-win .ib{width:26px;height:26px}
 .pane>.ph>.ph-win .pclose:hover{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
 @container (max-width:475px){.pane>.ph>.ph-act{order:4;flex-basis:100%}.pane>.ph>.ph-act .pjump{margin-right:auto}.pane>.ph>.ph-win{margin-left:auto;border-left:0;padding-left:0}}
-@container (max-width:500px){.pane.hasprev>.ph>.ph-act{order:4;flex-basis:100%}.pane.hasprev>.ph>.ph-act .pjump{margin-right:auto}.pane.hasprev>.ph>.ph-win{margin-left:auto;border-left:0;padding-left:0}}
 @container (max-width:560px){.docpane>.ph>.ph-act{order:4;flex-basis:100%}.docpane>.ph>.ph-win{margin-left:auto;border-left:0;padding-left:0}}   /* the document's tools are wider (snip, fit) */
 .ph-more{position:relative;display:inline-flex}
 .ph:has(.pmenu.open){z-index:20}   /* over the pane's body and its floating buttons */
@@ -1047,8 +1046,8 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 
 .jumpw{position:relative;height:0;z-index:6}
 /* per-pane zoom, in each pane's header (so it never covers the text or the page) */
-.pjump{display:flex;align-items:center;gap:0;margin-right:2px}
-.pjump .ib{width:24px;height:24px;color:var(--faint)}.pjump .ib:hover{color:var(--ink)}
+.pjump{display:flex;align-items:center;gap:0;margin-right:1px}
+.pjump .ib{width:22px;height:24px;color:var(--faint)}.pjump .ib:hover{color:var(--ink)}
 .pjump .jp{display:none;color:var(--c)}
 .pane.hasprev .pjump .jp{display:inline-flex}
 .pane:not(.scrolled) .pjump .jt,.pane:not(.away) .pjump .jl,.pane:not(.away) .pjump .je{opacity:.3;pointer-events:none}
