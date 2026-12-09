@@ -79,7 +79,8 @@
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return realFetch(input, init);
     const method = (init.method || 'GET').toUpperCase();
     const p = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
-    if (p[1] === 'health') { const ok = !!(await waitForModel()); return json({ app: 'digress', sharing: window.fakeSharing, llm: ok, provider: 'fake', providers: ok ? ['fake'] : [], web: true, tools: !!window.fakeTools, why: 'No fake model in this test.' }); }
+    const maxUpload = () => (Number.isFinite(window.fakeMaxUploadBytes) && window.fakeMaxUploadBytes > 0 ? window.fakeMaxUploadBytes : 50 * 1024 * 1024);
+    if (p[1] === 'health') { const ok = !!(await waitForModel()); return json({ app: 'digress', sharing: window.fakeSharing, maxUploadBytes: maxUpload(), llm: ok, provider: 'fake', providers: ok ? ['fake'] : [], web: true, tools: !!window.fakeTools, why: 'No fake model in this test.' }); }
     if (p[1] === 'share') {
       if (!window.fakeSharing?.publish) return json({error:'Hosted sharing is disabled.'}, 503);
       const receipts = JSON.parse(localStorage.getItem('fakesrv:shares') || '{}');
@@ -251,9 +252,11 @@
     }
     if (p[1] === 'files') {
       if (method === 'POST') {
+        const bytes = await readBody(init.body);
+        if (bytes.byteLength > maxUpload()) return json({ error: 'That is too large.' }, 413);
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
         const type = url.searchParams.get('type') || 'application/octet-stream';
-        localStorage.setItem(KEY + 'file/' + id, JSON.stringify({ type, data: b64(await readBody(init.body)) }));
+        localStorage.setItem(KEY + 'file/' + id, JSON.stringify({ type, data: b64(bytes) }));
         (window.__uploads = window.__uploads || []).push(type);
         return json({ id });
       }

@@ -4,6 +4,7 @@
 // conversation/branch or create a new one, add an optional note, and remember per-site defaults on this device.
 
 import { state, io, app, $ } from './state.js';
+import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
 import { trunc } from './text.js';
 
 const RULES_KEY = 'digress:clip-rules';
@@ -480,8 +481,9 @@ export function createShareTarget() {
       }
       const d = await io.files.fromLink(curShared.url, confirmCodes || [], sig);
       if (sig.aborted) return;
-      if (d.blob.size > 20 * 1024 * 1024) {
-        throw new Error('That file is over 20 MB, the most this page can store.');
+      const maxUpload = uploadLimitBytes(io.files);
+      if (d.blob.size > maxUpload) {
+        throw new Error(`That file is over the ${uploadLimitLabel(maxUpload)} upload limit.`);
       }
       const source = d.url || curShared.url;
       let fallbackName = curShared.title || d.name || '';

@@ -57,9 +57,23 @@ export function noLlm(why) {
   };
 }
 
+export const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+export function uploadLimitBytes(files) {
+  const n = files && files.maxUploadBytes;
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_UPLOAD_BYTES;
+}
+
+export function uploadLimitLabel(bytes = DEFAULT_MAX_UPLOAD_BYTES) {
+  if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  const mb = bytes / (1024 * 1024);
+  return (Number.isInteger(mb) ? String(mb) : mb.toFixed(1).replace(/\.0$/, '')) + ' MB';
+}
+
 export const noFiles = {
   kind: 'none',
   canUpload: false,
+  maxUploadBytes: DEFAULT_MAX_UPLOAD_BYTES,
   upload: async () => { throw { code: 'unavailable' }; },
   fetch: async () => { throw new Error("This document's file isn't available here."); },
   remove: async () => {},
@@ -314,6 +328,7 @@ export function serverFiles(config = {}) {
     kind: 'server',
     canUpload: true,
     canLoadArticleImages: config.remoteImages !== false,
+    maxUploadBytes: uploadLimitBytes(config),
     fromLink: async (url, confirm, signal) => {
       const r = await fetch('api/fetch-doc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, confirm: confirm || [] }), signal });
       if (r.status === 409) { const j = await r.json(); throw { message: j.error, warnings: j.warnings || [], url: j.url }; }

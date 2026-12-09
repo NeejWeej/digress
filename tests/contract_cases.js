@@ -24,10 +24,11 @@ globalThis.digressContract = async (opts) => {
   const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   const conv = (extra = {}) => ({ id: ID, title: 'contract ' + sfx, created: 1, updated: 1, msgs: {}, threads: {}, order: { main: [] }, ...extra });
 
-  run('GET health: app digress, llm/provider/providers/web fields', async () => {
+  run('GET health: app digress, llm/provider/providers/web/maxUploadBytes fields', async () => {
     const h = await call('GET', 'health');
     need(h.status === 200 && h.json && h.json.app === 'digress', h.text);
     need(typeof h.json.llm === 'boolean' && typeof h.json.provider === 'string' && Array.isArray(h.json.providers) && typeof h.json.web === 'boolean', h.text);
+    need(typeof h.json.maxUploadBytes === 'number' && h.json.maxUploadBytes > 0, h.text);
   });
   run('GET health: search:true only on the server', async () => {
     // intended (agents/search.md): the server advertises its FTS5 search; the demo and the fake omit it, so the page keeps using client-side MiniSearch
