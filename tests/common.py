@@ -220,6 +220,11 @@ async def frames(pg, n=2):
     await pg.evaluate("n => new Promise(r => { const f = () => --n > 0 ? requestAnimationFrame(f) : r(); requestAnimationFrame(f) })", n)
 
 
+async def widgets_idle(pg, timeout=15000):
+    """Wait until every live interactive widget has finished its queued worker calls."""
+    await asyncio.wait_for(pg.evaluate("() => window.__digress.widgetsIdle()"), timeout=timeout / 1000)
+
+
 async def pane_menu(pg, tid):
     """Open a pane's ⋯ menu (Takeaway, Export, Pin, Delete branch, … live in it) and wait until it is showing.
     `tid` is a thread id ('main', 'doc', a branch id) or a Locator for the pane."""
@@ -267,7 +272,7 @@ async def caught_up(pg, rev, tries=10, must=True):
 
 # what moves while the page animates: the canvas camera, scrolling inside cards and panes, the pane strip, cards and panes
 MOTION = ("[(document.getElementById('world') || {style: {}}).style.transform, "
-          "...[...document.querySelectorAll('#cv .cfull, .pane .pb, #panes')].map(e => [e.scrollTop, e.scrollLeft]), "
+          "...[...document.querySelectorAll('#cv .cfull, .pane .pb, #panes, .mm-view')].map(e => [e.scrollTop, e.scrollLeft]), "
           "...[...document.querySelectorAll('.cnode, .pane')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })]")
 
 

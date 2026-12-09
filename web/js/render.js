@@ -1206,5 +1206,6 @@ export function createRenderer() {
     closeFloatPeek: () => (floatDrawer ? floatDrawer.closeIfPeek() : false),
     floatVisible: () => (floatDrawer ? floatDrawer.isVisible() : false),
     setFloatVisible: (on, openNow) => { if (floatDrawer) floatDrawer.setVisible(on, openNow); },
+    widgetsIdle: () => widgets.idle(),
   };
 }

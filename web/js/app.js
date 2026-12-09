@@ -46,7 +46,7 @@ Object.defineProperties(state, {
   modalOk: { get: () => modalOk, set: (v) => { modalOk = v; }, enumerable: true, configurable: true },
 });
 window.__digressBusy = () => streaming.size > 0; // read by the server's dev live-reload, so it never reloads mid-reply
-window.__digress = { get conv() { return conv; }, get sync() { return (conv && saveJobs.get(conv.id)) || emptySync; }, deleteConv: (id) => deleteConv(id), refresh: () => refreshAll(), get convList() { return convList; }, get keys() { return KEYS; }, get custom() { return CUSTOM; }, skillLink: (u) => skillLink(u), putSkill: (t, o) => putSkill(t, o), get cards() { return CARDS; }, runDocTool: (n, i, t, cid) => runDocTool(n, i, t, cid), get docState() { return state.docState; }, set docState(v) { DOC_MOD.docState = v; }, get docView() { return docView; }, linkPages: (r, o) => linkPages(r, o), renderRich: (el, md, f, o) => renderRich(el, md, f, o), plain, convMarkdown: (c) => convMarkdown(c), ingestClip: (p) => ingestClip(p) };   // for tests and the console
+window.__digress = { get conv() { return conv; }, get sync() { return (conv && saveJobs.get(conv.id)) || emptySync; }, deleteConv: (id) => deleteConv(id), refresh: () => refreshAll(), get convList() { return convList; }, get keys() { return KEYS; }, get custom() { return CUSTOM; }, skillLink: (u) => skillLink(u), putSkill: (t, o) => putSkill(t, o), get cards() { return CARDS; }, runDocTool: (n, i, t, cid) => runDocTool(n, i, t, cid), get docState() { return state.docState; }, set docState(v) { DOC_MOD.docState = v; }, get docView() { return docView; }, linkPages: (r, o) => linkPages(r, o), renderRich: (el, md, f, o) => renderRich(el, md, f, o), plain, convMarkdown: (c) => convMarkdown(c), ingestClip: (p) => ingestClip(p), widgetsIdle: () => widgetsIdle() };   // for tests and the console
 
 /* ---------- connectors: the only code that knows where the app is running ----------
    io.llm    complete({system, messages, model, effort, web, signal, onText, onSearch})
@@ -190,7 +190,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible,
+  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */

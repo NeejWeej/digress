@@ -9,7 +9,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, os, struct, sys, tempfile
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames
+from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames, soon
 from common import CORS
 from test_server import start, req
 
@@ -114,11 +114,10 @@ async def main():
         check('with nothing open, back says how to leave', 'Swipe back again to leave' in toast, toast)
         check('…closes no pane', await panes() == n0, [n0, await panes()])
         check('…and leaves the extra entry off for a moment (so a second back leaves)', not await pg.evaluate('!!(history.state&&history.state.digressBack)'))
-        await pg.wait_for_timeout(2700)
-        check('…then puts it back', await pg.evaluate('!!(history.state&&history.state.digressBack)'))
+        check('…then puts it back', await soon(pg, "() => !!(history.state && history.state.digressBack)", timeout=5000))
 
         # Zen doesn't go full screen, even installed on a touch screen: full screen turns off pinch-zoom on Android
-        await pg.keyboard.press('Control+.'); await pg.wait_for_timeout(300)
+        await pg.keyboard.press('Control+.'); await soon(pg, "() => document.querySelector('#app').classList.contains('zen')")
         check('installed on a touch screen: Zen hides the top bar but doesn’t go full screen', await pg.evaluate("document.querySelector('#app').classList.contains('zen') && !document.fullscreenElement"))
         check('no page errors', not errs, errs[:3])
         await b.close()
