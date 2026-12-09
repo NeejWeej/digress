@@ -460,6 +460,9 @@ def main():
         req(base, 'DELETE', '/api/store/convs/big1')
         h = json.loads(req(base, 'GET', '/api/health')[1])
         check(h['app'] == 'digress' and h['llm'] and h['provider'] == 'claude-code' and h['web'] is True, f'health {h}')
+        check(h.get('maxUploadBytes') == 1 * 1024 * 1024, f'health maxUploadBytes matches MAX_UPLOAD_MB=1: {h}')
+        h_def = json.loads(req(base_h, 'GET', '/api/health')[1])
+        check(h_def.get('maxUploadBytes') == 50 * 1024 * 1024, f'health maxUploadBytes defaults to 50 MB: {h_def}')
         st, text, lines = chat(base, {'system': 'S' * 200000, 'model': 'claude-opus-5-5', 'effort': 'high',
                                       'messages': [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'hello'}, {'role': 'user', 'content': 'and now?'}]})
         check(st == 200 and 'model=claude-opus-5-5 effort=high system=200000 turns=2' in text, 'Claude Code: streams, passes model, effort, a 200k system prompt and history')

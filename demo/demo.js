@@ -13,6 +13,7 @@
   const realFetch = window.fetch.bind(window);
   const API = new URL('api/', document.baseURI).pathname;   // works both at root (workers.dev) and under a path
   const PBKDF2_ITER = 600000;
+  const MAX_UPLOAD = 50 * 1024 * 1024;
   const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
   // ---- the server's own code, run here: server/gemini.mjs (the Gemini API: request, stream, tool loop, errors,
   // models), doctools.mjs (the tools' sessions and their checks) and content.mjs (what a request may contain),
@@ -409,7 +410,7 @@
 
     if (p[0] === 'health') {
       const on = !!activeKey;
-      return json({ app: 'digress', demo: true, sharing: { publish: false }, remoteImages: false, llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
+      return json({ app: 'digress', demo: true, sharing: { publish: false }, remoteImages: false, maxUploadBytes: MAX_UPLOAD, llm: true, provider: on ? 'gemini' : 'demo', providers: on ? ['gemini'] : ['demo'], web: on, tools: on, why: '' });
     }
     if (p[0] === 'share') return json({ error: 'Hosted sharing is disabled.' }, 503);
     if (p[0] === 'models') {
@@ -594,8 +595,10 @@
     }
     if (p[0] === 'files') {
       if (method === 'POST') {
+        const buf = await new Response(init.body).arrayBuffer();
+        if (buf.byteLength > MAX_UPLOAD) return json({ error: 'That is too large.' }, 413);
         const id = randHex(16);
-        await putFile(id, { type: url.searchParams.get('type') || 'application/octet-stream', buf: await new Response(init.body).arrayBuffer(), at: Date.now() });
+        await putFile(id, { type: url.searchParams.get('type') || 'application/octet-stream', buf, at: Date.now() });
         return json({ id });
       }
       if (method === 'DELETE') { await delFile(p[1]); return json({ ok: true }); }

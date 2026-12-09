@@ -3,7 +3,7 @@
 // (through the Claude Code CLI on your subscription, or the Anthropic API with a key).
 // No dependencies; needs Node 22.5 or newer (uses built-in node:sqlite). Configuration comes from the environment or a .env file.
 //
-//   GET  /api/health                   {app:'digress', search:true, llm:bool, provider, providers, web:bool, why}
+//   GET  /api/health                   {app:'digress', search:true, maxUploadBytes, llm:bool, provider, providers, web:bool, why}
 //   POST /api/share                    encrypted snapshot -> {id, expires} (when publishing is configured)
 //   GET  /api/models                   {models:[[id,label]], defaultLabel, default, chosen}
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
@@ -90,7 +90,8 @@ const ENV_KEYS = { anthropic: process.env.ANTHROPIC_API_KEY || '', gemini: proce
 const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'claude-opus-5-5';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS || 16000);
-const MAX_UPLOAD = Number(process.env.MAX_UPLOAD_MB || 50) * 1024 * 1024;
+const rawMaxUploadMb = Number(process.env.MAX_UPLOAD_MB);
+const MAX_UPLOAD = Math.round((Number.isFinite(rawMaxUploadMb) && rawMaxUploadMb > 0 ? rawMaxUploadMb : 50) * 1024 * 1024);
 const MAX_JSON = 8 * 1024 * 1024;
 const MAX_CHAT_JSON = 64 * 1024 * 1024; // a conversation can carry images (snips, pages, screenshots), each up to 5 MB
 const MAX_STORE_JSON = 64 * 1024 * 1024; // a saved conversation and its search index grow with it (~20 KB a clipped branch: 8 MB was ~390 branches)
@@ -1089,7 +1090,7 @@ async function route(req, res) {
 
   if (parts[1] === 'health' && req.method === 'GET') {
     const on = enabled();
-    return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
+    return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, maxUploadBytes: MAX_UPLOAD, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
   }
   if (url.pathname === '/api/share' && req.method === 'POST') {
     if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');

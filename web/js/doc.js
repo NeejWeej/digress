@@ -9,6 +9,7 @@ import {
   docTooLong as docTooLongOf,
 } from './context.js';
 import { normalizePageIndex } from './share.js';
+import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
 import {
   state, app, io, paneEls, $, ic, rid, memoSet,
   color, hiddenNow, branchNum, isCollapsed, resetThreadIdx, newConv, folderSources, defaultSys,
@@ -1314,7 +1315,7 @@ async function storeDocFile(c,kind,blob,text){
   await io.ready;
   if(io.files.canUpload){
     try{const up=await io.files.upload(kind==='pdf'?blob:new Blob([text],{type:'text/markdown'}),kind==='pdf'?'application/pdf':'text/markdown');c.doc.assetId=up.id;delete c.doc.unsaved;return true}
-    catch(e){console.warn('upload failed',e);if(e&&e.code==='too_large')toast('That file is over the 20 MB storage limit.');else if(e&&e.code==='quota_or_state')toast('Document storage is full.')}
+    catch(e){console.warn('upload failed',e);if(e&&e.code==='too_large')toast(`That file is over the ${uploadLimitLabel(uploadLimitBytes(io.files))} upload limit.`);else if(e&&e.code==='quota_or_state')toast('Document storage is full.')}
   }
   if(kind!=='pdf'&&text.length<150000){c.doc.text=text;delete c.doc.unsaved;return true}
   c.doc.unsaved=true;return false;
@@ -1654,7 +1655,8 @@ async function addFilesToFolder(folder,fileList){
   for(let i=0;i<files.length;i++){
     const f=files[i];
     if(isDigressFile(f)){skipped++;continue}
-    if(f.size>20*1024*1024){skipped++;toast(`Skipped “${f.name}” (over 20 MB limit).`);continue}
+    const maxUpload=uploadLimitBytes(io.files);
+    if(f.size>maxUpload){skipped++;toast(`Skipped “${f.name}” (over ${uploadLimitLabel(maxUpload)} limit).`);continue}
     const isPdf=/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name);
     const kind=isPdf?'pdf':'text';
     let name=f.name.replace(/\.[^.]+$/,'')||f.name;
@@ -1713,7 +1715,8 @@ async function startFromDoc(){
     try{
       const d=await io.files.fromLink(link,docLinkOk&&docLinkOk.link===link?docLinkOk.codes:[]);
       kind=d.kind;source=d.url||link;
-      if(d.blob.size>20*1024*1024){msg('That file is over 20 MB, the most this page can store.');$('#docGo').disabled=false;return}
+      const maxUpload=uploadLimitBytes(io.files);
+      if(d.blob.size>maxUpload){msg(`That file is over the ${uploadLimitLabel(maxUpload)} upload limit.`);$('#docGo').disabled=false;return}
       name=$('#docName').value.trim()||d.name||new URL(source).hostname;
       if(kind==='html'){   // a web page: keep just the article, as Markdown (reader view)
         msg('Reading the article…');
@@ -1734,7 +1737,8 @@ async function startFromDoc(){
     }
   }else if(f){
     const isPdf=/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name);kind=isPdf?'pdf':'text';
-    if(f.size>20*1024*1024){msg('That file is over 20 MB, the most this page can store.');return}
+    const maxUpload=uploadLimitBytes(io.files);
+    if(f.size>maxUpload){msg(`That file is over the ${uploadLimitLabel(maxUpload)} upload limit.`);return}
     name=$('#docName').value.trim()||f.name.replace(/\.[^.]+$/,'');
     if(isPdf)blob=f;else text=await f.text();
   }else{kind='text';text=pasted;name=$('#docName').value.trim()||trunc(pasted.split('\n').find(l=>l.trim())||'Pasted text',60).replace(/^#+\s*/,'')}
