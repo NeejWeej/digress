@@ -8,7 +8,7 @@
 Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from common import ROOT, launch_args, goto_app, booted, answered, settle, CORS
+from common import ROOT, OUT, launch_args, goto_app, booted, answered, settle, CORS
 
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -217,6 +217,24 @@ async def main():
         focused_inbox = await pg.evaluate("document.querySelector('#cardsModal .kitem.kfocus')?.dataset.kid")
         active_tab = await pg.evaluate("document.querySelector('#cardsModal .ktabs button.on')?.dataset.ktab")
         check('clicking inbox card hit opens Cards -> Inbox focused on that card', active_tab == 'inbox' and focused_inbox == 'k_inbox', f'{active_tab} / {focused_inbox}')
+
+        # Sidebar Review defaults to the current conversation when it has cards, with All conversations first in the custom picker
+        await pg.locator('#cardsModal [data-kact=close]').click()
+        await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
+        cur_cid = await pg.evaluate("() => __digress.conv.id")
+        await pg.locator('#reviewBtn').click()
+        await pg.locator('#cardsModal.show').wait_for()
+        check('sidebar Review defaults to current conversation when it has cards',
+              await pg.locator('#cardsModal [data-kscope]').input_value() == cur_cid)
+        await pg.locator('#cardsModal [data-ktab=all]').click()
+        await pg.locator('#cardsModal .kscope-btn').click()
+        await pg.locator('#cardsModal .kscope-pop:not([hidden])').wait_for()
+        first_pick = await pg.locator('#cardsModal .kscope-it').first.get_attribute('data-kpick')
+        check('custom conversation picker lists All conversations first', first_pick == 'all', first_pick)
+        await pg.screenshot(path=OUT + '/cards_scope_picker.png')
+        await pg.locator('#cardsModal .kscope-it[data-kpick="all"]').click()
+        check('selecting All conversations in custom picker switches scope to all',
+              await pg.locator('#cardsModal [data-kscope]').input_value() == 'all')
 
         check('no page errors', not errs, errs[:3])
         await b.close()

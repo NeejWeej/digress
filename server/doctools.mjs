@@ -108,7 +108,115 @@ export const FOLDER_TOOLS = [
   },
 ];
 for (const t of FOLDER_TOOLS) t.description += BUDGET;
-export const ALL_TOOLS = [...DOC_TOOLS, ...FOLDER_TOOLS, CARD_TOOL, SOURCE_TOOL];
+
+export const MAX_WIKI_WRITES = Number(env.MAX_WIKI_WRITES || 25);
+export const WIKI_READ_TOOLS = [
+  {
+    name: 'list_branches',
+    description: 'List every thread and branch in this conversation (main thread and all side branches), with each thread’s id, title, parent, anchor passage, total message count, and how many new messages have arrived since the Wiki last folded it in. Use this first to see what has been discussed.',
+    schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'read_branch',
+    description: 'Read messages from any thread or branch in this conversation (pass thread id from list_branches, e.g. "main" or a branch id). Returns each message’s id, role, text, and ready-to-use citation link target (#ref=t/<tid>/m/<mid>). Optionally pass "from" (0-based message index) and "limit" (default 20, max 40).',
+    schema: {
+      type: 'object',
+      properties: {
+        thread: { type: 'string', description: 'Thread id from list_branches (e.g. "main" or a branch id).' },
+        from: { type: 'integer', minimum: 0, description: '0-based starting message index (optional).' },
+        limit: { type: 'integer', minimum: 1, maximum: 40, description: 'Max messages to return (optional, default 20).' },
+      },
+      required: ['thread'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'search_conversation',
+    description: 'Search across all threads, branches, takeaways, and any attached document in this conversation. Give 1 to 6 queries in one call. Returns matching passages with thread ids, message ids, and ready-to-use #ref= citation links.',
+    schema: {
+      type: 'object',
+      properties: {
+        queries: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 6, description: 'Words or short phrases to search for.' },
+      },
+      required: ['queries'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'wiki_list_pages',
+    description: 'List all pages currently in this conversation’s Wiki (id/slug, title, kind: "md" or "html", character length, updated time).',
+    schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'wiki_read_page',
+    description: 'Read the full source content of one Wiki page by its id/slug.',
+    schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Page id/slug from wiki_list_pages.' } },
+      required: ['id'], additionalProperties: false,
+    },
+  },
+];
+for (const t of WIKI_READ_TOOLS) t.description += BUDGET;
+
+export const WIKI_WRITE_TOOLS = [
+  {
+    name: 'wiki_write_page',
+    description: 'Create a new Wiki page or replace an existing page’s full content. Choose kind="md" for crisp Markdown reference pages (with LaTeX, Mermaid, interactive ```widget blocks, #wiki/<slug> page links, and #ref=t/<tid>/m/<mid> source citations) or kind="html" for bespoke visual/interactive HTML+CSS+JS pages (must use only Digress semantic CSS variables, never hardcoded hex/rgb colors). Use short lowercase kebab-case slugs for id (e.g. "overview", "leader-election").',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Short lowercase slug (letters, digits, hyphens), e.g. "overview" or "figure-8".' },
+        title: { type: 'string', description: 'Human-readable tab title, e.g. "Overview" or "Leader Election".' },
+        kind: { type: 'string', enum: ['md', 'html'], description: '"md" for Markdown page, "html" for sandboxed interactive HTML page.' },
+        content: { type: 'string', description: 'Complete Markdown or HTML source for the page.' },
+      },
+      required: ['id', 'title', 'kind', 'content'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'wiki_patch_page',
+    description: 'Make a targeted find-and-replace edit to an existing Wiki page without rewriting the whole page. old_text must match an exact substring in the page.',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Existing page id/slug.' },
+        old_text: { type: 'string', description: 'Exact text currently in the page to replace.' },
+        new_text: { type: 'string', description: 'Replacement text.' },
+        title: { type: 'string', description: 'Optional updated page title.' },
+      },
+      required: ['id', 'old_text', 'new_text'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'wiki_delete_page',
+    description: 'Delete a page from this conversation’s Wiki by its id/slug.',
+    schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Page id/slug to remove.' } },
+      required: ['id'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'wiki_reorder_pages',
+    description: 'Set the tab order of pages in this conversation’s Wiki.',
+    schema: {
+      type: 'object',
+      properties: { order: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Ordered list of page ids/slugs.' } },
+      required: ['order'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'wiki_resolve_branch',
+    description: 'Mark a Wiki-originated branch as resolved/absorbed once its insight has been folded into the Wiki (removes its inline margin highlight while keeping the branch in history so you can still link to it).',
+    schema: {
+      type: 'object',
+      properties: { thread: { type: 'string', description: 'Thread id of the resolved branch.' } },
+      required: ['thread'], additionalProperties: false,
+    },
+  },
+];
+const WIKI_WRITE_NAMES = new Set(WIKI_WRITE_TOOLS.map((t) => t.name));
+export const WIKI_TOOLS = [...WIKI_READ_TOOLS, ...WIKI_WRITE_TOOLS];
+export const ALL_TOOLS = [...DOC_TOOLS, ...FOLDER_TOOLS, ...WIKI_TOOLS, CARD_TOOL, SOURCE_TOOL];
 // what the page asked for: true (older pages) is the document tools; a list names them; anything else, none
 export function pickTools(want) {
   if (want === true) return DOC_TOOLS;
@@ -125,17 +233,18 @@ const failed = (text) => ({ error: true, parts: [{ type: 'text', text }] });
 // tools: the ones this reply offers (pickTools); none, no session.
 export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
   if (typeof chatId !== 'string' || !/^[a-f0-9]{32}$/.test(chatId) || byChat.has(chatId) || !tools.length) return null;
-  const s = { chatId, token: randHex(24), calls: 0, cards: 0, tools, pending: new Map(), closed: false, out: null };
-  const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name;
+  const s = { chatId, token: randHex(24), calls: 0, cards: 0, wikiWrites: 0, tools, pending: new Map(), closed: false, out: null };
+  const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name, isWikiWrite = (name) => WIKI_WRITE_NAMES.has(name);
   const withBudget = (name, r) => {
-    const left = isCard(name) ? 99 : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
-    if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} reading tool call${left > 1 ? 's' : ''} left for this answer.)` : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)' }] };
+    const left = isCard(name) ? 99 : isWikiWrite(name) ? MAX_WIKI_WRITES - s.wikiWrites : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
+    if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} ${isWikiWrite(name) ? 'wiki edit' : 'reading tool'} call${left > 1 ? 's' : ''} left for this answer.)` : (isWikiWrite(name) ? '(That was the last wiki edit call for this answer: summarize what you updated now.)' : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)') }] };
     return r;
   };
   s.call = async (name, input) => {
     if (s.closed) return failed('The reader stopped this reply.');
     if (!NAMES.has(name)) return failed(`There is no tool called "${name}". The tools are: ${[...NAMES].join(', ')}.`);
     if (isCard(name)) { if (++s.cards > MAX_CARD_CALLS) return failed(`That is the limit of ${MAX_CARD_CALLS} suggested cards for one answer.`); }
+    else if (isWikiWrite(name)) { if (++s.wikiWrites > MAX_WIKI_WRITES) return failed(`That is the limit of ${MAX_WIKI_WRITES} wiki edit calls for one answer.`); }
     else if (++s.calls > MAX_TOOL_CALLS) return failed(`That is the limit of ${MAX_TOOL_CALLS} reading tool calls for one answer. Answer now with what you have, and say plainly which evidence you could not retrieve.`);
     if (!s.out) return failed('The tools are not connected for this reply.');
     const id = randHex(8);

@@ -1,6 +1,6 @@
 // Canvas view: infinite pan/zoom board, card layout, edge wires, docking/snapping, and saved views.
 import { esc, trunc, plain, mathPlain } from './text.js';
-import { isDocBranch } from './context.js';
+import { isDocBranch, isWikiBranch } from './context.js';
 import {
   state, app, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
   T, takeawaySource, color, children, branchesOn, hiddenNow, branchNum, isCollapsed,
@@ -37,6 +37,8 @@ export function createCanvas() {
   const joinable = (...a) => app.joinable(...a);
   const msgKey = (...a) => app.msgKey(...a);
   const openDocPane = (...a) => app.openDocPane(...a);
+  const openWikiPane = (...a) => app.openWikiPane(...a);
+  const revealWikiAnchor = (...a) => app.revealWikiAnchor(...a);
   const openReplyMenu = (...a) => app.openReplyMenu(...a);
   const openThread = (...a) => app.openThread(...a);
   const openUsage = (...a) => app.openUsage(...a);
@@ -286,7 +288,8 @@ function renderCanvas(){
     if(cq&&t.alt){   // another version or a moved-out part: say which, where it starts, and offer to use it or move it back, as the pane does
       cq.classList.add('cqw','cqv');cq.title=joinable(t)?'Show the message this came after, in the card it came from':'Show the version it\'s an alternative to, in the card it came from';
       cq.innerHTML=altLine(t,40,false)}
-    else if(cq&&t.anchorText){cq.textContent=mathPlain(t.anchorText);cq.title='Jump to this passage in the card it came from'}
+    else if(cq&&t.anchorText){cq.textContent=mathPlain(t.anchorText);cq.title=isWikiBranch(t)?'Open this passage in Wiki':'Jump to this passage in the card it came from'}
+    else if(cq&&isWikiBranch(t)){const pg=t.anchorWikiPage&&state.conv.wiki&&state.conv.wiki.pages&&state.conv.wiki.pages[t.anchorWikiPage];cq.textContent='Wiki'+(pg?' · '+pg.title:'');cq.classList.add('cqw');cq.title='Open this page in Wiki'}
     else if(cq){cq.textContent='The whole reply';cq.classList.add('cqw');cq.title='Jump to the reply this branch is about, in the card it came from'}
     if(exp){
       const full=document.createElement('div');full.className='cfull';
@@ -586,11 +589,11 @@ function keyClose(tid){
   const ui=state.conv.ui,toSlot=ui.swap===tid&&tid!=='slot'&&!isCollapsed(tid);
   if(ui.open.length<2&&!toSlot){toast('At least one pane stays open');return}
   const before={open:[...ui.open],collapsed:[...ui.collapsed],swap:ui.swap,sizes:{...(ui.sizes||{})},focusPrev:ui.focusPrev?{tid:ui.focusPrev.tid,collapsed:[...ui.focusPrev.collapsed]}:null},i=ui.open.indexOf(tid),next=toSlot?'slot':(ui.open[i+1]||ui.open[i-1]);
-  const name=tid==='doc'?'the document':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(T(tid).title||'branch',40)}”`;
+  const name=tid==='doc'?'the document':tid==='wiki'?'the Wiki':tid==='wiki-chat'?'the Wiki editor':tid==='slot'?'the swap slot':tid==='main'?'the main thread':`“${trunc(T(tid).title||'branch',40)}”`;
   closeThread(tid,{quiet:true});lastPane={cid:state.conv.id,tid:next};markCur();
   const c0=state.conv;
   toast(`Closed ${name}.`,{label:'Undo',fn:()=>{if(state.conv!==c0)return;const u=state.conv.ui;
-    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
+    u.open=before.open.filter(x=>x==='doc'?!!state.conv.doc:x==='wiki'||x==='wiki-chat'||x==='slot'?true:!!T(x));u.collapsed=before.collapsed.filter(x=>u.open.includes(x));
     u.sizes={...before.sizes};
     if(before.swap&&u.open.includes(before.swap))u.swap=before.swap;else delete u.swap;
     if(before.focusPrev&&u.open.includes(before.focusPrev.tid))u.focusPrev={tid:before.focusPrev.tid,collapsed:before.focusPrev.collapsed.filter(x=>u.open.includes(x))};
@@ -707,6 +710,7 @@ function canvasRevealSource(tid){
   const t=T(tid);if(!t||!t.parent)return;
   if(isDocBranch(t)&&docInDock()){focusCard('doc');revealDocAnchor(t);return}   // the document is open beside the canvas: scroll it to the passage, as Show in source does in Columns
   if(isDocBranch(t)){focusCard('doc');requestAnimationFrame(()=>{const r=$('#cv').querySelector(`[data-cdocrow="${tid}"]`);if(r){r.style.setProperty('--c',color(t));r.classList.remove('flash');void r.offsetWidth;r.classList.add('flash')}});return}
+  if(isWikiBranch(t)){setView(state.conv.ui.layout);openWikiPane(t.anchorWikiPage);openThread(tid);revealWikiAnchor(t);return}
   const S=cvState();
   const was=S.open.includes(t.parent)&&$('#cv').querySelector(`.cnode[data-ctid="${t.parent}"] .cfull`);
   if(!S.open.includes(t.parent)){S.open.push(t.parent);renderCanvas();save()}
@@ -1142,18 +1146,26 @@ let tabReady=false;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tabReady){tabReady=false;if(state.conv)tabName()}});
 function tabName(){if(!state.conv)return;const t=`${tabReady?'● ':''}${state.conv.title||'New conversation'} · Digress`;if(document.title!==t)document.title=t}
 function syncViewSeg(){tabName();const v=state.conv.ui.view==='canvas'?'canvas':state.conv.ui.layout;document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  $('#resetOrder').style.display=state.conv.ui.view!=='canvas'&&state.conv.ui.open.join()!==branchOrder().join()?'':'none'}
+  $('#resetOrder').style.display=state.conv.ui.view!=='canvas'&&state.conv.ui.open.join()!==branchOrder().join()?'':'none';
+  app.syncWikiTopBtn()}
 // the order panes open in: the document and its branches, then main and its branches, each right after what it came from (newest first)
 function branchOrder(){
   const open=state.conv.ui.open,out=[];
   const walk=(tid)=>{
     if(open.includes(tid))out.push(tid);
-    const kids=children(tid).filter(c=>tid!=='main'||!isDocBranch(c)).slice().reverse();
+    const kids=children(tid).filter(c=>tid!=='main'||(!isDocBranch(c)&&!isWikiBranch(c))).slice().reverse();
     for(const c of kids)walk(c.id);
   };
   if(open.includes('doc')){
     out.push('doc');
     for(const c of children('main').filter(isDocBranch).slice().reverse())walk(c.id);
+  }
+  if(open.includes('wiki')){
+    out.push('wiki');
+    if(open.includes('wiki-chat'))out.push('wiki-chat');
+    for(const c of children('main').filter(isWikiBranch).slice().reverse())walk(c.id);
+  }else if(open.includes('wiki-chat')){
+    out.push('wiki-chat');
   }
   walk('main');
   for(const x of open)if(!out.includes(x))out.push(x);

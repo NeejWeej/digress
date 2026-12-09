@@ -57,7 +57,7 @@
 
   // ---- small metadata projections (updated in the same transaction as convs/ and file/) ----
   // Keeps sidebar ?meta, startup trash expiry, and file cleanup from loading full conversations or file bytes.
-  const META_V = 2;
+  const META_V = 3;
   const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
   const assetRefs = (d) => [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
   const cleanSnip = (s) => {
@@ -73,6 +73,7 @@
       if (m.role === 'assistant' && m.model && !m.pending && Number(m.ts || 0) >= lastTs) { lastTs = Number(m.ts || 0); lastModel = String(m.model); }
     }
     const branchCount = Object.values(threadsObj).filter((t) => t && t.parent && !t.alt && !t.hidden).length;
+    const wikiPages = (c && c.wiki && c.wiki.pages && typeof c.wiki.pages === 'object') ? Object.keys(c.wiki.pages).length : 0;
     const model = (Array.isArray(c && c.llm) && c.llm[0] && typeof c.llm[0] === 'string') ? c.llm[0] : lastModel;
     const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     const titleN = norm(c && c.title);
@@ -90,7 +91,7 @@
       const dup = !!titleN && (uN === titleN || (uN.length <= titleN.length + 6 && titleN.startsWith(uN)));
       snippet = !dup ? u : (firstAsst ? cleanSnip(firstAsst.content) : '');
     } else if (firstAsst) snippet = cleanSnip(firstAsst.content);
-    return { msgCount, branchCount, model, snippet };
+    return { msgCount, branchCount, wikiPages, model, snippet };
   }
   function convSummary(id, c) {
     const st = previewStats(c);
@@ -112,6 +113,7 @@
       pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })),
       msgCount: st.msgCount,
       branchCount: st.branchCount,
+      wikiPages: st.wikiPages,
       model: st.model,
       snippet: st.snippet,
       _refs: assetRefs(c),

@@ -29,6 +29,7 @@ import { createSearch } from './search.js';
 import { createSidebar } from './sidebar.js';
 import { createModals } from './modals.js';
 import { createLibrary } from './library.js';
+import { createWiki } from './wiki.js';
 
 /* ---------- state bindings (live bridge into state.js S while app.js is being split) ---------- */
 let conv = null, convList = [];
@@ -166,6 +167,14 @@ const {
 const {
   openLibrary, closeLibrary, renderLibrary, syncLibraryUI,
 } = createLibrary();
+
+/* ---------- living Wiki (web/js/wiki.js) ---------- */
+const {
+  wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
+  openWikiChatPane, openWikiPane, toggleWikiPane,
+  selectWikiPage, syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList,
+  wikiPageSnap, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, runWikiReadTool,
+} = createWiki();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
 const {
@@ -610,12 +619,13 @@ function holdScroll(pb,top,ms=1000){
 }
 // redraw the open conversation after it changed underneath (layout stays as it is on this device)
 function refreshAfterSync(){
-  const ui=conv.ui,keep=x=>conv.threads[x]||(x==='doc'&&conv.doc)||x==='slot';
+  const ui=conv.ui,keep=x=>conv.threads[x]||(x==='doc'&&conv.doc)||x==='wiki'||x==='slot';
   ui.open=ui.open.filter(keep);if(!ui.open.length)ui.open=['main'];ui.collapsed=(ui.collapsed||[]).filter(keep);
   if(ui.swap&&!ui.open.includes(ui.swap))delete ui.swap;
   if(ui.open.includes('slot')&&ui.swap!=='slot')ui.open=ui.open.filter(x=>x!=='slot');
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)){el.remove();paneEls.delete(tid)}
-  keepPaneTops(()=>{layout();for(const id of ui.open)if(id!=='doc'&&T(id))renderPane(id)});
+  keepPaneTops(()=>{layout();for(const id of ui.open)if(id!=='doc'&&id!=='wiki'&&T(id))renderPane(id)});
+  if(ui.open.includes('wiki'))renderWikiPane();else syncWikiTopBtn();
   renderTitle();renderMap();renderConvList();syncCardsUI();syncViewsUI();if(ui.view==='canvas')renderCanvas();
   placeMark();applyConvLlm();resumeRuns();
 }
@@ -775,7 +785,7 @@ function setConv(c,o={}){
     }
   }
   const ui=conv.ui=conv.ui||{};
-  ui.open=(ui.open||[]).filter(id=>conv.threads[id]||(id==='doc'&&conv.doc)||id==='slot');   // main or the document may have been closed here
+  ui.open=(ui.open||[]).filter(id=>conv.threads[id]||(id==='doc'&&conv.doc)||id==='wiki'||id==='wiki-chat'||id==='slot');   // main, document, or wiki may have been closed here
   if(ui.swap&&!ui.open.includes(ui.swap))delete ui.swap;
   if(ui.open.includes('slot')&&ui.swap!=='slot')ui.open=ui.open.filter(x=>x!=='slot');
   if(!ui.open.length)ui.open=conv.doc?['doc','main']:['main'];
@@ -788,7 +798,7 @@ function setConv(c,o={}){
   msgCache.clear();cvMsgCache.clear();clearImgMemo();CANVAS_MOD.cvNodes.clear();$('#cv').querySelectorAll('.cnode').forEach(n=>n.remove());resetThreadIdx();   /* the old conversation's cards: renderCanvas would carry their scroll and unsent text over by thread id */
   for(const el of paneEls.values())el.remove();paneEls.clear();for(const g of gutEls.values())g.remove();gutEls.clear();
   CANVAS_MOD.camFitted=false;
-  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();
+  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();syncWikiTopBtn();
   $('#stage').classList.toggle('canvas',ui.view==='canvas');if(ui.view==='canvas')renderCanvas();
   syncViewSeg();
   if(!o.keepPending)syncReset(conv);
@@ -800,15 +810,27 @@ function setConv(c,o={}){
 // The address names the open conversation (#c=ID) once it's saved, so a window can be opened, reloaded or
 // bookmarked straight to it. replaceState: switching conversations doesn't add Back steps.
 const urlConv=()=>{const m=/^#c=([^&]+)/.exec(location.hash);try{return m?decodeURIComponent(m[1]):null}catch(e){return null}};
+const urlParams=()=>{const h=location.hash.slice(1);return new URLSearchParams(h)};
+function applyUrlTarget(params){
+  if(!params||!conv)return;
+  const wk=params.get('wiki');
+  if(wk!==null){openWikiPane(wk||undefined);return}
+  const tid=params.get('t');
+  if(tid&&T(tid)){
+    const mid=params.get('m')||'';
+    openWikiRef(`#ref=t/${encodeURIComponent(tid)}${mid?`/m/${encodeURIComponent(mid)}`:''}`,false);
+  }
+}
 let urlOn=false;   // not until startup has read the address (maybeOpenLatest)
 function showInUrl(){
   if(!urlOn)return;
   const h=conv&&conv.rev?'#c='+encodeURIComponent(conv.id):'';
   if(location.hash!==h)try{history.replaceState(history.state,'',location.pathname+location.search+h)}catch(e){}
 }
-addEventListener('hashchange',()=>{const id=urlConv();if(!id||(conv&&conv.id===id))return;
+addEventListener('hashchange',()=>{const id=urlConv(),p=urlParams();if(!id)return;
+  if(conv&&conv.id===id){applyUrlTarget(p);return}
   if(!convList.some(x=>x.id===id)){toast('That conversation isn’t here (it may have been deleted).');showInUrl();return}
-  BACK.length=0;renderBack();openConv(id)});
+  BACK.length=0;renderBack();openConv(id).then(()=>applyUrlTarget(p))});
 function setStatus(s){const el=$('#status');el.textContent=s;el.style.visibility='';if(s)requestAnimationFrame(()=>{if(el.scrollWidth>el.clientWidth+1)el.style.visibility='hidden'});   // whole or not at all, never "Sa…"
 clearTimeout(setStatus.t);setStatus.t=setTimeout(()=>el.textContent='',2500)}
 // toast(text) shows a note for 3 s; toast(text,{label,fn}) adds a button and stays 6 s (the button hides it)
@@ -820,8 +842,61 @@ function toast(s,act,ms){const el=$('#toast'),acts=act?[].concat(act):[];el.text
 
 /* ---------- selection popover ---------- */
 const pop=$('#pop'),popIn=$('#popIn');
-function fillPopChips(){$('#popChips').replaceChildren();quickList().forEach(([l,q])=>{const b=document.createElement('button');b.className='chip';b.textContent=l;b.dataset.q=q;b.title='Opens a branch asking: '+q;$('#popChips').appendChild(b)})}
-fillPopChips();
+const WIKI_EDIT_CHIPS=[
+  ['Clarify','Make this passage clearer and more intuitive without losing precision.'],
+  ['Tighten','Make this passage more concise and scannable.'],
+  ['Add example','Add a concrete, illuminating example right here.'],
+  ['Make visual','Add a crisp Mermaid diagram or visual breakdown to illustrate this.'],
+];
+function fillPopChips(wikiEdit){
+  const box=$('#popChips');box.replaceChildren();
+  const list=wikiEdit?WIKI_EDIT_CHIPS:quickList();
+  list.forEach(([l,q])=>{
+    const b=document.createElement('button');b.className='chip';b.textContent=l;b.dataset.q=q;
+    b.title=(wikiEdit?'Tell the Wiki editor: ':'Opens a branch asking: ')+q;
+    box.appendChild(b);
+  });
+}
+function syncPopMode(){
+  const pm=$('#popMode');if(!pm)return;
+  const isWiki=!!(popState&&popState.wiki);
+  pm.hidden=!isWiki;
+  pop.classList.toggle('wiki-edit',!!(isWiki&&popState.wikiEdit));
+  if(!isWiki){
+    popIn.placeholder='Ask about this…';
+    $('#popGo').title='Ask this in a new branch (Enter). Shift+Enter adds a new line.';
+    fillPopChips(false);
+    return;
+  }
+  const ed=!!popState.wikiEdit;
+  pm.innerHTML=`<button type="button" class="pmode-b${ed?'':' on'}" data-pmode="branch">${ic('branch')}<span>Ask branch</span></button><button type="button" class="pmode-b${ed?' on':''}" data-pmode="edit">${ic('sparkle')}<span>Edit Wiki</span></button>`;
+  popIn.placeholder=ed?'How should the Wiki editor change this passage…':'Ask about this Wiki passage…';
+  $('#popGo').title=ed?'Send edit instruction to the Wiki editor (Enter)':'Ask this in a new branch (Enter). Shift+Enter adds a new line.';
+  $('#popHint').textContent=ed
+    ?'Sends this exact passage to the Wiki editor — compare changes, Undo/Redo, or Keep right on the page.'
+    :'Opens a side branch grounded in this Wiki page (with read-only tools to check main & branches).';
+  fillPopChips(ed);
+}
+function openWikiSelPop(pageId,text,mode,rect){
+  if(!conv||!conv.wiki||!conv.wiki.pages||!conv.wiki.pages[pageId])return;
+  const pTitle=conv.wiki.pages[pageId].title||pageId;
+  const clean=String(text||'').replace(/\s+/g,' ').trim().slice(0,1500);
+  if(!clean)return;
+  popState={wiki:true,wikiPage:pageId,wikiTitle:pTitle,wikiEdit:mode==='edit',text:clean,range:null};
+  renderMathText($('#popQ'),clean,{});
+  popIn.value='';popIn.style.height='';
+  pop.style.setProperty('--c',PALETTE[conv.nextColor%PALETTE.length]);
+  syncPopMode();
+  showPopAt(rect||{left:innerWidth/2-180,top:180,right:innerWidth/2+180,bottom:200,width:360,height:20});
+  if(!matchMedia('(hover:none)').matches)popIn.focus();
+}
+$('#popMode').addEventListener('click',e=>{
+  const b=e.target.closest('[data-pmode]');if(!b||!popState||!popState.wiki)return;
+  popState.wikiEdit=b.dataset.pmode==='edit';
+  syncPopMode();
+  popIn.focus();
+});
+fillPopChips(false);
 $('#popGo').innerHTML=ic('send');
 let cvTook=false;   // the current press was taken by a canvas drag (see cvTake)
 function checkSelection(){
@@ -841,9 +916,11 @@ function checkSelection(){
   if(cross)raw=cross.text;
   const d1=conv.doc&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.textLayer,.docbody');
   const d2=conv.doc&&elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.textLayer,.docbody');
-  const b1=!across&&!(d1&&d1===d2)&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.msg.assistant .body');
+  const w1=!across&&!(d1&&d1===d2)&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.wk-md');
+  const w2=w1&&elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.wk-md');
+  const b1=!across&&!(d1&&d1===d2)&&!(w1&&w1===w2)&&elOf(sel.anchorNode)&&elOf(sel.anchorNode).closest('.msg.assistant .body');
   const b2=b1&&elOf(sel.focusNode)&&elOf(sel.focusNode).closest('.msg.assistant .body');
-  const root=across?null:(d1&&d1===d2?d1:(b1&&b1===b2?b1:null));
+  const root=across?null:(d1&&d1===d2?d1:(w1&&w1===w2?w1:(b1&&b1===b2?b1:null)));
   if(!across&&!root)return;
   let mid=null;
   if(b1){mid=b1.closest('.msg').dataset.mid;const m=conv.msgs[mid];if(!m||m.pending)return;}
@@ -857,16 +934,23 @@ function checkSelection(){
     const page=d1.classList.contains('textLayer')?(+d1.closest('.dpage').dataset.page-1):0;
     const s=charPos(d1,rng.startContainer,rng.startOffset),e2=charPos(d1,rng.endContainer,rng.endOffset);
     popState={doc:true,page,text:txt.slice(0,1500),range:s>=0&&(e2>s||(info.math&&e2>=s))?{s,e:e2}:null,math:info.math};
+  }else if(w1&&w1===w2){
+    const pageId=w1.dataset.wikipage||'';
+    const pTitle=(conv.wiki&&conv.wiki.pages&&conv.wiki.pages[pageId]&&conv.wiki.pages[pageId].title)||pageId||'Wiki';
+    const s=charPos(w1,rng.startContainer,rng.startOffset),e2=charPos(w1,rng.endContainer,rng.endOffset);
+    popState={wiki:true,wikiPage:pageId,wikiTitle:pTitle,text:txt.slice(0,1500),range:s>=0&&(e2>s||(info.math&&e2>=s))?{s,e:e2}:null,math:info.math};
   }else{
     const s=charPos(b1,rng.startContainer,rng.startOffset),e2=charPos(b1,rng.endContainer,rng.endOffset);
     popState={mid,text:txt.slice(0,1500),range:s>=0&&(e2>s||(info.math&&e2>=s))?{s,e:e2}:null,math:info.math};
   }
   renderMathText($('#popQ'),raw.slice(0,1500),popState.doc?{mathDefs:conv.doc?.mathDefinitions}:{});$('#popHint').textContent='Opens a side branch. The AI sees the whole conversation so far, with this passage marked as your focus.';popIn.value='';popIn.style.height='';
   pop.style.setProperty('--c',PALETTE[conv.nextColor%PALETTE.length]);
+  syncPopMode();
   const r=sel.getRangeAt(0).getBoundingClientRect();
   showPopAt(r);
 }
 function showPopAt(r){
+  if(!popState||!popState.wiki){const pm=$('#popMode');if(pm)pm.hidden=true;pop.classList.remove('wiki-edit');if($('#popChips').firstElementChild&&$('#popChips').firstElementChild.dataset.q===WIKI_EDIT_CHIPS[0][1])fillPopChips(false)}
   pop.classList.add('show');$('#popQ').scrollTop=0;
   const pw=pop.offsetWidth,ph=pop.offsetHeight;
   let left=Math.min(Math.max(8,r.left+r.width/2-pw/2),innerWidth-pw-8);
@@ -970,6 +1054,16 @@ async function popSubmit(q,chip){
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
   if(shot){try{[kept]=await storeImages([st.shotImg])}catch(e){toast('The picture couldn’t be saved: '+((e&&e.message)||e));return}}
+  if(st.wiki){
+    if(st.wikiEdit){
+      const instr=(q||'').trim();
+      if(!instr){toast('Type how you want the Wiki editor to change this passage (or pick a chip).');return}
+      editWikiPassage(st.wikiPage,text,instr);
+      return;
+    }
+    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),...(st.math?{math:st.math}:{})});
+    return;
+  }
   createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null);
 }
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
@@ -1065,6 +1159,7 @@ document.addEventListener('click',e=>{
   if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
   const tf=e.target.closest('[data-tfold]');if(tf){e.stopPropagation();toggleTreeFold(tf.dataset.tfold);return}
   const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
+  const mw=e.target.closest('[data-mapwiki]');if(mw){closeBrList();if(mw.closest('#brPal'))closeBranchesPop();openWikiPane();return}
   const ph=e.target.closest('.pane:not(.rail)>.ph');
   if(ph&&matchMedia('(max-width:760px)').matches){
     const pane=ph.parentElement;
@@ -1118,7 +1213,7 @@ document.addEventListener('click',e=>{
       case 'restart':startMainOver();break;
       case 'newfromdoc':newFromDoc();break;
       case 'back':revealAnchor(tid);break;
-      case 'export':openExport(conv.id,tid==='main'?undefined:tid);break;
+      case 'export':openExport(conv.id,(tid==='main'||tid==='doc'||tid==='wiki'||tid==='wiki-chat')?undefined:tid);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
       case 'jsearch':openPalette('','thread',tid);break;
@@ -1135,6 +1230,8 @@ document.addEventListener('click',e=>{
       case 'zfit':setPaneZoom(tid,1);break;
       case 'snip':setSnip(!pane.classList.contains('snipping'));break;
       case 'cards':openCards('conv');break;
+      case 'wiki':openWikiPane();break;
+      case 'foldwiki':if(tid&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')foldBranchIntoWiki(tid);break;
       case 'mkcards':makeCardsFor(tid);break;
       case 'take':{const tk=pane.querySelector('.tk');tk.classList.toggle('show');if(tk.classList.contains('show'))tk.querySelector('input').focus();break}
       case 'wbranch':case 'rmore':case 'ctxinfo':case 'copy':case 'retry':case 'continue':case 'redo':replyAct(act.dataset.act,mid,act);break;
@@ -1393,7 +1490,7 @@ for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
-$('#newConv').innerHTML=ic('plus')+'New chat';$('#libraryBtn').innerHTML=ic('library')+'<span>Library</span><span class="lib-btncnt"></span>';$('#libraryBtn').onclick=()=>openLibrary();$('#foldLibBtn').innerHTML=ic('expand');$('#foldLibBtn').onclick=(e)=>{e.stopPropagation();openLibrary()};$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
+$('#newConv').innerHTML=ic('plus')+'New chat';$('#libraryBtn').innerHTML=ic('library')+'<span>Library</span><span class="lib-btncnt"></span>';$('#libraryBtn').onclick=()=>openLibrary();$('#foldLibBtn').innerHTML=ic('expand');$('#foldLibBtn').onclick=(e)=>{e.stopPropagation();openLibrary()};$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#wikiB .wi').outerHTML=ic('wiki');$('#wikiB').onclick=toggleWikiPane;$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
 $('#status').classList.add('clickable');$('#status').title='App & data: offline storage and sync';$('#status').onclick=()=>openSettingsPage('storage');
 ['cols','rows','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
@@ -1666,13 +1763,14 @@ function placeThemes(){
 }
 function setPdfLook(id,keep){applyPdfLook(id);if(keep){settings.pdf=document.documentElement.dataset.pdf;saveSettings();themeMenu.querySelectorAll('button[data-pdf]').forEach(b=>b.setAttribute('aria-checked',b.dataset.pdf===settings.pdf?'true':'false'));themeHeads()}}
 setPdfLook(settings.pdf||'original',true);
-function setFont(id,keep){applyFont(id);if(keep){settings.font=document.documentElement.dataset.font;saveSettings();themeMenu.querySelectorAll('button[data-font]').forEach(b=>b.setAttribute('aria-checked',b.dataset.font===settings.font?'true':'false'));themeHeads()}}
+function setFont(id,keep){applyFont(id);if(keep){settings.font=document.documentElement.dataset.font;saveSettings();themeMenu.querySelectorAll('button[data-font]').forEach(b=>b.setAttribute('aria-checked',b.dataset.font===settings.font?'true':'false'));themeHeads()}syncWikiTheme()}
 setFont(settings.font||'default',true);
 function setTheme(id,keep){
   const was=document.documentElement.dataset.theme;id=applyTheme(id);
   if(keep){settings.theme=id;saveSettings();themeMenu.querySelectorAll('button[data-theme]').forEach(b=>b.setAttribute('aria-checked',b.dataset.theme===settings.theme?'true':'false'));themeHeads()}
   if(document.documentElement.dataset.theme!==was&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
   if(document.documentElement.dataset.theme!==was){if(isMermaidOk())mermaidTheme();const ms=document.querySelectorAll('.mermaid-box[data-done]');if(ms.length){ms.forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}}
+  syncWikiTheme();
 }
 setTheme(settings.theme,true);
 function closeThemes(){if(!themeMenu.classList.contains('open'))return;themeMenu.classList.remove('open');themeB.setAttribute('aria-expanded','false');setTheme(settings.theme);setPdfLook(settings.pdf);setFont(settings.font)}
@@ -1699,8 +1797,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(set
    moved, not copied, so they keep working the same way. Rechecked whenever the bar's size or contents change. */
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
-const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
-const MENU_ORDER=new Map([[mSel.closest('.sel'),0],[eSel.closest('.sel'),1],[webT,2],[$('#skillT'),3],[$('#viewSeg'),4],[themeB,5],[$('#resetOrder'),6]]);
+const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
+const MENU_ORDER=new Map([[mSel.closest('.sel'),0],[eSel.closest('.sel'),1],[webT,2],[$('#skillT'),3],[$('#wikiB'),4],[$('#viewSeg'),5],[themeB,6],[$('#resetOrder'),7]]);
 for(const el of TOP_MOVABLE){el.__home=document.createComment('');el.before(el.__home)}
 let fitting=false;
 function fitTop(){
@@ -1746,7 +1844,7 @@ function convLlm(c){
    else the one of the thread it branched from, up to main. It's stamped on the thread's first question, so a branch
    keeps its model even if its parent switches later. The picker shows and changes the model of the thread you're
    in (the pane last used; on the canvas, the selected card). */
-const llmTid=(tid,c=conv)=>!tid||tid==='doc'||!c||!c.threads||!c.threads[tid]?'main':tid;
+const llmTid=(tid,c=conv)=>!tid||tid==='doc'||tid==='wiki'||tid==='wiki-chat'||!c||!c.threads||!c.threads[tid]?'main':tid;
 function threadLlm(tid,c=conv){
   if(!c||!c.threads)return null;
   let t=c.threads[llmTid(tid,c)],n=0;
@@ -1838,11 +1936,15 @@ Object.assign(app, {
   deleteConv, fillModelPicker, fillPopChips, inInbox, kidsOf, loadCards, loadList,
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
-  draftOf, setDraft, autosizeCask, saveLayoutNow,
+  draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
   openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
   setConvFlag, openPinnedBranch, unpinRemoteBranch,
+  wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
+  openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
+  syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList, wikiPageSnap, wikiRefInfo, openWikiRef,
+  foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, runWikiReadTool, openWikiSelPop,
 });
 Object.defineProperty(app, 'zen', { get: () => zen, enumerable: true, configurable: true });
 syncPick();
@@ -1852,6 +1954,7 @@ window.__mathReady=()=>{
   if(mathReady)return;mathReady=true;
   if(conv)for(const tid of conv.ui.open){try{renderPane(tid)}catch(e){console.warn(e)}}
   if(conv&&conv.doc&&state.docState&&state.docState.loaded&&state.docState.kind!=='pdf')renderDocPane(true);
+  if(conv&&conv.ui.open.includes('wiki'))renderWikiPane();
   if(conv&&conv.ui.view==='canvas')renderCanvas();
   if($('#cardsModal').classList.contains('show'))renderCards();
 };
@@ -1887,10 +1990,11 @@ io.ready.then(async()=>{
 async function maybeOpenLatest(prefetched){
   const shareHash=(hostedParts(location.hash)||parseShareHash(location.hash))?location.hash:'';
   if(shareHash)try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
+  const initParams=urlParams();
   try{
     if(!conv.order.main.length&&convList.length){
       const want=urlConv();
-      if(want&&convList.some(x=>x.id===want))await openConv(want,{prefetched});
+      if(want&&convList.some(x=>x.id===want)){await openConv(want,{prefetched});applyUrlTarget(initParams)}
       else{
         if(want)toast('That conversation isn’t here (it may have been deleted), so here’s the latest.');
         const latest=(io.offline&&io.store&&io.store.isCached?convList.find(c=>!c.trashed&&io.store.isCached(c.id)):null)||convList.find(c=>!c.trashed);

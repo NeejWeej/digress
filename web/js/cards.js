@@ -456,7 +456,12 @@ export function createCards() {
   async function openCards(scope, tab, thread) {
     await loadCards();
     const conv = getConv();
-    KS.scope = scope === 'conv' || !scope ? (conv ? conv.id : 'all') : scope;
+    if (scope === 'auto') {
+      const hasHere = !!(conv && (cardsOn() || [...CARDS.values()].some((c) => !cardHeld(c) && c.conv === conv.id)));
+      KS.scope = hasHere ? conv.id : 'all';
+    } else {
+      KS.scope = scope === 'conv' || !scope ? (conv ? conv.id : 'all') : scope;
+    }
     KS.thread = KS.scope !== 'all' && thread || null;
     KS.reviewed = 0; KS.tally = [0, 0, 0, 0, 0];
     KS.tab = tab || (dueCards(KS.scope).length ? 'review' : [...CARDS.values()].some((c) => inInbox(c) && inScope(c, KS.scope)) ? 'inbox' : KS.thread ? 'all' : 'review');
@@ -505,17 +510,49 @@ export function createCards() {
     const conv = getConv(), by = new Map();
     for (const c of CARDS.values()) {
       if (cardHeld(c)) continue;
-      const e = by.get(c.conv) || by.set(c.conv, { due: 0, inbox: 0, title: c.convTitle }).get(c.conv);
+      const e = by.get(c.conv) || by.set(c.conv, { due: 0, inbox: 0, total: 0, title: c.convTitle }).get(c.conv);
+      e.total++;
       if (inInbox(c)) e.inbox++;
       else if (c.status === 'active' && (c.due || 0) <= Date.now()) e.due++;
     }
-    if (conv && !by.has(conv.id)) by.set(conv.id, { due: 0, inbox: 0 });
-    if (scope !== 'all' && !by.has(scope)) by.set(scope, { due: 0, inbox: 0 });
+    if (conv && !by.has(conv.id)) by.set(conv.id, { due: 0, inbox: 0, total: 0 });
+    if (scope !== 'all' && !by.has(scope)) by.set(scope, { due: 0, inbox: 0, total: 0 });
     const counts = (e) => [e.due ? e.due + ' due' : '', e.inbox ? e.inbox + ' new' : ''].filter(Boolean).join(', ');
+    const badges = (e) => [
+      e.due ? `<span class="ksb due">${e.due} due</span>` : '',
+      e.inbox ? `<span class="ksb new">${e.inbox} new</span>` : '',
+    ].filter(Boolean).join('');
     const all = { due: dueCards('all').length, inbox: [...CARDS.values()].filter((c) => inInbox(c) && !cardHeld(c)).length };
     const rows = [...by].map(([id, e]) => { const m = convInfo(id); return [id, e, (m && m.title) || e.title || 'New conversation']; })
-      .sort((a, b) => b[1].due - a[1].due || b[1].inbox - a[1].inbox || a[2].localeCompare(b[2]));
-    return `<select data-kscope aria-label="Which cards"><option value="all">All conversations${counts(all) ? ' · ' + counts(all) : ''}</option>${rows.map(([id, e, t]) => `<option value="${esc(id)}">${esc(trunc(t, 40))}${counts(e) ? ' · ' + counts(e) : ''}</option>`).join('')}</select>`;
+      .sort((a, b) => (conv && a[0] === conv.id ? -1 : conv && b[0] === conv.id ? 1 : 0) || b[1].due - a[1].due || b[1].inbox - a[1].inbox || a[2].localeCompare(b[2]));
+    const curRow = scope === 'all' ? null : rows.find(([id]) => id === scope);
+    const curLabel = scope === 'all' ? 'All conversations' : (curRow ? curRow[2] : 'Conversation');
+    const curBadges = scope === 'all' ? badges(all) : (curRow ? badges(curRow[1]) : '');
+    const itemsHtml = `<button type="button" class="kscope-it${scope === 'all' ? ' on' : ''}" data-kpick="all" data-ksearch="all conversations">
+        <span class="kscope-it-t"><b>All conversations</b></span>
+        <span class="kscope-it-b">${badges(all)}</span>
+        ${scope === 'all' ? `<span class="kscope-chk">${ic('check')}</span>` : ''}
+      </button>${rows.length ? '<div class="kscope-sep"></div>' : ''}${rows.map(([id, e, t]) => {
+        const isCur = !!(conv && id === conv.id);
+        const on = scope === id;
+        return `<button type="button" class="kscope-it${on ? ' on' : ''}" data-kpick="${esc(id)}" data-ksearch="${esc(t.toLowerCase())}">
+          <span class="kscope-it-t"><span>${esc(t)}</span>${isCur ? '<span class="kscope-here">Current</span>' : ''}</span>
+          <span class="kscope-it-b">${badges(e)}</span>
+          ${on ? `<span class="kscope-chk">${ic('check')}</span>` : ''}
+        </button>`;
+      }).join('')}`;
+    return `<div class="kscope-wrap">
+      <button type="button" class="kscope-btn" data-kact="togglescope" aria-haspopup="listbox" aria-expanded="false" title="Switch conversation deck">
+        <span class="kscope-lbl">${esc(trunc(curLabel, 38))}</span>
+        ${curBadges ? `<span class="kscope-bs">${curBadges}</span>` : ''}
+        <span class="kscope-chev">${ic('chev')}</span>
+      </button>
+      <div class="kscope-pop" role="listbox" aria-label="Choose conversation" hidden>
+        ${rows.length >= 2 ? `<div class="kscope-srch">${ic('search')}<input type="search" class="kscope-in" placeholder="Filter conversations…" aria-label="Filter conversations" autocomplete="off" spellcheck="false"></div>` : ''}
+        <div class="kscope-list">${itemsHtml}</div>
+      </div>
+      <select data-kscope class="kscope-native" aria-label="Which cards" tabindex="-1"><option value="all">All conversations${counts(all) ? ' · ' + counts(all) : ''}</option>${rows.map(([id, e, t]) => `<option value="${esc(id)}">${esc(trunc(t, 40))}${counts(e) ? ' · ' + counts(e) : ''}</option>`).join('')}</select>
+    </div>`;
   }
 
   function cardFace(el, text, image) {
@@ -622,16 +659,17 @@ export function createCards() {
     if (!kept.length) { body.innerHTML = '<div class="kempty">No kept cards yet. Keep some from the inbox.</div>'; return; }
     if (KS.focus) KS.q = '';
     const bar = document.createElement('div'); bar.className = 'ksearch';
-    bar.innerHTML = `<input type="search" class="ksearch-in" placeholder="Filter cards…" aria-label="Filter cards"><button type="button" class="kshowall" data-kact="showall"></button><span class="ksearch-n"></span>`;
-    const inp = bar.querySelector('.ksearch-in'), tog = bar.querySelector('.kshowall'), cnt = bar.querySelector('.ksearch-n');
+    bar.innerHTML = `<div class="ksearch-box">${ic('search')}<input type="search" class="ksearch-in" placeholder="Filter cards by question, answer, or topic…" aria-label="Filter cards"><button type="button" class="ksearch-clr" hidden title="Clear filter">${ic('x')}</button></div><span class="ksearch-n"></span><button type="button" class="kshowall" data-kact="showall" aria-pressed="false"></button>`;
+    const inp = bar.querySelector('.ksearch-in'), clr = bar.querySelector('.ksearch-clr'), tog = bar.querySelector('.kshowall'), cnt = bar.querySelector('.ksearch-n');
     inp.value = KS.q || '';
-    const syncTog = () => { tog.textContent = KS.showAll ? 'Hide answers' : 'Show answers'; };
+    const syncTog = () => { tog.textContent = KS.showAll ? 'Hide answers' : 'Show answers'; tog.classList.toggle('on', !!KS.showAll); tog.setAttribute('aria-pressed', String(!!KS.showAll)); };
     syncTog();
     const listEl = document.createElement('div'); listEl.className = 'klist';
     body.append(bar, listEl);
 
     const draw = () => {
       const q = (KS.q || '').trim(), now = Date.now();
+      clr.hidden = !q;
       const shown = q ? matchCards(kept, q) : [...kept].sort((a, b) => (a.due || 0) - (b.due || 0));
       cnt.textContent = q ? `${shown.length} of ${kept.length}` : `${kept.length} card${kept.length === 1 ? '' : 's'}`;
       listEl.replaceChildren();
@@ -653,6 +691,7 @@ export function createCards() {
       }
     };
     inp.addEventListener('input', () => { KS.q = inp.value; draw(); });
+    clr.addEventListener('click', () => { KS.q = ''; inp.value = ''; draw(); inp.focus(); });
     tog.addEventListener('click', (e) => { e.stopPropagation(); KS.showAll = !KS.showAll; if (!KS.showAll) revealedIds.clear(); syncTog(); draw(); });
     draw();
     if (KS.focus) {
@@ -940,15 +979,74 @@ export function createCards() {
     }
   });
 
-  $('#cardsModal').addEventListener('change', (e) => {
-    if (e.target.matches('[data-kscope]')) {
-      KS.scope = e.target.value; KS.thread = null; KS.shown = false; KS.editing = null; KS.reviewed = 0; KS.tally = [0, 0, 0, 0, 0];
-      renderCards();
+  function closeScopePop() {
+    const pop = $('#cardsModal .kscope-pop');
+    const btn = $('#cardsModal .kscope-btn');
+    if (pop) pop.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function pickScope(val) {
+    KS.scope = val; KS.thread = null; KS.shown = false; KS.editing = null; KS.reviewed = 0; KS.tally = [0, 0, 0, 0, 0];
+    renderCards();
+  }
+
+  $('#cardsModal').addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-kpick]');
+    if (pick) { e.stopPropagation(); pickScope(pick.dataset.kpick); return; }
+    const tog = e.target.closest('[data-kact="togglescope"]');
+    if (tog) {
+      e.stopPropagation();
+      const pop = $('#cardsModal .kscope-pop');
+      if (!pop) return;
+      const open = pop.hidden;
+      pop.hidden = !open;
+      tog.setAttribute('aria-expanded', String(open));
+      if (open) {
+        const inp = pop.querySelector('.kscope-in');
+        if (inp) { inp.value = ''; filterScopeList(pop, ''); setTimeout(() => inp.focus(), 10); }
+      }
+      return;
     }
+    if (!e.target.closest('.kscope-wrap')) closeScopePop();
+  }, true);
+
+  function filterScopeList(pop, raw) {
+    const q = String(raw || '').trim().toLowerCase();
+    let shown = 0;
+    pop.querySelectorAll('.kscope-it').forEach((it) => {
+      const ok = !q || it.dataset.kpick === 'all' || (it.dataset.ksearch || '').includes(q);
+      it.hidden = !ok;
+      if (ok) shown++;
+    });
+    const sep = pop.querySelector('.kscope-sep');
+    if (sep) sep.hidden = shown <= 1;
+  }
+
+  $('#cardsModal').addEventListener('input', (e) => {
+    if (e.target.matches('.kscope-in')) {
+      const pop = e.target.closest('.kscope-pop');
+      if (pop) filterScopeList(pop, e.target.value);
+    }
+  });
+
+  $('#cardsModal').addEventListener('change', (e) => {
+    if (e.target.matches('[data-kscope]')) pickScope(e.target.value);
   });
 
   document.addEventListener('keydown', (e) => {
     if (!$('#cardsModal').classList.contains('show')) return;
+    const spop = $('#cardsModal .kscope-pop');
+    if (spop && !spop.hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeScopePop(); $('#cardsModal .kscope-btn')?.focus(); return; }
+      if (e.key === 'Enter' && e.target.matches('.kscope-in')) {
+        e.preventDefault();
+        const first = [...spop.querySelectorAll('.kscope-it')].find((x) => !x.hidden && (e.target.value.trim() ? x.dataset.kpick !== 'all' : true)) || spop.querySelector('.kscope-it:not([hidden])');
+        if (first) pickScope(first.dataset.kpick);
+        return;
+      }
+      return;
+    }
     if (e.key === 'Escape') { e.preventDefault(); if (KS.fixing || (KS.editing && KS.tab === 'review')) { KS.fixing = KS.editing = null; renderCards(); } else closeCards(); return; }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.closest('.kfix')) { e.preventDefault(); e.target.closest('.kfix').querySelector('[data-kact=sendfix]').click(); return; }
     if (e.target.closest('textarea,input,select') || KS.tab !== 'review' || KS.fixing || KS.editing) return;
@@ -962,7 +1060,7 @@ export function createCards() {
     else if (KS.shown && (e.key === 'f' || e.key === 'F') && !io.offline) { e.preventDefault(); KS.fixing = due[0].id; renderCards(); }
   });
 
-  $('#reviewBtn').addEventListener('click', () => openCards('all'));
+  $('#reviewBtn').addEventListener('click', () => openCards('auto'));
 
   return {
     CARDS, KS, loadCards, putCard, dropCard, cardsSyncChanged, syncCardsUI, cardsOn, dueCards,

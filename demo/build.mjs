@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guideDocs } from '../server/guide.mjs';
 import { libPaths, libFile } from '../server/libs.mjs';
-import { ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS } from '../server/doctools.mjs';
+import { ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES } from '../server/doctools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, '_site'));
@@ -44,13 +44,15 @@ for (const l of libPaths()) {
 const docs = guideDocs().filter(([f]) => fs.existsSync(from(f))).map(([file, name]) => ({ name, file, text: fs.readFileSync(from(file), 'utf8') }));
 fs.writeFileSync(path.join(OUT, 'demo', 'guide.json'), JSON.stringify({ docs }));
 // the tools the model can be given, for the Prompts page (GET /api/tools on the real server)
-fs.writeFileSync(path.join(OUT, 'demo', 'tools.json'), JSON.stringify({ tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS }));
+fs.writeFileSync(path.join(OUT, 'demo', 'tools.json'), JSON.stringify({ tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxWikiWrites: MAX_WIKI_WRITES }));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 // Cloudflare Workers static-asset headers: strict CSP without 'unsafe-inline' for scripts
 // (exact SHA-256 hashes of the fixed inline boot scripts in web/index.html are computed at build time),
 // connect-src allows only self + Gemini for browser BYOK, no-cache on app files, immutable on /lib/*.
 const FRAME_CSP = (fs.readFileSync(path.join(OUT, 'widget-frame.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
 if (!FRAME_CSP) throw new Error('web/widget-frame.html has no Content-Security-Policy meta tag');
+const WIKI_FRAME_CSP = (fs.readFileSync(path.join(OUT, 'wiki-frame.html'), 'utf8').match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1];
+if (!WIKI_FRAME_CSP) throw new Error('web/wiki-frame.html has no Content-Security-Policy meta tag');
 const scriptHashes = [];
 for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
   const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
@@ -75,6 +77,14 @@ fs.writeFileSync(path.join(OUT, '_headers'), [
     '  ! Content-Security-Policy',
     '  ! X-Frame-Options',
     `  Content-Security-Policy: ${FRAME_CSP}; frame-ancestors 'self'`,
+    '  X-Frame-Options: SAMEORIGIN',
+    '',
+  ]),
+  ...['/wiki-frame.html', '/wiki-frame'].flatMap(route => [
+    route,
+    '  ! Content-Security-Policy',
+    '  ! X-Frame-Options',
+    `  Content-Security-Policy: ${WIKI_FRAME_CSP}; frame-ancestors 'self'`,
     '  X-Frame-Options: SAMEORIGIN',
     '',
   ]),

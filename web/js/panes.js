@@ -1,6 +1,6 @@
 // Pane view: message elements, composer, pane headers, per-pane zoom, resize/reorder, and connector wires.
 import { esc, trunc, mathPlain } from './text.js';
-import { isDocBranch, isClipBranch, isWholePage, shotRef } from './context.js';
+import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
   state, app, paneEls, gutEls, msgCache, streaming, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
@@ -40,6 +40,8 @@ export function createPanes() {
   const redoKeep = (...a) => app.redoKeep(...a);
   const refreshDocAnchors = (...a) => app.refreshDocAnchors(...a);
   const renderDocPane = (...a) => app.renderDocPane(...a);
+  const renderWikiPane = (...a) => app.renderWikiPane(...a);
+  const renderWikiChatPane = (...a) => app.renderWikiChatPane(...a);
   const renderMathText = (...a) => app.renderMathText(...a);
   const renderMermaid = (...a) => app.renderMermaid(...a);
   const renderRich = (...a) => app.renderRich(...a);
@@ -50,6 +52,7 @@ export function createPanes() {
   const setConvSystem = (...a) => app.setConvSystem(...a);
   const stopReply = (...a) => app.stopReply(...a);
   const syncViewSeg = (...a) => app.syncViewSeg(...a);
+  const syncWikiTopBtn = (...a) => app.syncWikiTopBtn(...a);
   const takeawayCuts = (...a) => app.takeawayCuts(...a);
   const tkcutEl = (...a) => app.tkcutEl(...a);
   const toast = (...a) => app.toast(...a);
@@ -264,17 +267,21 @@ function slotPaneEl(){
 function paneEl(tid){
   let el=paneEls.get(tid);if(el)return el;
   if(tid==='doc')return docPaneEl();
+  if(tid==='wiki')return app.wikiPaneEl();
+  if(tid==='wiki-chat')return app.wikiChatPaneEl();
   if(tid==='slot')return slotPaneEl();
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
     <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div><div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>${paneMenu(isMain
-      ?pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
+      ?pmi('data-act="wiki"','wiki','Wiki','Open or build this chat’s living Wiki','Open or build the living Wiki for this conversation')
+        +pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
+        +pmi('data-act="foldwiki"','wiki','Fold into Wiki','Update this chat’s Wiki with what you learned here','Have the Wiki agent read this branch and fold its conclusions into the Wiki')
         +pmi('data-act="mkcards"','cards','Draft flashcards','From this branch, into your inbox','Have the model draft flashcards from this branch into your inbox','kmk')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this branch')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
@@ -394,7 +401,7 @@ function savedSpot(el,sp){
 }
 let pspotT=0;
 function keepPaneSpot(el,sp){
-  const c=state.conv,tid=el.dataset.tid;if(!c||!c.ui||!tid||tid==='doc'||c.ui.view!=='panes')return;
+  const c=state.conv,tid=el.dataset.tid;if(!c||!c.ui||!tid||tid==='doc'||tid==='wiki'||tid==='wiki-chat'||c.ui.view!=='panes')return;
   const was=c.ui.pspot||{},next={...was},s=savedSpot(el,sp);
   if(s)next[tid]=s;else delete next[tid];
   for(const k of Object.keys(next))if(!c.ui.open.includes(k))delete next[k];   // only the panes that are open
@@ -407,7 +414,7 @@ function keepPaneSpot(el,sp){
 // clicked away within that moment), then saved. A pane still being put back keeps the spot it's being put back to.
 function flushPaneSpots(){
   for(const [tid,el] of paneEls){
-    if(tid==='doc'||el.__restoring||isCollapsed(tid))continue;const pb=el.querySelector(':scope>.pb');
+    if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||el.__restoring||isCollapsed(tid))continue;const pb=el.querySelector(':scope>.pb');
     if(pb&&pb.clientWidth>100&&pb.clientHeight&&el.__lag){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
   }
   if(pspotT){clearTimeout(pspotT);pspotT=0;app.saveLayoutNow()}
@@ -470,7 +477,7 @@ function restorePaneSpots(atTop){
   const ps=u.pspot||{};
   for(const k of Object.keys(ps))if(!u.open.includes(k)||!ps[k]||!ps[k].mid)delete ps[k];
   for(const tid of u.open){
-    const el=paneEls.get(tid);if(tid==='doc'||tid==='slot'||!el)continue;
+    const el=paneEls.get(tid);if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||!el)continue;
     if(isCollapsed(tid)){el.__wantSpot=ps[tid]||(atTop?null:{bottom:true});continue}
     if(ps[tid]&&holdPaneSpot(el,ps[tid]))continue;
     delete ps[tid];   // none, or its message is gone (deleted, or started over in another window): at its end (or top on fresh share/import)
@@ -480,7 +487,7 @@ function restorePaneSpots(atTop){
   if(u.pspot&&!Object.keys(u.pspot).length)delete u.pspot;
 }
 const paneRO=new ResizeObserver(es=>{for(const e of es){
-  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='slot')continue;const w=pb.clientWidth;
+  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='wiki'||el.dataset.tid==='wiki-chat'||el.dataset.tid==='slot')continue;const w=pb.clientWidth;
   if(w<100)continue;   // a collapsed strip: keep the width it had, so expanding it puts the place back too
   if(el.__jumping){pb.__tw=w;continue}   // a jump to a passage while panes open must win over restoring the old spot
   // unless something jumped it elsewhere meanwhile (a jump to a passage while panes open must win): restore if it hasn't
@@ -558,7 +565,7 @@ function draftOf(tid,cid=state.conv&&state.conv.id){
 function draftBoxes(tid){const pe=paneEls.get(tid),c=document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`);return [pe&&pe.querySelector('.composer textarea'),c].filter(Boolean)}
 // set tid's draft to v (from: the box it was typed in, left alone); '' removes it
 function setDraft(tid,v,from){
-  const cid=state.conv&&state.conv.id;if(!cid||!tid||tid==='doc')return;
+  const cid=state.conv&&state.conv.id;if(!cid||!tid||tid==='doc'||tid==='wiki'||tid==='wiki-chat')return;
   for(const ta of draftBoxes(tid))if(ta!==from&&ta.value!==v){ta.value=v;if(ta.closest('.cask'))app.autosizeCask(ta);else{autosize(ta);updateComposer(tid)}}
   pendingDrafts.set(cid+'\0'+tid,{cid,tid,v,at:Date.now()});
   if(!v.trim()){flushDrafts();return}
@@ -578,6 +585,8 @@ function fitOrigin(pe){   // show the ⌄ when the origin line is cut off
 const originRO=new ResizeObserver(es=>{for(const e of es)fitOrigin(e.target)});
 function updateHeader(tid){
   if(tid==='doc'){updateDocHeader();const d=paneEls.get('doc');d&&fitOrigin(d);return}
+  if(tid==='wiki'){app.updateWikiHeader();return}
+  if(tid==='wiki-chat'){app.updateWikiChatHeader();return}
   if(tid==='slot')return;
   const el=paneEls.get(tid);const t=T(tid);if(!el||!t)return;
   el.style.setProperty('--c',color(t));
@@ -590,8 +599,8 @@ function updateHeader(tid){
     const path=ancestors(tid);
     // each crumb is an ancestor; clicking it shows the spot in that ancestor where the path continues
     // the last one (the direct parent) shows where this branch starts, as the quote does
-    const crumbs=path.slice(0,-1).map((id,i)=>{const via=path[i+1],name=id==='main'?(isDocBranch(T(via))?'the document':'the main thread'):`“${T(id).title}”`;
-      const label=esc(trunc(id==='main'?(isDocBranch(T(via))?'Document':'Main'):T(id).title,22));
+    const crumbs=path.slice(0,-1).map((id,i)=>{const via=path[i+1],vt=T(via),name=id==='main'?(isDocBranch(vt)?'the document':isWikiBranch(vt)?`Wiki · ${vt.anchorWikiTitle||vt.anchorWikiPage||'Wiki'}`:'the main thread'):`“${T(id).title}”`;
+      const label=esc(trunc(id==='main'?(isDocBranch(vt)?'Document':isWikiBranch(vt)?'Wiki':'Main'):T(id).title,22));
       // real buttons, not styled spans: a phone's tap goes to the nearest thing that is clickable, which a span isn't (the tap landed on the line around it and did nothing)
       if(via===tid)return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where this branch starts in ${name}`)}">${label}</button>`;
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
@@ -640,6 +649,13 @@ function originCard(t){
   if((isDocBranch(t)||t.anchorDiagram)&&t.anchorShot){const ref=shotRef(t);d.innerHTML=`<div class="ol"><span>${t.anchorDiagram?'View when you asked':'Branched from a snip of the document'}</span><button data-back="1" title="Show where this branch came from">Show in source</button></div><button class="oimg" data-zoomref="1" title="Show larger"><img alt=""></button>`;const im=d.querySelector('img');im.alt=t.anchorText;imageURL(ref).then(u=>{im.src=u}).catch(()=>{im.replaceWith(Object.assign(document.createElement('span'),{className:'gone',textContent:'The snip isn’t available, so it can’t be shown.'}))});d.querySelector('.oimg').__ref=ref;return d}
   if(isDocBranch(t)&&t.anchorImg){const whole=isWholePage(t.anchorImg),ref=docImgRef(t);d.innerHTML=`<div class="ol"><span>Branched from ${whole?'an image':'a snip of an image'} in the document</span><button data-back="1" title="Scroll the document to this image">Show in source</button></div><button class="oimg" data-zoomref="1" title="Show larger"><img alt=""></button>`;const im=d.querySelector('img');im.alt=t.anchorText;imageURL(ref).then(u=>{im.src=u}).catch(()=>{im.replaceWith(Object.assign(document.createElement('span'),{className:'gone',textContent:'The image isn’t kept with this conversation, so it can’t be shown.'}))});d.querySelector('.oimg').__ref=ref;return d}
   if(isDocBranch(t)&&t.anchorRegion){const p=normalizePageIndex(t.anchorPage);d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Scroll the document to this ${isWholePage(t.anchorRegion)?'page':'snip'}">Show in source</button></div><button class="oimg" data-zoomref="1" title="Show larger"><img alt=""></button>`;d.querySelector('.ol span').textContent=`Branched from ${isWholePage(t.anchorRegion)?'':'a snip of '}${p!=null?`page ${p+1} of `:''}the document`;const im=d.querySelector('img');im.alt=t.anchorText;imageURL(regionRef(t)).then(u=>{im.src=u}).catch(()=>{im.replaceWith(Object.assign(document.createElement('span'),{className:'gone',textContent:'The document isn’t loaded, so the snip can’t be shown.'}))});d.querySelector('.oimg').__ref=regionRef(t);return d}
+  if(isWikiBranch(t)){
+    const pageTitle=t.anchorWikiTitle||(state.conv.wiki&&state.conv.wiki.pages&&state.conv.wiki.pages[t.anchorWikiPage]&&state.conv.wiki.pages[t.anchorWikiPage].title)||t.anchorWikiPage||'Wiki';
+    d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Open this page in the Wiki">Show in Wiki</button><button class="usev" data-act="foldwiki" title="Have the Wiki agent fold what you learned in this branch back into the Wiki">Fold into Wiki</button></div>${t.anchorText?'<div class="oq"></div>':''}`;
+    d.querySelector('.ol span').textContent=`Branched from Wiki · “${pageTitle}”`;
+    if(t.anchorText){const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{});oq0.dataset.back='1';oq0.title='Jump to this page in the Wiki';wireOriginExpand(d,t)}
+    return d;
+  }
   if(isDocBranch(t)){const pl=state.conv.doc&&state.conv.doc.kind==='pdf'?docPagesLabel(t,true):'';d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Scroll the document to the exact passage this branch came from">Show in source</button></div><div class="oq"></div>`;d.querySelector('.ol span').textContent='Branched from the document'+(pl?`, ${pl}`:'');const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{mathDefs:state.conv.doc?.mathDefinitions});oq0.dataset.back='1';oq0.title='Jump to this passage in the document';wireOriginExpand(d,t);return d}
   if(isClipBranch(t)){
     const safeUrl=t.anchorUrl&&/^https?:\/\//i.test(t.anchorUrl)?t.anchorUrl:'';
@@ -734,7 +750,7 @@ function setPaneZoom(tid,v){
   const pz=state.conv.ui.pz||(state.conv.ui.pz={});if(v===1)delete pz[tid];else pz[tid]=v;
   applyPaneZoom(tid);save();
   if(isPdfPane(tid)){if(docViewReady()&&state.docState.pdf)rebuildPdf()}
-  else wiresSoon();
+  else{if(tid==='wiki')app.syncWikiTheme();wiresSoon()}
 }
 function stepPaneZoom(tid,dir){
   const cur=paneZoom(tid);
@@ -750,6 +766,8 @@ function renderPane(tid,toBottom){
   resetThreadIdx();
   applyPaneZoom(tid);
   if(tid==='doc'){renderDocPane();return}
+  if(tid==='wiki'){renderWikiPane();return}
+  if(tid==='wiki-chat'){renderWikiChatPane();return}
   const el=paneEls.get(tid);if(!el||!T(tid))return;
   if(tid==='main'){const rb=el.querySelector('.ph [data-act=restart]');if(rb)rb.style.display=state.conv.doc&&state.conv.order.main.length?'':'none'}
   // a redraw keeps the scroll offset: a rebuilt message (a new branch marker or chip) leaves the page for a moment while
@@ -771,7 +789,7 @@ function renderPane(tid,toBottom){
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();
 }
-function refreshAnchorsFor(tid){const t0=T(tid);if(isDocBranch(t0))refreshDocAnchors(t0.anchorPage);const t=T(tid);if(t&&t.anchorMsg&&state.conv.msgs[t.anchorMsg]){state.conv.msgs[t.anchorMsg].ver++;renderPane(t.parent)}state.conv.ui.open.forEach(updateHeader)}
+function refreshAnchorsFor(tid){const t0=T(tid);if(isDocBranch(t0))refreshDocAnchors(t0.anchorPage);if(isWikiBranch(t0))renderWikiPane();const t=T(tid);if(t&&t.anchorMsg&&state.conv.msgs[t.anchorMsg]){state.conv.msgs[t.anchorMsg].ver++;renderPane(t.parent)}state.conv.ui.open.forEach(updateHeader)}
 function gutEl(tid){
   let g=gutEls.get(tid);if(g)return g;
   g=document.createElement('div');g.className='gut';g.dataset.left=tid;g.title='Drag to resize, double-click to reset';
@@ -824,6 +842,13 @@ function railRowInfo(tid){
     const n=state.docState&&state.docState.kind==='pdf'&&state.docState.n?`${state.docState.n} pages`:'Document';
     return {title:(state.conv.doc&&state.conv.doc.name)||'Document',sub:n,where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
   }
+  if(tid==='wiki'){
+    const n=app.wikiPagesList().length;
+    return {title:(state.conv.wiki&&state.conv.wiki.title)||'Wiki',sub:n?`${n} page${n===1?'':'s'}`:'Living Wiki',where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
+  }
+  if(tid==='wiki-chat'){
+    return {title:'Wiki editor',sub:'Editor chat',where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
+  }
   if(tid==='slot')return {title:'Swap slot',sub:'Branches open here',where:'',quote:'',firstQ:'',qCount:0,hasMore:false};
   const t=T(tid);if(!t)return null;
   const ord=state.conv.order[tid]||[];
@@ -852,11 +877,11 @@ function openRailStack(btn,tids){
   const list=el.querySelector('.rslist');
   for(const tid of tids){
     const info=railRowInfo(tid);if(!info)continue;
-    const isDoc=tid==='doc',isSlot=tid==='slot',t=isDoc||isSlot?null:T(tid);
+    const isDoc=tid==='doc',isWiki=tid==='wiki',isWikiChat=tid==='wiki-chat',isSlot=tid==='slot',t=isDoc||isWiki||isWikiChat||isSlot?null:T(tid);
     const item=document.createElement('div');
     item.className='rsitem';item.dataset.rstid=tid;
-    item.style.setProperty('--c',isSlot?'var(--accent)':isDoc||tid==='main'?'var(--faint)':color(t));
-    item.innerHTML=`<div class="rsrow"><button type="button" class="rsgo" data-rsexpand="${esc(tid)}">${isDoc?`<span class="docico">${ic('doc')}</span>`:isSlot?`<span class="docico">${ic('swap')}</span>`:'<span class="dot"></span>'}<span class="rsbody"><span class="rst"></span>${info.sub?'<span class="rssub"></span>':''}</span></button>${info.hasMore?`<button type="button" class="ib rsmore" data-rsmore="${esc(tid)}" aria-expanded="false" title="Show branch details">${ic('back').replace('class="i"','class="i" style="transform:rotate(180deg)"')}</button>`:''}<button type="button" class="ib rsx" data-rsclose="${esc(tid)}" title="Close pane (nothing is deleted)">${ic('x')}</button></div>${info.hasMore?'<div class="rsdet"></div>':''}`;
+    item.style.setProperty('--c',isSlot||isWiki||isWikiChat?'var(--accent)':isDoc||tid==='main'?'var(--faint)':color(t));
+    item.innerHTML=`<div class="rsrow"><button type="button" class="rsgo" data-rsexpand="${esc(tid)}">${isDoc?`<span class="docico">${ic('doc')}</span>`:isWiki?`<span class="docico">${ic('wiki')}</span>`:isWikiChat?`<span class="docico">${ic('sparkle')}</span>`:isSlot?`<span class="docico">${ic('swap')}</span>`:'<span class="dot"></span>'}<span class="rsbody"><span class="rst"></span>${info.sub?'<span class="rssub"></span>':''}</span></button>${info.hasMore?`<button type="button" class="ib rsmore" data-rsmore="${esc(tid)}" aria-expanded="false" title="Show branch details">${ic('back').replace('class="i"','class="i" style="transform:rotate(180deg)"')}</button>`:''}<button type="button" class="ib rsx" data-rsclose="${esc(tid)}" title="Close pane (nothing is deleted)">${ic('x')}</button></div>${info.hasMore?'<div class="rsdet"></div>':''}`;
     item.querySelector('.rst').textContent=info.title;
     if(info.sub)item.querySelector('.rssub').textContent=info.sub;
     if(info.hasMore){
@@ -935,10 +960,12 @@ function makeRailStackEl(run){
   const el=document.createElement('div');
   el.className='rail-stack';el.setAttribute('role','button');el.tabIndex=0;
   el.dataset.stack=run.join(',');
-  const names=run.map(tid=>tid==='doc'?((state.conv.doc&&state.conv.doc.name)||'Document'):tid==='slot'?'Swap slot':(tid==='main'?'Main thread':((T(tid)&&T(tid).title)||'Branch')));
+  const names=run.map(tid=>tid==='doc'?((state.conv.doc&&state.conv.doc.name)||'Document'):tid==='wiki'?'Wiki':tid==='wiki-chat'?'Wiki editor':tid==='slot'?'Swap slot':(tid==='main'?'Main thread':((T(tid)&&T(tid).title)||'Branch')));
   el.title=`${run.length} collapsed panes: ${names.join(', ')}. Click to choose one or expand all.`;
   const dots=run.slice(0,5).map(tid=>{
     if(tid==='doc')return `<span class="docico">${ic('doc')}</span>`;
+    if(tid==='wiki')return `<span class="docico">${ic('wiki')}</span>`;
+    if(tid==='wiki-chat')return `<span class="docico">${ic('sparkle')}</span>`;
     if(tid==='slot')return `<span class="docico">${ic('swap')}</span>`;
     const t=T(tid),c=tid==='main'||!t?'var(--faint)':color(t);
     return `<span class="dot" style="background:${c}"></span>`;
@@ -956,7 +983,7 @@ function layout(){
   const scrollL=wrap.scrollLeft,scrollT=wrap.scrollTop;
   const keepResizing=wrap.classList.contains('resizing'),keepReordering=wrap.classList.contains('reordering');
   wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
-  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
+  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
   const seq=[],fresh=[],expanded=[];
   const inDock=docInDock(),dEl=paneEls.get('doc');
   const docWasFolded=dEl&&dEl.classList.contains('rail');
@@ -980,7 +1007,7 @@ function layout(){
       const run=visible.slice(i,j);
       for(const rtid of run){
         const isNew=!paneEls.has(rtid);const el=paneEl(rtid);
-        if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&rtid!=='slot'&&!el.__restoring&&el.__lag){
+        if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&rtid!=='wiki'&&rtid!=='slot'&&!el.__restoring&&el.__lag){
           const pb=el.querySelector(':scope>.pb');
           if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
         }
@@ -997,7 +1024,7 @@ function layout(){
       continue;
     }
     const isNew=!paneEls.has(tid);const el=paneEl(tid);
-    if(!isNew&&el.classList.contains('rail')&&tid!=='doc'&&tid!=='slot')expanded.push(tid);
+    if(!isNew&&el.classList.contains('rail')&&tid!=='doc'&&tid!=='wiki'&&tid!=='slot')expanded.push(tid);
     el.classList.remove('rail');el.title='';
     const sz=ui.sizes[tid];el.style.flex=sz?`${tid===filler?1:0} 0 ${sz}px`:'';el.classList.toggle('sized',!!sz);
     seq.push(el);if(isNew)fresh.push(tid);else updateHeader(tid);
@@ -1026,7 +1053,7 @@ function layout(){
     }
     pb.__tw=pb.clientWidth;
   }
-  syncViewSeg();
+  syncViewSeg();syncWikiTopBtn();if(paneEls.has('wiki'))app.updateWikiHeader();
   for(const tid of visible)syncPaneWidthLbl(tid);
   wiresSoon();markCur();invalidate('badges');markCardButtons();
   if(inDock)placeDocPane();
@@ -1256,10 +1283,11 @@ function wires(){
   const cols=state.conv.ui.layout==='cols',drawn=[];
   for(const tid of state.conv.ui.open){
     const t=T(tid);if(!t||!t.parent)continue;
-    const pid=isDocBranch(t)?'doc':t.parent;
+    const pid=isDocBranch(t)?'doc':isWikiBranch(t)?'wiki':t.parent;
     const pe=paneEls.get(tid),ppe=paneEls.get(pid);
     if(!pe||!ppe||isCollapsed(tid)||isCollapsed(pid))continue;
-    const c=color(t),hdr=pe.querySelector('.ph').getBoundingClientRect(),body=ppe.querySelector('.pb').getBoundingClientRect();
+    const bodyEl=pid==='wiki'?ppe.querySelector('.wk-view'):ppe.querySelector('.pb');if(!bodyEl)continue;
+    const c=color(t),hdr=pe.querySelector('.ph').getBoundingClientRect(),body=bodyEl.getBoundingClientRect(),paneBox=pid==='wiki'?ppe.getBoundingClientRect():body;
     let a=ppe.querySelector(`sup.fn[data-tid="${qid(tid)}"]`)||ppe.querySelector(`.bchip[data-tid="${qid(tid)}"]`)||ppe.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`);
     if(!a)continue;
     const ar=a.getClientRects()[0]||a.getBoundingClientRect();
@@ -1268,12 +1296,12 @@ function wires(){
     const gap=state.conv.ui.open.indexOf(tid)-state.conv.ui.open.indexOf(pid);
     let d,ax,bx,by,xs;
     if(cols){
-      ax=body.right;bx=hdr.left;by=hdr.top+hdr.height/2;
+      ax=paneBox.right;bx=hdr.left;by=hdr.top+hdr.height/2;
       if(bx<pr.left-2||ax>pr.right+2)continue;
       const dx=Math.max(18,(bx-ax)/2);xs=[ax,ax+dx,bx-dx,bx];
       d=`M${ax-st.left} ${ay-st.top} C${ax+dx-st.left} ${ay-st.top},${bx-dx-st.left} ${by-st.top},${bx-st.left} ${by-st.top}`;
     }else{
-      ax=body.left;bx=hdr.left;by=hdr.top+hdr.height/2;
+      ax=paneBox.left;bx=hdr.left;by=hdr.top+hdr.height/2;
       const gx=Math.min(ax,bx)-12-(Math.max(0,gap-1)%3)*3;
       d=`M${ax-st.left} ${ay-st.top} C${gx-st.left} ${ay-st.top},${gx-st.left} ${ay-st.top},${gx-st.left} ${Math.min(ay+18,by)-st.top} L${gx-st.left} ${Math.max(by-18,ay)-st.top} C${gx-st.left} ${by-st.top},${gx-st.left} ${by-st.top},${bx-st.left} ${by-st.top}`;
     }

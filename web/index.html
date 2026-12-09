@@ -129,6 +129,7 @@ window.applyTheme=function(id){
     <label class="sel" title="How much the model thinks before answering. Higher is slower but more careful."><span>Effort</span><select id="eSel"></select></label>
     <button class="webt" id="webT" aria-pressed="false" style="display:none" title="Web search: let new replies look things up online. Only search queries leave; your chats and documents stay on this server. You can switch this any time."><span class="wi"></span><span class="lbl">Web</span></button>
     <button class="webt" id="skillT" aria-pressed="false" aria-haspopup="true" style="display:none"><span class="wi"></span><span class="lbl">Prompt</span></button>
+    <button class="webt" id="wikiB" aria-pressed="false" style="display:none" title="Open this conversation’s living Wiki"><span class="wi"></span><span class="lbl">Wiki</span></button>
     <button class="webt" id="resetOrder" style="display:none" title="Put the panes back in branching order: each branch right after the thread it came from">Reset order</button>
     <button class="ib" id="themeB" title="Appearance: theme, PDF pages, font" aria-haspopup="true" aria-expanded="false"><b class="mlbl">Appearance</b></button>
     <div class="seg" id="viewSeg">
@@ -185,6 +186,7 @@ window.applyTheme=function(id){
 </div>
 
 <div class="pop" id="pop">
+  <div class="pmode" id="popMode" hidden></div>
   <div class="pq" id="popQ"></div>
   <div class="prow"><textarea id="popIn" rows="1" placeholder="Ask about this…"></textarea><button class="sendb" id="popGo" title="Ask this in a new branch (Enter). Shift+Enter adds a new line."></button></div>
   <div class="chips" id="popChips"></div>

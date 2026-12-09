@@ -562,6 +562,7 @@ function convMetaLite(id, c) {
     pinnedBranches: Object.values(c.threads || {}).filter((t) => t && t.pinned && !t.hidden).map((t) => ({ id: t.id, title: t.title || '' })),
     msgCount: st.msgCount,
     branchCount: st.branchCount,
+    wikiPages: st.wikiPages,
     model: st.model,
     snippet: st.snippet,
   };

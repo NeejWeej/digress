@@ -7,8 +7,17 @@ export const DOC_BUDGET = 200000;   // characters of document text per request (
 export const DOC_FIRST = 3;         // with the document tools: pages always given up front when a document is too long to send whole
 export const DOC_TOOL_NAMES = ['search', 'read_pages', 'view_page'];
 export const FOLDER_TOOL_NAMES = ['list_folder', 'search_folder', 'read_source'];
+export const WIKI_READ_TOOL_NAMES = [
+  'list_branches', 'read_branch', 'search_conversation',
+  'wiki_list_pages', 'wiki_read_page',
+];
+export const WIKI_TOOL_NAMES = [
+  ...WIKI_READ_TOOL_NAMES,
+  'wiki_write_page', 'wiki_patch_page', 'wiki_delete_page', 'wiki_reorder_pages', 'wiki_resolve_branch',
+];
 
 export const isDocBranch = (t) => !!t && t.anchorMsg === 'DOC';
+export const isWikiBranch = (t) => !!t && t.anchorMsg === 'WIKI';
 export const isClipBranch = (t) => !!t && t.anchorMsg === 'CLIP';
 export const isWholePage = (r) => !!r && r.x <= 0.001 && r.y <= 0.001 && r.w >= 0.999 && r.h >= 0.999;
 export const cropRef = (rec, r) => ({ crop: { asset: rec.asset, data: rec.data, type: rec.type, x: r.x, y: r.y, w: r.w, h: r.h } });
@@ -92,6 +101,10 @@ export function aroundParts(docState, t, prompts) {
 
 export function branchParts(env, t, tools) {
   const { conv, docState, prompts, budget = DOC_BUDGET } = env;
+  if (isWikiBranch(t)) {
+    const quote = (x) => '> ' + String(x || '').replace(/\n+/g, '\n> ');
+    return [{ type: 'text', text: prompts.branch.wikiPassage(quote(t.anchorText || ''), t.anchorWikiTitle || t.anchorWikiPage || 'Wiki', t.anchorWikiSnap || '') }];
+  }
   if (isClipBranch(t)) {
     const quote = (x) => '> ' + String(x || '').replace(/\n+/g, '\n> ');
     const imgs = Array.isArray(t.anchorImages) ? t.anchorImages : [];
@@ -307,7 +320,8 @@ export function buildContext(env, tid, excludeMid, opts) {
     system = base + '\n\n' + pre.text;
     docSeen = pre.docSeen;
   }
-  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...fTools, ...cardToolOf(conv, io, opts)];
+  const wikiReadTools = canLookup && ancestorsOf(conv, tid).some(isWikiBranch) ? WIKI_READ_TOOL_NAMES : [];
+  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...wikiReadTools, ...fTools, ...cardToolOf(conv, io, opts)];
   if (lists.length && canLookup) names.push('list_sources');
   // Callers that execute tools can collect the snapshot. The preview and provider messages contain only the markers.
   const snapshot = opts?.captureSources && canLookup && lists.length ? { sourceLists: lists } : {};
