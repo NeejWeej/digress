@@ -111,7 +111,7 @@ await check('fetchXThread walks upward, formats chronologically, prioritizes tar
 
 await check('fetchXThread falls back to vxtwitter and survives deleted ancestor', async () => {
   const fetchJson = async (url) => {
-    if (url.includes('api.fxtwitter.com')) throw new XClipError('Upstream 503', 502);
+    if (new URL(url).hostname === 'api.fxtwitter.com') throw new XClipError('Upstream 503', 502);
     if (url.endsWith('/200002')) {
       return {
         tweetID: '200002',
