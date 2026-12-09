@@ -15,6 +15,9 @@ export const pmSep = '<div class="pmsep" role="separator"></div>';
 export const paneMenu = (items) =>
   `<div class="ph-more"><button type="button" class="ib pmore" data-act="pmenu" aria-haspopup="menu" aria-expanded="false" title="More for this pane">${ic('dots')}</button><div class="pmenu" role="menu">${items}</div></div>`;
 
+export const paneWidth = () =>
+  `<div class="pwidth"><button type="button" class="ib pw-step" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left or right to resize · Double-click to reset">${ic('width')}<span class="pwv">100%</span></button><button type="button" class="ib pw-step" data-act="wwide" title="Make pane wider">›</button></div>`;
+
 const KEYS = { collapse: '⌘\\ / Ctrl+\\', close: '⌘⇧\\ / Ctrl+Shift+\\' };
 export const paneWin = (closeTip) =>
   `<div class="ph-win"><button class="ib" data-act="collapse" title="Collapse this pane to a thin strip. Click the strip to expand it. (${KEYS.collapse} for the pane you’re in)">${ic('collapse')}</button><button class="ib" data-act="focus"></button><button class="ib pclose" data-act="close" title="${esc(closeTip)} (${KEYS.close} for the pane you’re in)">${ic('x')}</button></div>`;

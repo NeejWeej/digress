@@ -55,26 +55,46 @@ export function createSidebar() {
 /* ---------- sidebar ---------- */
 function renderTitle(){const el=$('#cTitle');if(document.activeElement!==el)el.textContent=state.conv.title||'New conversation';updateHeader('main');tabName()}
 // the branch count in a pane's header opens a list of those branches (the sidebar's tree from that pane down)
-function brCount(tid,nb,always){const l=`${nb} branch${nb===1?'':'es'}`;return nb||always?`<button type="button" class="bcount" data-brlist="${esc(tid)}" title="${tid==='doc'?'See the branches off the document, and the main thread':tid==='main'&&state.conv?.doc?'See the branches off the main thread, and the document':'See the branches off this'}">${l}</button>`:l}
+const hasWikiPages=()=>!!(state.conv?.wiki&&Object.keys(state.conv.wiki.pages||{}).length);
+function brCount(tid,nb,always){
+  const l=`${nb} branch${nb===1?'':'es'}`;
+  const hw=hasWikiPages(),hd=!!state.conv?.doc;
+  const tip=tid==='doc'?(hw?'See the branches off the document, the main thread, and the Wiki':'See the branches off the document, and the main thread')
+    :tid==='wiki'?(hd?'See the branches off the Wiki, the document, and the main thread':'See the branches off the Wiki, and the main thread')
+    :tid==='main'&&(hd||hw)?`See the branches off the main thread${hd?', the document':''}${hw?', and the Wiki':''}`
+    :'See the branches off this';
+  return nb||always?`<button type="button" class="bcount" data-brlist="${esc(tid)}" title="${tip}">${l}</button>`:l;
+}
 let brPop=null;   // {tid, el, btn}
 function closeBrList(){if(!brPop)return;brPop.el.remove();brPop.btn&&brPop.btn.classList.remove('on');brPop=null}
 function fillBrList(){
   if(!brPop)return;const {tid,el}=brPop;
   if(!state.conv||brPop.conv!==state.conv.id||(tid!=='doc'&&tid!=='wiki'&&!T(tid))||(tid==='doc'&&!state.conv.doc)){closeBrList();return}
+  const hasWiki=hasWikiPages();
   const kids=tid==='doc'?docBranches().filter(b=>!hiddenNow(b.id)):tid==='wiki'?app.wikiBranches():kidsOf(tid);
-  if(!kids.length&&tid!=='doc'&&!(tid==='main'&&state.conv.doc)){closeBrList();return}
+  if(!kids.length&&tid!=='doc'&&tid!=='wiki'&&!(tid==='main'&&(state.conv.doc||hasWiki))){closeBrList();return}
   const n=(tid==='doc'||tid==='wiki')?kids.reduce((n,b)=>n+1+descendants(b.id).length,0):descendants(tid).length;
   const h=document.createElement('div');h.className='brhead';h.textContent=`${n} branch${n===1?'':'es'} off ${tid==='doc'?'the document':tid==='wiki'?'the Wiki':tid==='main'?'the main thread':'“'+trunc(T(tid).title,40)+'”'}`;
   const ul=document.createElement('ul');ul.className='brtop';sortBranches(kids,tid).forEach(c=>ul.appendChild(mapNode(c.id,{lite:true})));
-  // the document's list starts with the main thread (and main's starts with the document): the other head of the
-  // conversation, one tap away even when its pane is closed or scrolled offscreen. Just its row, not its branches.
-  const top=[];
-  if(tid==='doc'){const li=mapNode('main',{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();li.firstChild.title='Open the main thread: the chat about the whole document';
-    const m=document.createElement('ul');m.className='brtop brmain';m.appendChild(li);top.push(m)}
-  else if(tid==='main'&&state.conv.doc){const li=document.createElement('li'),nd=document.createElement('div');
+  // The conversation's other heads (main, document, Wiki) sit at the top of each head's branch list,
+  // one tap away even when closed or scrolled offscreen. Just each head's own row, not its branches.
+  const mainLi=()=>{const li=mapNode('main',{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();li.firstChild.title='Open the main thread';return li};
+  const docLi=()=>{const li=document.createElement('li'),nd=document.createElement('div');
     nd.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');nd.dataset.mapdoc='1';nd.title='Open the document';
     nd.innerHTML=`<span class="docico">${ic('doc')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div>`;nd.querySelector('.mt').textContent=state.conv.doc.name||'Document';
-    li.appendChild(nd);const m=document.createElement('ul');m.className='brtop brmain';m.appendChild(li);top.push(m)}
+    li.appendChild(nd);return li};
+  const wikiLi=()=>{const li=document.createElement('li'),nd=document.createElement('div');
+    const np=Object.keys(state.conv.wiki.pages).length;
+    nd.className='mnode'+(state.conv.ui.open.includes('wiki')&&!isCollapsed('wiki')?' open':'');nd.dataset.mapwiki='1';nd.title='Open this conversation’s living Wiki';
+    nd.innerHTML=`<span class="docico" style="color:var(--accent)">${ic('wiki')}</span><div style="min-width:0;flex:1"><div class="mt"></div></div><span class="mc">${np}p</span>`;
+    nd.querySelector('.mt').textContent=(state.conv.wiki.title)||'Wiki';
+    li.appendChild(nd);return li};
+  const top=[];
+  const heads=document.createElement('ul');heads.className='brtop brmain';
+  if(tid==='doc'){heads.appendChild(mainLi());if(hasWiki)heads.appendChild(wikiLi())}
+  else if(tid==='main'){if(state.conv.doc)heads.appendChild(docLi());if(hasWiki)heads.appendChild(wikiLi())}
+  else if(tid==='wiki'){if(state.conv.doc)heads.appendChild(docLi());heads.appendChild(mainLi())}
+  if(heads.childElementCount)top.push(heads);
   const controls=el.querySelector('.brsort');
   // The document's fixed main row and a single chain cannot be reordered.
   controls.hidden=!ul.querySelector('li + li');

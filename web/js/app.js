@@ -174,7 +174,7 @@ const {
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane,
   selectWikiPage, syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList,
-  wikiPageSnap, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, runWikiReadTool,
+  wikiPageSnap, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool,
 } = createWiki();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
@@ -775,7 +775,7 @@ async function deleteConv(id){
 }
 function setConv(c,o={}){
   const prev=conv;
-  if(prev&&prev!==c){flushPaneSpots();flushDocSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
+  if(prev&&prev!==c){flushPaneSpots();flushDocSpot();flushWikiSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
   clearHere();closeCitePop();   // "You were here" belongs to this conversation's canvas visit
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
@@ -1228,7 +1228,7 @@ document.addEventListener('click',e=>{
       case 'zedit':editZoom(act,paneZoom(tid),z=>setPaneZoom(tid,Math.abs(z-1)<.005?1:z));break;
       case 'wnarrow':stepPaneWidth(tid,-1);break;
       case 'wwide':stepPaneWidth(tid,1);break;
-      case 'wreset':if(!(act.__dragged&&Date.now()-act.__dragged<250))resetPaneWidth(tid);break;
+      case 'wreset':if(innerWidth<=760&&!(act.__dragged&&Date.now()-act.__dragged<250))resetPaneWidth(tid);break;
       case 'zfit':setPaneZoom(tid,1);break;
       case 'snip':setSnip(!pane.classList.contains('snipping'));break;
       case 'cards':openCards('conv');break;
@@ -1948,7 +1948,7 @@ Object.assign(app, {
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
   syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList, wikiPageSnap, wikiRefInfo, openWikiRef,
-  foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, runWikiReadTool, openWikiSelPop,
+  foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool, openWikiSelPop,
 });
 Object.defineProperty(app, 'zen', { get: () => zen, enumerable: true, configurable: true });
 syncPick();
