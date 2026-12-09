@@ -398,7 +398,7 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .wsrc .wq{color:var(--faint);margin:4px 0}
 .wsrc ol{margin:4px 0 6px;padding-left:20px}.wsrc li{margin:2px 0;overflow-wrap:anywhere}.wsrc .wh{color:var(--faint);font-size:11.5px}
 .sel select{font:13px var(--sans);color:var(--ink);background-color:var(--panel);border:0;border-radius:7px;padding:4px 24px 4px 8px;outline:none;cursor:pointer}
-.sel{position:relative}.sel select.mnative{position:absolute;left:0;bottom:0;width:1px;height:1px;padding:0;opacity:0;pointer-events:none}
+.sel{position:relative}.sel:has(.mpick)>span{cursor:pointer}.sel select.mnative{position:absolute;left:0;bottom:0;width:1px;height:1px;padding:0;opacity:0;pointer-events:none}
 .sel .mpick{font:13px var(--sans);color:var(--ink);background-color:var(--panel);border:0;border-radius:7px;padding:4px 24px 4px 8px;cursor:pointer;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
   background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 12px) 55%,calc(100% - 8px) 55%;background-size:4px 4px;background-repeat:no-repeat}
 .sel .mpick:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
