@@ -5,13 +5,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { EventEmitter } from 'node:events';
 import { openDb } from '../server/db.mjs';
 import { publicAddress, looksLikeHtml } from '../server/fetchdoc.mjs';
-import { decidePermission } from '../server/antigravity.mjs';
+import { decidePermission, chat as antigravityChat, ACP_ENV_NOTE } from '../server/antigravity.mjs';
 
 let passed = 0;
 function test(name, fn) {
   fn();
+  passed++;
+  console.log('ok  ', name);
+}
+async function testAsync(name, fn) {
+  await fn();
   passed++;
   console.log('ok  ', name);
 }
@@ -351,6 +357,118 @@ test('antigravity: decidePermission dynamically allows offered Digress MCP tools
   assert.equal(pick({ name: 'read_file', title: 'Read digress/server/server.mjs', kind: 'read' }, { allowWeb: true, hasMcp: true }), 'deny');
   assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: true, hasMcp: false }), 'allow');
   assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: false, hasMcp: true }), 'deny');
+});
+
+await testAsync('antigravity: chat appends ACP_ENV_NOTE and continues across multiple tool denials/failures', async () => {
+  const dir = makeTempDir();
+  const prevBin = process.env.AGY_BIN;
+  const fakeScript = path.join(dir, 'fake-agy.mjs');
+  const scriptBody = `#!/usr/bin/env node
+import readline from 'node:readline';
+if (process.argv.includes('--version')) { console.log('0.0.0-test'); process.exit(0); }
+const mode = process.env.FAKE_ACP_MODE || 'multi';
+const rl = readline.createInterface({ input: process.stdin });
+let nextId = 1, turn = 0, sysAppend = '';
+const wait = new Map();
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+const req = (method, params) => new Promise((res) => { const id = 's' + (nextId++); wait.set(id, res); send({ jsonrpc: '2.0', id, method, params }); });
+const upd = (update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update } });
+rl.on('line', async (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.id != null && wait.has(m.id)) { const r = wait.get(m.id); wait.delete(m.id); r(m.result); return; }
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1 } });
+  if (m.method === 'session/new') {
+    sysAppend = m.params?._meta?.antigravity?.systemPrompt?.append || '';
+    return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1', models: { availableModels: [{ modelId: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' }] } } });
+  }
+  if (m.method === 'session/set_model') return send({ jsonrpc: '2.0', id: m.id, result: {} });
+  if (m.method === 'session/prompt') {
+    turn++;
+    if (mode === 'multi') {
+      if (turn === 1) {
+        upd({ sessionUpdate: 'tool_call', toolCallId: 'tc1', name: 'search_web', title: 'search_web', rawInput: { query: 'openai update-aware reasoning' } });
+        await req('session/request_permission', { toolCall: { toolCallId: 'tc1', name: 'search_web', kind: 'search', title: 'search_web' }, options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'd', kind: 'reject_once' }] });
+        upd({ sessionUpdate: 'tool_call', toolCallId: 'tc2', name: 'run_command', title: 'curl -sI https://example.com' });
+        await req('session/request_permission', { toolCall: { toolCallId: 'tc2', name: 'run_command', kind: 'execute', title: 'curl -sI https://example.com' }, options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'd', kind: 'reject_once' }] });
+        upd({ sessionUpdate: 'tool_call_update', toolCallId: 'tc2', status: 'failed', title: 'curl -sI https://example.com' });
+        return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20, thoughtTokens: 10 } } });
+      }
+      if (turn === 2) {
+        upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checking another way.' } });
+        upd({ sessionUpdate: 'tool_call', toolCallId: 'tc3', name: 'read_file', title: 'read_file' });
+        await req('session/request_permission', { toolCall: { toolCallId: 'tc3', name: 'read_file', kind: 'read', title: 'read_file' }, options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'd', kind: 'reject_once' }] });
+        return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 150, outputTokens: 25, thoughtTokens: 5 } } });
+      }
+      upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here is the post: ' + (sysAppend.includes('never call them') ? 'ENV_OK' : 'NO_ENV') } });
+      return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 30, thoughtTokens: 0 } } });
+    }
+    if (mode === 'tool_fail_unrecovered') {
+      if (turn === 1) {
+        upd({ sessionUpdate: 'tool_call', toolCallId: 'f1', name: 'search_web', title: 'search_web', rawInput: { query: 'test' } });
+        upd({ sessionUpdate: 'tool_call_update', toolCallId: 'f1', status: 'failed' });
+        return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10, thoughtTokens: 0 } } });
+      }
+      upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered from tool failure.' } });
+      return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 80, outputTokens: 15, thoughtTokens: 0 } } });
+    }
+    if (mode === 'tool_fail_self_recovered') {
+      upd({ sessionUpdate: 'tool_call', toolCallId: 'f2', name: 'search_web', title: 'search_web', rawInput: { query: 'test' } });
+      upd({ sessionUpdate: 'tool_call_update', toolCallId: 'f2', status: 'failed' });
+      upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Already answered in round ' + turn } });
+      return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10, thoughtTokens: 0 } } });
+    }
+    if (mode === 'loop_forever') {
+      await req('session/request_permission', { toolCall: { toolCallId: 'lp' + turn, name: 'run_command', kind: 'execute', title: 'curl' }, options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'd', kind: 'reject_once' }] });
+      return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10, thoughtTokens: 0 } } });
+    }
+  }
+});
+`;
+  fs.writeFileSync(fakeScript, scriptBody, { mode: 0o755 });
+  const runCase = async (mode) => {
+    process.env.AGY_BIN = fakeScript;
+    process.env.FAKE_ACP_MODE = mode;
+    const events = [];
+    const res = new EventEmitter();
+    res.writableFinished = false;
+    res.end = () => { res.writableFinished = true; };
+    await antigravityChat(
+      { system: 'User system prompt.', messages: [{ role: 'user', parts: [{ type: 'text', text: 'Link the post' }] }], model: 'gemini-4-neon', effort: 'medium', web: true },
+      res,
+      { startStream: () => (ev) => events.push(ev), sourcesLine: () => null, fail: (_r, c, m) => events.push({ fail: c, msg: m }) },
+    );
+    const text = events.filter((e) => e.d).map((e) => e.d).join('');
+    const done = events.find((e) => e.done);
+    return { events, text, done };
+  };
+  try {
+    assert.ok(ACP_ENV_NOTE.includes('never call them'));
+    // 1. Multi-round recovery across two different blocked tools + partial text separation + summed usage
+    const r1 = await runCase('multi');
+    assert.equal(r1.text, 'Checking another way.\n\nHere is the post: ENV_OK');
+    assert.equal(r1.done.usage.rounds, 3);
+    assert.equal(r1.done.usage.ctx, 200);
+    assert.equal(r1.done.usage.out, 90);
+    assert.equal(r1.done.reason, undefined);
+    // 2. Tool failure (status: 'failed') with no text after it triggers recovery
+    const r2 = await runCase('tool_fail_unrecovered');
+    assert.equal(r2.text, 'Recovered from tool failure.');
+    assert.equal(r2.done.usage.rounds, 2);
+    // 3. Tool failure where model already emitted text afterward does NOT trigger an extra round
+    const r3 = await runCase('tool_fail_self_recovered');
+    assert.equal(r3.text, 'Already answered in round 1');
+    assert.equal(r3.done.usage.rounds, 1);
+    // 4. Stubborn model hitting blocked tool repeatedly terminates cleanly after cap
+    const r4 = await runCase('loop_forever');
+    assert.equal(r4.text, '');
+    assert.equal(r4.done.usage.rounds, 7);
+    assert.equal(r4.done.reason, 'blocked tool: run_command');
+  } finally {
+    delete process.env.FAKE_ACP_MODE;
+    if (prevBin === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prevBin;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 console.log(`server_unit: ${passed} passed`);

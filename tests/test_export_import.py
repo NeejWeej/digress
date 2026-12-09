@@ -182,10 +182,11 @@ async def main():
         await pg.locator('#mCancel').click(); await frames(pg)
         check('cancelling the share prompt leaves the sidebar untouched', await pg.evaluate("__digress.convList.length") == before_share)
 
+        prev_share_id = await pg.evaluate("__digress.conv.id")
         await pg.evaluate("h => { location.hash = h; }", share_hash)
         await pg.wait_for_selector('#modal.show')
         await pg.locator('#mOk').click()
-        ok_share = await soon(pg, "n => __digress.convList.length > n && __digress.conv.title === 'Backprop, explained'", before_share, timeout=10000)
+        ok_share = await soon(pg, "a => __digress.convList.length > a[0] && __digress.conv.id !== a[1] && __digress.conv.id.startsWith('cshare-') && __digress.conv.title === 'Backprop, explained'", [before_share, prev_share_id], timeout=10000)
         sc = await pg.evaluate("JSON.parse(JSON.stringify(__digress.conv))")
         su1 = next((m for m in sc['msgs'].values() if m['role'] == 'user' and m['thread'] == 'main'), None)
         check('confirming Open imports the conversation without the excluded image',
@@ -224,10 +225,11 @@ async def main():
         await soon(pg, "() => !!window.__copied")
         doc_link = await pg.evaluate("window.__copied")
         before_doc_share = await pg.evaluate("__digress.convList.length")
+        prev_doc_id = await pg.evaluate("__digress.conv.id")
         await pg.evaluate("h => { location.hash = h; }", '#' + doc_link.split('#', 1)[1])
         await pg.wait_for_selector('#modal.show')
         await pg.locator('#mOk').click()
-        await soon(pg, "n => __digress.convList.length > n && __digress.conv.doc && !__digress.conv.doc.left", before_doc_share, timeout=10000)
+        await soon(pg, "a => __digress.convList.length > a[0] && __digress.conv.id !== a[1] && __digress.conv.id.startsWith('cshare-') && __digress.conv.doc && !__digress.conv.doc.left", [before_doc_share, prev_doc_id], timeout=10000)
         await pg.wait_for_selector('.docbody', timeout=10000)
         check('shareable link with a Markdown doc inlines it cleanly and opens readable',
               'which way to move' in await pg.locator('.docbody').inner_text())
