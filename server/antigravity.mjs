@@ -268,10 +268,20 @@ export function decidePermission(params, { allowWeb, hasMcp, allowedTools } = {}
   return pick(['reject_once', 'reject_always']);
 }
 
+// Static note appended to `agy acp`'s system prompt so it knows Digress is a reading/study app
+// without shell/file/subagent tools (static so any provider-side prefix cache stays intact).
+export const ACP_ENV_NOTE =
+  'You are answering inside Digress (a reading and study app), not an IDE or terminal. ' +
+  'Built-in shell, terminal, filesystem, subagent, and workflow tools (such as run_command, read_file, write_file, edit_file, list_dir, grep_search, find_by_name, invoke_subagent, run_workflow, schedule) are disabled here — never call them. ' +
+  'Use only Digress tools explicitly offered to this reply (and search_web when web search is enabled). ' +
+  'Never run curl or shell commands to fetch or unshorten URLs; if search_web returns a redirect URL, link it directly or answer from the search results.';
+const MAX_ACP_RECOVERIES = 6;
+
 export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUrl, onLimits }) {
   if (!available()) return fail(res, 503, WHY);
   let acp = null, out = null, stopped = false, text = '', winSize = null;
-  const searched = new Set(), calledTools = [], deniedTools = [];
+  const searched = new Set(), calledTools = [], deniedTools = [], failedTools = [], callNames = new Map();
+  let deniedThisTurn = [], deniedIds = new Set(), failedThisTurn = [], textAfterFailure = false, needSep = false;
   const allowedTools = payload.session ? payload.session.tools.map((t) => t.name) : [];
   const captureQuota = (obj) => {
     if (!onLimits || !obj || typeof obj !== 'object') return;
@@ -304,7 +314,10 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
           const picked = decision.outcome && decision.outcome.optionId ? opts.find((x) => x && x.optionId === decision.outcome.optionId) : null;
           if (!picked || !/^allow/.test(String(picked.kind || ''))) {
             const label = String(tc.name || tc.title || 'unknown');
-            deniedTools.push(label);
+            deniedThisTurn.push(label);
+            if (tc.toolCallId) deniedIds.add(tc.toolCallId);
+            if (!deniedTools.includes(label)) deniedTools.push(label);
+            textAfterFailure = false;
             console.warn('[antigravity] denied tool:', JSON.stringify({ name: tc.name || null, kind: tc.kind || null, title: String(tc.title || '').slice(0, 120), allowWeb: !!payload.web, hasMcp: !!payload.session, allowedTools }));
           }
           return decision;
@@ -319,11 +332,14 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
         captureQuota(params);
         if (u.sessionUpdate === 'agent_message_chunk' && u.content && u.content.type === 'text' && u.content.text) {
           if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
+          if (needSep) { text += '\n\n'; out({ d: '\n\n' }); needSep = false; }
           text += u.content.text;
           out({ d: u.content.text });
+          if (u.content.text.trim()) textAfterFailure = true;
         }
         if (u.sessionUpdate === 'tool_call') {
           const tn = String(u.name || u.title || '').slice(0, 120);
+          if (u.toolCallId && tn) callNames.set(u.toolCallId, tn);
           if (tn && !calledTools.includes(tn)) calledTools.push(tn);
           if (payload.web && /search_web|web\s*search/i.test(String(u.title || u.name || ''))) {
             const q = String((u.rawInput && (u.rawInput.query || u.rawInput.q)) || u.title || '').slice(0, 500);
@@ -334,14 +350,26 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
             }
           }
         }
+        if (u.sessionUpdate === 'tool_call_update') {
+          const st = String(u.status || '').toLowerCase();
+          if (st === 'failed' || st === 'error') {
+            const label = String(u.name || u.title || (u.toolCallId && callNames.get(u.toolCallId)) || 'tool').slice(0, 120);
+            if (!deniedThisTurn.includes(label) && !(u.toolCallId && deniedIds.has(u.toolCallId))) {
+              failedThisTurn.push(label);
+              if (!failedTools.includes(label)) failedTools.push(label);
+              textAfterFailure = false;
+            }
+          }
+        }
       },
     });
     await acp.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     const mcpServers = payload.session && mcpUrl ? [{ name: 'digress', type: 'http', url: mcpUrl }] : [];
+    const sysAppend = [payload.system, ACP_ENV_NOTE].filter(Boolean).join('\n\n');
     const sessParams = {
       cwd: acp.work,
       mcpServers,
-      ...(payload.system ? { _meta: { antigravity: { systemPrompt: { append: payload.system } } } } : {}),
+      _meta: { antigravity: { systemPrompt: { append: sysAppend } } },
     };
     const sess = await acp.send('session/new', sessParams);
     if (!modelCache) parseGoogleModels(sess);
@@ -350,34 +378,69 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
     if (stopped) return;
     out = out || startStream(res);
     if (payload.session) payload.session.out = out;
-    const result = await acp.send('session/prompt', {
-      sessionId: sess.sessionId,
-      prompt: toAcpPrompt(payload.messages),
-    });
-    if (stopped) return;
+    let prompt = toAcpPrompt(payload.messages);
+    let stopReason = null, sawUsage = false, lastIn = 0, lastCached = 0, totalOut = 0, totalThought = 0, rounds = 0;
+    for (let round = 0; ; round++) {
+      deniedThisTurn = [];
+      deniedIds = new Set();
+      failedThisTurn = [];
+      textAfterFailure = false;
+      needSep = round > 0 && !!text && !/\s$/.test(text);
+      const result = await acp.send('session/prompt', {
+        sessionId: sess.sessionId,
+        prompt,
+      });
+      if (stopped) return;
+      rounds++;
+      stopReason = (result && result.stopReason) || null;
+      const u = (result && result.usage) || null;
+      if (u) {
+        sawUsage = true;
+        lastIn = Number(u.inputTokens || 0);
+        lastCached = Number(u.cachedReadTokens || 0);
+        const outTok = Number(u.outputTokens || 0);
+        const thTok = Number(u.thoughtTokens || 0);
+        totalThought += thTok;
+        totalOut += outTok + thTok;
+      }
+      const hadUnrecoveredDeny = deniedThisTurn.length > 0 && !textAfterFailure;
+      const hadUnrecoveredFail = failedThisTurn.length > 0 && !textAfterFailure;
+      if ((hadUnrecoveredDeny || hadUnrecoveredFail) && round < MAX_ACP_RECOVERIES) {
+        const parts = [];
+        if (deniedThisTurn.length) {
+          const names = [...new Set(deniedThisTurn)].join(', ');
+          parts.push(`The tool call (${names}) was blocked because it is disabled in Digress — do not call ${names} again.`);
+        }
+        if (failedThisTurn.length) {
+          const names = [...new Set(failedThisTurn)].join(', ');
+          parts.push(`The tool call (${names}) failed.`);
+        }
+        parts.push('Continue normally using only the tools allowed in this session (or the information you already have) and finish answering the user’s last question.');
+        prompt = [{ type: 'text', text: parts.join(' ') }];
+        continue;
+      }
+      break;
+    }
     if (payload.web && text) {
       const found = groundedLinks(text);
       if (found.length) { const sl = sourcesLine(found); if (sl) out(sl); }
     }
-    const u = (result && result.usage) || null;
-    const thoughtTokens = Number((u && u.thoughtTokens) || 0);
-    const outputTokens = Number((u && u.outputTokens) || 0);
-    const stopReason = (result && result.stopReason) || null;
-    const usage = u ? {
-      ctx: Number(u.inputTokens || 0),
-      cached: Number(u.cachedReadTokens || 0),
-      out: outputTokens + thoughtTokens,
-      rounds: 1,
+    const usage = sawUsage ? {
+      ctx: lastIn,
+      cached: lastCached,
+      out: totalOut,
+      rounds,
       ...(winSize ? { window: winSize } : {}),
     } : undefined;
     let reason = null;
     if (!text.trim()) {
       if (deniedTools.length) reason = `blocked tool: ${deniedTools.join(', ')}`;
+      else if (failedTools.length) reason = `failed tool: ${failedTools.join(', ')}`;
       else if (stopReason && stopReason !== 'end_turn') reason = `stopped: ${stopReason}`;
-      else if (thoughtTokens > 0) reason = `spent ${thoughtTokens} thinking tokens with no output`;
+      else if (totalThought > 0) reason = `spent ${totalThought} thinking tokens with no output`;
       console.warn('[antigravity] empty reply:', JSON.stringify({
-        model: acpModel, stopReason, inputTokens: Number((u && u.inputTokens) || 0), outputTokens, thoughtTokens,
-        calledTools, deniedTools, stderrTail: acp.stderr().trim().slice(-300) || null,
+        model: acpModel, stopReason, inputTokens: lastIn, outputTokens: totalOut - totalThought, thoughtTokens: totalThought, rounds,
+        calledTools, deniedTools, failedTools, stderrTail: acp.stderr().trim().slice(-300) || null,
       }));
     }
     out({
