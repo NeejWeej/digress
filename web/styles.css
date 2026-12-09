@@ -605,7 +605,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 #panes > .pane > .pb:focus{outline:none}
 @media (forced-colors:active){#panes > .pane:has(> .pb:focus-visible){outline:2px solid Highlight;outline-offset:-2px}}
 .pane.hl{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
-.ph{display:flex;align-items:center;gap:6px;padding:12px 8px 10px 14px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
+.ph{display:flex;align-items:center;gap:5px;padding:12px 6px 10px 12px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
 .ph .dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
 .pane.main .ph .dot{background:none;border:2px solid var(--faint)}
 .ph-main{flex:1;min-width:0}
@@ -654,7 +654,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 /* a narrow pane (or the document docked on the canvas): the buttons wrap onto a row under the title rather than
    squeezing it to a letter, and onto another row if need be; none are hidden (zoom must stay reachable on a phone) */
 .pane>.ph{flex-wrap:wrap;row-gap:2px}
-.pane>.ph>.ph-main{flex:1 1 64px}
+.pane>.ph>.ph-main{flex:1 1 56px}
 .pane>.ph>.ph-act{margin-left:auto}
 .pane{container-type:inline-size}
 /* the header's end: the tools (zoom, the document's snip, ⋯) then the window controls (collapse, collapse others, close),
