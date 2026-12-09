@@ -88,6 +88,24 @@ def chat(base, payload):
     return st, text, lines
 
 
+def chat_with_tools(base, payload, answer_fn):
+    cid = payload.get('chat') or os.urandom(16).hex()
+    body = json.dumps({**payload, 'chat': cid}).encode()
+    r = urllib.request.Request(base + '/api/chat', data=body, method='POST', headers={'content-type': 'application/json'})
+    lines = []
+    with urllib.request.urlopen(r, timeout=30) as resp:
+        for raw in resp:
+            s = raw.decode().strip()
+            if not s: continue
+            line = json.loads(s)
+            lines.append(line)
+            if 'tool' in line:
+                t = line['tool']
+                ans = answer_fn(t)
+                req(base, 'POST', '/api/chat/tool', {'chat': cid, 'id': t['id'], **ans})
+    return 200, ''.join(l.get('d', '') for l in lines), lines
+
+
 async def browser_checks(base, data_dir):
     async with async_playwright() as p:
         b = await p.chromium.launch(**launch_args())
@@ -361,6 +379,19 @@ def chatgpt_checks(tmp, fake_claude, log, procs):
     check('error' in lines[-1] and 'dropped' in lines[-1]['error'], 'ChatGPT: a reply cut off without response.completed is an error, not a finished reply')
     stc, text, lines = chat(base, {'model': 'claude-opus-5-5', 'messages': [{'role': 'user', 'content': 'x'}]})
     check('Fake reply. model=claude-opus-5-5' in text, 'ChatGPT: Claude models still go to Claude')
+    # silent post-answer tool (suggest_card) short-circuits on success, continues on error or pre-text call
+    _, text, lines = chat_with_tools(base, {'model': 'gpt-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                     lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+    check(text == 'The answer.' and (lines[-1].get('usage') or {}).get('rounds') == 1 and lines[-1].get('done'),
+          f'ChatGPT: post-text suggest_card short-circuits on success {text!r} {lines[-1]}')
+    _, text, lines = chat_with_tools(base, {'model': 'gpt-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                     lambda t: {'error': 'Already exists.'})
+    check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+          f'ChatGPT: suggest_card error still runs round 2 {text!r} {lines[-1]}')
+    _, text, lines = chat_with_tools(base, {'model': 'gpt-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARDPRE'}]},
+                                     lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+    check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+          f'ChatGPT: pre-text (whitespace-only) suggest_card still runs round 2 {text!r} {lines[-1]}')
 
     # a sign-in file others can read is not used
     os.chmod(auth, 0o644)
@@ -457,6 +488,20 @@ def main():
         check(open(log).read().count('KILLED') == 1, 'Claude Code: the CLI is stopped at the nudge rather than left writing the answer again')
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'NUDGEEMPTY'}]})
         check(text == 'The answer, again.' and lines[-1].get('done'), f'Claude Code: a nudge when nothing was written yet is let through {text!r}')
+        # silent post-answer suggest_card: short-circuits on success, continues on error or pre-text call
+        k_sc = open(log).read().count('KILLED')
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'SILENTCARD'}]})
+        u = lines[-1].get('usage') or {}
+        check(text == 'The answer.' and lines[-1].get('done') and u.get('rounds') == 1 and u.get('window') == 1000000,
+              f'Claude Code: post-text suggest_card short-circuits before round 2 on success {text!r} {lines[-1]}')
+        wait_until(lambda: open(log).read().count('KILLED') >= k_sc + 1)
+        check(open(log).read().count('KILLED') == k_sc + 1, 'Claude Code: CLI is stopped right after silent card tool results')
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'SILENTCARDERR'}]})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              f'Claude Code: suggest_card error still runs round 2 {text!r} {lines[-1]}')
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'SILENTCARDPRE'}]})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              f'Claude Code: whitespace-only pre-text suggest_card still runs round 2 {text!r} {lines[-1]}')
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'FAILAUTH'}]})
         check('error' in lines[-1] and 'sign in' in lines[-1]['error'], f'Claude Code: sign-in problems explained: {lines[-1]}')
 
@@ -521,6 +566,18 @@ def main():
         check((lines[-1].get('usage') or {}).get('ctx') and 'window' not in lines[-1]['usage'], f'API: no window when the Models API doesn’t give one {lines[-1]}')
         st, text, _ = chat(base2, {'model': 'claude-noeffort', 'effort': 'high', 'messages': [{'role': 'user', 'content': 'x'}]})
         check('effort=none' in text, 'API: retries without effort when a model rejects it')
+        _, text, lines = chat_with_tools(base2, {'model': 'claude-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                         lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+        check(text == 'The answer.' and (lines[-1].get('usage') or {}).get('rounds') == 1 and lines[-1].get('done'),
+              f'API: post-text suggest_card short-circuits on success {text!r} {lines[-1]}')
+        _, text, lines = chat_with_tools(base2, {'model': 'claude-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                         lambda t: {'error': 'Already exists.'})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              f'API: suggest_card error still runs round 2 {text!r} {lines[-1]}')
+        _, text, lines = chat_with_tools(base2, {'model': 'claude-test-1', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARDPRE'}]},
+                                         lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              f'API: whitespace-only pre-text suggest_card still runs round 2 {text!r} {lines[-1]}')
         proc3, base3 = start({'ANTHROPIC_API_KEY': 'wrong', 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{api_port}', 'DATA_DIR': os.path.join(tmp, 'data3')})
         procs.append(proc3)
         st, text, lines = chat(base3, {'messages': [{'role': 'user', 'content': 'x'}]})

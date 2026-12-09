@@ -85,6 +85,18 @@ http.createServer((req, res) => {
     };
     const asked = [...j.input].reverse().find((m) => m.role === 'user');
     const ROUNDS = asked && scriptFor(JSON.stringify(asked.content));
+    if ((j.tools || []).some((t) => t.type === 'function' && t.name === 'suggest_card') && asked && JSON.stringify(asked.content).includes('SILENTCARD')) {
+      const outs = j.input.filter((it) => it.type === 'function_call_output');
+      if (!outs.length) {
+        const pre = JSON.stringify(asked.content).includes('SILENTCARDPRE');
+        say(0, pre ? '\n\n' : 'The answer.');
+        ev({ type: 'response.output_item.done', output_index: 1, item: { type: 'function_call', id: 'fc_c1', call_id: 'call_c1', name: 'suggest_card', arguments: JSON.stringify({ front: 'Q?', back: 'A.' }), status: 'completed' } });
+      } else {
+        say(0, 'SECOND_ROUND');
+      }
+      ev({ type: 'response.completed', response: { ...resp, status: 'completed', usage: { input_tokens: 100, output_tokens: 5 } } });
+      return res.end();
+    }
     // NEVERSTOP: a model that keeps searching for as long as it may; told it can't (tool_choice none), it answers
     if ((j.tools || []).some((t) => t.type === 'function' && t.name === 'search') && asked && JSON.stringify(asked.content).includes('NEVERSTOP')) {
       const outs = j.input.filter((it) => it.type === 'function_call_output'), calls = j.input.filter((it) => it.type === 'function_call');

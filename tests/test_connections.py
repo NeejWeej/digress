@@ -34,6 +34,14 @@ async def main():
         await goto_app(pg); await booted(pg); await pg.wait_for_function("__digress.conv && __digress.conv.id === 'cc'")
         await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 2")
 
+        # Clicking the "Model" label text opens the same grouped menu (never the hidden native <select>)
+        m_label = pg.locator('label.sel:has(#mPick) > span')
+        await m_label.click(); await frames(pg)
+        check('clicking "Model" label opens the grouped model menu, not the native select',
+              await pg.locator('.mmenu.open').count() == 1 and await pg.evaluate("document.activeElement !== document.querySelector('#mSel')"))
+        await m_label.click(); await frames(pg)
+        check('clicking "Model" label again closes the model menu', await pg.locator('.mmenu.open').count() == 0)
+
         # Connections, from the model menu
         await pg.locator('#mPick').click(); await frames(pg)
         await pg.locator('.mmenu .mconn').click()

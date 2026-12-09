@@ -25,6 +25,25 @@ http.createServer((req, res) => {
     const isResults = (m) => m.role === 'user' && Array.isArray(m.content) && m.content.length && m.content.every((b) => b.type === 'tool_result');
     const asked = [...j.messages].reverse().find((m) => m.role === 'user' && !isResults(m));
     const ROUNDS = asked && scriptFor(JSON.stringify(asked.content));
+    if ((j.tools || []).some((t) => t.name === 'suggest_card') && asked && JSON.stringify(asked.content).includes('SILENTCARD')) {
+      const done = j.messages.filter(isResults).length;
+      if (done === 0) {
+        const pre = JSON.stringify(asked.content).includes('SILENTCARDPRE');
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: pre ? '\n\n' : 'The answer.' } });
+        ev({ type: 'content_block_stop', index: 0 });
+        ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_c1', name: 'suggest_card', input: {} } });
+        ev({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ front: 'Q?', back: 'A.' }) } });
+        ev({ type: 'content_block_stop', index: 1 });
+        ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } });
+      } else {
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'SECOND_ROUND' } });
+        ev({ type: 'content_block_stop', index: 0 });
+        ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } });
+      }
+      ev({ type: 'message_stop' }); return res.end();
+    }
     // NEVERSTOP: a model that keeps searching for as long as it may; told it can't (tool_choice none), it answers
     if ((j.tools || []).some((t) => t.name === 'search') && asked && JSON.stringify(asked.content).includes('NEVERSTOP')) {
       const done = j.messages.filter(isResults).length;

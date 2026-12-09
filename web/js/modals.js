@@ -1137,6 +1137,15 @@ const modelVer=(v)=>(String(v).match(/\d+/g)||[]).map(Number);
 const verCmp=(a,b)=>{for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return d}return 0};
 const mPick=document.createElement('button');mPick.type='button';mPick.id='mPick';mPick.className='mpick';mPick.setAttribute('aria-haspopup','true');mPick.setAttribute('aria-expanded','false');
 mSel.after(mPick);mSel.classList.add('mnative');mSel.tabIndex=-1;mSel.setAttribute('aria-hidden','true');
+const mLbl=mSel.closest('label');
+if(mLbl){
+  mLbl.htmlFor='mPick';
+  mLbl.addEventListener('click',e=>{
+    if(e.target.closest('#mDef,#mPick'))return;
+    e.preventDefault();e.stopPropagation();
+    if(modelsOpen()&&menuFor===mainPick)closeModels();else openModelMenu(mainPick);
+  });
+}
 const modelMenu=document.createElement('div');modelMenu.className='thmenu mmenu';modelMenu.setAttribute('role','menu');document.body.appendChild(modelMenu);
 function syncPick(){const o=mSel.selectedOptions[0];mPick.textContent=o?o.textContent:'Model'}
 mSel.addEventListener('change',syncPick);

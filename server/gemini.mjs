@@ -9,7 +9,7 @@
 // The demo runs this same file in the browser, with the visitor's key (demo/build.mjs copies it, with doctools.mjs
 // and content.mjs): no Node APIs here. Its settings come from the environment where there is one, and the demo
 // passes its own fetch (configure); the reply is written through an `io` the caller gives (chat, below).
-import { MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { isSilentTool, MAX_TOOL_ROUNDS } from './doctools.mjs';
 import { sourcesLine } from './content.mjs';
 
 const env = (globalThis.process && globalThis.process.env) || {};
@@ -180,7 +180,7 @@ export async function chat(payload, io, key) {
 
   const out = io.start();
   if (payload.session) payload.session.out = out;
-  const st = { model: null, any: false, usage: null, end: null, text: '', gotSources: false, grounding: null };
+  const st = { model: null, any: false, hasText: false, usage: null, end: null, text: '', gotSources: false, grounding: null };
   const sources = (list) => { const s = sourcesLine(list); if (s) { st.gotSources = true; out(s); } };
   for (let round = 0; ; round++) {
     const modelParts = [], calls = [];
@@ -205,7 +205,7 @@ export async function chat(payload, io, key) {
           for (const p of (c.content && c.content.parts) || []) {
             modelParts.push(p);   // kept as sent (with any thoughtSignature), to send back in a tool loop
             if (p.thought) continue;
-            if (typeof p.text === 'string' && p.text) { st.any = true; st.text += p.text; out({ d: p.text }); }
+            if (typeof p.text === 'string' && p.text) { st.any = true; if (p.text.trim()) st.hasText = true; st.text += p.text; out({ d: p.text }); }
             if (p.functionCall) calls.push(p.functionCall);
           }
           const g = c.groundingMetadata;
@@ -232,8 +232,17 @@ export async function chat(payload, io, key) {
     if (calls.length && payload.session && !final) {
       if (round + 1 >= MAX_TOOL_ROUNDS) final = true;
       const resp = [];
-      for (const fc of calls) resp.push(...resultParts(await payload.session.call(fc.name, fc.args || {}), fc.name, fc.id));
+      let anyErr = false;
+      for (const fc of calls) {
+        const r = await payload.session.call(fc.name, fc.args || {});
+        if (r.error) anyErr = true;
+        resp.push(...resultParts(r, fc.name, fc.id));
+      }
       if (stopped || ctrl.signal.aborted) return io.end();   // stopped while the tools ran: ask Google nothing more
+      if (st.hasText && !anyErr && calls.every((fc) => isSilentTool(fc.name))) {
+        st.end = { done: true, truncated: finish === 'MAX_TOKENS', finish: finish || null };
+        break;
+      }
       contents = [...contents, { role: 'model', parts: modelParts }, { role: 'user', parts: resp }];
       try { up = await send(); } catch (e) { if (stopped) return io.end(); st.end = { error: ctrl.signal.aborted ? NO_ANSWER : 'Could not reach Google: ' + e.message }; break; }
       if (!up.ok) { st.end = { error: errorMessage(await up.text(), up.status, payload.web && withSearch) }; break; }

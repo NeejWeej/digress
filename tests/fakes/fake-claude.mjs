@@ -77,7 +77,7 @@ process.stdin.on('end', async () => {
         const got = await Promise.all(round.map(([name, input]) => allowed.includes('mcp__digress__' + name)
           ? rpc('tools/call', { name, arguments: input }) : { isError: true, content: [{ type: 'text', text: 'permission denied: not in --allowedTools' }] }));
         got.forEach((g, k) => results.push({ name: round[k][0], error: !!g.isError, parts: g.content.map((c) => (c.type === 'text' ? { type: 'text', text: c.text } : { type: 'image', mediaType: c.mimeType, data: c.data })) }));
-        emit({ type: 'user', message: { content: got.map((g, k) => ({ type: 'tool_result', tool_use_id: `tu${r}${k}`, content: g.content })) } });
+        emit({ type: 'user', message: { content: got.map((g, k) => ({ type: 'tool_result', tool_use_id: `tu${r}${k}`, ...(g.isError ? { is_error: true } : {}), content: g.content })) } });
       }
       const text = answer(results);
       ev({ type: 'message_start', message: { model, usage: usage() } });
@@ -91,8 +91,36 @@ process.stdin.on('end', async () => {
     }
     return;
   }
+  if (prompt.includes('SILENTCARD')) {
+    const ev = (event) => emit({ type: 'stream_event', event });
+    const pre = prompt.includes('SILENTCARDPRE'), err = prompt.includes('SILENTCARDERR');
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    if (pre) {
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '\n\n' } });
+    } else {
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'The answer.' } });
+    }
+    ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'c1', name: 'mcp__digress__suggest_card', input: {} } });
+    ev({ type: 'content_block_stop', index: 1 });
+    ev({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'c2', name: 'mcp__digress__suggest_card', input: {} } });
+    ev({ type: 'content_block_stop', index: 2 });
+    ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } });
+    emit({ type: 'user', message: { content: [
+      { type: 'tool_result', tool_use_id: 'c1', content: [{ type: 'text', text: 'Added.' }] },
+      { type: 'tool_result', tool_use_id: 'c2', ...(err ? { is_error: true } : {}), content: [{ type: 'text', text: err ? 'Already exists.' : 'Added.' }] },
+    ] } });
+    if (!pre && !err) await new Promise((r) => setTimeout(r, 5000));   // server stops CLI before round 2 starts
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'SECOND_ROUND' } });
+    ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } });
+    emit({ type: 'result', subtype: 'success', is_error: false, modelUsage, result: 'SECOND_ROUND' });
+    return;
+  }
   if (prompt.includes('NUDGE')) {
-    // what the real CLI does when a turn's last response has no text: the model answered, called a tool, then ended
+    // what the real CLI does when a turn's last response has no text: the model answered, called a non-silent tool, then ended
     // the turn with nothing more to say, and the CLI sends it "no visible output", so it writes the answer again.
     // NUDGEEMPTY: the model wrote nothing before the call either, so the nudge is right and its reply is the answer.
     const ev = (event) => emit({ type: 'stream_event', event }), empty = prompt.includes('NUDGEEMPTY');
@@ -101,7 +129,7 @@ process.stdin.on('end', async () => {
       ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
       ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'The answer.' } });
     }
-    ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'mcp__digress__suggest_card', input: {} } });
+    ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'mcp__digress__search', input: {} } });
     ev({ type: 'content_block_stop', index: 1 });
     ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } });
     emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'Added.' }] }] } });

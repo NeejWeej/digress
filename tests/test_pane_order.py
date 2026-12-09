@@ -109,6 +109,83 @@ async def main():
         await drag(pg, pg.locator('.pane.rail'), 0, 700)
         after = await order(pg)
         check('in Rows, a collapsed strip drags down too', after != before and after.index(before[0]) > 0 and await pg.locator('.pane.rail').count() == 1, f'{before} -> {after}')
+
+        # Back to Columns: dragging with a collapsed .rail-stack and horizontal overflow
+        await pg.locator('[data-v=cols]').click(); await calm(pg)
+        await pg.locator('.pane.rail').click(); await frames(pg)
+        await pg.locator('#resetOrder').click() if await pg.locator('#resetOrder').is_visible() else None
+        await frames(pg)
+        # Add two more branches so we have 5 panes: collapse the first 2 into a .rail-stack
+        for word, q in [('lookup', 'Branch 3'), ('dimension', 'Branch 4')]:
+            await pg.evaluate('''(word) => { const body = document.querySelector('.pane[data-tid=main] .msg.assistant .body');
+              const w = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const i = n.nodeValue.indexOf(word);
+              if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + word.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); break; } }
+              document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true})); }''', word)
+            await pg.locator('#popIn').fill(q); await answered(pg, pg.locator('#popIn').press('Enter'))
+        # Make panes wide enough to require horizontal scrolling, and collapse the first 2 into a stack
+        await pg.evaluate('''() => {
+          const ui = __digress.conv.ui;
+          ui.sizes = {};
+          for (const tid of ui.open) ui.sizes[tid] = 680;
+        }''')
+        first_two = await pg.evaluate('__digress.conv.ui.open.slice(0, 2)')
+        for tid in first_two:
+            await pg.locator(f'.pane[data-tid="{tid}"] [data-act=collapse]').click(); await frames(pg)
+        check('two leading collapsed panes form a .rail-stack', await pg.locator('#panes > .rail-stack').count() == 1)
+        open0 = await pg.evaluate('__digress.conv.ui.open.slice()')
+        # Scroll right so the stack is scrolled off-screen left while p4's grip and p5 are visible in #panes
+        p4_tid = open0[3]
+        p5_tid = open0[4]
+        await pg.evaluate(f'''() => {{
+          const wrap = document.querySelector('#panes');
+          const p4 = document.querySelector('.pane[data-tid="{p4_tid}"]');
+          wrap.scrollLeft = Math.max(120, p4.offsetLeft - 80);
+        }}''')
+        await frames(pg)
+        await drag(pg, pg.locator(f'.pane[data-tid="{p4_tid}"] .pgrip'), 25, 0, steps=5)
+        open_nudge = await pg.evaluate('__digress.conv.ui.open.slice()')
+        check('with a .rail-stack to the left, a small drag does not teleport the pane off-screen or split the stack',
+              open_nudge == open0 and await pg.locator('#panes > .rail-stack').count() == 1, f'{open0} -> {open_nudge}')
+        # Drag the 4th pane past the 5th pane's midpoint: moves over by exactly one, stack stays intact
+        p5_box = await pg.locator(f'.pane[data-tid="{p5_tid}"]').bounding_box()
+        wr = await pg.locator('#panes').bounding_box()
+        await drag(pg, pg.locator(f'.pane[data-tid="{p4_tid}"] .pgrip'), 0, 0, to=(min(wr['x'] + wr['width'] - 10, p5_box['x'] + p5_box['width'] * 0.65), p5_box['y'] + 18))
+        open_swap = await pg.evaluate('__digress.conv.ui.open.slice()')
+        check('with a .rail-stack and horizontal scroll, dragging past the next pane moves it over by one',
+              open_swap == [open0[0], open0[1], open0[2], open0[4], open0[3]] and await pg.locator('#panes > .rail-stack').count() == 1,
+              f'{open0} -> {open_swap}')
+        # Hold dragged pane near the left edge of #panes (without wiggling): rAF auto-scrolls left and moves it cleanly past the stack
+        await pg.evaluate(f'''() => {{
+          const wrap = document.querySelector('#panes');
+          const p4 = document.querySelector('.pane[data-tid="{p4_tid}"]');
+          wrap.scrollLeft = Math.max(120, p4.offsetLeft - 80);
+        }}''')
+        await frames(pg)
+        p4_grip = await pg.locator(f'.pane[data-tid="{p4_tid}"] .pgrip').bounding_box()
+        await pg.mouse.move(p4_grip['x'] + p4_grip['width'] / 2, p4_grip['y'] + p4_grip['height'] / 2)
+        await pg.mouse.down()
+        await pg.mouse.move(wr['x'] + 12, wr['y'] + 24, steps=10)
+        await pg.wait_for_function("() => document.querySelector('#panes').scrollLeft === 0 && __digress.conv.ui.open[0] === '" + p4_tid + "'", timeout=6000)
+        await pg.mouse.up()
+        await pg.wait_for_timeout(300)   # deliberate: quietUntil
+        open_front = await pg.evaluate('__digress.conv.ui.open.slice()')
+        check('holding near the left edge auto-scrolls and places the pane before the intact .rail-stack',
+              open_front[0] == p4_tid and open_front[1:3] == open0[0:2] and await pg.locator('#panes > .rail-stack').count() == 1,
+              f'{open_swap} -> {open_front}')
+        # Collapse the leading pane too: dragging a single rail strip right past the .rail-stack merges cleanly on drop
+        await pg.locator(f'.pane[data-tid="{p4_tid}"] [data-act=collapse]').click(); await frames(pg)
+        # p4_tid merged with the 2-pane stack into a 3-pane stack; expand the middle pane so we have [rail, expanded, rail]
+        await pg.locator('#panes > .rail-stack').click(); await frames(pg)
+        await pg.locator('.rspop .rsgo').nth(1).click(); await frames(pg)
+        # Now drag the first collapsed rail strip past the expanded pane AND past the second collapsed strip
+        r0_tid = await pg.evaluate("document.querySelector('#panes > .pane.rail').dataset.tid")
+        r1_box = await pg.locator('#panes > .pane.rail').nth(1).bounding_box()
+        await drag(pg, pg.locator(f'.pane[data-tid="{r0_tid}"]'), 0, 0, to=(r1_box['x'] + r1_box['width'] + 20, r1_box['y'] + 80))
+        after_rail = await pg.evaluate('__digress.conv.ui.open.slice()')
+        check('dragging a collapsed strip past another collapsed strip stays unstacked mid-drag and merges cleanly on drop',
+              after_rail.index(r0_tid) > 0 and await pg.locator('#panes > .rail-stack').count() == 1 and await pg.locator('.pdrag').count() == 0,
+              str(after_rail))
+
         check('no page errors', not errs, '; '.join(errs[:3]))
         await pg.close()
 

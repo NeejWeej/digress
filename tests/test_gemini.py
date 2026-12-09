@@ -8,7 +8,7 @@
 Asserts and exits non-zero."""
 import json, os, shutil, stat, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(__file__))
-from test_server import start, req, chat, free_port, FAKES
+from test_server import start, req, chat, chat_with_tools, free_port, FAKES
 
 fails = []
 def check(ok, what, detail=''):
@@ -106,6 +106,19 @@ def main():
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': 'see'}, {'type': 'image', 'mediaType': 'image/png', 'data': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='}]}], 'model': 'gemini-3.8-flash'})
         last = [json.loads(l) for l in open(glog) if l.strip()][-1]
         check(any('inlineData' in p for p in last['contents'][0]['parts']), 'images go to Gemini as inline data', last['contents'][0]['parts'])
+        # silent post-answer suggest_card: short-circuits on success, continues on error or whitespace-only pre-text
+        _, text, lines = chat_with_tools(base, {'model': 'gemini-3.8-flash', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                         lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+        check(text == 'The answer.' and (lines[-1].get('usage') or {}).get('rounds') == 1 and lines[-1].get('done'),
+              'Gemini: post-text suggest_card short-circuits on success', [text, lines[-1:]])
+        _, text, lines = chat_with_tools(base, {'model': 'gemini-3.8-flash', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARD'}]},
+                                         lambda t: {'error': 'Already exists.'})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              'Gemini: suggest_card error still runs round 2', [text, lines[-1:]])
+        _, text, lines = chat_with_tools(base, {'model': 'gemini-3.8-flash', 'tools': ['suggest_card'], 'messages': [{'role': 'user', 'content': 'SILENTCARDPRE'}]},
+                                         lambda t: {'parts': [{'type': 'text', 'text': 'Added.'}]})
+        check('SECOND_ROUND' in text and (lines[-1].get('usage') or {}).get('rounds') == 2,
+              'Gemini: whitespace-only pre-text suggest_card still runs round 2', [text, lines[-1:]])
 
         st, body = req(base, 'DELETE', '/api/connections/gemini')
         check(st == 200 and not conns()['gemini']['on'] and 'gemini' not in json.load(open(kf)), 'removing the key turns Gemini off and drops it from data/keys.json', [st, body])

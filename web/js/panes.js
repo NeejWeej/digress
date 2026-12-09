@@ -1032,9 +1032,10 @@ function layout(){
   for(let i=0;i<visible.length;i++){
     const tid=visible[i];
     if(isCollapsed(tid)){
-      // Group 2+ adjacent collapsed panes into a single compact stack strip
-      let j=i;
-      while(j<visible.length&&isCollapsed(visible[j]))j++;
+      // Group 2+ adjacent collapsed panes into a single compact stack strip (never folding a strip currently being dragged)
+      const dragged=el=>!!(el&&el.classList.contains('pdrag'));
+      let j=i+1;
+      if(!dragged(paneEls.get(tid)))while(j<visible.length&&isCollapsed(visible[j])&&!dragged(paneEls.get(visible[j])))j++;
       const run=visible.slice(i,j);
       for(const rtid of run){
         const isNew=!paneEls.has(rtid);const el=paneEl(rtid);
@@ -1279,30 +1280,73 @@ const PANE_HOLD_MS=380;   // how long a finger rests on a pane's header before t
     const h=!g&&e.pointerType==='touch'&&e.target.closest('.panes>.pane>.ph');
     if(h&&!e.target.closest('button,a,input,textarea,select,[contenteditable=true],.sdot,.dot,.pmenu')){
       if(state.conv.ui.open.length<2)return;
-      st={tid:h.parentElement.dataset.tid,pane:h.parentElement,x:e.clientX,y:e.clientY,id:e.pointerId,touch:true,on:false,timer:0};
+      st={tid:h.parentElement.dataset.tid,pane:h.parentElement,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY,id:e.pointerId,touch:true,on:false,timer:0,raf:0};
       st.timer=setTimeout(()=>{if(st&&st.touch&&!st.on)begin()},PANE_HOLD_MS);return}
     if(!g||e.button>0)return;   // a collapsed strip is its own grip: a click still expands it
     const pane=g.classList.contains('pane')?g:g.parentElement.parentElement;if(state.conv.ui.open.length<2)return;
     e.preventDefault();
-    st={tid:pane.dataset.tid,pane,x:e.clientX,y:e.clientY,id:e.pointerId,touch:false,on:false,timer:0};
+    st={tid:pane.dataset.tid,pane,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY,id:e.pointerId,touch:false,on:false,timer:0,raf:0};
   });
-  function begin(){st.on=true;st.pane.classList.add('pdrag');$('#panes').classList.add('reordering');getSelection().removeAllRanges();if(navigator.vibrate)try{navigator.vibrate(10)}catch(_){}}
+  function begin(){st.on=true;st.pane.classList.add('pdrag');$('#panes').classList.add('reordering');getSelection().removeAllRanges();if(navigator.vibrate)try{navigator.vibrate(10)}catch(_){}startScroll()}
+  function place(){
+    if(!st||!st.on)return;
+    const wrap=$('#panes'),cols=state.conv.ui.layout==='cols',pos=cols?st.cx:st.cy;
+    // Measure every rendered sibling unit in #panes (.pane and .rail-stack); skipping .rail-stack would
+    // undercount collapsed stacks and splice the dragged pane into the middle of an off-screen stack.
+    const units=[...wrap.querySelectorAll(':scope>.pane, :scope>.rail-stack')]
+      .filter(el=>el!==st.pane)
+      .map(el=>({el,tids:el.classList.contains('rail-stack')?(el.dataset.stack||'').split(',').filter(Boolean):[el.dataset.tid]}))
+      .filter(u=>u.tids.length);
+    let before=0;
+    for(const u of units){const r=u.el.getBoundingClientRect();if((cols?r.left+r.width/2:r.top+r.height/2)<pos)before++}
+    const visOrder=[];
+    for(let i=0;i<units.length;i++){if(i===before)visOrder.push(st.tid);visOrder.push(...units[i].tids)}
+    if(before>=units.length)visOrder.push(st.tid);
+    // Keep non-rendered open entries (e.g. a docked document pane) in their existing slots.
+    const visSet=new Set(visOrder),order=[];
+    let vi=0;
+    for(const x of state.conv.ui.open)order.push(visSet.has(x)?visOrder[vi++]:x);
+    while(vi<visOrder.length)order.push(visOrder[vi++]);
+    if(order.join()!==state.conv.ui.open.join()){
+      const pb=st.pane.querySelector(':scope>.pb'),stTop=pb?pb.scrollTop:0;
+      state.conv.ui.open=order;layout();
+      if(pb&&stTop&&pb.scrollTop!==stTop)pb.scrollTop=stTop;
+    }
+  }
+  const EDGE=48,MIN_SPD=180,MAX_SPD=900;
+  function startScroll(){
+    if(!st||st.raf)return;
+    let last=performance.now(),acc=null;
+    const tick=(now)=>{
+      if(!st||!st.on){if(st)st.raf=0;return}
+      const dt=Math.min(0.05,Math.max(0,(now-last)/1000));last=now;
+      const wrap=$('#panes'),cols=state.conv.ui.layout==='cols',prop=cols?'scrollLeft':'scrollTop';
+      const pos=cols?st.cx:st.cy,wr=wrap.getBoundingClientRect(),edge=cols?[wr.left,wr.right]:[wr.top,wr.bottom];
+      let dir=0,depth=0;
+      if(pos<edge[0]+EDGE){dir=-1;depth=Math.min(1,Math.max(0,(edge[0]+EDGE-pos)/EDGE))}
+      else if(pos>edge[1]-EDGE){dir=1;depth=Math.min(1,Math.max(0,(pos-(edge[1]-EDGE))/EDGE))}
+      if(dir){
+        const cur=wrap[prop],max=cols?wrap.scrollWidth-wrap.clientWidth:wrap.scrollHeight-wrap.clientHeight;
+        if(acc===null||Math.abs(acc-cur)>2)acc=cur;
+        const next=Math.max(0,Math.min(max,acc+dir*(MIN_SPD+(MAX_SPD-MIN_SPD)*depth)*dt));
+        acc=next;
+        if(Math.round(next)!==Math.round(cur)){wrap[prop]=next;place()}
+      }else acc=null;
+      st.raf=requestAnimationFrame(tick);
+    };
+    st.raf=requestAnimationFrame(tick);
+  }
   document.addEventListener('pointermove',e=>{
     if(!st||e.pointerId!==st.id)return;
+    st.cx=e.clientX;st.cy=e.clientY;
     const moved=Math.hypot(e.clientX-st.x,e.clientY-st.y);
     if(!st.on){if(st.touch){if(moved>8){clearTimeout(st.timer);st=null}return}if(moved<6)return;begin()}
-    const wrap=$('#panes'),cols=state.conv.ui.layout==='cols',pos=cols?e.clientX:e.clientY;
-    const wr=wrap.getBoundingClientRect(),edge=cols?[wr.left,wr.right]:[wr.top,wr.bottom];   // scroll along near the edges
-    if(pos<edge[0]+40)wrap[cols?'scrollLeft':'scrollTop']-=14;else if(pos>edge[1]-40)wrap[cols?'scrollLeft':'scrollTop']+=14;
-    const others=[...wrap.querySelectorAll(':scope>.pane')].filter(p=>p!==st.pane);
-    let idx=others.filter(p=>{const r=p.getBoundingClientRect();return (cols?r.left+r.width/2:r.top+r.height/2)<pos}).length;
-    const order=state.conv.ui.open.filter(x=>x!==st.tid);order.splice(idx,0,st.tid);
-    if(order.join()!==state.conv.ui.open.join()){state.conv.ui.open=order;layout()}
+    place();
   });
   document.addEventListener('touchmove',e=>{if(st&&st.on)e.preventDefault()},{passive:false});
   const end=(e)=>{
-    if(!st||(e&&e.pointerId!==st.id))return;clearTimeout(st.timer);
-    if(st.on){st.pane.classList.remove('pdrag');$('#panes').classList.remove('reordering');save();wiresSoon();
+    if(!st||(e&&e.pointerId!==st.id))return;clearTimeout(st.timer);if(st.raf)cancelAnimationFrame(st.raf);
+    if(st.on){const wasRail=st.pane.classList.contains('rail');st.pane.classList.remove('pdrag');$('#panes').classList.remove('reordering');if(wasRail)layout();save();wiresSoon();
       quietUntil=Date.now()+250}
     st=null;
   };
