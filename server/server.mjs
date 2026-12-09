@@ -48,7 +48,7 @@ import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImag
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
-import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, isSilentTool, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
 import { openDb } from './db.mjs';
 import { makeServerToolExec } from './server-tools.mjs';
 
@@ -649,11 +649,12 @@ function usageLine(st, window) {
   return { usage: { ctx, cached, out, rounds, ...(window ? { window } : {}), ...(cacheTtl ? { cacheTtl, cacheAt } : {}) } };
 }
 function relayEvent(ev, out, st) {
-  if (ev.type === 'message_start') { st.model = ev.message && ev.message.model; st.blocks = []; useRound(st, ev.message && ev.message.usage, true); }
+  if (ev.type === 'message_start') { st.model = ev.message && ev.message.model; st.blocks = []; st.roundCalls = new Map(); useRound(st, ev.message && ev.message.usage, true); }
   else if (ev.type === 'content_block_start' && ev.content_block) {
     const b = { ...ev.content_block };
     (st.blocks || (st.blocks = []))[ev.index] = b;
     if (b.type === 'tool_use' || b.type === 'server_tool_use') b._json = '';
+    if (b.type === 'tool_use' && b.id && st.roundCalls) st.roundCalls.set(b.id, { name: String(b.name || '').replace(/^mcp__digress__/, ''), done: false, error: false });
     if (b.type === 'text' && st.any) st.sep = true; // text again after a search: start a new paragraph
     if (b.type === 'web_search_tool_result') { const s = sourcesLine(b.content); if (s) out(s); }
   } else if (ev.type === 'content_block_delta' && ev.delta) {
@@ -662,7 +663,7 @@ function relayEvent(ev, out, st) {
       if (b) b.text = (b.text || '') + d.text;
       let t = d.text;
       if (st.sep) { t = t.replace(/^\s+/, ''); if (!t) return; t = '\n\n' + t; st.sep = false; }
-      st.any = true; out({ d: t });
+      st.any = true; if (t.trim()) st.hasText = true; out({ d: t });
     } else if (!b) return;
     else if (d.type === 'input_json_delta') b._json += d.partial_json || '';
     else if (d.type === 'thinking_delta') b.thinking = (b.thinking || '') + (d.thinking || '');
@@ -728,7 +729,7 @@ async function chatViaClaudeCode(payload, res) {
   // the conversation goes in as one stream-json user message: a transcript with any images in place (server/content.mjs)
   child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: toClaudeCodeBlocks(payload.messages) } }) + '\n');
 
-  const out = startStream(res), st = { model: null, truncated: false, any: false, failed: false };
+  const out = startStream(res), st = { model: null, truncated: false, any: false, hasText: false, failed: false, roundCalls: new Map() };
   if (s) s.out = out;
   let stderr = '', buf = '', resultErr = null;
   // decode as UTF-8 across chunk boundaries: a character split between two chunks would otherwise turn into �
@@ -740,7 +741,7 @@ async function chatViaClaudeCode(payload, res) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       if (!line) continue;
       let m; try { m = JSON.parse(line); } catch { continue; }
-      if (st.nudged) continue;
+      if (st.endedEarly) continue;
       if (m.type === 'rate_limit_event' && m.rate_limit_info) {
         const uw = m.rate_limit_info.unifiedWindows || {};
         const mk = (w) => w && typeof w.utilization === 'number' ? { leftPct: Math.max(0, Math.min(100, Math.round((1 - w.utilization) * 100))), resetsAt: w.resetsAt ? Number(w.resetsAt) * 1000 : null } : null;
@@ -748,22 +749,35 @@ async function chatViaClaudeCode(payload, res) {
         if (h5 || d7) recordLimits('claude', { h5, d7 });
       }
       if (m.type === 'stream_event' && m.event) relayEvent(m.event, out, st);
-      else if (m.type === 'assistant' && !st.any && m.message) {
-        // no partial chunks arrived (older CLI): send the whole reply at once
-        const t = textOf(m.message.content); if (t) { st.any = true; out({ d: t }); }
+      else if (m.type === 'assistant' && m.message) {
+        if (!st.any) {
+          // no partial chunks arrived (older CLI): send the whole reply at once
+          const t = textOf(m.message.content); if (t) { st.any = true; if (t.trim()) st.hasText = true; out({ d: t }); }
+        }
+        if (Array.isArray(m.message.content) && st.roundCalls.size === 0) {
+          for (const b of m.message.content) if (b && b.type === 'tool_use' && b.id) st.roundCalls.set(b.id, { name: String(b.name || '').replace(/^mcp__digress__/, ''), done: false, error: false });
+        }
         st.model = st.model || m.message.model;
       } else if (m.type === 'user' && m.message && Array.isArray(m.message.content)) {
         if (st.any && m.message.content.some((b) => b && b.type === 'text' && NO_OUTPUT_NUDGE.test(b.text || ''))) {
-          st.nudged = true; child.kill('SIGTERM'); continue;   // the answer is written: end here (see NO_OUTPUT_NUDGE)
+          st.endedEarly = true; child.kill('SIGTERM'); continue;   // the answer is written: end here (see NO_OUTPUT_NUDGE)
         }
         // WebSearch results come back as a tool result: "Web search results for query: ...\n\nLinks: [{title,url},...]\n..."
         for (const b of m.message.content) {
+          if (b && b.type === 'tool_result' && b.tool_use_id) {
+            const rec = st.roundCalls.get(b.tool_use_id);
+            if (rec) { rec.done = true; rec.error = !!b.is_error; }
+          }
           const txt = b && b.type === 'tool_result' ? textOf(b.content) : '';
           if (!txt.startsWith('Web search results for query')) continue; // a document tool's result can contain anything
           const at = txt.indexOf('Links: [');
           if (at < 0) continue;
           const end = txt.indexOf('\n', at), raw = txt.slice(at + 7, end < 0 ? undefined : end);
           try { const s = sourcesLine(JSON.parse(raw)); if (s) out(s); } catch { /* not the shape we know: skip the sources */ }
+        }
+        // Silent post-answer tools (e.g. suggest_card) all succeeded after visible text: skip the unnecessary next round.
+        if (st.hasText && st.roundCalls.size > 0 && [...st.roundCalls.values()].every((r) => r.done && isSilentTool(r.name) && !r.error)) {
+          st.endedEarly = true; child.kill('SIGTERM'); continue;
         }
       } else if (m.type === 'result') {
         if (m.is_error) resultErr = m.subtype === 'error_max_turns' ? 'The model ran out of steps before answering (it kept reading the document). Retry, or ask something narrower.' : String(m.result || m.subtype || 'The model returned an error.');
@@ -777,7 +791,7 @@ async function chatViaClaudeCode(payload, res) {
   await new Promise((resolve) => child.on('close', resolve).on('error', (e) => { stderr += e.message; resolve(); }));
   cleanup();
   if (res.destroyed) return;
-  if (st.nudged) out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, ccWindow.get(st.model)) });
+  if (st.endedEarly) out({ done: true, model: st.model, truncated: st.truncated, ...usageLine(st, ccWindow.get(st.model)) });
   else if (resultErr || (child.exitCode !== 0 && !st.failed)) {
     let msg = resultErr || stderr.trim().split('\n').pop() || 'Claude Code exited with code ' + child.exitCode;
     if (/log ?in|auth|credential|api key/i.test(msg)) msg += ' — run `claude` on the server once and sign in with your Claude account.';
@@ -821,7 +835,7 @@ async function chatViaApi(payload, res) {
     else return fail(res, 400, errorText(txt, 400));
   }
   if (!upstream.ok) return fail(res, upstream.status === 401 ? 502 : upstream.status, errorText(await upstream.text(), upstream.status));
-  const out = startStream(res), st = { model: null, truncated: false, any: false, failed: false };
+  const out = startStream(res), st = { model: null, truncated: false, any: false, hasText: false, failed: false };
   if (payload.session) payload.session.out = out;
   const dec = new TextDecoder();
   let messages = payload.messages, pauses = 0, rounds = 0, final = false;
@@ -853,7 +867,13 @@ async function chatViaApi(payload, res) {
       const calls = blocks.filter((b) => b.type === 'tool_use');
       if (st.stop === 'tool_use' && payload.session && calls.length && !final) {
         const results = [];
-        for (const b of calls) results.push(resultForAnthropic(await payload.session.call(b.name, b.input), b.id));
+        let anyErr = false;
+        for (const b of calls) {
+          const r = await payload.session.call(b.name, b.input);
+          if (r.error) anyErr = true;
+          results.push(resultForAnthropic(r, b.id));
+        }
+        if (st.hasText && !anyErr && calls.every((b) => isSilentTool(b.name))) break;
         messages = [...messages, { role: 'assistant', content: blocks }, { role: 'user', content: results }];
         if (++rounds >= MAX_TOOL_ROUNDS) final = true; // still calling tools at the limit: one more request, tools off, to get an answer
         continue;

@@ -23,7 +23,7 @@ import { promises as fs, readFileSync, lstatSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { toOpenAI } from './content.mjs';
-import { toolsForOpenAI, resultForOpenAI, MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { toolsForOpenAI, resultForOpenAI, isSilentTool, MAX_TOOL_ROUNDS } from './doctools.mjs';
 
 // The *_BASE overrides exist for the tests' fake OpenAI; leave them unset.
 const AUTH = (process.env.CHATGPT_AUTH_BASE || 'https://auth.openai.com').replace(/\/$/, '');
@@ -291,7 +291,7 @@ export async function chat(payload, res, h) {
     if (h5 || d7) h.onLimits({ h5, d7 });
   }
 
-  const out = h.startStream(res), st = { model: null, any: false, sep: false, end: null, items: [] };
+  const out = h.startStream(res), st = { model: null, any: false, hasText: false, sep: false, end: null, items: [] };
   // token counts: ctx is the last request's input (it includes what came from the cache), out is written across
   // all requests, rounds how many (each document tool round resends everything, so their inputs aren't added up)
   const useRound = (u) => {
@@ -309,7 +309,7 @@ export async function chat(payload, res, h) {
     } else if (ev.type === 'response.output_text.delta' && typeof ev.delta === 'string') {
       let t = ev.delta;
       if (st.sep) { t = t.replace(/^\s+/, ''); if (!t) return; t = '\n\n' + t; st.sep = false; }
-      st.any = true; out({ d: t });
+      st.any = true; if (t.trim()) st.hasText = true; out({ d: t });
     } else if (ev.type === 'response.output_item.done' && ev.item) {
       const it = ev.item;
       st.items.push(it);
@@ -351,10 +351,14 @@ export async function chat(payload, res, h) {
     if (round + 1 >= MAX_TOOL_ROUNDS) final = true; // still calling tools at the limit: one more request, tools off, to get an answer
     // send back what the model produced this round (its reasoning, any text, the calls), then each result
     more = [...more, ...st.items.filter((it) => ['reasoning', 'message', 'function_call'].includes(it.type))];
+    let anyErr = false;
     for (const c of calls) {
       let args = {}; try { args = JSON.parse(c.arguments || '{}'); } catch { /* the tool reports missing arguments */ }
-      more.push(resultForOpenAI(await payload.session.call(c.name, args), c.call_id));
+      const r = await payload.session.call(c.name, args);
+      if (r.error) anyErr = true;
+      more.push(resultForOpenAI(r, c.call_id));
     }
+    if (st.hasText && !anyErr && calls.every((c) => isSilentTool(c.name))) break;
     st.items = []; st.end = null;
     try {
       up = await send(withEffort, false);

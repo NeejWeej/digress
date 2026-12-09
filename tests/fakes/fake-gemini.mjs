@@ -75,6 +75,14 @@ http.createServer((req, res) => {
     const chunk = (parts, extra = {}) => res.write('data: ' + JSON.stringify({ candidates: [{ content: { role: 'model', parts }, ...extra }], modelVersion: m[1] }) + '\n\n');
     const end = (finishReason = 'STOP') => { res.write('data: ' + JSON.stringify({ candidates: [{ content: { role: 'model', parts: [] }, finishReason }], usageMetadata: { promptTokenCount: Math.ceil(body.length / 4), cachedContentTokenCount: 0, candidatesTokenCount: 9, thoughtsTokenCount: 2 }, modelVersion: m[1] }) + '\n\n'); res.end(); };
     const done = contents.filter(isResults).length;
+    if (fnTools && q.includes('SILENTCARD')) {
+      if (done === 0) {
+        const pre = q.includes('SILENTCARDPRE');
+        chunk([{ text: pre ? '\n\n' : 'The answer.' }, { functionCall: { name: 'suggest_card', args: { front: 'Q?', back: 'A.' } }, thoughtSignature: 'sig-c1' }]);
+        return end();
+      }
+      chunk([{ text: 'SECOND_ROUND' }]); return end();
+    }
     if (fnTools && q.includes('NEVERSTOP')) {
       if (mode === 'NONE') { chunk([{ text: `FINALANSWER after ${done} tool results` }]); return end(); }
       chunk([{ functionCall: { name: 'search', args: { query: 'Section ' + (done + 1) } }, thoughtSignature: 'sig-n' + done }]); return end();

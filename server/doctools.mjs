@@ -62,13 +62,17 @@ for (const t of DOC_TOOLS) t.description += BUDGET;
 export const MAX_CARD_CALLS = Number(env.MAX_CARD_CALLS || 10);
 export const CARD_TOOL = {
   name: 'suggest_card',
-  description: `Suggest one flashcard for the learner's spaced-repetition review, when something in this conversation is worth remembering for months: a key idea, a definition, a reason, or a misunderstanding the learner just cleared up. It goes to their inbox, where they keep it or throw it away; it doesn't interrupt them, and you don't need to mention it in your answer unless they ask. Use it when you judge a point has landed, not on every reply, and don't suggest the same thing twice. "front" asks one specific question, understandable on its own months from now; "back" is a short answer (one to three sentences; Markdown and LaTeX are fine); "quote" is the one sentence (under 40 words) in this conversation or the document that the answer rests on, copied word for word: leave it out rather than paraphrase. Call it once per card, at most ${MAX_CARD_CALLS} per answer. It only works while the learner has flashcards on for this conversation.`,
+  description: `Suggest one flashcard for the learner's spaced-repetition review, when something in this conversation is worth remembering for months: a key idea, a definition, a reason, or a misunderstanding the learner just cleared up. It goes to their inbox, where they keep it or throw it away; it doesn't interrupt them, and you don't need to mention it in your answer unless they ask. Use it when you judge a point has landed, not on every reply, and don't suggest the same thing twice. Only call it after you have finished writing your answer (or before you start writing it)—never in the middle of an answer; if suggesting more than one card, make the calls together in one batch. "front" asks one specific question, understandable on its own months from now; "back" is a short answer (one to three sentences; Markdown and LaTeX are fine); "quote" is the one sentence (under 40 words) in this conversation or the document that the answer rests on, copied word for word: leave it out rather than paraphrase. Call it once per card, at most ${MAX_CARD_CALLS} per answer. It only works while the learner has flashcards on for this conversation.`,
   schema: {
     type: 'object',
     properties: { front: { type: 'string', description: 'The question.' }, back: { type: 'string', description: 'The answer.' }, quote: { type: 'string', description: 'The sentence it rests on, word for word (optional).' } },
     required: ['front', 'back'], additionalProperties: false,
   },
 };
+// Silent side-effect tools (currently suggest_card): when every tool call in a round is silent,
+// every call succeeds without error, and the reply already has visible text, providers end the
+// turn right away instead of running another round just to acknowledge success. Errors still go back.
+export const isSilentTool = (name) => name === CARD_TOOL.name;
 const SOURCE_TOOL = {
   name: 'list_sources',
   description: 'Get saved web references and their originating question. Defaults to the latest list on this path. Pass a marker such as S1 for an earlier reply. No new web search. Shares the reading-tool budget.',

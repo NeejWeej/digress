@@ -4,7 +4,7 @@ Checks:
   2. Every relative markdown link resolves to an existing file or directory.
   3. Every backticked repo path (web/, server/, tests/, demo/, docs/, agents/) refers to a real file.
 Fast (<0.2s), no browser needed. Asserts and exits non-zero."""
-import glob, os, re, sys
+import glob, json, os, re, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 fails = []
@@ -100,6 +100,57 @@ for f in agent_files:
             continue
         stale_syms.append(f'{os.path.relpath(f, ROOT)}: `{sym}`')
 check(not stale_syms, 'all backticked code symbols in AGENTS.md and agents/*.md exist in code', stale_syms)
+
+# 5. WIDGET_CONTRACT and PROMPTS.floatWidget stay in sync with widget.js, float-widget.js, and styles.css
+prompts_dump = json.loads(subprocess.check_output(
+    ['node', '-e',
+     'const fs=require("fs"),vm=require("vm");'
+     'const s=fs.readFileSync(process.argv[1],"utf8");'
+     'const o=vm.runInNewContext(s+"\\n({WIDGET_CONTRACT,howDigress:PROMPTS.howDigress,floatWidget:PROMPTS.floatWidget.system});",{});'
+     'console.log(JSON.stringify(o));',
+     os.path.join(ROOT, 'web', 'prompts.js')],
+    text=True,
+))
+wc = prompts_dump['WIDGET_CONTRACT']
+fw = prompts_dump['floatWidget']
+hd = prompts_dump['howDigress']
+widget_js = open(os.path.join(ROOT, 'web', 'js', 'widget.js'), encoding='utf-8').read()
+float_js = open(os.path.join(ROOT, 'web', 'js', 'float-widget.js'), encoding='utf-8').read()
+styles_css = open(os.path.join(ROOT, 'web', 'styles.css'), encoding='utf-8').read()
+
+# Event attributes: exact match with DOMPurify ADD_ATTR in widget.js
+prompt_attrs = set(re.findall(r'\bdata-[a-z]+\b', wc))
+m_add = re.search(r'ADD_ATTR:\s*\[([^\]]+)\]', widget_js)
+runtime_attrs = set(re.findall(r"'([^']+)'", m_add.group(1))) if m_add else set()
+check(prompt_attrs == runtime_attrs and bool(prompt_attrs),
+      'WIDGET_CONTRACT data-* event attributes match widget.js ADD_ATTR',
+      f'prompt={sorted(prompt_attrs)} runtime={sorted(runtime_attrs)}')
+
+# QuickJS guest helpers & lifecycle hooks
+missing_helpers = [h for h in ('esc', 'tex', 'layout') if f'{h}(' not in wc or f'function {h}(' not in widget_js]
+check(not missing_helpers, 'WIDGET_CONTRACT guest helpers (esc, tex, layout) exist in widget.js', missing_helpers)
+missing_hooks = [h for h in ('init', 'view', 'update', 'step', 'tick') if f'{h}(' not in wc or not re.search(rf'\b{h}\b', widget_js)]
+check(not missing_hooks, 'WIDGET_CONTRACT lifecycle hooks (init/view/update/step/tick) exist in widget.js', missing_hooks)
+
+# Layout classes & theme CSS variables advertised in WIDGET_CONTRACT exist in styles.css
+prompt_wclasses = sorted(set(re.findall(r'\bw-[a-z]+\b', wc)))
+missing_wclasses = [c for c in prompt_wclasses if f'.{c}' not in styles_css]
+check(bool(prompt_wclasses) and not missing_wclasses,
+      'WIDGET_CONTRACT w-* layout classes exist in web/styles.css', missing_wclasses)
+prompt_vars = sorted(set(re.findall(r'var\((--[a-z0-9-]+)\)', wc)))
+missing_vars = [v for v in prompt_vars if v not in styles_css]
+check(bool(prompt_vars) and not missing_vars,
+      'WIDGET_CONTRACT CSS variables exist in web/styles.css', missing_vars)
+
+# Floating-widget env contract: documented in PROMPTS.floatWidget, matches readEnv() keys, absent from chat howDigress
+fw_env_props = set(re.findall(r'\benv\.([a-z]+)\b', fw))
+m_env = re.search(r'function readEnv\(\)[\s\S]*?return\s*\{([\s\S]*?)\};', float_js)
+runtime_env_props = set(re.findall(r'^\s*([a-z]+)\s*:', m_env.group(1), re.M)) if m_env else set()
+check(fw_env_props == runtime_env_props and bool(fw_env_props),
+      'PROMPTS.floatWidget env.* keys match readEnv() in float-widget.js',
+      f'prompt={sorted(fw_env_props)} runtime={sorted(runtime_env_props)}')
+check('env.doc' not in hd and 'env.conv' not in hd,
+      'floating-widget env contract is not duplicated in chat howDigress')
 
 print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
 sys.exit(1 if fails else 0)
