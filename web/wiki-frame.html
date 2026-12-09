@@ -151,7 +151,9 @@
     }
   }
 
-  function renderHtml(html) {
+  var lastPosted = 0;
+  var scrollT = 0;
+  function renderHtml(html, scrollTop) {
     askBtn.classList.remove('show');
     lastSel = '';
     root.innerHTML = String(html || '');
@@ -163,8 +165,23 @@
       s.textContent = old.textContent;
       old.parentNode.replaceChild(s, old);
     });
-    window.scrollTo(0, 0);
+    var target = Math.max(0, Math.round(Number(scrollTop) || 0));
+    lastPosted = target;
+    window.scrollTo(0, target);
+    if (target > 0) requestAnimationFrame(function () { window.scrollTo(0, target); });
   }
+  window.addEventListener('scroll', function () {
+    if (!pageId) return;
+    clearTimeout(scrollT);
+    scrollT = setTimeout(function () {
+      scrollT = 0;
+      var y = Math.round(window.scrollY || 0);
+      if (pageId && y !== lastPosted) {
+        lastPosted = y;
+        post({ type: 'scroll', top: y });
+      }
+    }, 120);
+  }, { passive: true });
 
   document.addEventListener('click', function (e) {
     var dp = e.target && e.target.closest ? e.target.closest('[data-wiki-page]') : null;
@@ -244,7 +261,7 @@
     } else if (d.type === 'wiki:render') {
       pageId = String(d.pageId || '');
       applyTheme(d.vars, d.mode);
-      renderHtml(d.html || '');
+      renderHtml(d.html || '', d.scrollTop || 0);
     }
   });
 

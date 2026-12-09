@@ -63,7 +63,7 @@ async def main():
         check('width pill narrows the last thread pane (75%)', bw1 < bw0 - 40 and lbl == '75%', f'{bw0:.0f} -> {bw1:.0f} ({lbl})')
         await branch.locator('[data-act=wreset]').click(); await frames(pg)
         bw2 = await branch.evaluate('e=>e.getBoundingClientRect().width')
-        check('tapping width pill center resets thread pane to Full', bw2 >= bw0 - 3 and await branch.locator('.pwidth .pwl').text_content() == 'Full', f'{bw2:.0f}')
+        check('tapping width pill center resets thread pane to 100%', bw2 >= bw0 - 3 and await branch.locator('.pwidth .pwl').text_content() == '100%', f'{bw2:.0f}')
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()
     sys.exit(1 if fails else 0)

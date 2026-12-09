@@ -7,7 +7,7 @@ import { runId } from './connectors.js';
 import {
   state, app, io, settings, paneEls, $, ic, qid, T, hiddenNow, isCollapsed,
 } from './state.js';
-import { paneMenu, paneWin, pmi, pmSep } from './panemenu.js';
+import { paneMenu, paneWin, paneWidth, pmi, pmSep } from './panemenu.js';
 import { invalidate } from './redraw.js';
 
 export function createWiki() {
@@ -101,7 +101,9 @@ export function createWiki() {
     const q = String(quote || '').trim();
     if (!q) return;
     requestAnimationFrame(() => {
-      const md = paneEls.get('wiki')?.querySelector('.wk-md');
+      const el = paneEls.get('wiki');
+      if (el && el.__stopWkHold) el.__stopWkHold();
+      const md = el?.querySelector('.wk-md');
       if (md) showQuote(md, q);
     });
   }
@@ -590,6 +592,107 @@ export function createWiki() {
     return unmatched;
   }
 
+  // ---- Wiki scroll spot persistence (per window, per page) ----
+  let wspotT = 0;
+  function keepWikiSpot(pageId, top) {
+    const c = state.conv;
+    if (!c || !c.ui || !pageId || !c.wiki || !c.wiki.pages || !c.wiki.pages[pageId]) return false;
+    const was = c.ui.wspot || {};
+    const next = { ...was };
+    const y = Math.round(Number(top) || 0);
+    if (y > 2) next[pageId] = y;
+    else delete next[pageId];
+    for (const k of Object.keys(next)) if (!c.wiki.pages[k]) delete next[k];
+    if (JSON.stringify(next) === JSON.stringify(was)) return false;
+    if (Object.keys(next).length) c.ui.wspot = next;
+    else delete c.ui.wspot;
+    clearTimeout(wspotT);
+    wspotT = setTimeout(() => { wspotT = 0; app.saveLayoutNow(); }, 2000);
+    return true;
+  }
+  function noteWikiSpot(el) {
+    const c = state.conv;
+    if (!c || !el || el.__wkRestoring || el.classList.contains('rail')) return;
+    const viewEl = el.querySelector('.wk-view');
+    const md = viewEl && viewEl.querySelector('.wk-md');
+    const pageId = md && md.dataset.wikipage;
+    if (!pageId || !viewEl.clientHeight) return;
+    el.__wkLag = true;
+    clearTimeout(el.__wkSpotT);
+    el.__wkSpotT = setTimeout(() => {
+      el.__wkSpotT = 0;
+      if (el.__wkRestoring || el.classList.contains('rail')) return;
+      el.__wkLag = false;
+      keepWikiSpot(pageId, viewEl.scrollTop);
+    }, 120);
+  }
+  function flushWikiSpot() {
+    const el = paneEls.get('wiki');
+    let dirty = false;
+    if (el && !el.__wkRestoring && !el.classList.contains('rail')) {
+      const viewEl = el.querySelector('.wk-view');
+      const md = viewEl && viewEl.querySelector('.wk-md');
+      const pageId = md && md.dataset.wikipage;
+      if (pageId && viewEl.clientHeight) {
+        clearTimeout(el.__wkSpotT);
+        el.__wkSpotT = 0;
+        el.__wkLag = false;
+        if (keepWikiSpot(pageId, viewEl.scrollTop)) dirty = true;
+      }
+    }
+    if (wspotT || dirty) {
+      clearTimeout(wspotT);
+      wspotT = 0;
+      app.saveLayoutNow();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushWikiSpot();
+  });
+  function restoreWikiSpot(pageId) {
+    const c = state.conv;
+    const el = paneEls.get('wiki');
+    if (!c || !el || el.classList.contains('rail')) return;
+    const viewEl = el.querySelector('.wk-view');
+    if (!viewEl) return;
+    const pid = pageId || activeWikiPageId(c);
+    if (!pid) return;
+    if (el.__stopWkHold) el.__stopWkHold();
+    const target = Number(c.ui && c.ui.wspot && c.ui.wspot[pid]) || 0;
+    if (target <= 2) {
+      viewEl.scrollTop = 0;
+      return;
+    }
+    el.__wkRestoring = true;
+    clearTimeout(el.__wkSpotT);
+    viewEl.scrollTop = target;
+    let last = viewEl.scrollTop;
+    let stopped = false;
+    const end = performance.now() + 900;
+    const evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const done = () => {
+      if (stopped) return;
+      stopped = true;
+      if (el.__stopWkHold === done) el.__stopWkHold = null;
+      for (const t of evs) viewEl.removeEventListener(t, done);
+      el.__wkRestoring = false;
+    };
+    el.__stopWkHold = done;
+    for (const t of evs) viewEl.addEventListener(t, done, { passive: true, once: true });
+    const tick = () => {
+      if (stopped || performance.now() > end || !viewEl.isConnected || el.classList.contains('rail')) return done();
+      const max = Math.max(0, viewEl.scrollHeight - viewEl.clientHeight);
+      if (Math.abs(viewEl.scrollTop - last) > 2 && !(viewEl.scrollTop >= max - 1 && viewEl.scrollTop < last)) return done();
+      const want = Math.min(target, max);
+      if (Math.abs(viewEl.scrollTop - want) > 1) {
+        viewEl.scrollTop = want;
+        last = viewEl.scrollTop;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   // ---- Sandboxed HTML frame message listener ----
   let frameReadyEl = null;
   let pendingFrameRender = null;
@@ -625,6 +728,8 @@ export function createWiki() {
       });
     } else if (d.type === 'ask' && d.text) {
       askAboutWiki(d.pageId || activeWikiPageId(), d.text, d.question || '');
+    } else if (d.type === 'scroll') {
+      if (d.pageId) keepWikiSpot(String(d.pageId), Number(d.top) || 0);
     } else if (d.type === 'externalBlocked') {
       toast('External links are blocked inside sandboxed Wiki pages.');
     }
@@ -688,7 +793,7 @@ export function createWiki() {
     const orig = el.querySelector('.ph-origin');
     if (orig) {
       orig.innerHTML = pages.length
-        ? `<span>${pages.length} page${pages.length === 1 ? '' : 's'}</span>${nb ? ` · ${brCount('wiki', nb, false)}` : ''}`
+        ? `<span>${pages.length} page${pages.length === 1 ? '' : 's'}</span> · ${brCount('wiki', nb, true)}`
         : '<span>Living reference</span>';
     }
     const updBtn = el.querySelector('[data-wkact="catchup"]');
@@ -765,7 +870,7 @@ export function createWiki() {
           <button type="button" class="wk-pill wk-edbtn" data-wkact="agent" aria-pressed="false" title="Edit or update this Wiki with the agent">${ic('sparkle')}<span>Edit</span></button>
           <button type="button" class="ib" data-wkact="search" aria-pressed="false" title="Search across all Wiki pages" hidden>${ic('search')}</button>
           <div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>
-          <div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>
+          ${paneWidth()}
           ${menuHtml}
         </div>
         ${paneWin('Close the Wiki pane (nothing is deleted)')}
@@ -780,7 +885,7 @@ export function createWiki() {
     `;
     el.addEventListener('click', onWikiPaneClick);
     const viewEl = el.querySelector('.wk-view');
-    if (viewEl) viewEl.addEventListener('scroll', () => invalidate('wires-soon'), { passive: true });
+    if (viewEl) viewEl.addEventListener('scroll', () => { invalidate('wires-soon'); noteWikiSpot(el); }, { passive: true });
     paneEls.set('wiki', el);
     renderWikiPane();
     return el;
@@ -1045,7 +1150,7 @@ export function createWiki() {
           <button type="button" class="ib" data-wkact="undo" title="Undo last Wiki edit" hidden>${ic('jprev')}</button>
           <button type="button" class="ib wk-redo" data-wkact="redo" title="Redo Wiki edit" hidden>${ic('jprev')}</button>
           <button type="button" class="ib" data-wkact="dockin" title="Dock editor back inside the Wiki pane">${ic('unfocus')}</button>
-          <div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>
+          ${paneWidth()}
         </div>
         ${paneWin('Close the Wiki editor pane (history is saved)')}
       </header>
@@ -1292,7 +1397,8 @@ export function createWiki() {
             }
           }
           const iframe = wrap.querySelector('iframe.wiki-frame');
-          const msg = { type: 'wiki:render', pageId: page.id, html: page.content || '', ...currentThemePayload() };
+          const savedY = Number(c.ui && c.ui.wspot && c.ui.wspot[page.id]) || 0;
+          const msg = { type: 'wiki:render', pageId: page.id, html: page.content || '', scrollTop: savedY, ...currentThemePayload() };
           if (frameReadyEl === iframe && iframe.contentWindow) {
             try { iframe.contentWindow.postMessage(msg, '*'); } catch (e) {}
           } else {
@@ -1318,6 +1424,7 @@ export function createWiki() {
           }
           viewEl.replaceChildren(pb);
           renderMermaid(md);
+          restoreWikiSpot(page.id);
         }
       }
     }
@@ -1332,6 +1439,7 @@ export function createWiki() {
     const clean = slugify(slug);
     const id = c.wiki.pages[slug] ? slug : (c.wiki.pages[clean] ? clean : null);
     if (!id) { toast(`Wiki page “${slug}” not found.`); return; }
+    flushWikiSpot();
     c.ui.wikiPage = id;
     renderWikiPane();
     save();
@@ -1616,6 +1724,8 @@ export function createWiki() {
     if (!c) return;
     renderWikiPane();
     renderWikiChatPane();
+    app.updateHeader('main');
+    if (c.doc) app.updateHeader('doc');
     invalidate('map');
     invalidate('conv-list');
     if (c.ui.view === 'canvas') invalidate('canvas');
@@ -2063,6 +2173,7 @@ export function createWiki() {
         pushUndo(c);
         delete c.wiki;
         delete c.ui.wikiPage;
+        delete c.ui.wspot;
         refreshAfterWikiChange();
         setStatus('Wiki deleted');
       });
@@ -2075,6 +2186,7 @@ export function createWiki() {
     requestAnimationFrame(() => {
       const el = paneEls.get('wiki');
       if (!el) return;
+      if (el.__stopWkHold) el.__stopWkHold();
       const view = el.querySelector('.wk-view');
       const spans = el.querySelectorAll(`.anchor[data-tid="${qid(t.id)}"]`);
       if (spans.length && view) {
@@ -2116,6 +2228,8 @@ export function createWiki() {
     undoWiki,
     redoWiki,
     revealWikiAnchor,
+    flushWikiSpot,
+    restoreWikiSpot,
     runWikiReadTool,
   };
 }

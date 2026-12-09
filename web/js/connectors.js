@@ -250,6 +250,7 @@ export function otherScreen(ui) {
   const u = JSON.parse(JSON.stringify(ui || {}));
   delete u.sizes;
   delete u.pz;
+  delete u.pscroll;
   if (u.cv) { delete u.cv.dock; delete u.cv.pre; delete u.cv.cz; }
   return u;
 }

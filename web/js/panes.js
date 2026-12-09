@@ -9,7 +9,7 @@ import {
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
-import { paneMenu, paneWin, pmi, pmiBody, pmSep } from './panemenu.js';
+import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep } from './panemenu.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -273,7 +273,7 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div><div class="pwidth" title="Pane width: tap arrows to step, drag center to resize smoothly, or tap center for Full"><button type="button" class="ib" data-act="wnarrow" title="Make pane narrower">‹</button><button type="button" class="pwl" data-act="wreset" title="Drag left/right to resize, or tap for Full">Full</button><button type="button" class="ib" data-act="wwide" title="Make pane wider">›</button></div>${paneMenu(isMain
+    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
       ?pmi('data-act="wiki"','wiki','Wiki','Open or build this chat’s living Wiki','Open or build the living Wiki for this conversation')
         +pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
@@ -409,15 +409,36 @@ function keepPaneSpot(el,sp){
   if(Object.keys(next).length)c.ui.pspot=next;else delete c.ui.pspot;
   clearTimeout(pspotT);pspotT=setTimeout(()=>{pspotT=0;app.saveLayoutNow()},2000);
 }
+let pscrollT=0;
+function samplePanesScroll(){
+  const c=state.conv,box=$('#panes');
+  if(!c||!c.ui||c.ui.view!=='panes'||!box)return false;
+  const l=Math.round(box.scrollLeft),t=Math.round(box.scrollTop);
+  const next=(l>1||t>1)?[l,t]:null,was=c.ui.pscroll||null;
+  if(JSON.stringify(next)===JSON.stringify(was))return false;
+  if(next)c.ui.pscroll=next;else delete c.ui.pscroll;
+  return true;
+}
+$('#panes').addEventListener('scroll',()=>{
+  const c=state.conv;if(!c||!c.ui||c.ui.view!=='panes')return;
+  clearTimeout(pscrollT);
+  pscrollT=setTimeout(()=>{
+    pscrollT=0;
+    if(samplePanesScroll()){clearTimeout(pspotT);pspotT=setTimeout(()=>{pspotT=0;app.saveLayoutNow()},2000)}
+  },120);
+},{passive:true});
 // leaving the conversation (another one opening: a save later would be of that one's layout) or the tab hiding:
 // where every pane is right now, not the spot noted a moment after it last stopped scrolling (the reader may have
 // clicked away within that moment), then saved. A pane still being put back keeps the spot it's being put back to.
 function flushPaneSpots(){
+  let dirty=false;
   for(const [tid,el] of paneEls){
     if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||el.__restoring||isCollapsed(tid))continue;const pb=el.querySelector(':scope>.pb');
     if(pb&&pb.clientWidth>100&&pb.clientHeight&&el.__lag){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
   }
-  if(pspotT){clearTimeout(pspotT);pspotT=0;app.saveLayoutNow()}
+  clearTimeout(pscrollT);pscrollT=0;
+  if(samplePanesScroll())dirty=true;
+  if(pspotT||dirty){clearTimeout(pspotT);pspotT=0;app.saveLayoutNow()}
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushPaneSpots()});
 // the scroll offset that puts a saved spot back at the same height in the pane, or null when its message isn't there
@@ -485,6 +506,13 @@ function restorePaneSpots(atTop){
     else holdPaneSpot(el,{bottom:true});
   }
   if(u.pspot&&!Object.keys(u.pspot).length)delete u.pspot;
+  const box=$('#panes');
+  if(box){
+    const sc=!atTop&&Array.isArray(u.pscroll)?u.pscroll:[0,0];
+    box.scrollLeft=sc[0]||0;box.scrollTop=sc[1]||0;
+    clearTimeout(pscrollT);pscrollT=0;
+    wiresSoon();
+  }
 }
 const paneRO=new ResizeObserver(es=>{for(const e of es){
   const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='wiki'||el.dataset.tid==='wiki-chat'||el.dataset.tid==='slot')continue;const w=pb.clientWidth;
@@ -605,7 +633,7 @@ function updateHeader(tid){
       if(via===tid)return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where this branch starts in ${name}`)}">${label}</button>`;
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}`;
-  }else o.innerHTML=brCount(tid,nb,tid==='main'&&!!state.conv.doc);
+  }else o.innerHTML=brCount(tid,nb,tid==='main'&&(!!state.conv.doc||!!(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length)));
   const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
   el.classList.toggle('is-swap',state.conv.ui.swap===tid);
   const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
@@ -985,14 +1013,17 @@ function layout(){
   wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
   const seq=[],fresh=[],expanded=[];
-  const inDock=docInDock(),dEl=paneEls.get('doc');
+  const inDock=docInDock(),dEl=paneEls.get('doc'),wEl=paneEls.get('wiki');
   const docWasFolded=dEl&&dEl.classList.contains('rail');
+  const wikiWasFolded=wEl&&wEl.classList.contains('rail');
   const restoreDoc=dEl&&(docWasFolded||dEl.parentNode!==wrap);
   if(dEl&&!inDock&&!docWasFolded&&isCollapsed('doc'))app.sampleDocSpot();
+  if(wEl&&!wikiWasFolded&&isCollapsed('wiki'))app.flushWikiSpot();
   // when every pane not collapsed has a width you dragged it to (always so for the only one), the last of them fills
   // the space: its width is kept (it comes back when a pane without one opens) but only as its least, so closing or
   // collapsing the pane that was taking up the rest doesn't leave them all narrow beside empty space
   const shown=ui.open.filter(x=>!isCollapsed(x)&&!(inDock&&x==='doc'));
+  wrap.classList.toggle('multi',shown.length>=2);
   const filler=shown.every(x=>ui.sizes[x])?shown.at(-1):null;
   const visible=ui.open.filter(tid=>{
     if(inDock&&tid==='doc'){if(!paneEls.has(tid))fresh.push(tid);paneEl(tid);return false}
@@ -1041,6 +1072,7 @@ function layout(){
   // Unfolding at the same width produces no resize to restore the reading line. A document
   // coming back from a stack or the canvas dock may have lost its scroll when it was detached.
   if(restoreDoc&&dEl.parentNode===wrap&&!isCollapsed('doc'))putDocSpot(docSpotNow()||ui.dspot);
+  if(wikiWasFolded&&wEl&&wEl.parentNode===wrap&&!isCollapsed('wiki'))app.restoreWikiSpot();
   fresh.forEach(tid=>renderPane(tid,true));
   for(const tid of expanded){
     const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');
@@ -1054,24 +1086,67 @@ function layout(){
     pb.__tw=pb.clientWidth;
   }
   syncViewSeg();syncWikiTopBtn();if(paneEls.has('wiki'))app.updateWikiHeader();
-  for(const tid of visible)syncPaneWidthLbl(tid);
+  syncAllPaneWidthLbls();
   wiresSoon();markCur();invalidate('badges');markCardButtons();
   if(inDock)placeDocPane();
 }
 const WIDTH_STEPS=[0.55,0.75,1];
-function paneAvailWidth(){const w=$('#panes');return Math.max(220,(w?w.clientWidth:innerWidth)-16)}
-function syncPaneWidthLbl(tid){
-  const el=paneEls.get(tid),lbl=el&&el.querySelector(':scope>.ph .pwl');
-  if(!lbl)return;
-  const sz=state.conv.ui.sizes&&state.conv.ui.sizes[tid],avail=paneAvailWidth();
-  if(!sz){lbl.textContent='Full';return}
-  const pct=Math.round((sz/avail)*100);
-  lbl.textContent=pct>=97&&pct<=103?'Full':pct+'%';
+const lastPaneSizes=new Map();   // convId:tid -> last custom px width, for double-click reset ⇄ restore
+function paneSizeKey(tid){return (state.conv?state.conv.id:'')+':'+tid}
+function paneAvailWidth(){
+  const w=$('#panes');
+  if(!w)return Math.max(220,innerWidth-16);
+  if(innerWidth<=760)return Math.max(220,w.clientWidth-16);
+  const cs=getComputedStyle(w);
+  return Math.max(360,w.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-10);
 }
-function resetPaneWidth(tid){
-  if(!state.conv.ui.sizes||!state.conv.ui.sizes[tid])return;
-  delete state.conv.ui.sizes[tid];
-  layout();save();
+function syncPaneWidthLbl(tid){
+  const el=paneEls.get(tid),pw=el&&el.querySelector(':scope>.ph .pwidth'),lbl=pw&&pw.querySelector('.pwl'),val=lbl&&lbl.querySelector('.pwv');
+  if(!lbl||!val||el.classList.contains('rail'))return;
+  const sz=state.conv&&state.conv.ui.sizes&&state.conv.ui.sizes[tid],avail=paneAvailWidth(),mobile=innerWidth<=760;
+  pw.classList.toggle('sized',!!sz);
+  let pct;
+  if(!sz&&mobile){pct=100}
+  else{
+    const w=el.getBoundingClientRect().width||sz||avail;
+    pct=Math.round((w/avail)*100);
+    if(mobile&&pct>=97&&pct<=103)pct=100;
+  }
+  val.textContent=pct+'%';
+  if(mobile){
+    lbl.title='Drag left or right to resize · Tap for 100%';
+  }else if(sz){
+    lbl.title='Drag left or right to resize (Shift for fine, Esc to cancel) · Double-click to reset';
+  }else{
+    const last=lastPaneSizes.get(paneSizeKey(tid));
+    lbl.title=last
+      ?`Drag left or right to resize (Shift for fine, Esc to cancel) · Double-click to restore ${Math.round((last/avail)*100)}%`
+      :'Drag left or right to resize (Shift for fine, Esc to cancel)';
+  }
+}
+function syncAllPaneWidthLbls(){
+  if(!state.conv)return;
+  for(const tid of paneEls.keys())syncPaneWidthLbl(tid);
+}
+new ResizeObserver(()=>syncAllPaneWidthLbls()).observe($('#panes'));
+function resetPaneWidth(tid,allowRestore=false){
+  if(!state.conv)return;
+  const sizes=state.conv.ui.sizes||(state.conv.ui.sizes={});
+  const key=paneSizeKey(tid);
+  if(sizes[tid]){
+    lastPaneSizes.set(key,sizes[tid]);
+    delete sizes[tid];
+    layout();save();
+  }else if(allowRestore&&lastPaneSizes.has(key)){
+    sizes[tid]=lastPaneSizes.get(key);
+    layout();save();
+    const el=paneEls.get(tid),box=$('#panes');
+    if(el&&box&&state.conv.ui.layout==='cols'){
+      const pr=el.getBoundingClientRect(),br=box.getBoundingClientRect();
+      const over=pr.right-(br.right-12);
+      if(over>0)box.scrollLeft+=over;
+    }
+  }
 }
 function stepPaneWidth(tid,dir){
   const avail=paneAvailWidth(),sz=state.conv.ui.sizes&&state.conv.ui.sizes[tid];
@@ -1088,7 +1163,7 @@ function stepPaneWidth(tid,dir){
   else{state.conv.ui.sizes[tid]=Math.max(220,Math.round(avail*target))}
   layout();save();
 }
-// Dragging the center of .pwidth resizes the pane smoothly without touching the phone's screen edge
+// Dragging .pwidth .pwl resizes the pane smoothly without needing the screen-edge gutter
 $('#panes').addEventListener('pointerdown',e=>{
   const lbl=e.target.closest('.pwidth .pwl');
   if(!lbl||e.button>0)return;
@@ -1096,32 +1171,99 @@ $('#panes').addEventListener('pointerdown',e=>{
   const tid=pane&&pane.dataset.tid;
   if(!tid||state.conv.ui.layout!=='cols')return;
   e.preventDefault();e.stopPropagation();
-  const pw=lbl.closest('.pwidth'),x0=e.clientX,w0=pane.getBoundingClientRect().width,avail=paneAvailWidth();
-  let moved=false;
-  const onMove=ev=>{
-    const dx=ev.clientX-x0;
-    if(!moved&&Math.abs(dx)<5)return;
-    if(!moved){
-      moved=true;pw.classList.add('drag');$('#panes').classList.add('resizing');pane.classList.add('sized');
-      getSelection().removeAllRanges();
-    }
-    const next=Math.max(220,Math.min(avail,Math.round(w0+dx)));
-    if(next>=avail-4){delete state.conv.ui.sizes[tid];pane.style.flex='';pane.classList.remove('sized')}
+  const box=$('#panes'),pw=lbl.closest('.pwidth'),mobile=innerWidth<=760;
+  const min=mobile?220:360,avail=paneAvailWidth(),max=mobile?avail:Infinity;
+  const baseScale=mobile?1:Math.min(2.8,Math.max(1.5,avail/500));
+  const x0=e.clientX,w0=pane.getBoundingClientRect().width;
+  const hadSize=!!(state.conv.ui.sizes&&state.conv.ui.sizes[tid]);
+  const prevSize=hadSize?state.conv.ui.sizes[tid]:null;
+  const prevFlex=pane.style.flex,prevSizedCls=pane.classList.contains('sized'),prevScrollL=box.scrollLeft;
+  let curW=w0,lastX=x0,moved=false,raf=0,edgeIn=0,edgeGo=0,edgeT=0,snapAt=0,snapArmed=w0<avail-16;
+  const edgeDist=()=>Math.min(box.getBoundingClientRect().right,innerWidth)-lastX;
+  const stopEdge=()=>{if(raf){cancelAnimationFrame(raf);raf=0}edgeIn=0;edgeGo=0;edgeT=0;snapAt=0};
+  const applyW=(next,scrollRight)=>{
+    const prevW=pane.getBoundingClientRect().width;
+    if(mobile&&next>=avail-4){delete state.conv.ui.sizes[tid];pane.style.flex='';pane.classList.remove('sized')}
     else{state.conv.ui.sizes[tid]=next;pane.style.flex=`0 0 ${next}px`;pane.classList.add('sized')}
-    syncPaneWidthLbl(tid);wiresSoon();
+    if(scrollRight&&next>prevW){
+      const pr=pane.getBoundingClientRect(),br=box.getBoundingClientRect();
+      const over=pr.right-(br.right-12);
+      if(over>0)box.scrollLeft+=over;
+    }
+    syncAllPaneWidthLbls();wiresSoon();
+  };
+  const tick=t=>{
+    raf=0;
+    const dist=edgeDist();
+    if(mobile||!moved||dist>=32){stopEdge();return}
+    if(!edgeIn)edgeIn=t;
+    if(t-edgeIn<120){raf=requestAnimationFrame(tick);return}
+    if(snapAt){
+      if(t-snapAt<450){edgeT=0;raf=requestAnimationFrame(tick);return}
+      snapAt=0;edgeGo=t;
+    }
+    if(!edgeGo)edgeGo=t;
+    const dt=edgeT?Math.min(.05,(t-edgeT)/1000):1/60;edgeT=t;
+    const speed=520*Math.min(1,Math.max(.25,(32-dist)/32))*Math.min(1,.2+(t-edgeGo)/350);
+    const prev=curW;
+    curW=Math.min(max,curW+speed*dt);
+    if(snapArmed&&prev<avail&&curW>=avail){curW=avail;snapArmed=false;snapAt=t}
+    applyW(Math.round(curW),true);
+    raf=requestAnimationFrame(tick);
+  };
+  const maybeEdge=()=>{if(!mobile&&!raf&&moved&&edgeDist()<32){edgeIn=0;edgeGo=0;edgeT=0;raf=requestAnimationFrame(tick)}};
+  const onMove=ev=>{
+    const stepDx=ev.clientX-lastX;lastX=ev.clientX;
+    if(!moved&&Math.abs(ev.clientX-x0)<5)return;
+    if(!moved){
+      moved=true;pw.classList.add('drag');box.classList.add('resizing');pane.classList.add('sized');
+      getSelection().removeAllRanges();
+      curW=w0;
+    }
+    if(stepDx<-2)stopEdge();
+    const scale=(mobile||ev.shiftKey)?1:baseScale;
+    curW=Math.max(min,Math.min(max,curW+stepDx*scale));
+    if(curW<avail-20)snapArmed=true;
+    let next=Math.round(curW);
+    if(!mobile&&!ev.shiftKey&&Math.abs(next-avail)<=14)next=Math.round(avail);
+    applyW(next,stepDx>0);
+    if(stepDx>0)maybeEdge();
+  };
+  const onKey=ev=>{
+    if(ev.key!=='Escape')return;
+    ev.preventDefault();ev.stopPropagation();
+    if(hadSize)state.conv.ui.sizes[tid]=prevSize;
+    else delete state.conv.ui.sizes[tid];
+    pane.style.flex=prevFlex;
+    pane.classList.toggle('sized',prevSizedCls);
+    box.scrollLeft=prevScrollL;
+    moved=false;
+    lbl.__dragged=Date.now();
+    onEnd();
+    syncAllPaneWidthLbls();wiresSoon();
   };
   const onEnd=()=>{
+    stopEdge();
+    document.removeEventListener('keydown',onKey,true);
     lbl.removeEventListener('pointermove',onMove);
     lbl.removeEventListener('pointerup',onEnd);
     lbl.removeEventListener('pointercancel',onEnd);
+    try{lbl.releasePointerCapture(e.pointerId)}catch(_){}
     pw.classList.remove('drag');
-    $('#panes').classList.remove('resizing');
+    box.classList.remove('resizing');
     if(moved){lbl.__dragged=Date.now();layout();save()}
   };
   try{lbl.setPointerCapture(e.pointerId)}catch(_){}
+  document.addEventListener('keydown',onKey,true);
   lbl.addEventListener('pointermove',onMove);
   lbl.addEventListener('pointerup',onEnd);
   lbl.addEventListener('pointercancel',onEnd);
+});
+$('#panes').addEventListener('dblclick',e=>{
+  const lbl=e.target.closest('.pwidth .pwl');
+  if(!lbl||innerWidth<=760)return;
+  const pane=lbl.closest('.pane'),tid=pane&&pane.dataset.tid;
+  if(tid)resetPaneWidth(tid,true);
 });
 /* Reorder panes by dragging the grip at the left of a pane's header, or a collapsed strip itself (Columns / Rows). The drag starts after a
    few pixels, so a click on the grip does nothing. Only the grip drags: the header's crumbs, quote, title and
@@ -1197,7 +1339,7 @@ function startDrag(e,g){
   drag.el.classList.add('sized');$('#panes').classList.add('resizing');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
   const d0=drag,box=$('#panes');
   const raw=()=>Math.max(min,d0.size+(d0.at-d0.start)*d0.sign);   // where the pointer puts the handle
-  const set=s=>{d0.cur=s;d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);wiresSoon();return s};
+  const set=s=>{d0.cur=s;d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);syncAllPaneWidthLbls();wiresSoon();return s};
   const edgeDist=()=>{const b=box.getBoundingClientRect();return (d0.cols?Math.min(b.right,innerWidth):Math.min(b.bottom,innerHeight))-d0.at};
   // the size at which the pane fills the panes area (less its padding and this handle)
   const fit=()=>{const cs=getComputedStyle(box);return d0.cols?box.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-g.offsetWidth:box.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)-g.offsetHeight};
