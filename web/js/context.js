@@ -102,8 +102,11 @@ export function aroundParts(docState, t, prompts) {
 export function branchParts(env, t, tools) {
   const { conv, docState, prompts, budget = DOC_BUDGET } = env;
   if (isWikiBranch(t)) {
+    if (!t.anchorWikiPage && !t.anchorText) {
+      return [{ type: 'text', text: prompts.branch.wikiWhole(t.anchorWikiToc || '', t.anchorWikiViewed || '') }];
+    }
     const quote = (x) => '> ' + String(x || '').replace(/\n+/g, '\n> ');
-    return [{ type: 'text', text: prompts.branch.wikiPassage(quote(t.anchorText || ''), t.anchorWikiTitle || t.anchorWikiPage || 'Wiki', t.anchorWikiSnap || '') }];
+    return [{ type: 'text', text: prompts.branch.wikiPassage(quote(t.anchorText || ''), t.anchorWikiTitle || t.anchorWikiPage || 'Wiki', t.anchorWikiSnap || '', t.anchorWikiToc || '') }];
   }
   if (isClipBranch(t)) {
     const quote = (x) => '> ' + String(x || '').replace(/\n+/g, '\n> ');

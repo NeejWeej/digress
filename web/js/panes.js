@@ -61,6 +61,7 @@ export function createPanes() {
   const versionPills = (...a) => app.versionPills(...a);
   const versionWhere = (...a) => app.versionWhere(...a);
   const versionsOf = (...a) => app.versionsOf(...a);
+  const wikiThreadStatus = (...a) => app.wikiThreadStatus(...a);
 /* ---------- message elements ---------- */
 function versionBarHtml(m){
   const pills=versionPills(m.id);if(pills.length<2)return '';
@@ -611,6 +612,52 @@ function fitOrigin(pe){   // show the ⌄ when the origin line is cut off
   if(!ph.classList.contains('oexp'))ph.classList.toggle('cut',o.scrollWidth>o.clientWidth+1);
 }
 const originRO=new ResizeObserver(es=>{for(const e of es)fitOrigin(e.target)});
+function syncFoldWikiButtons(el,tid){
+  const st=wikiThreadStatus(tid);
+  const folding=!!(st&&st.folding);
+  const folded=!!(st&&st.folded);
+  const newer=st?st.newer:0;
+  const mi=el.querySelector('.pmenu [data-act="foldwiki"]');
+  if(mi){
+    mi.disabled=folding;
+    mi.classList.toggle('busy',folding);
+    mi.classList.toggle('folded',!folding&&folded&&newer===0);
+    mi.classList.toggle('stale',!folding&&folded&&newer>0);
+    const title=folding
+      ?'Folding into Wiki…'
+      :folded
+        ?(newer>0?`Fold into Wiki · ${newer} new`:'Folded into Wiki ✓')
+        :'Fold into Wiki';
+    const sub=folding
+      ?'Reading this branch and updating pages'
+      :folded
+        ?(newer>0?`${newer} new message${newer===1?'':'s'} since last folded`:'Up to date · click to fold again')
+        :'Update this chat’s Wiki with what you learned here';
+    mi.innerHTML=pmiBody('wiki',title,sub);
+    mi.title=folding
+      ?'Folding this branch into the Wiki…'
+      :folded
+        ?(newer>0?`Fold ${newer} new message${newer===1?'':'s'} from this branch into the Wiki`:'Already folded into the Wiki (up to date). Click to fold again.')
+        :'Have the Wiki agent read this branch and fold its conclusions into the Wiki';
+  }
+  const ob=el.querySelector('.origin [data-act="foldwiki"]');
+  if(ob){
+    ob.disabled=folding;
+    ob.classList.toggle('busy',folding);
+    ob.classList.toggle('folded',!folding&&folded&&newer===0);
+    ob.classList.toggle('stale',!folding&&folded&&newer>0);
+    ob.textContent=folding
+      ?'Folding into Wiki…'
+      :folded
+        ?(newer>0?`Fold into Wiki · ${newer} new`:'Folded into Wiki ✓')
+        :'Fold into Wiki';
+    ob.title=folding
+      ?'Folding this branch into the Wiki…'
+      :folded
+        ?(newer>0?`Fold ${newer} new message${newer===1?'':'s'} from this branch into the Wiki`:'Already folded into the Wiki (up to date). Click to fold again.')
+        :'Have the Wiki agent fold what you learned in this branch back into the Wiki';
+  }
+}
 function updateHeader(tid){
   if(tid==='doc'){updateDocHeader();const d=paneEls.get('doc');d&&fitOrigin(d);return}
   if(tid==='wiki'){app.updateWikiHeader();return}
@@ -627,12 +674,21 @@ function updateHeader(tid){
     const path=ancestors(tid);
     // each crumb is an ancestor; clicking it shows the spot in that ancestor where the path continues
     // the last one (the direct parent) shows where this branch starts, as the quote does
-    const crumbs=path.slice(0,-1).map((id,i)=>{const via=path[i+1],vt=T(via),name=id==='main'?(isDocBranch(vt)?'the document':isWikiBranch(vt)?`Wiki · ${vt.anchorWikiTitle||vt.anchorWikiPage||'Wiki'}`:'the main thread'):`“${T(id).title}”`;
+    const crumbs=path.slice(0,-1).map((id,i)=>{const via=path[i+1],vt=T(via),name=id==='main'?(isDocBranch(vt)?'the document':isWikiBranch(vt)?(vt.anchorWikiTitle||vt.anchorWikiPage?`Wiki · ${vt.anchorWikiTitle||vt.anchorWikiPage}`:'the Wiki'):'the main thread'):`“${T(id).title}”`;
       const label=esc(trunc(id==='main'?(isDocBranch(vt)?'Document':isWikiBranch(vt)?'Wiki':'Main'):T(id).title,22));
       // real buttons, not styled spans: a phone's tap goes to the nearest thing that is clickable, which a span isn't (the tap landed on the line around it and did nothing)
       if(via===tid)return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where this branch starts in ${name}`)}">${label}</button>`;
       return `<button type="button" class="crumb" data-crumb="${esc(id)}" data-via="${esc(via)}" title="${esc(`Show where “${T(via).title}” branches off ${name}`)}">${label}</button>`}).join(' › ');
-    o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}`;
+    const wst=wikiThreadStatus(tid);
+    const wTag=wst&&wst.folding
+      ?' · <span class="wk-fbadge busy" title="Folding this branch into the Wiki…"><i class="wk-fdot" aria-hidden="true"></i>Folding into Wiki…</span>'
+      :wst&&wst.folded
+        ?(wst.newer>0
+          ?` · <button type="button" class="wk-fbadge stale" data-act="foldwiki" title="${esc(`${wst.newer} new message${wst.newer===1?'':'s'} since last folded into Wiki — click to fold in`)}">In Wiki (${wst.newer} new)</button>`
+          :' · <span class="wk-fbadge done" title="Folded into Wiki — up to date">In Wiki</span>')
+        :'';
+    o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:isWikiBranch(t)?'':' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}${wTag}`;
+    syncFoldWikiButtons(el,tid);
   }else o.innerHTML=brCount(tid,nb,tid==='main'&&(!!state.conv.doc||!!(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length)));
   const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
   el.classList.toggle('is-swap',state.conv.ui.swap===tid);
@@ -678,9 +734,10 @@ function originCard(t){
   if(isDocBranch(t)&&t.anchorImg){const whole=isWholePage(t.anchorImg),ref=docImgRef(t);d.innerHTML=`<div class="ol"><span>Branched from ${whole?'an image':'a snip of an image'} in the document</span><button data-back="1" title="Scroll the document to this image">Show in source</button></div><button class="oimg" data-zoomref="1" title="Show larger"><img alt=""></button>`;const im=d.querySelector('img');im.alt=t.anchorText;imageURL(ref).then(u=>{im.src=u}).catch(()=>{im.replaceWith(Object.assign(document.createElement('span'),{className:'gone',textContent:'The image isn’t kept with this conversation, so it can’t be shown.'}))});d.querySelector('.oimg').__ref=ref;return d}
   if(isDocBranch(t)&&t.anchorRegion){const p=normalizePageIndex(t.anchorPage);d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Scroll the document to this ${isWholePage(t.anchorRegion)?'page':'snip'}">Show in source</button></div><button class="oimg" data-zoomref="1" title="Show larger"><img alt=""></button>`;d.querySelector('.ol span').textContent=`Branched from ${isWholePage(t.anchorRegion)?'':'a snip of '}${p!=null?`page ${p+1} of `:''}the document`;const im=d.querySelector('img');im.alt=t.anchorText;imageURL(regionRef(t)).then(u=>{im.src=u}).catch(()=>{im.replaceWith(Object.assign(document.createElement('span'),{className:'gone',textContent:'The document isn’t loaded, so the snip can’t be shown.'}))});d.querySelector('.oimg').__ref=regionRef(t);return d}
   if(isWikiBranch(t)){
-    const pageTitle=t.anchorWikiTitle||(state.conv.wiki&&state.conv.wiki.pages&&state.conv.wiki.pages[t.anchorWikiPage]&&state.conv.wiki.pages[t.anchorWikiPage].title)||t.anchorWikiPage||'Wiki';
-    d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Open this page in the Wiki">Show in Wiki</button><button class="usev" data-act="foldwiki" title="Have the Wiki agent fold what you learned in this branch back into the Wiki">Fold into Wiki</button></div>${t.anchorText?'<div class="oq"></div>':''}`;
-    d.querySelector('.ol span').textContent=`Branched from Wiki · “${pageTitle}”`;
+    const hasPage=!!(t.anchorWikiPage||t.anchorWikiTitle);
+    const pageTitle=t.anchorWikiTitle||(state.conv.wiki&&state.conv.wiki.pages&&state.conv.wiki.pages[t.anchorWikiPage]&&state.conv.wiki.pages[t.anchorWikiPage].title)||t.anchorWikiPage||'';
+    d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="${hasPage?'Open this page in the Wiki':'Open the Wiki'}">Show in Wiki</button><button class="usev" data-act="foldwiki" title="Have the Wiki agent fold what you learned in this branch back into the Wiki">Fold into Wiki</button></div>${t.anchorText?'<div class="oq"></div>':''}`;
+    d.querySelector('.ol span').textContent=hasPage?`Branched from Wiki · “${pageTitle}”`:'Branched from Wiki';
     if(t.anchorText){const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{});oq0.dataset.back='1';oq0.title='Jump to this page in the Wiki';wireOriginExpand(d,t)}
     return d;
   }

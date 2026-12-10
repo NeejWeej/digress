@@ -38,8 +38,10 @@
 // @property {string} id
 // @property {string} [parent]                  // parent thread id (absent on 'main')
 // @property {string} [anchorMsg]               // parent msg id, 'DOC', 'WIKI', 'CLIP', or 'START'
-// @property {string} [anchorWikiPage]          // wiki page slug when anchorMsg === 'WIKI'
+// @property {string} [anchorWikiPage]          // wiki page slug when anchorMsg === 'WIKI' (passage/page branch)
 // @property {string} [anchorWikiSnap]          // frozen excerpt of wiki page when branched
+// @property {string} [anchorWikiToc]           // compact list of Wiki pages when branched
+// @property {string} [anchorWikiViewed]        // active Wiki page note when whole-Wiki branch opened
 // @property {string} [anchorText]
 // @property {{s:number, e:number}} [anchorRange]
 // @property {number} [anchorPage]              // 0-based PDF page index
@@ -99,7 +101,7 @@ const ThreadOps = (() => {
 
   // what a message sees: the messages before it, with each prefix and takeaway label as it would be sent
   const noteTitle = (c, m) => (T(c, m.fromThread) ? T(c, m.fromThread).title : m.fromTitle || '(deleted)');
-  const prefixKey = (t) => JSON.stringify([t.anchorMsg, t.anchorText || '', t.anchorPage ?? null, t.anchorRegion || null, t.regionText || '', t.anchorUrl || '', ...(t.anchorWikiPage ? [t.anchorWikiPage, t.anchorWikiSnap || ''] : []), ...(t.anchorImg ? [t.anchorImg] : []), ...(t.anchorShot ? [t.anchorShot.asset || (t.anchorShot.data || '').length] : []), ...(t.anchorImages ? [t.anchorImages.map((x) => x.asset || (x.data || '').length)] : [])]);
+  const prefixKey = (t) => JSON.stringify([t.anchorMsg, t.anchorText || '', t.anchorPage ?? null, t.anchorRegion || null, t.regionText || '', t.anchorUrl || '', ...(t.anchorWikiPage ? [t.anchorWikiPage, t.anchorWikiSnap || ''] : []), ...(t.anchorWikiToc || t.anchorWikiViewed ? [t.anchorWikiToc || '', t.anchorWikiViewed || ''] : []), ...(t.anchorImg ? [t.anchorImg] : []), ...(t.anchorShot ? [t.anchorShot.asset || (t.anchorShot.data || '').length] : []), ...(t.anchorImages ? [t.anchorImages.map((x) => x.asset || (x.data || '').length)] : [])]);
   function signature(c, mid, o = {}) {
     const m = c.msgs[mid], out = [];
     let stop = false;

@@ -174,7 +174,7 @@ const {
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane,
   selectWikiPage, syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList,
-  wikiPageSnap, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool,
+  wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool,
 } = createWiki();
 
 /* ---------- generation & branching (web/js/generation.js) ---------- */
@@ -1063,7 +1063,7 @@ async function popSubmit(q,chip){
       editWikiPassage(st.wikiPage,text,instr);
       return;
     }
-    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),...(st.math?{math:st.math}:{})});
+    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})});
     return;
   }
   createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null);
@@ -1350,7 +1350,7 @@ function hideTip(){clearTimeout(tipTimer);tipbox.classList.remove('show');tipFor
 // the element whose tooltip applies at this point (converts title= to data-tip= so the browser's own tooltip stays away)
 function tipTarget(from){
   if(from&&from.closest('a.pref:not([data-fcid])'))return null;   // citations have their own rich hover card
-  const el=from&&from.closest('[title],[data-tip]');if(!el)return null;
+  const el=from&&from.closest('[title],[data-tip]');if(!el||el.tagName==='IFRAME')return null;
   if(el.hasAttribute('title')){const t=el.getAttribute('title');el.removeAttribute('title');if(t)el.dataset.tip=t;else delete el.dataset.tip}
   if(!el.dataset.tip)return null;
   if('clip' in el.dataset){const t=el.querySelector('.t')||el;if(t.scrollWidth<=t.clientWidth+1)return null}   // data-clip: only when the title (.t) is cut off
@@ -1947,7 +1947,7 @@ Object.assign(app, {
   setConvFlag, openPinnedBranch, unpinRemoteBranch,
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
-  syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList, wikiPageSnap, wikiRefInfo, openWikiRef,
+  syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,
   foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool, openWikiSelPop,
 });
 Object.defineProperty(app, 'zen', { get: () => zen, enumerable: true, configurable: true });

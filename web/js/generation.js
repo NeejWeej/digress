@@ -197,7 +197,7 @@ async function generate(m,ctx,lockTid,o={}){
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}
   cardsAfterReply(m);nameAfterReply(m);
-  renderPane(m.thread);updateComposer(lockTid);invalidate('map');
+  renderPane(m.thread);app.updateWikiHeader();updateComposer(lockTid);invalidate('map');
   if(recovered)app.catchUp(true);else save();
   if(state.conv.ui.view==='canvas')invalidate('canvas');
   markReplies();
@@ -722,7 +722,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(anchorText&&range)t.anchorRange=range;
   if(img?.math)t.anchorMath=img.math;
   if(isDoc)t.anchorPage=page||0;
-  if(isWiki&&img){if(img.wikiPage)t.anchorWikiPage=img.wikiPage;if(img.wikiTitle)t.anchorWikiTitle=img.wikiTitle;if(img.wikiSnap)t.anchorWikiSnap=img.wikiSnap}
+  if(isWiki&&img){if(img.wikiPage)t.anchorWikiPage=img.wikiPage;if(img.wikiTitle)t.anchorWikiTitle=img.wikiTitle;if(img.wikiSnap)t.anchorWikiSnap=img.wikiSnap;if(img.wikiToc)t.anchorWikiToc=img.wikiToc;if(img.wikiViewed)t.anchorWikiViewed=img.wikiViewed}
   if(isDoc&&range&&img&&img.end&&img.end.page>t.anchorPage)t.anchorEnd={page:img.end.page,e:img.end.e,...(img.end.s>0?{s:img.end.s}:{})};   // runs on to a later page (from s on it, when a header comes first)
   const r4=(v)=>Math.round(v*1e4)/1e4;
   if(isDoc&&img&&img.region){const g=img.region;t.anchorRegion={x:r4(g.x),y:r4(g.y),w:r4(g.w),h:r4(g.h)};if(img.regionText)t.regionText=img.regionText}
