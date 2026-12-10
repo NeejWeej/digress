@@ -249,6 +249,38 @@ export function createWiki() {
     return raw.length > SNAP_MAX ? raw.slice(0, SNAP_MAX) + '\n…' : raw;
   }
 
+  function wikiPagesToc(c = state.conv, excludeId = null) {
+    const pages = wikiPagesList(c).filter((p) => !excludeId || p.id !== excludeId);
+    if (!pages.length) return '';
+    return pages.map((p) => `- “${p.title || p.id}” (id: "${p.id}")`).join('\n');
+  }
+
+  function wikiThreadStatus(tid, c = state.conv) {
+    if (!c || !tid || !c.threads || !c.threads[tid]) return null;
+    const s = sessionOf(c.id);
+    const folding = !!(s.busy && (s.busy.foldTid === tid || (Array.isArray(s.busy.tids) && s.busy.tids.includes(tid))));
+    const pages = wikiPagesList(c);
+    const mids = (c.order[tid] || []).filter((id) => {
+      const m = c.msgs[id];
+      return m && (m.role === 'user' || m.role === 'assistant') && !m.pending && (m.content || '').trim();
+    });
+    if (!pages.length) return { hasWiki: false, folded: false, newer: mids.length, total: mids.length, folding, busy: !!s.busy };
+    const doneMid = c.wiki && c.wiki.done && c.wiki.done[tid];
+    if (!doneMid) return { hasWiki: true, folded: false, newer: mids.length, total: mids.length, folding, busy: !!s.busy };
+    const idx = mids.indexOf(doneMid);
+    const newer = idx >= 0 ? mids.length - 1 - idx : mids.length;
+    return { hasWiki: true, folded: idx >= 0, newer, total: mids.length, folding, busy: !!s.busy };
+  }
+
+  function syncBranchHeaders(c = state.conv) {
+    if (!c || !c.ui || !Array.isArray(c.ui.open)) return;
+    for (const tid of c.ui.open) {
+      if (tid !== 'wiki' && tid !== 'wiki-chat' && tid !== 'doc' && tid !== 'slot') {
+        app.updateHeader(tid);
+      }
+    }
+  }
+
   // Threads that have new user/assistant messages since conv.wiki.done[tid]
   function unfoldedThreads(c = state.conv) {
     if (!c || !c.threads) return [];
@@ -750,6 +782,31 @@ export function createWiki() {
           wikiPage: pageId,
           wikiTitle: p.title,
           wikiSnap: wikiPageSnap(pageId),
+          wikiToc: wikiPagesToc(c, pageId),
+        });
+      },
+      { ok: 'Open branch', kind: 'primary', focus: '#wkAskIn' }
+    );
+    const ta = $('#wkAskIn');
+    if (ta) ta.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('#mOk').click(); } };
+  }
+
+  function askAboutWholeWiki(initialQ = '') {
+    const c = state.conv;
+    const pages = wikiPagesList(c);
+    if (!c || !pages.length) return;
+    const activeId = activeWikiPageId(c);
+    const cur = activeId && c.wiki.pages[activeId];
+    const wikiName = (c.wiki && c.wiki.title) || 'Wiki';
+    askConfirm(
+      wikiName === 'Wiki' ? 'Ask about Wiki' : `Ask about “${wikiName}”`,
+      `<textarea class="pptext" id="wkAskIn" rows="3" placeholder="Ask anything across this Wiki (${pages.length} page${pages.length === 1 ? '' : 's'})… Opens a real branch with access to the whole Wiki.">${esc(initialQ)}</textarea>`,
+      () => {
+        const q = ($('#wkAskIn') && $('#wkAskIn').value || '').trim();
+        if (!q) return;
+        createBranch('WIKI', '', q, null, null, 0, {
+          wikiToc: wikiPagesToc(c),
+          wikiViewed: cur ? `“${cur.title || cur.id}” (id: "${cur.id}")` : '',
         });
       },
       { ok: 'Open branch', kind: 'primary', focus: '#wkAskIn' }
@@ -764,15 +821,22 @@ export function createWiki() {
     if (!btn) return;
     const c = state.conv;
     const pages = wikiPagesList(c);
+    const s = c ? sessionOf(c.id) : null;
+    const busy = !!(s && s.busy);
     const open = !!(c && c.ui && c.ui.view !== 'canvas' && c.ui.open.includes('wiki') && !isCollapsed('wiki'));
     btn.style.display = c ? '' : 'none';
     btn.classList.toggle('on', open);
+    btn.classList.toggle('busy', busy);
     btn.setAttribute('aria-pressed', String(open));
     const lbl = btn.querySelector('.lbl');
-    if (lbl) lbl.textContent = pages.length ? `Wiki · ${pages.length}` : 'Wiki';
-    btn.title = pages.length
-      ? `Open this conversation’s living Wiki (${pages.length} page${pages.length === 1 ? '' : 's'})`
-      : 'Create a living Wiki synthesized from this conversation';
+    if (lbl) lbl.textContent = busy
+      ? `Wiki · ${(s.busy.label || 'Updating…').toLowerCase()}`
+      : (pages.length ? `Wiki · ${pages.length}` : 'Wiki');
+    btn.title = busy
+      ? `Wiki editor is working (${s.busy.label || 'Updating…'})`
+      : (pages.length
+        ? `Open this conversation’s living Wiki (${pages.length} page${pages.length === 1 ? '' : 's'})`
+        : 'Create a living Wiki synthesized from this conversation');
   }
 
   function updateWikiHeader() {
@@ -796,11 +860,26 @@ export function createWiki() {
         ? `<span>${pages.length} page${pages.length === 1 ? '' : 's'}</span> · ${brCount('wiki', nb, true)}`
         : '<span>Living reference</span>';
     }
+    const busyBtn = el.querySelector('[data-wkact="showbusy"]');
+    if (busyBtn) {
+      busyBtn.hidden = !s.busy;
+      const bl = busyBtn.querySelector('.wk-blbl');
+      if (bl && s.busy) bl.textContent = s.busy.label || 'Updating…';
+    }
     const updBtn = el.querySelector('[data-wkact="catchup"]');
     if (updBtn) {
       updBtn.hidden = !pages.length || !newN || !!s.busy;
-      updBtn.textContent = `Update · ${newN} new`;
-      updBtn.title = `Fold ${newN} new message${newN === 1 ? '' : 's'} from ${unfolded.length} thread${unfolded.length === 1 ? '' : 's'} into the Wiki`;
+      if (unfolded.length) {
+        const hasMain = unfolded.some((x) => x.tid === 'main');
+        const branchN = unfolded.filter((x) => x.tid !== 'main').length;
+        updBtn.textContent = unfolded.length === 1 && hasMain
+          ? 'Fold in · main'
+          : !hasMain
+            ? `Fold in · ${branchN} branch${branchN === 1 ? '' : 'es'}`
+            : `Fold in · ${unfolded.length} threads`;
+        const names = unfolded.slice(0, 4).map((x) => x.title).join(', ') + (unfolded.length > 4 ? ` +${unfolded.length - 4} more` : '');
+        updBtn.title = `Fold ${newN} new message${newN === 1 ? '' : 's'} from ${unfolded.length} thread${unfolded.length === 1 ? '' : 's'} (${names}) into the Wiki`;
+      }
     }
     const undoBtn = el.querySelector('[data-wkact="undo"]');
     if (undoBtn) undoBtn.hidden = !s.undo.length || !!s.busy;
@@ -821,8 +900,8 @@ export function createWiki() {
     app.applyPaneZoom && app.applyPaneZoom('wiki');
     const delPageBtn = el.querySelector('.pmenu [data-wkact="delpage"]');
     if (delPageBtn) delPageBtn.disabled = !activeId;
-    const askPageBtn = el.querySelector('.pmenu [data-wkact="askpage"]');
-    if (askPageBtn) askPageBtn.disabled = !activeId;
+    const askWikiBtn = el.querySelector('.pmenu [data-wkact="askwiki"]');
+    if (askWikiBtn) askWikiBtn.disabled = !pages.length;
     const newWinBtn = el.querySelector('.pmenu [data-wkact="newwin"]');
     if (newWinBtn) newWinBtn.disabled = !activeId;
     const delWikiBtn = el.querySelector('.pmenu [data-wkact="delwiki"]');
@@ -844,8 +923,8 @@ export function createWiki() {
     el.className = 'pane wikipane';
     el.dataset.tid = 'wiki';
     const menuHtml = paneMenu(
-      pmi('data-wkact="askpage"', 'branch', 'Ask about this page', 'Open a real branch beside the Wiki', 'Spawn a Digress branch grounded in the current Wiki page') +
-      pmi('data-wkact="catchup"', 'retry', 'Catch up from chats', 'Fold new branches & replies in', 'Let the Wiki agent read new messages and update pages') +
+      pmi('data-wkact="askwiki"', 'branch', 'Ask about Wiki', 'Open a branch with access to the whole Wiki', 'Open a Digress branch that can read any page of this Wiki') +
+      pmi('data-wkact="catchup"', 'retry', 'Fold in new chats', 'Update Wiki from new branches & replies', 'Let the Wiki agent read new messages and fold them into the Wiki') +
       pmi('data-wkact="newwin"', 'ext', 'Open in new window', 'View this Wiki page standalone', 'Open this Wiki page in a synced browser window') +
       pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)') +
       pmSep +
@@ -864,6 +943,7 @@ export function createWiki() {
           <div class="ph-origin"></div>
         </div>
         <div class="ph-act">
+          <button type="button" class="wk-pill wk-busy" data-wkact="showbusy" title="Wiki editor is working — click to view progress" hidden><span class="wk-spin" aria-hidden="true"></span><span class="wk-blbl">Updating…</span></button>
           <button type="button" class="wk-pill wk-upd" data-wkact="catchup" hidden></button>
           <button type="button" class="ib" data-wkact="undo" title="Undo last Wiki edit" hidden>${ic('jprev')}</button>
           <button type="button" class="ib wk-redo" data-wkact="redo" title="Redo Wiki edit" hidden>${ic('jprev')}</button>
@@ -1382,7 +1462,7 @@ export function createWiki() {
           const branches = wikiBranches(c, page.id).filter((t) => !t.resolved);
           let wrap = viewEl.querySelector('.wk-html-wrap');
           if (!wrap) {
-            viewEl.innerHTML = `<div class="wk-html-wrap"><div class="wk-hchips"></div><iframe class="wiki-frame" sandbox="allow-scripts" src="wiki-frame.html" title="Wiki interactive page"></iframe></div>`;
+            viewEl.innerHTML = `<div class="wk-html-wrap"><div class="wk-hchips"></div><iframe class="wiki-frame" sandbox="allow-scripts" src="wiki-frame.html" aria-label="Wiki interactive page"></iframe></div>`;
             wrap = viewEl.querySelector('.wk-html-wrap');
             frameReadyEl = null;
           }
@@ -1528,7 +1608,7 @@ export function createWiki() {
         const newN = idx >= 0 ? mids.length - 1 - idx : mids.length;
         const origin = t.id === 'main' ? 'root'
           : t.anchorMsg === 'DOC' ? 'from document'
-          : t.anchorMsg === 'WIKI' ? `from Wiki page "${t.anchorWikiPage || ''}"`
+          : t.anchorMsg === 'WIKI' ? (t.anchorWikiPage ? `from Wiki page "${t.anchorWikiPage}"` : 'from Wiki')
           : `from ${t.parent}`;
         lines.push(`- id: "${t.id}" | title: "${t.id === 'main' ? 'Main thread' : (t.title || 'Branch')}" | ${origin}${t.alt ? ' (alt version)' : ''}${t.resolved ? ' [resolved]' : ''} | msgs: ${mids.length} (${newN} new)${t.anchorText ? ` | passage: "${trunc(t.anchorText, 120)}"` : ''}`);
       }
@@ -1724,7 +1804,7 @@ export function createWiki() {
     if (!c) return;
     renderWikiPane();
     renderWikiChatPane();
-    app.updateHeader('main');
+    syncBranchHeaders(c);
     if (c.doc) app.updateHeader('doc');
     invalidate('map');
     invalidate('conv-list');
@@ -1765,23 +1845,33 @@ export function createWiki() {
     const ctrl = new AbortController();
     const run = runId();
     let stopped = false;
+    const busyKind = opts.foldTid ? 'fold' : (opts.catchupTids ? 'catchup' : (opts.switchToFirst ? 'build' : 'edit'));
+    const busyLabel = opts.busyLabel || (busyKind === 'fold' ? 'Folding…' : busyKind === 'catchup' ? 'Folding in…' : busyKind === 'build' ? 'Building…' : 'Updating…');
     s.busy = {
+      kind: busyKind,
+      label: busyLabel,
+      foldTid: opts.foldTid || null,
+      tids: opts.catchupTids || (opts.foldTid ? [opts.foldTid] : null),
       stop: () => {
         stopped = true;
         io.llm.stop && io.llm.stop(run).catch(() => {});
         ctrl.abort();
       },
     };
+    if (opts.startToast) toast(opts.startToast);
     renderWikiPane();
     renderWikiChatPane();
+    syncBranchHeaders(c);
 
     const ctx = { conv: c, snapshotted: false, mutated: false, readThreads: new Set(), touchedPages: [] };
     const toolNames = [...WIKI_TOOL_NAMES, ...(c.doc ? DOC_TOOL_NAMES : [])];
     const system = PROMPTS.wiki.system(c.title, !!c.doc, c.doc && c.doc.name);
+    const web = !!(settings.web && io.llm && io.llm.supportsWeb);
+    const promptWithWeb = web ? promptText + PROMPTS.webOn : promptText;
     // Build multi-turn messages from the active persistent editor session (last 16 messages)
     const history = chat.msgs.filter((m) => m !== a && !m.error).slice(-16).map((m, idx, arr) => ({
       role: m.role,
-      content: (idx === arr.length - 1 && m.role === 'user') ? promptText : m.content,
+      content: (idx === arr.length - 1 && m.role === 'user') ? promptWithWeb : m.content,
     }));
 
     const model = modelFor('main', c) || resolvedModel();
@@ -1796,6 +1886,10 @@ export function createWiki() {
     };
 
     const stepMap = new Map();
+    let seenSearches = 0;
+    const finishSearchSteps = () => {
+      for (const st of a.steps) if (st.search && !st.done) st.done = true;
+    };
     const tools = {
       names: toolNames,
       run: async (name, input) => {
@@ -1807,7 +1901,17 @@ export function createWiki() {
         return res;
       },
     };
+    const onSearch = (x) => {
+      if (x && Array.isArray(x.searches) && x.searches.length > seenSearches) {
+        finishSearchSteps();
+        for (; seenSearches < x.searches.length; seenSearches++) {
+          a.steps.push({ label: `Searching the web for “${trunc(x.searches[seenSearches], 60)}”…`, done: false, search: true });
+        }
+        redrawSoon();
+      }
+    };
     const onTool = (call, done) => {
+      finishSearchSteps();
       const id = call && call.id;
       if (done) {
         const st = (id && stepMap.get(id)) || a.steps.find((x) => !x.done);
@@ -1826,15 +1930,16 @@ export function createWiki() {
         messages: history,
         model,
         effort,
-        web: false,
+        web,
         tools,
         run,
         signal: ctrl.signal,
-        onText: (t) => { a.content = t; redrawSoon(); },
+        onText: (t) => { finishSearchSteps(); a.content = t; redrawSoon(); },
+        onSearch,
         onTool,
       });
       a.content = r.text || (ctx.mutated ? 'Updated the Wiki.' : '');
-      if (ctx.mutated && c.wiki) {
+      if (c.wiki && (ctx.mutated || (opts.foldTid && ctx.readThreads.has(opts.foldTid)))) {
         // Record checkpoints for threads read during this update (plus explicitly folded thread)
         if (opts.foldTid) ctx.readThreads.add(opts.foldTid);
         for (const tid of ctx.readThreads) {
@@ -1844,6 +1949,8 @@ export function createWiki() {
           });
           if (mids.length) c.wiki.done[tid] = mids[mids.length - 1];
         }
+      }
+      if (ctx.mutated && c.wiki) {
         // Switch to the first newly touched page if active page was deleted or starter just ran
         if (ctx.touchedPages.length && (!c.ui.wikiPage || !c.wiki.pages[c.ui.wikiPage] || opts.switchToFirst)) {
           c.ui.wikiPage = c.wiki.order[0] || ctx.touchedPages[0];
@@ -1881,6 +1988,15 @@ export function createWiki() {
           }
         }
       }
+      if (state.conv === c) {
+        if (opts.foldTid) {
+          toast(ctx.mutated
+            ? `Folded “${trunc(opts.foldTitle || 'branch', 40)}” into Wiki`
+            : `Checked “${trunc(opts.foldTitle || 'branch', 40)}” — Wiki already up to date`);
+        } else if (opts.catchupTids) {
+          toast(ctx.mutated ? 'Folded new chats into Wiki' : 'Wiki is already up to date');
+        }
+      }
     } catch (e) {
       if (e && e.text) a.content = e.text;
       a.error = stopped || ctrl.signal.aborted ? 'Stopped.' : ((e && e.message) || 'Something went wrong.');
@@ -1893,6 +2009,7 @@ export function createWiki() {
         save();
         renderWikiPane();
         renderWikiChatPane();
+        syncBranchHeaders(c);
         invalidate('map');
         invalidate('conv-list');
       }
@@ -1922,7 +2039,12 @@ export function createWiki() {
     if (!items.length) { toast('The Wiki is already caught up with all branches.'); return; }
     const summary = items.map((x) => `- ${x.title} (id: ${x.tid}): ${x.count} new message${x.count === 1 ? '' : 's'}`).join('\n');
     openWikiPane();
-    runWikiAgent(PROMPTS.wiki.catchUp(summary), { display: `Update Wiki with ${items.reduce((n, x) => n + x.count, 0)} new messages across ${items.length} thread${items.length === 1 ? '' : 's'}` });
+    runWikiAgent(PROMPTS.wiki.catchUp(summary), {
+      display: `Fold in ${items.reduce((n, x) => n + x.count, 0)} new messages across ${items.length} thread${items.length === 1 ? '' : 's'}`,
+      catchupTids: items.map((x) => x.tid),
+      busyLabel: 'Folding in…',
+      startToast: `Folding ${items.length} thread${items.length === 1 ? '' : 's'} into Wiki…`,
+    });
   }
 
   function foldBranchIntoWiki(tid, note = '') {
@@ -1934,12 +2056,25 @@ export function createWiki() {
     const pages = wikiPagesList(c);
     if (!pages.length) {
       const dir = `Focus especially on branch “${title}” (thread id: ${tid}).${note ? ' ' + note : ''}`;
-      runWikiAgent(PROMPTS.wiki.starter(dir), { display: `Build Wiki from “${title}”`, foldTid: tid, switchToFirst: true });
+      runWikiAgent(PROMPTS.wiki.starter(dir), {
+        display: `Build Wiki from “${title}”`,
+        foldTid: tid,
+        foldTitle: title,
+        busyLabel: 'Building…',
+        startToast: `Building Wiki from “${trunc(title, 40)}”…`,
+        switchToFirst: true,
+      });
       return;
     }
     runWikiAgent(
       PROMPTS.wiki.foldBranch(tid, title, note, isWikiBranch(t)),
-      { display: `Fold “${title}” into Wiki${note ? `: ${note}` : ''}`, foldTid: tid }
+      {
+        display: `Fold “${title}” into Wiki${note ? `: ${note}` : ''}`,
+        foldTid: tid,
+        foldTitle: title,
+        busyLabel: 'Folding…',
+        startToast: `Folding “${trunc(title, 40)}” into Wiki…`,
+      }
     );
   }
 
@@ -2143,14 +2278,24 @@ export function createWiki() {
       s.review = null;
       renderWikiPane();
       setStatus('Kept Wiki edit');
+    } else if (act === 'showbusy') {
+      if (isWikiChatPopped(c)) {
+        if (isCollapsed('wiki-chat')) {
+          c.ui.collapsed = c.ui.collapsed.filter((x) => x !== 'wiki-chat');
+          invalidate('panes');
+        }
+        revealPane('wiki-chat');
+      } else if (!s.open) {
+        s.open = true;
+        renderWikiPane();
+      }
     } else if (act === 'catchup') {
       catchUpWiki();
     } else if (act === 'buildstarter') {
       const note = (paneEls.get('wiki')?.querySelector('#wkStartNote')?.value || '').trim();
       runWikiAgent(PROMPTS.wiki.starter(note), { display: note || 'Build starter Wiki from this conversation', switchToFirst: true });
-    } else if (act === 'askpage') {
-      const pid = activeWikiPageId(c);
-      if (pid) askAboutWiki(pid, '');
+    } else if (act === 'askwiki' || act === 'askpage') {
+      askAboutWholeWiki();
     } else if (act === 'newwin') {
       const pid = activeWikiPageId(c);
       if (pid) openWikiWindow(c.id, pid);
@@ -2221,6 +2366,8 @@ export function createWiki() {
     wikiBranches,
     wikiPagesList,
     wikiPageSnap,
+    wikiPagesToc,
+    wikiThreadStatus,
     wikiRefInfo,
     openWikiRef,
     foldBranchIntoWiki,

@@ -464,4 +464,48 @@ test('reconnect keeps original handle order and fails closed when the requested 
   assert.equal(JSON.parse(listSources(resumeSourceLists(ids,[...lists].reverse())).parts[0].text).question, lists[1].question);
 });
 
+test('whole-Wiki branch gets compact TOC + active page note and read tools without dumping page snapshot; main stays tool-free', () => {
+  const toc = '- “Overview” (id: "overview")\n- “Travel Phone” (id: "travel-phone")';
+  const viewed = '“Travel Phone” (id: "travel-phone")';
+  const env = makeEnv({
+    conv: {
+      id: 'c_wiki',
+      title: 'Travel Kit',
+      wiki: {
+        pages: {
+          overview: { id: 'overview', title: 'Overview', kind: 'md', content: 'SECRET_OVERVIEW_BODY' },
+          'travel-phone': { id: 'travel-phone', title: 'Travel Phone', kind: 'md', content: 'SECRET_PHONE_BODY' },
+        },
+        order: ['overview', 'travel-phone'],
+      },
+      threads: {
+        main: { id: 'main', parent: null, title: 'Main' },
+        wWhole: { id: 'wWhole', parent: 'main', anchorMsg: 'WIKI', anchorText: '', anchorWikiToc: toc, anchorWikiViewed: viewed, title: 'Whole wiki Q' },
+        wPass: { id: 'wPass', parent: 'main', anchorMsg: 'WIKI', anchorText: 'Lockable phone', anchorWikiPage: 'travel-phone', anchorWikiTitle: 'Travel Phone', anchorWikiSnap: 'SECRET_PHONE_BODY', anchorWikiToc: '- “Overview” (id: "overview")', title: 'Passage Q' },
+      },
+      order: { main: ['u1'], wWhole: ['wq1'], wPass: ['wp1'] },
+      msgs: {
+        u1: { id: 'u1', thread: 'main', role: 'user', content: 'General chat' },
+        wq1: { id: 'wq1', thread: 'wWhole', role: 'user', content: 'What gaps am I missing?' },
+        wp1: { id: 'wp1', thread: 'wPass', role: 'user', content: 'Does this work with eSIM?' },
+      },
+    },
+  });
+
+  const mainCtx = buildContext(env, 'main');
+  assert.equal(mainCtx.tools, false, 'main thread does not receive Wiki tools');
+
+  const wholeCtx = buildContext(env, 'wWhole');
+  assert.ok(Array.isArray(wholeCtx.tools) && wholeCtx.tools.includes('wiki_read_page') && wholeCtx.tools.includes('wiki_list_pages'));
+  const wholeText = wholeCtx.messages[0].content;
+  assert.ok(wholeText.includes('Overview') && wholeText.includes('travel-phone'), 'whole-Wiki branch includes TOC');
+  assert.ok(wholeText.includes('currently had “Travel Phone” (id: "travel-phone") open'), 'whole-Wiki branch notes active page');
+  assert.ok(!wholeText.includes('SECRET_PHONE_BODY') && !wholeText.includes('SECRET_OVERVIEW_BODY'), 'whole-Wiki branch does not dump full page snapshots');
+  assert.equal(ThreadOps.signature(env.conv, 'wq1'), ThreadOps.signature(env.conv, 'wq1'));
+
+  const passCtx = buildContext(env, 'wPass');
+  assert.ok(passCtx.messages[0].content.includes('SECRET_PHONE_BODY'), 'passage branch keeps active page excerpt');
+  assert.ok(passCtx.messages[0].content.includes('Other Wiki pages in this conversation:'), 'passage branch also sees other pages list');
+});
+
 console.log(`\nall passed (${passed} tests)`);

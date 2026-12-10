@@ -6,7 +6,8 @@
     variables across theme switches, and bridge page/ref clicks and Ask-about-selection back to Digress.
   - Highlighting Markdown Wiki text creates a real WIKI branch (with Show in Wiki + Fold into Wiki);
     Fold into Wiki patches the page and resolves the branch; Undo restores the previous Wiki snapshot.
-  - New conversation replies increment the "Update · N new" badge.
+  - New conversation replies update the thread-based "Fold in · …" badge; Fold into Wiki shows live loading
+    and per-branch folded/stale status; Ask about Wiki opens a whole-Wiki branch; Wiki editor respects Web search.
   - Library view separates Wikis via the Wikis filter pill, Wikis section, and clickable Wiki · Np badge.
 Asserts and exits non-zero."""
 import asyncio, sys
@@ -20,11 +21,15 @@ window.__wikiCalls = [];
 window.fakeLLM = {use: async (n) => n !== 'sample' ? null : async (input, opts) => {
   const full = input.map(m => m.content).join('\n');
   const last = input[input.length - 1].content;
-  window.__wikiCalls.push({ last: last.slice(0, 240), tools: opts.tools || [] });
+  window.__wikiCalls.push({ last, tools: opts.tools || [], web: !!opts.web });
 
   // Wiki editor calls (identified by wiki_write_page tool being offered)
   if ((opts.tools || []).includes('wiki_write_page')) {
     if (last.includes('Fold the insights')) {
+      if (window.__holdNextFold) {
+        window.__holdNextFold = false;
+        await new Promise((resolve) => { window.__releaseFold = resolve; });
+      }
       const tidMatch = last.match(/thread id:\s*([^)]+)\)/);
       const tid = tidMatch ? tidMatch[1].trim() : '';
       if (tid) await opts.callTool('read_branch', { thread: tid });
@@ -36,6 +41,13 @@ window.fakeLLM = {use: async (n) => n !== 'sample' ? null : async (input, opts) 
       });
       if (tid) await opts.callTool('wiki_resolve_branch', { thread: tid });
       const summary = patchRes.error ? ('Patch error: ' + patchRes.error) : 'Folded the branch insight into **Overview** and marked the branch resolved.';
+      opts.onText && opts.onText({ text: summary });
+      return { text: summary, truncated: false };
+    }
+
+    if (last.includes('Verify latest Raft RFC')) {
+      if (opts.web) opts.onSearch && opts.onSearch('Raft consensus paper Ongaro Ousterhout');
+      const summary = opts.web ? 'Verified via web search (Ongaro & Ousterhout).' : 'Web search was off.';
       opts.onText && opts.onText({ text: summary });
       return { text: summary, truncated: false };
     }
@@ -152,6 +164,13 @@ window.fakeLLM = {use: async (n) => n !== 'sample' ? null : async (input, opts) 
     out = 'A leader only commits entries from its own current term by counting replicas; earlier-term entries are committed indirectly once a current-term entry is replicated.' + (sawMain ? ' (Verified against Main thread.)' : '');
   } else if (last.includes('randomized election timeout')) {
     out = 'Randomized timeouts (e.g. 150-300 ms) spread out elections so one candidate usually gathers a majority before another times out.';
+  } else if (last.includes('What gaps am I missing across this Wiki')) {
+    let readOk = false;
+    if ((opts.tools || []).includes('wiki_read_page')) {
+      const pgRes = await opts.callTool('wiki_read_page', { id: 'overview' });
+      readOk = ((pgRes.parts && pgRes.parts[0] && pgRes.parts[0].text) || '').includes('Raft Consensus Overview');
+    }
+    out = 'Across the Wiki, log compaction / snapshots are not covered yet.' + (readOk ? ' (Read Overview via tool.)' : '');
   } else if (last.includes('AppendEntries')) {
     out = 'AppendEntries serves as both heartbeat and log replication RPC, carrying prevLogIndex and prevLogTerm for consistency.';
   }
@@ -276,6 +295,14 @@ async def main():
         sandbox_attr = await frame_el.get_attribute('sandbox')
         check('HTML Wiki page iframe has strict sandbox without allow-same-origin',
               sandbox_attr == 'allow-scripts', sandbox_attr)
+        check('HTML Wiki page iframe uses aria-label instead of title so no hover tooltip pops over tabs',
+              (await frame_el.get_attribute('title')) is None
+              and (await frame_el.get_attribute('aria-label')) == 'Wiki interactive page')
+        box_f = await frame_el.bounding_box()
+        await pg.mouse.move(box_f['x'] + box_f['width'] / 2, box_f['y'] + 40)
+        await pg.wait_for_timeout(480)  # deliberate: exceed 380ms tooltip delay to confirm #tipbox never appears
+        check('hovering HTML Wiki iframe does not show "Wiki interactive page" tooltip',
+              not await pg.locator('#tipbox.show').count())
 
         frame = pg.frame_locator('.pane[data-tid=wiki] iframe.wiki-frame')
         await soon(pg, "() => !!document.querySelector('iframe.wiki-frame')")
@@ -321,6 +348,39 @@ async def main():
               bool(html_branch_tid) and 'Randomized timeouts' in (await pg.locator(f'.pane[data-tid="{html_branch_tid}"] .msg.assistant').text_content()))
         check('HTML page footer shows branch chip for the new branch',
               await pg.locator('.pane[data-tid=wiki] .wk-hchips .bchip').count() == 1)
+
+        # 6b. ⋯ -> Ask about Wiki while on State Machine Lab opens a whole-Wiki branch (TOC + active page note, no chip pinned to tab)
+        await pane_menu(pg, 'wiki')
+        ask_wiki_item = pg.locator('.pane[data-tid=wiki] .pmenu [data-wkact="askwiki"]')
+        check('Wiki ⋯ menu offers "Ask about Wiki"',
+              'Ask about Wiki' in (await ask_wiki_item.text_content()))
+        await ask_wiki_item.click()
+        await soon(pg, "() => !!document.querySelector('#modal.show #wkAskIn')")
+        await pg.locator('#modal.show #wkAskIn').fill('What gaps am I missing across this Wiki?')
+        await answered(pg, pg.locator('#modal.show .mbtn.primary').click())
+        await soon(pg, "() => document.querySelectorAll('.pane[data-tid]:not([data-tid=main]):not([data-tid=wiki])').length === 2")
+        whole_branch = pg.locator('.pane[data-tid]:not([data-tid=main]):not([data-tid=wiki])').filter(has_text='log compaction').first
+        whole_tid = await whole_branch.get_attribute('data-tid')
+        whole_origin = (await whole_branch.locator('.origin .ol span').text_content()).strip()
+        whole_ph_origin = (await whole_branch.locator('.ph-origin').text_content()).strip()
+        check('Ask about Wiki creates a whole-Wiki branch (no per-page chip pinned, no "whole reply" label)',
+              whole_origin == 'Branched from Wiki'
+              and 'whole reply' not in whole_ph_origin
+              and await pg.locator('.pane[data-tid=wiki] .wk-hchips .bchip').count() == 1,
+              (whole_origin, whole_ph_origin))
+        whole_call = await pg.evaluate("() => window.__wikiCalls.find(c => c.last.includes('What gaps am I missing across this Wiki'))")
+        check('whole-Wiki branch receives TOC + active page note + wiki_read_page without dumping page snapshot',
+              bool(whole_call)
+              and 'wiki_read_page' in whole_call['tools']
+              and 'State Machine Lab' in whole_call['last']
+              and 'Overview' in whole_call['last']
+              and 'currently had “State Machine Lab” (id: "visual") open' in whole_call['last']
+              and 'Passive, responds to RPCs' not in whole_call['last']
+              and 'Read Overview via tool' in (await whole_branch.locator('.msg.assistant').text_content()),
+              whole_call)
+        # Close the whole-Wiki branch pane so subsequent pane count checks remain clean
+        await whole_branch.locator('.ph [data-act="close"]').click()
+        await soon(pg, f"() => !document.querySelector('.pane[data-tid=\"{whole_tid}\"]')")
 
         # 7. Clicking data-wiki-page inside HTML navigates back to Overview Markdown tab
         await frame.locator('#goOverview').click()
@@ -369,8 +429,24 @@ async def main():
               bool(wire_info) and abs(wire_info['ax'] - wire_info['prRight']) <= 2 and wire_info['viewTop'] <= wire_info['ay'] <= wire_info['viewBottom'],
               wire_info)
 
-        # Click Fold into Wiki directly on the origin card
+        # Click Fold into Wiki directly on the origin card (held briefly to verify loading/progress indicators)
+        await pg.evaluate("() => { window.__holdNextFold = true; window.__releaseFold = null; }")
         await md_branch_pane.locator('.origin [data-act="foldwiki"]').click()
+        await soon(pg, "() => typeof window.__releaseFold === 'function'", timeout=5000)
+        busy_wiki_pill = (await pg.locator('.pane[data-tid=wiki] [data-wkact="showbusy"]').text_content()).strip()
+        busy_top = (await pg.locator('#wikiB').text_content()).strip()
+        busy_origin_btn = (await md_branch_pane.locator('.origin [data-act="foldwiki"]').text_content()).strip()
+        busy_ph_badge = (await md_branch_pane.locator('.ph-origin .wk-fbadge.busy').text_content()).strip()
+        check('Fold into Wiki shows live loading state on Wiki header, top bar, branch header, and button',
+              await pg.locator('.pane[data-tid=wiki] [data-wkact="showbusy"]').is_visible()
+              and 'Folding' in busy_wiki_pill
+              and 'folding' in busy_top.lower()
+              and await pg.locator('#wikiB.busy').count() == 1
+              and 'Folding into Wiki' in busy_origin_btn
+              and await md_branch_pane.locator('.origin [data-act="foldwiki"]').is_disabled()
+              and 'Folding into Wiki' in busy_ph_badge,
+              (busy_wiki_pill, busy_top, busy_origin_btn, busy_ph_badge))
+        await pg.evaluate("() => window.__releaseFold()")
         await soon(pg, "() => (document.querySelector('.pane[data-tid=wiki] .wk-md')?.textContent || '').includes('previous term directly')", timeout=10000)
         await soon(pg, "() => !document.querySelector('.pane[data-tid=wiki] .wka-m.wait')", timeout=10000)
         updated_md = await pg.locator('.pane[data-tid=wiki] .wk-md').text_content()
@@ -378,6 +454,34 @@ async def main():
               'previous term directly by counting replicas' in updated_md, updated_md)
         is_resolved = await pg.evaluate(f"() => document.querySelector('.pane[data-tid=\"{md_branch_tid}\"] .sdot.res') !== null")
         check('wiki_resolve_branch marks the folded branch resolved', is_resolved)
+        folded_ph = (await md_branch_pane.locator('.ph-origin .wk-fbadge.done').text_content()).strip()
+        folded_ob = (await md_branch_pane.locator('.origin [data-act="foldwiki"]').text_content()).strip()
+        await pane_menu(pg, md_branch_tid)
+        folded_mi = (await md_branch_pane.locator('.pmenu [data-act="foldwiki"]').text_content()).strip()
+        await pg.keyboard.press('Escape')
+        check('already-folded branch shows In Wiki badge and Folded into Wiki ✓ in origin & ⋯ menu',
+              folded_ph == 'In Wiki'
+              and 'Folded into Wiki' in folded_ob
+              and 'Folded into Wiki' in folded_mi
+              and 'Up to date' in folded_mi,
+              (folded_ph, folded_ob, folded_mi))
+
+        # Adding a follow-up in the folded branch switches indicators to "In Wiki (2 new)" / "Fold into Wiki · 2 new"
+        br_ta = md_branch_pane.locator('textarea')
+        await br_ta.fill('How does AppendEntries interact with Figure 8?')
+        await answered(pg, br_ta.press('Enter'))
+        await soon(pg, f"() => !!document.querySelector('.pane[data-tid=\"{md_branch_tid}\"] .ph-origin .wk-fbadge.stale')")
+        stale_ph = (await md_branch_pane.locator('.ph-origin .wk-fbadge.stale').text_content()).strip()
+        stale_ob = (await md_branch_pane.locator('.origin [data-act="foldwiki"]').text_content()).strip()
+        await pane_menu(pg, md_branch_tid)
+        stale_mi = (await md_branch_pane.locator('.pmenu [data-act="foldwiki"]').text_content()).strip()
+        await pg.keyboard.press('Escape')
+        check('new replies in a folded branch show In Wiki (2 new) and Fold into Wiki · 2 new',
+              'In Wiki (2 new)' in stale_ph
+              and 'Fold into Wiki · 2 new' in stale_ob
+              and 'Fold into Wiki · 2 new' in stale_mi
+              and '2 new messages since last folded' in stale_mi,
+              (stale_ph, stale_ob, stale_mi))
 
         # Undo restores previous snapshot, Redo flips back, and highlight -> Edit Wiki shows Review Bar + Compare diff + Keep
         await pg.locator('.pane[data-tid=wiki] .ph [data-wkact="undo"]').click()
@@ -458,13 +562,37 @@ async def main():
         # Close history panel cleanly
         await pg.locator('.pane[data-tid=wiki] [data-wkact="hist"]').click()
 
-        # 9. New conversation reply triggers "Update · N new" badge on Wiki header
+        # 8d. Web search toggle is respected by the Wiki editor (passes web:true + PROMPTS.webOn + shows search step)
+        await pg.locator('#webT').click()
+        await soon(pg, "() => document.getElementById('webT').classList.contains('on')")
+        wk_in = pg.locator('.pane[data-tid=wiki] #wkAgentIn')
+        await wk_in.fill('Verify latest Raft RFC details')
+        await wk_in.press('Enter')
+        await soon(pg, "() => (document.querySelector('.pane[data-tid=wiki] .wka-msgs')?.textContent || '').includes('Verified via web search')", timeout=10000)
+        web_call = await pg.evaluate("() => window.__wikiCalls.find(c => c.last.includes('Verify latest Raft RFC'))")
+        wk_steps_txt = await pg.locator('.pane[data-tid=wiki] .wka-msgs').text_content()
+        check('Wiki editor respects Web toggle (passes web:true, webOn note, and renders web search step)',
+              bool(web_call)
+              and web_call['web'] is True
+              and '(Web search is on for this question.)' in web_call['last']
+              and 'Searching the web for' in wk_steps_txt,
+              (web_call, wk_steps_txt[:200]))
+        await pg.locator('#webT').click()
+        await soon(pg, "() => !document.getElementById('webT').classList.contains('on')")
+
+        # 9. Reworded catch-up pill shows thread-based "Fold in · …" label (not confusing "Update · N new")
+        # Right now branches have new messages (main was folded in starter; md_branch + html_branch + whole_branch are unfolded)
+        await soon(pg, "() => !document.querySelector('.pane[data-tid=wiki] .wk-upd').hidden")
+        upd_br = (await pg.locator('.pane[data-tid=wiki] .wk-upd').text_content()).strip()
+        check('unfolded branches show thread-based "Fold in · N branches" pill (not "Update")',
+              upd_br.startswith('Fold in · ') and 'branch' in upd_br and 'Update' not in upd_br, upd_br)
+        # Adding a new reply in main switches pill to "Fold in · N threads" (main + branches)
         await ta.fill('How does AppendEntries work?')
         await answered(pg, ta.press('Enter'))
-        await soon(pg, "() => !document.querySelector('.pane[data-tid=wiki] .wk-upd').hidden")
+        await soon(pg, "() => (document.querySelector('.pane[data-tid=wiki] .wk-upd')?.textContent || '').includes('threads')")
         upd_txt = (await pg.locator('.pane[data-tid=wiki] .wk-upd').text_content()).strip()
-        check('new replies in main show the Update · N new pill in the Wiki header',
-              'Update' in upd_txt and 'new' in upd_txt, upd_txt)
+        check('new replies in main + branches show "Fold in · N threads" pill in Wiki header',
+              upd_txt.startswith('Fold in · ') and 'threads' in upd_txt, upd_txt)
 
         # 10. Sidebar Branches tree lists Wiki entry
         check('sidebar Branches tree includes a clickable Wiki row',
