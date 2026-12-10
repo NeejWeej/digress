@@ -35,7 +35,7 @@
  "@jitl/quickjs-ffi-types@0.32.0/dist/index.js",
  "@jitl/quickjs-singlefile-cjs-release-sync@0.32.0/dist/index.js",
  "@mozilla/readability@0.6.0/Readability.js",
- "dompurify@3.4.17/dist/purify.min.js",
+ "dompurify@3.5.1/dist/purify.min.js",
  "html-to-image@1.11.13/dist/html-to-image.js",
  "katex@0.19.1/dist/katex.min.css",
  "katex@0.19.1/dist/katex.min.js",
