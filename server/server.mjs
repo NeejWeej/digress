@@ -96,7 +96,7 @@ const MAX_JSON = 8 * 1024 * 1024;
 const MAX_CHAT_JSON = 64 * 1024 * 1024; // a conversation can carry images (snips, pages, screenshots), each up to 5 MB
 const MAX_STORE_JSON = 64 * 1024 * 1024; // a saved conversation and its search index grow with it (~20 KB a clipped branch: 8 MB was ~390 branches)
 const WEB = path.join(ROOT, 'web', 'index.html');
-const COLLECTIONS = new Set(['convs', 'index', 'cards', 'skills', 'prompts']); // cards: flashcards, kept apart from conversations because review spans all of them; skills: SKILL.md files added in the app; prompts: the reader's own system prompt and quick questions ('custom')
+const COLLECTIONS = new Set(['convs', 'index', 'cards', 'skills', 'prompts', 'share_sync']); // cards: flashcards, kept apart from conversations because review spans all of them; skills: SKILL.md files added in the app; prompts: the reader's own system prompt and quick questions ('custom'); share_sync: per-conversation hosted-link sync state
 const FILE_TYPES = new Set(['application/pdf', 'text/markdown', 'text/plain', ...IMAGE_TYPES]); // images: pasted screenshots (no SVG: it can carry scripts)
 
 // ---- helpers --------------------------------------------------------------
@@ -1092,6 +1092,26 @@ async function route(req, res) {
     const on = enabled();
     return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, maxUploadBytes: MAX_UPLOAD, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
   }
+  function parseShareMetaHeader(raw) {
+    if (!raw) return {};
+    if (String(raw).length > 2048) return null;
+    try {
+      const parsed = JSON.parse(decodeURIComponent(String(raw)));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      const out = {};
+      if (typeof parsed.convId === 'string' && parsed.convId.length <= 160) out.convId = parsed.convId;
+      if (typeof parsed.branchId === 'string' && parsed.branchId.length <= 160) out.branchId = parsed.branchId;
+      if (parsed.options && typeof parsed.options === 'object' && !Array.isArray(parsed.options)) {
+        const clean = {};
+        for (const k of ['doc', 'docSource', 'images', 'cards', 'wiki']) {
+          if (typeof parsed.options[k] === 'boolean') clean[k] = parsed.options[k];
+        }
+        if (Object.keys(clean).length) out.options = clean;
+      }
+      if (Object.keys(out).length) out.updated = Date.now();
+      return out;
+    } catch { return null; }
+  }
   if (url.pathname === '/api/share' && req.method === 'POST') {
     if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
     if (req.headers['content-type'] !== 'application/octet-stream') return fail(res, 415, 'Expected encrypted bytes.');
@@ -1100,6 +1120,8 @@ async function route(req, res) {
     catch { return fail(res, 400, 'Invalid snapshot title.'); }
     const key = String(req.headers['x-share-key'] || '').trim();
     if (key && !shareKey.test(key)) return fail(res, 400, 'Invalid snapshot key.');
+    const meta = parseShareMetaHeader(req.headers['x-share-meta']);
+    if (meta === null) return fail(res, 400, 'Invalid snapshot metadata.');
     const body = await readBody(req, HOSTED_LIMIT);
     if (body.length <= 28) return fail(res, 400, 'Empty snapshot.');
     try {
@@ -1109,10 +1131,33 @@ async function route(req, res) {
       const receipt = JSON.parse(new TextDecoder().decode(await boundedBytes(reply.body, 1024)));
       if (!shareId.test(receipt.id) || !Number.isSafeInteger(receipt.expires) || receipt.expires <= Date.now() || receipt.expires > 8.64e15) throw new Error();
       // A completed upload still needs to give the publisher their link if the local disk is full.
-      try { db.recordShare(uploadUrl, receipt.id, title, body.length, receipt.expires, key); }
+      try { db.recordShare(uploadUrl, receipt.id, title, body.length, receipt.expires, key, meta); }
       catch { return send(res, 201, { id: receipt.id, expires: receipt.expires, tracked: false }); }
       return send(res, 201, { id: receipt.id, expires: receipt.expires });
     } catch { return fail(res, 502, 'Snapshot host did not confirm the upload.'); }
+  }
+  if (parts[1] === 'share' && req.method === 'PUT' && parts.length === 3) {
+    if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
+    const id = parts[2];
+    if (!shareId.test(id) || !db.hasShare(uploadUrl, id)) return fail(res, 404, 'Unknown snapshot.');
+    if (req.headers['content-type'] !== 'application/octet-stream') return fail(res, 415, 'Expected encrypted bytes.');
+    let title;
+    try { title = decodeURIComponent(req.headers['x-share-title'] || '').trim().slice(0, 300) || 'Untitled snapshot'; }
+    catch { return fail(res, 400, 'Invalid snapshot title.'); }
+    const meta = parseShareMetaHeader(req.headers['x-share-meta']);
+    if (meta === null) return fail(res, 400, 'Invalid snapshot metadata.');
+    const body = await readBody(req, HOSTED_LIMIT);
+    if (body.length <= 28) return fail(res, 400, 'Empty snapshot.');
+    try {
+      const reply = await fetch(uploadUrl.replace(/\/$/, '') + '/' + id, { method: 'PUT', body, redirect: 'error', signal: AbortSignal.timeout(30000),
+        headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + uploadSecret } });
+      if (!reply.ok) { await reply.body?.cancel(); return fail(res, 502, 'Snapshot host refused the update (' + reply.status + ').'); }
+      const receipt = JSON.parse(new TextDecoder().decode(await boundedBytes(reply.body, 1024)));
+      if (receipt.id !== id || !Number.isSafeInteger(receipt.expires) || receipt.expires <= Date.now() || receipt.expires > 8.64e15) throw new Error();
+      try { db.updateShare(uploadUrl, id, title, body.length, receipt.expires, { ...meta, updated: Date.now() }); }
+      catch { return send(res, 200, { id, expires: receipt.expires, tracked: false }); }
+      return send(res, 200, { id, expires: receipt.expires });
+    } catch { return fail(res, 502, 'Snapshot host did not confirm the update.'); }
   }
   if (parts[1] === 'share' && (req.method === 'GET' || req.method === 'DELETE')) {
     if (!uploadUrl || !uploadSecret) return fail(res, 503, 'Hosted sharing is disabled.');
@@ -1308,7 +1353,7 @@ async function fetchClaudeLimits() {
     if (req.method === 'GET' && url.searchParams.has('rev')) { const rev = db.getRev(coll, id); return rev === null ? fail(res, 404, 'Not found') : send(res, 200, { rev }); }
     if (req.method === 'GET') { const d = readDoc(coll, id); return d === null ? fail(res, 404, 'Not found') : sendJson(req, res, 200, d); }
     if (req.method === 'PUT') {
-      const d = await readJson(req, coll === 'convs' || coll === 'index' ? MAX_STORE_JSON : MAX_JSON); if (!d || typeof d !== 'object' || Array.isArray(d)) return fail(res, 400, 'Body must be an object');
+      const d = await readJson(req, coll === 'convs' || coll === 'index' || coll === 'share_sync' ? MAX_STORE_JSON : MAX_JSON); if (!d || typeof d !== 'object' || Array.isArray(d)) return fail(res, 400, 'Body must be an object');
       if (coll !== 'convs') { db.putDoc(coll, id, d); return send(res, 200, { ok: true }); }
       const r = db.saveConv(id, d, req.headers['x-base-rev']);
       if (r.status === 410) return fail(res, 410, r.error);

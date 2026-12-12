@@ -186,6 +186,8 @@ export function sliceBranch(c, tid) {
     }
   }
   const out = { ...JSON.parse(JSON.stringify(c)), threads, order, msgs };
+  const hasWikiBranch = Object.values(threads).some((t) => t && t.anchorMsg === 'WIKI');
+  if (!hasWikiBranch) delete out.wiki;
   out.title = c.threads[tid].title || c.title || 'Shared branch';
   return out;
 }
@@ -210,10 +212,10 @@ export function remapConvIds(c, makeId) {
   const tMap = new Map([['main', 'main']]);
   const mMap = new Map();
   for (const tid of Object.keys(c.threads || {})) {
-    if (tid !== 'main') tMap.set(tid, gen('t'));
+    if (tid !== 'main') tMap.set(tid, gen('t', tid));
   }
   for (const mid of Object.keys(c.msgs || {})) {
-    mMap.set(mid, gen('m'));
+    mMap.set(mid, gen('m', mid));
   }
   const threads = {}, order = {}, msgs = {};
   for (const [oldTid, t] of Object.entries(c.threads || {})) {
@@ -282,4 +284,469 @@ export function remapConvIds(c, makeId) {
     }
   }
   return { tMap, mMap };
+}
+
+const TRANSIENT_MSG_FIELDS = ['pending', 'ver', 'live', 't0', 'toolNow', 'run', 'runFrom', 'runSourceIds'];
+const PERSONAL_CONV_FIELDS = ['rev', 'ui', 'trashed', 'archived', 'pinned', 'folder', 'dropCards', 'cards', 'originShares'];
+const cloneJson = (v) => JSON.parse(JSON.stringify(v));
+
+function collectSubtreeIds(c, tid) {
+  const subtree = new Set([tid]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const t of Object.values(c.threads || {})) {
+      if (t && !subtree.has(t.id) && t.parent && subtree.has(t.parent)) {
+        subtree.add(t.id);
+        grew = true;
+      }
+    }
+  }
+  return subtree;
+}
+
+function mergeOriginShares(existing, extra) {
+  const out = [];
+  const seen = new Set();
+  for (const list of [existing, extra]) {
+    if (!Array.isArray(list)) continue;
+    for (const id of list) {
+      if (typeof id === 'string' && id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+// Convert a CLIP branch's source material into a Markdown document + doc.images map
+// reusing Digress's existing article-figure ("digress-image") representation so
+// rendering, snipping, view_page, export, and import all work without new image types.
+export function clipBranchMarkdown(t) {
+  const parts = [];
+  const title = typeof t?.anchorTitle === 'string' ? t.anchorTitle.trim() : '';
+  const body = typeof t?.anchorText === 'string' ? t.anchorText.trim() : '';
+  const url = typeof t?.anchorUrl === 'string' && /^https?:\/\//i.test(t.anchorUrl.trim()) ? t.anchorUrl.trim() : '';
+  if (title && !body.startsWith('# ' + title)) parts.push(`# ${title}`);
+  if (url) {
+    let host = url;
+    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (_) {}
+    parts.push(`*Source: [${host}](${url})*`);
+  }
+  if (body) parts.push(body);
+  const imgs = Array.isArray(t?.anchorImages) ? t.anchorImages.filter(Boolean) : [];
+  let docImages = null;
+  if (imgs.length) {
+    docImages = {};
+    imgs.forEach((im, i) => {
+      const key = `https://digress.invalid/clip-image/${i + 1}`;
+      docImages[key] = cloneJson(im);
+      parts.push(`[Image: Clipped image ${i + 1}](${key} "digress-image")`);
+    });
+  }
+  const text = parts.join('\n\n').trim() || title || 'Clipped note';
+  return { text, docImages, source: url };
+}
+
+// Promote a branch (and its descendants) into a standalone conversation object.
+// For CLIP branches with clipAsDoc=true, the clipped content becomes conv.doc (Markdown)
+// and the branch's messages become main; otherwise sliceBranch preserves the branch & ancestor path.
+export function promoteBranchToConv(src, tid, opts = {}) {
+  if (!src || !tid || tid === 'main' || !src.threads || !src.threads[tid]) return null;
+  const root = src.threads[tid];
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  const title = (typeof opts.title === 'string' && opts.title.trim()) || root.title || src.title || 'Promoted branch';
+  const id = typeof opts.id === 'string' && opts.id ? opts.id : 'c' + now.toString(36) + Math.random().toString(36).slice(2, 6);
+  const originShares = mergeOriginShares(null, opts.originShares);
+
+  if (root.anchorMsg === 'CLIP' && opts.clipAsDoc !== false) {
+    const subtree = collectSubtreeIds(src, tid);
+    const { text: docText, docImages, source } = clipBranchMarkdown(root);
+    const tMap = new Map([[tid, 'main']]);
+    const mMap = new Map();
+    const threads = { main: { id: 'main', title: 'Main', colorIdx: 0 } };
+    const order = { main: [] };
+    const msgs = {};
+
+    for (const oldTid of subtree) {
+      if (oldTid === tid) continue;
+      tMap.set(oldTid, oldTid);
+      const nt = cloneJson(src.threads[oldTid]);
+      delete nt.pinned;
+      if (nt.parent === tid) nt.parent = 'main';
+      threads[oldTid] = nt;
+      order[oldTid] = [];
+    }
+
+    for (const oldTid of subtree) {
+      const newTid = tMap.get(oldTid);
+      const ids = Array.isArray(src.order && src.order[oldTid]) ? src.order[oldTid] : [];
+      order[newTid] = [];
+      for (const mid of ids) {
+        const rawM = src.msgs && src.msgs[mid];
+        if (!rawM) continue;
+        const m = cloneJson(rawM);
+        for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
+        m.thread = newTid;
+        if (m.role === 'note' && m.fromThread) {
+          if (tMap.has(m.fromThread)) m.fromThread = tMap.get(m.fromThread);
+          else {
+            m.fromTitle = (src.threads[m.fromThread] && src.threads[m.fromThread].title) || m.fromTitle || 'a branch';
+            delete m.fromThread;
+          }
+        }
+        msgs[mid] = m;
+        order[newTid].push(mid);
+        mMap.set(mid, mid);
+      }
+    }
+
+    const conv = {
+      id,
+      title,
+      titleKept: true,
+      created: now,
+      updated: now,
+      nextColor: Math.max(1, Number(src.nextColor) || 1),
+      threads,
+      order,
+      msgs,
+      doc: {
+        kind: 'text',
+        name: title,
+        ...(source ? { source } : {}),
+        ...(docImages ? { images: docImages } : {}),
+      },
+    };
+    if (typeof src.system === 'string' && src.system.trim()) conv.system = src.system;
+    if (Array.isArray(src.skills) && src.skills.length) conv.skills = [...src.skills];
+    const llm = root.llm || src.llm;
+    if (Array.isArray(llm) && llm.length) conv.llm = [...llm];
+    if (originShares.length) conv.originShares = originShares;
+    return { conv, docText, tMap, mMap, promotedAsDoc: true };
+  }
+
+  const sliced = sliceBranch(src, tid);
+  if (!sliced) return null;
+  for (const k of [...PERSONAL_CONV_FIELDS, 'views']) delete sliced[k];
+  for (const t of Object.values(sliced.threads || {})) if (t) delete t.pinned;
+  for (const m of Object.values(sliced.msgs || {})) {
+    if (!m) continue;
+    for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
+  }
+  if (root.anchorMsg === 'CLIP') {
+    delete sliced.doc;
+  } else if (sliced.doc) {
+    delete sliced.doc.mark;
+    delete sliced.doc.unsaved;
+  }
+  sliced.id = id;
+  sliced.title = title;
+  sliced.titleKept = true;
+  sliced.created = now;
+  sliced.updated = now;
+  if (originShares.length) sliced.originShares = originShares;
+
+  const tMap = new Map(Object.keys(sliced.threads || {}).map((k) => [k, k]));
+  const mMap = new Map(Object.keys(sliced.msgs || {}).map((k) => [k, k]));
+  return { conv: sliced, docText: null, tMap, mMap, promotedAsDoc: false };
+}
+
+// Graft a branch (and its descendants) from src into an existing destination conversation dst.
+// Allocates collision-free thread/message IDs and converts incompatible root anchors to CLIP anchors
+// so the destination always satisfies ThreadOps.check().
+export function graftBranchIntoConv(src, tid, dst, opts = {}) {
+  if (!src || !dst || !tid || tid === 'main' || !src.threads || !src.threads[tid] || !dst.threads || !dst.threads.main) {
+    return null;
+  }
+  const out = cloneJson(dst);
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  const subtree = collectSubtreeIds(src, tid);
+  const usedT = new Set(Object.keys(out.threads || {}));
+  const usedM = new Set(Object.keys(out.msgs || {}));
+  let seq = 0;
+  const rawGen = typeof opts.makeId === 'function'
+    ? opts.makeId
+    : (p) => p + (++seq).toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  const alloc = (p, used) => {
+    let cand = rawGen(p);
+    while (used.has(cand)) cand = p + (++seq).toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    used.add(cand);
+    return cand;
+  };
+
+  const tMap = new Map();
+  const mMap = new Map();
+  for (const oldTid of subtree) tMap.set(oldTid, alloc('t', usedT));
+  for (const oldTid of subtree) {
+    for (const mid of (src.order && src.order[oldTid]) || []) {
+      if (src.msgs && src.msgs[mid]) mMap.set(mid, alloc('m', usedM));
+    }
+  }
+
+  let nextColor = Number(out.nextColor) || 0;
+  let anchorConverted = false;
+  const sameDoc = !!(src.doc && out.doc && src.doc.assetId && src.doc.assetId === out.doc.assetId);
+
+  for (const oldTid of subtree) {
+    const newTid = tMap.get(oldTid);
+    const nt = cloneJson(src.threads[oldTid]);
+    nt.id = newTid;
+    nt.colorIdx = (nextColor++) % 6;
+    delete nt.pinned;
+
+    if (oldTid === tid) {
+      nt.parent = 'main';
+      if (nt.anchorMsg === 'CLIP') {
+        // Already standalone; keep as-is.
+      } else if (nt.anchorMsg === 'DOC' && sameDoc) {
+        // Same underlying document: preserve DOC anchor & copy any referenced doc.images entry.
+        if (nt.anchorImg && nt.anchorImg.key && src.doc.images && src.doc.images[nt.anchorImg.key]) {
+          out.doc.images = out.doc.images || {};
+          if (!out.doc.images[nt.anchorImg.key]) {
+            out.doc.images[nt.anchorImg.key] = cloneJson(src.doc.images[nt.anchorImg.key]);
+          }
+        }
+      } else {
+        // Message-anchored, WIKI, START, or different-doc DOC branch: convert root to a clean CLIP anchor.
+        anchorConverted = true;
+        const fallbackText = nt.anchorText || nt.anchorWikiSnap || nt.regionText || '';
+        const fallbackTitle = nt.anchorTitle
+          || nt.anchorWikiTitle
+          || (src.title ? `From “${src.title}”` : 'Moved branch');
+        const imgs = Array.isArray(nt.anchorImages) ? nt.anchorImages.slice() : [];
+        if (nt.anchorShot) imgs.push(nt.anchorShot);
+        for (const k of [
+          'alt', 'anchorPage', 'anchorEnd', 'anchorRange', 'anchorRegion', 'anchorBox', 'anchorMath',
+          'anchorImg', 'anchorAt', 'anchorShot', 'regionText',
+          'anchorWikiPage', 'anchorWikiTitle', 'anchorWikiSnap', 'anchorWikiToc', 'anchorWikiViewed',
+        ]) delete nt[k];
+        nt.anchorMsg = 'CLIP';
+        nt.anchorText = fallbackText;
+        nt.anchorTitle = fallbackTitle;
+        if (imgs.length) nt.anchorImages = imgs;
+      }
+    } else {
+      nt.parent = tMap.get(nt.parent) || 'main';
+      if (nt.anchorMsg && mMap.has(nt.anchorMsg)) nt.anchorMsg = mMap.get(nt.anchorMsg);
+    }
+
+    out.threads[newTid] = nt;
+    out.order[newTid] = [];
+  }
+
+  for (const oldTid of subtree) {
+    const newTid = tMap.get(oldTid);
+    for (const oldMid of (src.order && src.order[oldTid]) || []) {
+      const newMid = mMap.get(oldMid);
+      if (!newMid || !src.msgs || !src.msgs[oldMid]) continue;
+      const nm = cloneJson(src.msgs[oldMid]);
+      for (const f of TRANSIENT_MSG_FIELDS) delete nm[f];
+      nm.id = newMid;
+      nm.thread = newTid;
+      if (nm.fromThread != null) {
+        if (tMap.has(nm.fromThread)) nm.fromThread = tMap.get(nm.fromThread);
+        else {
+          nm.fromTitle = (src.threads[nm.fromThread] && src.threads[nm.fromThread].title) || nm.fromTitle || 'a branch';
+          delete nm.fromThread;
+        }
+      }
+      if (nm.upTo != null) {
+        if (mMap.has(nm.upTo)) nm.upTo = mMap.get(nm.upTo);
+        else delete nm.upTo;
+      }
+      out.msgs[newMid] = nm;
+      out.order[newTid].push(newMid);
+    }
+  }
+
+  out.nextColor = nextColor;
+  out.updated = now;
+  const mergedShares = mergeOriginShares(out.originShares, opts.originShares);
+  if (mergedShares.length) out.originShares = mergedShares;
+  return { conv: out, newTid: tMap.get(tid), tMap, mMap, anchorConverted };
+}
+
+// Remap a flashcard when promoting or moving a branch into another conversation.
+// mode === 'move' keeps review history & id; mode === 'copy' creates a fresh inbox card.
+export function remapCardForMove(card, newConvId, newConvTitle, tMap, mMap, mode = 'copy', makeId) {
+  if (!card || typeof card !== 'object') return null;
+  const next = cloneJson(card);
+  next.conv = newConvId;
+  next.convTitle = newConvTitle || next.convTitle || '';
+  if (next.thread && tMap.has(next.thread)) next.thread = tMap.get(next.thread);
+  else next.thread = 'main';
+  if (next.at && typeof next.at === 'object') {
+    const mappedMsg = next.at.msg && mMap.has(next.at.msg) ? mMap.get(next.at.msg) : next.at.msg;
+    const mappedThread = next.at.thread && tMap.has(next.at.thread) ? tMap.get(next.at.thread) : next.thread;
+    if (mappedMsg && (mappedMsg === 'DOC' || mappedMsg === 'WIKI' || mappedMsg === 'CLIP' || mMap.has(card.at.msg))) {
+      next.at = { ...next.at, msg: mappedMsg, thread: mappedThread };
+    } else {
+      next.at = null;
+    }
+  }
+  if (next.quote && typeof next.quote === 'object' && next.quote.msg && mMap.has(next.quote.msg)) {
+    next.quote = { ...next.quote, msg: mMap.get(next.quote.msg) };
+  }
+  if (mode !== 'move') {
+    next.id = typeof makeId === 'function' ? makeId() : 'k' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    next.status = 'inbox';
+    next.due = null;
+    next.fsrs = null;
+    next.reviews = [];
+    next.created = Date.now();
+  }
+  return next;
+}
+
+// Deterministic local-salted ID remapping for hosted-link sync.
+// Sender-supplied IDs never enter local storage or DOM, yet subsequent updates from the
+// same hosted link map the author's threads/messages to the exact same local IDs.
+export async function deterministicRemapConvIds(c, salt) {
+  if (typeof salt !== 'string' || !salt) throw new Error('A non-empty salt is required.');
+  if (!globalThis.crypto?.subtle) throw new Error('WebCrypto is required for deterministic ID remapping.');
+  const hashId = async (prefix, oldId) => {
+    const digest = await crypto.subtle.digest('SHA-256', enc.encode(`${salt}:${prefix}:${oldId}`));
+    const hex = Array.from(new Uint8Array(digest).subarray(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+    return prefix + hex;
+  };
+  const preT = new Map();
+  const preM = new Map();
+  for (const tid of Object.keys(c.threads || {})) {
+    if (tid !== 'main') preT.set(tid, await hashId('t', tid));
+  }
+  for (const mid of Object.keys(c.msgs || {})) {
+    preM.set(mid, await hashId('m', mid));
+  }
+  return remapConvIds(c, (p, oldId) => (p === 't' ? preT.get(oldId) : preM.get(oldId)) || (p + Math.random().toString(36).slice(2, 10)));
+}
+
+function stableStringify(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
+  const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
+}
+
+// Strip personal/volatile fields so two snapshots or local vs. base can be compared accurately.
+export function canonicalConvForSync(c) {
+  if (!c || typeof c !== 'object') return null;
+  const out = cloneJson(c);
+  for (const k of [...PERSONAL_CONV_FIELDS, 'id', 'updated', 'created']) delete out[k];
+  if (out.doc && typeof out.doc === 'object') {
+    delete out.doc.mark;
+    delete out.doc.unsaved;
+  }
+  for (const t of Object.values(out.threads || {})) if (t) delete t.pinned;
+  for (const m of Object.values(out.msgs || {})) {
+    if (!m) continue;
+    for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
+  }
+  return out;
+}
+
+export async function convSyncHash(c) {
+  const s = stableStringify(canonicalConvForSync(c));
+  if (globalThis.crypto?.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', enc.encode(s));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16) + ':' + s.length;
+}
+
+// If an updated hosted snapshot omits the document (doc.left) but the recipient already attached
+// their own copy locally, preserve the recipient's attached document.
+export function preserveLocalDocOnUpdate(mine, theirs) {
+  if (!mine || !theirs || !theirs.doc || !theirs.doc.left) return theirs;
+  if (mine.doc && !mine.doc.left && (mine.doc.assetId || typeof mine.doc.text === 'string')) {
+    if (mine.doc.assetId) theirs.doc.assetId = mine.doc.assetId;
+    if (typeof mine.doc.text === 'string') theirs.doc.text = mine.doc.text;
+    if (mine.doc.images && !theirs.doc.images) theirs.doc.images = cloneJson(mine.doc.images);
+    delete theirs.doc.left;
+  }
+  return theirs;
+}
+
+// Apply personal fields from the recipient's existing copy onto an updated/merged conversation.
+export function applyPersonalFields(mine, target) {
+  if (!mine || !target) return target;
+  for (const k of ['folder', 'pinned', 'archived', 'cards']) {
+    if (mine[k] !== undefined) target[k] = cloneJson(mine[k]);
+  }
+  if (mine.doc && mine.doc.mark && target.doc) target.doc.mark = cloneJson(mine.doc.mark);
+  return target;
+}
+
+// 3-way merge of an updated hosted snapshot into a locally modified recipient copy using ThreadOps.merge.
+export function mergeSharedUpdate(base, mine, theirs, threadOps, opts = {}) {
+  if (!base || !mine || !theirs || !threadOps || typeof threadOps.merge !== 'function') {
+    return { ok: false, reason: 'Missing base snapshot for merge.' };
+  }
+  const B = cloneJson(base);
+  const M = cloneJson(mine);
+  const Th = cloneJson(theirs);
+  preserveLocalDocOnUpdate(M, Th);
+  if (B.doc && B.doc.left && M.doc && !M.doc.left) {
+    preserveLocalDocOnUpdate(M, B);
+  }
+  for (const obj of [B, M, Th]) {
+    delete obj.ui;
+    delete obj.rev;
+    if (obj.doc) { delete obj.doc.mark; delete obj.doc.unsaved; }
+  }
+  // Keep recipient's personal fields constant across B/M/Th so merge3 never conflicts on them.
+  for (const k of ['folder', 'pinned', 'archived', 'trashed', 'dropCards', 'cards', 'originShares']) {
+    for (const obj of [B, M, Th]) delete obj[k];
+  }
+  // Detect incompatible reorganization (zero shared message IDs with base) or same-page Wiki edit conflicts
+  // before running ThreadOps.merge, so we never silently drop a recipient's Wiki rewrite or anchored branches.
+  const baseMsgIds = Object.keys(B.msgs || {});
+  if (baseMsgIds.length && Object.keys(Th.msgs || {}).length) {
+    const shared = baseMsgIds.some((id) => !!(Th.msgs && Th.msgs[id]));
+    if (!shared) {
+      return { ok: false, reason: 'The author replaced or reorganized this conversation.' };
+    }
+  }
+  const bPages = (B.wiki && B.wiki.pages) || {};
+  const mPages = (M.wiki && M.wiki.pages) || {};
+  const tPages = (Th.wiki && Th.wiki.pages) || {};
+  for (const pid of new Set([...Object.keys(mPages), ...Object.keys(tPages)])) {
+    const bp = bPages[pid] ? bPages[pid].content : null;
+    const mp = mPages[pid] ? mPages[pid].content : null;
+    const tp = tPages[pid] ? tPages[pid].content : null;
+    if (mp !== null && tp !== null && mp !== tp && mp !== bp && tp !== bp) {
+      return { ok: false, reason: `Both copies edited the Wiki page “${(mPages[pid] && mPages[pid].title) || pid}”.` };
+    }
+  }
+  let merged;
+  try {
+    const res = threadOps.merge(B, M, Th, {
+      newId: typeof opts.newId === 'function'
+        ? opts.newId
+        : (k) => (k === 't' ? 't' : 'm') + Math.random().toString(36).slice(2, 10),
+    });
+    merged = res && res.conv;
+  } catch (e) {
+    const reason = (e && (e.conflict || e.message)) || 'Local changes conflict with the updated snapshot.';
+    return { ok: false, reason: String(reason) };
+  }
+  if (!merged) return { ok: false, reason: 'Could not merge updates.' };
+  merged.id = mine.id;
+  merged.updated = Date.now();
+  applyPersonalFields(mine, merged);
+  const addedMsgs = Object.keys(merged.msgs || {}).filter((id) => !(mine.msgs || {})[id]).length;
+  const addedBranches = Object.keys(merged.threads || {}).filter((id) => id !== 'main' && !(mine.threads || {})[id]).length;
+  const wikiNow = Object.keys((merged.wiki && merged.wiki.pages) || {}).length;
+  const wikiPrev = Object.keys((mine.wiki && mine.wiki.pages) || {}).length;
+  return { ok: true, conv: merged, stats: { addedMsgs, addedBranches, addedWikiPages: Math.max(0, wikiNow - wikiPrev) } };
+}
+
+export function isCardDuplicate(incoming, existingCards) {
+  if (!incoming || !Array.isArray(existingCards)) return false;
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const f = norm(incoming.front), b = norm(incoming.back);
+  return existingCards.some((k) => k && norm(k.front) === f && norm(k.back) === b);
 }

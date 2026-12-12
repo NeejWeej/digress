@@ -6,10 +6,13 @@ import {
   formatBytes, FILE_MAX_DECODED, SHARE_MAX_LEN, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
   buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   normalizePageIndex, parseInlineImageDataUrl,
+  promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
+  deterministicRemapConvIds, canonicalConvForSync, convSyncHash,
+  preserveLocalDocOnUpdate, applyPersonalFields, mergeSharedUpdate, isCardDuplicate,
 } from './share.js';
 import { okOrThrow } from './connectors.js';
 import {
-  state, app, io, settings, CUSTOM, paneEls,
+  state, app, io, settings, CUSTOM, paneEls, streaming, isDesc,
   defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
@@ -21,12 +24,16 @@ export function createModals() {
   const applyCam = (...a) => app.applyCam(...a);
   const askConfirm = (...a) => app.askConfirm(...a);
   const buildContext = (...a) => app.buildContext(...a);
+  const cacheDocBlob = (...a) => app.cacheDocBlob(...a);
   const closeThemes = (...a) => app.closeThemes(...a);
   const contentOf = (...a) => app.contentOf(...a);
+  const deleteBranch = (...a) => app.deleteBranch(...a);
   const docPagesLabel = (...a) => app.docPagesLabel(...a);
   const fillModelPicker = (...a) => app.fillModelPicker(...a);
   const fillPopChips = (...a) => app.fillPopChips(...a);
+  const flushNow = (...a) => app.flushNow(...a);
   const focusCard = (...a) => app.focusCard(...a);
+  const idxWrite = (...a) => app.idxWrite(...a);
   const leaveOk = (...a) => app.leaveOk(...a);
   const loadCards = (...a) => app.loadCards(...a);
   const loadList = (...a) => app.loadList(...a);
@@ -34,6 +41,7 @@ export function createModals() {
   const openCards = (...a) => app.openCards(...a);
   const openConv = (...a) => app.openConv(...a);
   const openThread = (...a) => app.openThread(...a);
+  const openWikiPane = (...a) => app.openWikiPane(...a);
   const pickerTid = (...a) => app.pickerTid(...a);
   const placeDocked = (...a) => app.placeDocked(...a);
   const putCard = (...a) => app.putCard(...a);
@@ -640,7 +648,7 @@ function exportScope(raw,branch){
 async function digressFile(id,o={}){
   const raw=await convFull(id),c=exportScope(raw,o.branch),files={},withImgs=o.images!==false;
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
-  for(const k of ['trashed','archived','pinned','folder','dropCards','cards'])delete c[k];
+  for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
   for(const t of Object.values(c.threads))delete t.pinned;
   for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;if(!withImgs)delete m.images}
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
@@ -731,9 +739,35 @@ async function openSharedLinks(){
       for(const share of shares){
         const row=document.createElement('div');row.className='share-entry';
         const url=share.key?io.sharing.viewerUrl+'#snapshot='+share.id+'.'+share.key:'';
-        row.innerHTML='<div><strong>'+esc(share.title)+'</strong><small>'+size(share.bytes)+' · Expires '+esc(new Date(share.expires).toLocaleString())+'</small></div><div class="share-actions"><button class="mbtn" data-act="copy"'+(url?'':' disabled title="This older link was created before links could be copied here."')+'>Copy link</button><button class="mbtn" data-act="retire">Retire link</button></div>';
+        const canUpdate=!!(share.key&&share.convId&&io.sharing.update);
+        const updTxt=share.updated?` · Updated ${new Date(share.updated).toLocaleDateString(undefined,{month:'short',day:'numeric'})}`:'';
+        const expBadge=share.expired?'<span class="share-badge">Expired</span>':'';
+        const expTxt=share.expired?`Expired ${new Date(share.expires).toLocaleDateString()}`:`Expires ${new Date(share.expires).toLocaleString()}`;
+        row.innerHTML='<div><strong>'+esc(share.title)+'</strong>'+expBadge+'<small>'+size(share.bytes)+esc(updTxt)+' · '+esc(expTxt)+'</small></div><div class="share-actions">'+(canUpdate?'<button class="mbtn" data-act="update">'+(share.expired?'Revive':'Update')+'</button>':'')+'<button class="mbtn" data-act="copy"'+(url?'':' disabled title="This older link was created before links could be copied here."')+'>Copy link</button><button class="mbtn" data-act="retire">Retire link</button></div>';
+        const updBtn=row.querySelector('[data-act=update]');
         const copyBtn=row.querySelector('[data-act=copy]');
         const retireBtn=row.querySelector('[data-act=retire]');
+        if(updBtn)updBtn.onclick=async()=>{
+          updBtn.disabled=true;updBtn.textContent='Updating…';
+          try{
+            const raw=await convFull(share.convId);
+            if(share.branchId&&(!raw.threads||!raw.threads[share.branchId])){
+              toast('That branch was removed — open the new conversation’s Export menu to update this link, or retire it.');
+              updBtn.disabled=false;updBtn.textContent=share.expired?'Revive':'Update';
+              return;
+            }
+            const opts=share.options||{};
+            const {file,title:t}=await digressFile(share.convId,{doc:!!opts.doc,docSource:!!opts.docSource,images:!!opts.images,cards:!!opts.cards,wiki:opts.wiki!==false,wikiChats:false,branch:share.branchId||undefined,inlineText:true});
+            const snapshot=await sealSnapshot(file,share.key);
+            const label=share.branchId&&raw.title?raw.title+' · '+t:t;
+            await io.sharing.update(share.id,snapshot.body,label,{convId:share.convId,...(share.branchId?{branchId:share.branchId}:{}),options:opts});
+            await refresh();
+            toast(share.expired?'Link revived and updated (same URL).':'Hosted link updated (same URL).');
+          }catch(e){
+            updBtn.disabled=false;updBtn.textContent=share.expired?'Revive':'Update';
+            toast((e&&e.message)||'Could not update the link.');
+          }
+        };
         if(url)copyBtn.onclick=()=>copyText(url).then(()=>toast('Link copied.')).catch(()=>showHostedLink(url,share.expires,'',true,true));
         retireBtn.onclick=()=>{
           row.innerHTML='<div>Stop future downloads of <strong>'+esc(share.title)+'</strong>? Anyone who already imported it keeps their copy.<small>Snapshot ID: <code>'+esc(share.id)+'</code></small></div><div class="share-actions"><button class="mbtn">Cancel</button><button class="mbtn danger">Retire link</button></div>';
@@ -753,36 +787,54 @@ async function openSharedLinks(){
   await refresh();
 }
 
-function showHostedLink(url,expires,caption,tracked,manual=false){
+function showHostedLink(url,expires,caption,tracked,manual=false,updated=false){
   const until=new Date(expires).toLocaleString();
   const message=caption?caption+'\n'+url:url;
-  askConfirm('Hosted link ready',`<p>Available until ${esc(until)}.</p>
+  askConfirm(updated?'Hosted link updated':'Hosted link ready',`<p>${updated?'Same link, updated snapshot. ':''}Available until ${esc(until)}.</p>
     ${tracked===false?'<p>This link works, but the server could not save it in Shared links. Keep a copy here.</p>':''}
     ${manual?'<p>Select and copy the message below.</p>':''}
     <textarea id="hostedUrl" aria-label="Hosted link to copy" readonly rows="${caption?2:1}" style="width:100%">${esc(message)}</textarea><button class="elink" id="manageShares">Manage shared links</button>`,
-    manual?()=>{}:()=>copyText(message).then(()=>toast('Hosted link copied.')).catch(()=>showHostedLink(url,expires,caption,tracked,true)),
+    manual?()=>{}:()=>copyText(message).then(()=>toast(updated?'Updated link copied.':'Hosted link copied.')).catch(()=>showHostedLink(url,expires,caption,tracked,true,updated)),
     {ok:manual?'Done':caption?'Copy title and link':'Copy link',cancel:'Close',kind:'primary'});
   $('#manageShares').onclick=openSharedLinks;
   $('#hostedUrl').select();
 }
 async function openExport(id,branch){
-  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,wikiPages=0,scope=null,title=m.title||'this conversation';
-  try{const raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');wikiPages=scope.wiki&&scope.wiki.pages&&typeof scope.wiki.pages==='object'?Object.keys(scope.wiki.pages).length:0;if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
+  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,wikiPages=0,scope=null,raw=null,title=m.title||'this conversation';
+  try{raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');wikiPages=scope.wiki&&scope.wiki.pages&&typeof scope.wiki.pages==='object'?Object.keys(scope.wiki.pages).length:0;if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
   try{await loadCards();nCards=[...app.CARDS.values()].filter(k=>k.conv===id&&!k.fix&&(!branch||cardInScope(k,scope))).length}catch(e){}
   const kept=[...app.CARDS.values()].filter(k=>k.conv===id&&k.status!=='inbox'&&(!branch||cardInScope(k,scope))).length;
+  let trackedShares=[];
+  if(io.sharing.publish&&io.sharing.list){try{trackedShares=(await io.sharing.list()).filter(s=>s&&s.key)}catch(_){}}
+  const directShare=trackedShares.find(s=>s.convId===id&&(s.branchId||'')===(branch||''))||null;
+  const originIds=!branch&&raw&&Array.isArray(raw.originShares)?raw.originShares:[];
+  const originShare=!directShare?trackedShares.find(s=>originIds.includes(s.id))||null:null;
+  const otherShares=trackedShares.filter(s=>s!==directShare&&s!==originShare);
   const curBase=location.origin+location.pathname,publicBase=io.sharing.viewerUrl,onPublic=curBase===publicBase;
   const defaultDocSrc=isQueryFreeUrl(docSource);
   let docSrcHost='';try{docSrcHost=docSource?new URL(docSource).hostname:''}catch(_){}
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
   const fileOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nCards?1:0);
   const linkOptN=(hasDoc?1:0)+(wikiPages?1:0)+(hasImgs?1:0)+(nCards?1:0);
+  const hostedSelectHtml=trackedShares.length&&io.sharing.update?`<div class="xhosted-box off" id="xHostedBox">
+    <label><span>Hosted link target</span><select id="xHostedMode">
+      ${directShare?`<option value="${esc(directShare.id)}" selected>Update existing link — “${esc(trunc(directShare.title,44))}”${directShare.expired?' (expired)':''}</option>`:''}
+      <option value="new"${directShare?'':' selected'}>Create a new hosted link</option>
+      ${originShare?`<option value="${esc(originShare.id)}">Update original branch link — “${esc(trunc(originShare.title,40))}”${originShare.expired?' (expired)':''}</option>`:''}
+      ${otherShares.length?`<optgroup label="Other shared links">${otherShares.map(s=>`<option value="${esc(s.id)}">Update “${esc(trunc(s.title,44))}”${s.expired?' (expired)':''}</option>`).join('')}</optgroup>`:''}
+    </select></label>
+    ${originShare?`<div class="pm-note">A branch here was originally shared as “${esc(trunc(originShare.title,48))}”. Pick it above to update that link in place, or leave “Create a new hosted link” selected.</div>`:''}
+  </div>`:'';
   let linkUrl='',linkOk=false,linkSeq=0,sealed=null;
+  const shareById=(sid)=>trackedShares.find(s=>s.id===sid)||null;
+  const selectedHostedShare=()=>{const sel=$('#xHostedMode');return sel&&sel.value&&sel.value!=='new'?shareById(sel.value):null};
   askConfirm(`${branch?'Export branch':'Export'} “${trunc(title,60)}”`,`<div class="xopts">
     <label class="xopt"><input type="radio" name="xfmt" value="digress"><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':`Everything: every branch, ${wikiPages?'Wiki, ':''}highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.`}</small></span></label>
     <div class="xsub off" id="xFileSub">${fileOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xFileAll">Include everything (document, Wiki, flashcards)</button></div>':''}${wikiPages?`<label><input type="checkbox" id="xWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with links back into the chats.</small></span></label>`:''}${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
     <label class="xopt"><input type="radio" name="xfmt" value="link"><span><span><b>Shareable link</b> <i class="xext">#share=…</i></span><small>Paste in a message to share with one click. The conversation lives in the URL’s <code>#</code> fragment, which browsers never send to any server.</small></span></label>
-    ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires.</small></span></label>':''}
+    ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires — and you can update it later without changing the URL.</small></span></label>':''}
     <div class="xsub off" id="xLinkSub">
+      ${hostedSelectHtml}
       ${linkOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xLinkAll">Include everything</button></div>':''}
       ${wikiPages?`<label><input type="checkbox" id="xLWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with working links into the chats.</small></span></label>`:''}
       ${hasDoc?`<label><input type="checkbox" id="xLDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}${isPdf?' (PDFs are usually too large for a link)':''}. Without it, whoever opens the link attaches their own copy.</small></span></label>`:''}
@@ -804,11 +856,23 @@ async function openExport(id,branch){
       else if(f==='anki'){await exportAnki(id,branch);setStatus('Exported')}
       else if(f==='hosted'){
         if(!sealed)throw new Error('Snapshot is not ready.');
-        setStatus('Uploading snapshot…');
-        const {id:share,expires,tracked}=await io.sharing.publish(sealed.body,branch && m.title ? m.title+' · '+title : title,sealed.key);
-        const url=publicBase+'#snapshot='+share+'.'+sealed.key;
-        setStatus('Snapshot ready');
-        showHostedLink(url,expires,caption,tracked);
+        const opts={doc:!!($('#xLDoc')||{}).checked,docSource:!!($('#xLDocSrc')||{}).checked,images:!!($('#xLImg')||{}).checked,cards:!!($('#xLCards')||{}).checked,wiki:$('#xLWiki')?$('#xLWiki').checked:true};
+        const label=branch && m.title ? m.title+' · '+title : title;
+        const meta={convId:id,...(branch?{branchId:branch}:{}),options:opts};
+        const target=selectedHostedShare();
+        if(target){
+          setStatus('Updating snapshot…');
+          const {id:share,expires,tracked}=await io.sharing.update(target.id,sealed.body,label,meta);
+          const url=publicBase+'#snapshot='+share+'.'+target.key;
+          setStatus('Snapshot updated');
+          showHostedLink(url,expires,caption,tracked,false,true);
+        }else{
+          setStatus('Uploading snapshot…');
+          const {id:share,expires,tracked}=await io.sharing.publish(sealed.body,label,sealed.key,meta);
+          const url=publicBase+'#snapshot='+share+'.'+sealed.key;
+          setStatus('Snapshot ready');
+          showHostedLink(url,expires,caption,tracked);
+        }
       }else if(f==='link'){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
         const p=copyText(caption?caption+'\n'+linkUrl:linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
@@ -817,9 +881,19 @@ async function openExport(id,branch){
         await exportDigress(id,{doc,docSource,cards,wiki,branch});setStatus('Exported');
       }
     }catch(e){setStatus('Export failed');console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
-  const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk');
+  const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk'),hostedBox=$('#xHostedBox'),hostedSel=$('#xHostedMode');
   okBtn.disabled=true;
   document.querySelector('#mBody [name=xfmt]').focus();
+  const applyShareOpts=(share)=>{
+    if(!share||!share.options)return;
+    const o=share.options;
+    if($('#xLDoc')&&typeof o.doc==='boolean')$('#xLDoc').checked=o.doc;
+    if($('#xLDocSrc')&&typeof o.docSource==='boolean')$('#xLDocSrc').checked=o.docSource;
+    if($('#xLImg')&&typeof o.images==='boolean')$('#xLImg').checked=o.images;
+    if($('#xLCards')&&typeof o.cards==='boolean')$('#xLCards').checked=o.cards;
+    if($('#xLWiki')&&typeof o.wiki==='boolean')$('#xLWiki').checked=o.wiki;
+  };
+  let appliedDirectOpts=false;
   const estimateLink=async(hosted)=>{
     const seq=++linkSeq;linkUrl='';linkOk=false;sealed=null;
     if(sizeEl){sizeEl.className='xsize';sizeEl.textContent=hosted?'Preparing encrypted snapshot…':'Estimating link size…'}
@@ -829,11 +903,12 @@ async function openExport(id,branch){
       const pub=!!($('#xLPub')||{}).checked;
       const {file}=await digressFile(id,{doc,docSource,images,cards,wiki,wikiChats:false,branch,inlineText:true});
       if(hosted){
-        const snapshot=await sealSnapshot(file);
+        const target=selectedHostedShare();
+        const snapshot=await sealSnapshot(file,target?target.key:null);
         if(seq!==linkSeq||!sizeEl.isConnected)return;
         sealed=snapshot;okBtn.disabled=false;
         const extras=[doc&&'full document',wiki&&wikiPages&&`Wiki (${wikiPages}p)`,images&&'images',cards&&'flashcards'].filter(Boolean);
-        sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(extras.length?' · includes '+extras.join(', '):'');
+        sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(target?' (same URL)':'')+(extras.length?' · includes '+extras.join(', '):'');
         return;
       }
       const {token}=await encodeSharePayload(file);
@@ -854,9 +929,12 @@ async function openExport(id,branch){
     const hosted=v==='hosted',link=hosted||v==='link';
     linkSub.classList.toggle('off',!link);
     if(link)document.querySelector('[name=xfmt]:checked').closest('label').after(linkSub);
+    if(hostedBox)hostedBox.classList.toggle('off',!hosted);
+    if(hosted&&!appliedDirectOpts&&directShare){appliedDirectOpts=true;applyShareOpts(directShare)}
     if($('#xLPub'))$('#xLPub').closest('label').style.display=hosted?'none':'';
     $('#mBody .xnote').style.display=hosted?'none':'';
-    if(okBtn){okBtn.textContent=hosted?'Create hosted link':v==='link'?($('#xCopyTitle').checked?'Copy title and link':'Copy link'):'Export';okBtn.disabled=v==='link'&&!linkOk}
+    const target=hosted?selectedHostedShare():null;
+    if(okBtn){okBtn.textContent=hosted?(target?'Update hosted link':'Create hosted link'):v==='link'?($('#xCopyTitle').checked?'Copy title and link':'Copy link'):'Export';okBtn.disabled=v==='link'&&!linkOk}
     if(link)estimateLink(hosted);else ++linkSeq;
   };
   const wireSelectAll=(btn,sub,ids,onDone)=>{
@@ -871,99 +949,440 @@ async function openExport(id,branch){
   wireSelectAll($('#xLinkAll'),linkSub,['xLWiki','xLDoc','xLDocSrc','xLImg','xLCards'],syncFmt);
   document.querySelectorAll('#mBody [name=xfmt]').forEach(r=>r.addEventListener('change',syncFmt));
   linkSub.querySelectorAll('input[type=checkbox]:not(#xCopyTitle)').forEach(cb=>cb.addEventListener('change',syncFmt));
+  if(hostedSel)hostedSel.addEventListener('change',()=>{const t=selectedHostedShare();if(t)applyShareOpts(t);syncFmt()});
   $('#xCopyTitle').onchange=e=>{if(document.querySelector('[name=xfmt]:checked')?.value==='link')okBtn.textContent=e.target.checked?'Copy title and link':'Copy link'};
 }
-// --- import ---
+// --- promote / move branch ---
+async function openPromoteBranch(tid){
+  const cur=state.conv;
+  if(!cur||!tid||tid==='main'||!cur.threads||!cur.threads[tid])return;
+  const sub=[tid,...Object.keys(cur.threads).filter(x=>isDesc(x,tid))];
+  if(sub.some(k=>streaming.has(k)||(cur.order[k]||[]).some(mid=>cur.msgs[mid]&&cur.msgs[mid].pending))){
+    toast('Wait for this branch’s reply to finish first.');return;
+  }
+  await flushNow();
+  const t=cur.threads[tid],isClip=t.anchorMsg==='CLIP';
+  const others=state.convList.filter(c=>!c.trashed&&c.id!==cur.id).slice().sort((a,b)=>(b.updated||0)-(a.updated||0));
+  await loadCards();
+  const scopedCards=[...app.CARDS.values()].filter(k=>k.conv===cur.id&&!k.fix&&(sub.includes(k.thread)||(k.at&&sub.includes(k.at.thread))));
+  const defTitle=t.title||cur.title||'Promoted branch';
+  askConfirm(`Promote or move “${trunc(defTitle,48)}”`,`<div class="xopts">
+    <div class="pm-sec" style="margin-top:0">Destination</div>
+    <label class="xopt"><input type="radio" name="pmDest" value="new" checked><span><b>New conversation</b><small>${isClip?'Start a dedicated conversation (with its own Wiki) from this clipping.':'Start a dedicated conversation with this branch and its context.'}</small></span></label>
+    <div class="xsub" id="pmNewSub">
+      <input type="text" id="pmTitle" class="pm-input" value="${esc(defTitle)}" placeholder="Conversation title">
+      ${isClip?'<label><input type="checkbox" id="pmClipDoc" checked><span>Make this clipping the document + main thread <small>Uncheck to keep it as a branch (handy when collecting several related clippings with a Wiki).</small></span></label>':''}
+    </div>
+    <label class="xopt"><input type="radio" name="pmDest" value="existing"${others.length?'':' disabled'}><span><b>Move into an existing conversation</b><small>${others.length?'Attach this branch (and any sub-branches) into another conversation.':'No other conversations yet.'}</small></span></label>
+    <div class="xsub off" id="pmExistSub">
+      <input type="text" id="pmFilter" class="pm-input" placeholder="Filter conversations…" autocomplete="off">
+      <select id="pmTarget" class="pm-select" size="${Math.min(5,Math.max(2,others.length))}"></select>
+      <div class="pm-note" id="pmAnchorNote"></div>
+    </div>
+    <div class="pm-sec">Original branch</div>
+    <label class="xopt"><input type="radio" name="pmOrig" value="keep" checked><span><b>Keep in “${esc(trunc(cur.title||'this conversation',40))}”</b></span></label>
+    <label class="xopt"><input type="radio" name="pmOrig" value="resolve"><span><b>Mark original resolved</b><small>Keeps it in place, marked done.</small></span></label>
+    <label class="xopt"><input type="radio" name="pmOrig" value="remove"><span><b>Remove from “${esc(trunc(cur.title||'this conversation',40))}”</b><small>Deletes the original branch${sub.length>1?` and its ${sub.length-1} sub-branch${sub.length>2?'es':''}`:''} after moving.</small></span></label>
+    ${scopedCards.length?`<div id="pmCardsBox" class="xsub" style="margin-left:0;margin-top:6px"></div>`:''}
+  </div>`,async()=>{
+    const dest=document.querySelector('[name=pmDest]:checked')?.value||'new';
+    const orig=document.querySelector('[name=pmOrig]:checked')?.value||'keep';
+    const copyCards=orig==='remove'?true:!!($('#pmCopyCards')||{}).checked;
+    try{
+      const src=contentOf(cur);
+      let originShares=[];
+      if(io.sharing.publish&&io.sharing.list){
+        try{originShares=(await io.sharing.list()).filter(s=>s&&s.key&&s.convId===cur.id&&s.branchId===tid).map(s=>s.id)}catch(_){}
+      }
+      let destId='',destTitle='',newTid=null,destHasWiki=false,tMap=null,mMap=null;
+      if(dest==='new'){
+        const titleInput=($('#pmTitle')&&$('#pmTitle').value.trim())||defTitle;
+        const clipAsDoc=isClip?!!($('#pmClipDoc')&&$('#pmClipDoc').checked):false;
+        const newId='c'+Date.now().toString(36)+rid().slice(0,4);
+        const res=promoteBranchToConv(src,tid,{id:newId,title:titleInput,clipAsDoc,originShares});
+        if(!res)throw new Error('Could not promote that branch.');
+        if(res.docText!=null){
+          const stored=await storeDocFile(res.conv,'text',null,res.docText);
+          if(!stored)res.conv.doc.text=res.docText;
+          cacheDocBlob(newId,res.docText);
+        }
+        const saved=await io.store.save(newId,res.conv,0);
+        if(!saved||!saved.rev)throw new Error('Could not save the new conversation.');
+        const initUi={open:res.promotedAsDoc?['doc','main']:['main',tid],collapsed:[],sizes:{},layout:'cols',view:'panes'};
+        if(io.layout)await io.layout.put(newId,initUi).catch(()=>{});
+        await idxWrite(res.conv,res.docText!=null?[res.docText]:null).catch(()=>{});
+        destId=newId;destTitle=res.conv.title;tMap=res.tMap;mMap=res.mMap;
+      }else{
+        const targetId=$('#pmTarget')&&$('#pmTarget').value;
+        if(!targetId)throw new Error('Choose a destination conversation.');
+        let dst=await io.store.get(targetId);
+        if(!dst)throw new Error('Could not load the destination conversation.');
+        let grafted=graftBranchIntoConv(src,tid,dst,{makeId:(p)=>p+rid(),originShares});
+        if(!grafted)throw new Error('Could not move that branch.');
+        let saved=await io.store.save(targetId,grafted.conv,dst.rev||0);
+        if(saved&&saved.current){
+          dst=saved.current;
+          grafted=graftBranchIntoConv(src,tid,dst,{makeId:(p)=>p+rid(),originShares});
+          saved=await io.store.save(targetId,grafted.conv,dst.rev||0);
+        }
+        if(!saved||!saved.rev)throw new Error('Could not save the destination conversation.');
+        await idxWrite(grafted.conv,null).catch(()=>{});
+        destId=targetId;destTitle=grafted.conv.title;newTid=grafted.newTid;tMap=grafted.tMap;mMap=grafted.mMap;
+        destHasWiki=!!(grafted.conv.wiki&&grafted.conv.wiki.pages&&Object.keys(grafted.conv.wiki.pages).length);
+      }
+      if(scopedCards.length&&copyCards&&tMap&&mMap){
+        const mode=orig==='remove'?'move':'copy';
+        for(const k of scopedCards){
+          const mapped=remapCardForMove(k,destId,destTitle,tMap,mMap,mode,()=>'k'+rid()+rid());
+          if(mapped)await putCard(mapped);
+        }
+      }
+      if(orig==='resolve'){
+        cur.threads[tid].resolved=true;state.dirty=true;await flushNow();
+      }else if(orig==='remove'){
+        deleteBranch(tid);await flushNow();
+      }
+      await loadList();invalidate('conv-list');
+      await openConv(destId,{atTop:dest==='new'});
+      if(newTid)openThread(newTid);
+      toast(dest==='new'
+        ?`Promoted to “${trunc(destTitle,44)}”.`
+        :`Added to “${trunc(destTitle,40)}”${destHasWiki?' — open Wiki to fold it in':''}.`);
+    }catch(e){
+      console.warn(e);
+      toast((e&&e.message)||'Could not move that branch.');
+    }
+  },{ok:'Promote',kind:'primary',wide:true,focus:'#pmTitle'});
+  const newSub=$('#pmNewSub'),existSub=$('#pmExistSub'),filterEl=$('#pmFilter'),targetEl=$('#pmTarget'),noteEl=$('#pmAnchorNote'),cardsBox=$('#pmCardsBox'),okBtn=$('#mOk');
+  const renderTargets=()=>{
+    if(!targetEl)return;
+    const q=((filterEl&&filterEl.value)||'').trim().toLowerCase();
+    const curVal=targetEl.value;
+    const hits=q?others.filter(c=>(c.title||'').toLowerCase().includes(q)||(c.folder||'').toLowerCase().includes(q)):others;
+    targetEl.innerHTML='';
+    for(const c of hits){
+      const o=document.createElement('option');
+      o.value=c.id;
+      const tags=[c.wikiPages?'Wiki':'',c.doc?'Doc':'',c.folder?c.folder:''].filter(Boolean);
+      o.textContent=(c.title||'Untitled')+(tags.length?` (${tags.join(' · ')})`:'');
+      targetEl.append(o);
+    }
+    if(hits.some(c=>c.id===curVal))targetEl.value=curVal;
+    else if(hits.length)targetEl.value=hits[0].id;
+    syncNote();
+  };
+  const syncNote=()=>{
+    if(!noteEl)return;
+    const sel=others.find(c=>c.id===(targetEl&&targetEl.value));
+    const notes=[];
+    if(!isClip){
+      const sameDoc=t.anchorMsg==='DOC'&&cur.doc&&cur.doc.assetId&&sel&&sel.asset&&sel.asset===cur.doc.assetId;
+      if(!sameDoc)notes.push('Attaches as a standalone clipped branch (earlier messages from this conversation stay here).');
+    }
+    if(sel&&sel.wikiPages)notes.push('This conversation has a Wiki — you can fold this branch into it right after moving.');
+    noteEl.textContent=notes.join(' ');
+  };
+  const syncCards=()=>{
+    if(!cardsBox)return;
+    const orig=document.querySelector('[name=pmOrig]:checked')?.value||'keep';
+    const n=scopedCards.length,lbl=`${n} flashcard${n===1?'':'s'}`;
+    if(orig==='remove')cardsBox.innerHTML=`<div class="pm-note">Its ${lbl} will move along (keeping your review history).</div>`;
+    else cardsBox.innerHTML=`<label><input type="checkbox" id="pmCopyCards" checked><span>Copy its ${lbl} into the destination’s inbox</span></label>`;
+  };
+  const syncDest=()=>{
+    const dest=document.querySelector('[name=pmDest]:checked')?.value||'new';
+    if(newSub)newSub.classList.toggle('off',dest!=='new');
+    if(existSub)existSub.classList.toggle('off',dest!=='existing');
+    if(okBtn){
+      okBtn.textContent=dest==='new'?'Promote':'Move branch';
+      okBtn.disabled=dest==='existing'&&!(targetEl&&targetEl.value);
+    }
+  };
+  renderTargets();syncCards();syncDest();
+  document.querySelectorAll('#mBody [name=pmDest]').forEach(r=>r.addEventListener('change',syncDest));
+  document.querySelectorAll('#mBody [name=pmOrig]').forEach(r=>r.addEventListener('change',syncCards));
+  if(filterEl)filterEl.addEventListener('input',()=>{renderTargets();syncDest()});
+  if(targetEl)targetEl.addEventListener('change',()=>{syncNote();syncDest()});
+}
+// --- import & hosted-link sync ---
+async function refreshShareSync(convId){
+  if(!convId||!io.shareSync){state.shareSync=null;return}
+  try{
+    const rec=await io.shareSync.get(convId);
+    if(state.conv&&state.conv.id===convId){
+      state.shareSync=rec&&rec.shareId&&rec.key?{...rec,convId}:null;
+      updateHeader('main');
+    }
+  }catch(_){
+    if(state.conv&&state.conv.id===convId){state.shareSync=null;updateHeader('main')}
+  }
+}
 function fresh(c){
   const bad=[];if(!c||typeof c!=='object'||!c.threads||!c.msgs||!c.order||typeof c.threads!=='object'||typeof c.msgs!=='object')return ['not a conversation'];
   for(const m of Object.values(c.msgs)){if(!m||!['user','assistant','note'].includes(m.role))bad.push('a message of an unknown kind');else for(const k of ['content','text'])if(m[k]!=null&&typeof m[k]!=='string')bad.push('a message that isn’t text')}
   return bad.concat(ThreadOps.check(c));
 }
-async function importDigressData(d,kind='file',linkId=null){
+async function prepareImportedConv(src,files,o={}){
+  const c=JSON.parse(JSON.stringify(src)),made=o.made||new Map(),assetMap=o.assetMap||{};
+  const restore=async(rec)=>{if(!rec||typeof rec!=='object')return;
+    if(rec.asset){const f=files[rec.asset];const old=rec.asset;delete rec.asset;delete rec.data;
+      if(assetMap[old]){rec.asset=assetMap[old];return}
+      if(!f||typeof f.data!=='string')return;
+      if(!made.has(old)){const stored=(await storeImages([{blob:b64Blob(f.data,f.type),type:f.type,w:rec.w,h:rec.h}]))[0];made.set(old,stored);if(stored.asset)assetMap[old]=stored.asset}
+      const r=made.get(old);if(r.asset)rec.asset=r.asset;else rec.data=r.data;return}
+    if(rec.data!=null){try{parseInlineImageDataUrl(rec.data)}catch(_){delete rec.data}}};
+  for(const k of ['rev','ui','trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
+  const {tMap,mMap}=o.salt?await deterministicRemapConvIds(c,o.salt):remapConvIds(c,(p)=>p+rid());
+  c.id=o.id;c.title=typeof c.title==='string'&&c.title?c.title:'Shared conversation';c.created=+c.created||Date.now();c.updated=Date.now();c.nextColor=+c.nextColor||0;
+  for(const m of Object.values(c.msgs)){if(m.content==null&&typeof m.text==='string'){m.content=m.text;delete m.text}for(const f of [...app.LOCAL_MSG,'run','runFrom','runSourceIds'])delete m[f];for(const im of m.images||[])await restore(im)}
+  if(c.doc){
+    if(typeof c.doc!=='object'){delete c.doc}
+    else{
+      const oldDocAsset=c.doc.assetId;
+      const a=oldDocAsset&&files[oldDocAsset];delete c.doc.assetId;
+      if(oldDocAsset&&assetMap[oldDocAsset]){c.doc.assetId=assetMap[oldDocAsset]}
+      else if(a){const blob=b64Blob(a.data,a.type),pdf=c.doc.kind==='pdf';if(!await storeDocFile(c,c.doc.kind,blob,pdf?null:await blob.text()))c.doc.left=true;else if(c.doc.assetId)assetMap[oldDocAsset]=c.doc.assetId}
+      else if(typeof c.doc.text==='string'){const txt=c.doc.text;delete c.doc.text;if(!await storeDocFile(c,c.doc.kind,null,txt))c.doc.text=txt}
+      else if(c.doc.text==null)c.doc.left=true;
+      for(const im of Object.values(c.doc.images||{}))await restore(im);
+      for(const t of Object.values(c.threads||{}))if(t&&t.anchorShot)await restore(t.anchorShot);
+    }
+  }
+  for(const t of Object.values(c.threads||{})){
+    if(!t)continue;
+    if(t.anchorPage!=null){const p=normalizePageIndex(t.anchorPage);if(p==null)delete t.anchorPage;else t.anchorPage=p}
+    if(t.anchorEnd!=null){
+      const pe=typeof t.anchorEnd==='object'?normalizePageIndex(t.anchorEnd.page):null;
+      if(pe==null||t.anchorPage==null||pe<=t.anchorPage)delete t.anchorEnd;
+      else t.anchorEnd={...t.anchorEnd,page:pe};
+    }
+    for(const im of t.anchorImages||[])await restore(im);
+  }
+  if(c.wiki){
+    if(typeof c.wiki!=='object'||!c.wiki.pages||typeof c.wiki.pages!=='object'){delete c.wiki}
+    else{
+      const cleanPages={};
+      for(const [pid,p] of Object.entries(c.wiki.pages)){
+        if(!p||typeof p!=='object'||typeof p.content!=='string')continue;
+        cleanPages[pid]={id:String(p.id||pid),title:typeof p.title==='string'&&p.title?p.title:pid,kind:p.kind==='html'?'html':'md',content:p.content,updated:+p.updated||Date.now()};
+      }
+      const ids=Object.keys(cleanPages);
+      if(!ids.length){delete c.wiki}
+      else{
+        const ord=(Array.isArray(c.wiki.order)?c.wiki.order:ids).filter(pid=>!!cleanPages[pid]);
+        for(const pid of ids)if(!ord.includes(pid))ord.push(pid);
+        const done={};
+        if(c.wiki.done&&typeof c.wiki.done==='object'){for(const [k,v] of Object.entries(c.wiki.done))if(c.threads[k]&&c.msgs[v])done[k]=v}
+        const chats={};
+        if(c.wiki.chats&&typeof c.wiki.chats==='object'){
+          for(const [cid,ch] of Object.entries(c.wiki.chats)){
+            if(!ch||typeof ch!=='object'||!Array.isArray(ch.msgs))continue;
+            const ms=ch.msgs.filter(x=>x&&(x.role==='user'||x.role==='assistant')&&typeof x.content==='string').map(x=>({role:x.role,content:x.content,...(Array.isArray(x.steps)?{steps:x.steps.filter(s=>s&&typeof s.label==='string').map(s=>({label:s.label,done:true}))}:{})}));
+            if(ms.length)chats[cid]={id:String(ch.id||cid),title:typeof ch.title==='string'?ch.title:'Wiki edit',created:+ch.created||Date.now(),updated:+ch.updated||Date.now(),msgs:ms};
+          }
+        }
+        const edits=Array.isArray(c.wiki.edits)?c.wiki.edits.filter(ed=>ed&&typeof ed==='object'&&typeof ed.pageId==='string'&&typeof ed.after==='string').slice(0,25).map(ed=>({id:String(ed.id||'we_'+rid()),ts:+ed.ts||Date.now(),pageId:ed.pageId,pageTitle:typeof ed.pageTitle==='string'?ed.pageTitle:ed.pageId,pageKind:ed.pageKind==='html'?'html':'md',quote:typeof ed.quote==='string'?ed.quote:'',label:typeof ed.label==='string'?ed.label:'Updated page',before:typeof ed.before==='string'?ed.before:'',after:ed.after,chatId:typeof ed.chatId==='string'?ed.chatId:''})):[];
+        c.wiki={pages:cleanPages,order:ord,done,updated:+c.wiki.updated||Date.now(),...(typeof c.wiki.title==='string'&&c.wiki.title?{title:c.wiki.title}:{}),...(Object.keys(chats).length?{chats,activeChat:chats[c.wiki.activeChat]?c.wiki.activeChat:''}:{}),...(edits.length?{edits}:{})};
+      }
+    }
+  }
+  return {conv:c,tMap,mMap,restore,assetMap};
+}
+async function importCardsForConv(d,oldConvId,newConvId,c,tMap,mMap,restore,dedupeExisting=false){
+  let nc=0;
+  let existingCards=[];
+  if(dedupeExisting){await loadCards();existingCards=[...app.CARDS.values()].filter(k=>k.conv===newConvId)}
+  for(const k of Array.isArray(d.cards)?d.cards:[]){
+    if(!k||typeof k.front!=='string'||typeof k.back!=='string'||!k.front.trim()||(k.conv&&k.conv!==oldConvId))continue;
+    if(dedupeExisting&&isCardDuplicate(k,existingCards))continue;
+    const newThread=(k.thread&&tMap.get(k.thread))||'main';
+    const newAt=k.at&&typeof k.at==='object'&&mMap.has(k.at.msg)?{...k.at,msg:mMap.get(k.at.msg),thread:tMap.get(k.at.thread)||c.msgs[mMap.get(k.at.msg)].thread}:null;
+    const card={id:'k'+rid()+rid(),conv:newConvId,convTitle:c.title,thread:c.threads[newThread]?newThread:'main',at:newAt,where:typeof k.where==='string'?k.where:'',src:typeof k.src==='string'?k.src:'',front:k.front,back:k.back,status:'inbox',created:Date.now(),due:null,fsrs:null,reviews:[]};
+    if(k.quote&&typeof k.quote.text==='string')card.quote=k.quote.msg&&mMap.has(k.quote.msg)?{...k.quote,msg:mMap.get(k.quote.msg)}:{...k.quote};
+    if(k.image&&typeof k.image==='object'){card.image={...k.image};await restore(card.image);if(!card.image.asset&&!card.image.data)delete card.image}
+    await putCard(card);existingCards.push(card);nc++;
+  }
+  return nc;
+}
+async function importDigressData(d,kind='file',linkId=null,opts={}){
   if(!d||d.digress!==DIGRESS_V||!Array.isArray(d.conversations)||!d.conversations.length){toast(d&&d.digress>DIGRESS_V?`That ${kind} is from a newer Digress. Update this one to open it.`:`That isn’t a Digress ${kind}.`);return false}
   await io.ready;if(!io.store){toast('Nothing can be saved here, so it can’t be imported.');return false}
   const files=d.files&&typeof d.files==='object'?d.files:{},made=new Map();
-  const restore=async(rec)=>{if(!rec||typeof rec!=='object')return;
-    if(rec.asset){const f=files[rec.asset];const old=rec.asset;delete rec.asset;delete rec.data;if(!f||typeof f.data!=='string')return;
-      if(!made.has(old))made.set(old,(await storeImages([{blob:b64Blob(f.data,f.type),type:f.type,w:rec.w,h:rec.h}]))[0]);
-      const r=made.get(old);if(r.asset)rec.asset=r.asset;else rec.data=r.data;return}
-    if(rec.data!=null){try{parseInlineImageDataUrl(rec.data)}catch(_){delete rec.data}}};
   let first=null,n=0,nc=0;
   for(const [i,src] of d.conversations.entries()){
-    const c=JSON.parse(JSON.stringify(src)),problems=fresh(c);
+    const problems=fresh(src);
     if(problems.length){console.warn('import: skipped a conversation',problems);toast(`Part of that ${kind} is damaged, so it was left out.`);continue}
-    const old=c.id;
+    const old=src.id;
     const id=linkId?(i===0?linkId:linkId+'-'+i):'c'+Date.now().toString(36)+rid().slice(0,4);
-    for(const k of ['rev','ui','trashed','archived','pinned','folder','dropCards','cards'])delete c[k];
-    const {tMap,mMap}=remapConvIds(c,(p)=>p+rid());
-    c.id=id;c.title=typeof c.title==='string'&&c.title?c.title:'Shared conversation';c.created=+c.created||Date.now();c.updated=Date.now();c.nextColor=+c.nextColor||0;
-    for(const m of Object.values(c.msgs)){if(m.content==null&&typeof m.text==='string'){m.content=m.text;delete m.text}for(const f of [...app.LOCAL_MSG,'run','runFrom','runSourceIds'])delete m[f];for(const im of m.images||[])await restore(im)}
-    if(c.doc){
-      if(typeof c.doc!=='object'){delete c.doc}
-      else{
-        const a=c.doc.assetId&&files[c.doc.assetId];delete c.doc.assetId;
-        if(a){const blob=b64Blob(a.data,a.type),pdf=c.doc.kind==='pdf';if(!await storeDocFile(c,c.doc.kind,blob,pdf?null:await blob.text()))c.doc.left=true}
-        else if(typeof c.doc.text==='string'){const txt=c.doc.text;delete c.doc.text;if(!await storeDocFile(c,c.doc.kind,null,txt))c.doc.text=txt}
-        else if(c.doc.text==null)c.doc.left=true;
-        for(const im of Object.values(c.doc.images||{}))await restore(im);
-        for(const t of Object.values(c.threads||{}))if(t&&t.anchorShot)await restore(t.anchorShot);
-      }
-    }
-    for(const t of Object.values(c.threads||{})){
-      if(!t)continue;
-      if(t.anchorPage!=null){const p=normalizePageIndex(t.anchorPage);if(p==null)delete t.anchorPage;else t.anchorPage=p}
-      if(t.anchorEnd!=null){
-        const pe=typeof t.anchorEnd==='object'?normalizePageIndex(t.anchorEnd.page):null;
-        if(pe==null||t.anchorPage==null||pe<=t.anchorPage)delete t.anchorEnd;
-        else t.anchorEnd={...t.anchorEnd,page:pe};
-      }
-      for(const im of t.anchorImages||[])await restore(im);
-    }
-    if(c.wiki){
-      if(typeof c.wiki!=='object'||!c.wiki.pages||typeof c.wiki.pages!=='object'){delete c.wiki}
-      else{
-        const cleanPages={};
-        for(const [pid,p] of Object.entries(c.wiki.pages)){
-          if(!p||typeof p!=='object'||typeof p.content!=='string')continue;
-          cleanPages[pid]={id:String(p.id||pid),title:typeof p.title==='string'&&p.title?p.title:pid,kind:p.kind==='html'?'html':'md',content:p.content,updated:+p.updated||Date.now()};
-        }
-        const ids=Object.keys(cleanPages);
-        if(!ids.length){delete c.wiki}
-        else{
-          const ord=(Array.isArray(c.wiki.order)?c.wiki.order:ids).filter(pid=>!!cleanPages[pid]);
-          for(const pid of ids)if(!ord.includes(pid))ord.push(pid);
-          const done={};
-          if(c.wiki.done&&typeof c.wiki.done==='object'){for(const [k,v] of Object.entries(c.wiki.done))if(c.threads[k]&&c.msgs[v])done[k]=v}
-          const chats={};
-          if(c.wiki.chats&&typeof c.wiki.chats==='object'){
-            for(const [cid,ch] of Object.entries(c.wiki.chats)){
-              if(!ch||typeof ch!=='object'||!Array.isArray(ch.msgs))continue;
-              const ms=ch.msgs.filter(x=>x&&(x.role==='user'||x.role==='assistant')&&typeof x.content==='string').map(x=>({role:x.role,content:x.content,...(Array.isArray(x.steps)?{steps:x.steps.filter(s=>s&&typeof s.label==='string').map(s=>({label:s.label,done:true}))}:{})}));
-              if(ms.length)chats[cid]={id:String(ch.id||cid),title:typeof ch.title==='string'?ch.title:'Wiki edit',created:+ch.created||Date.now(),updated:+ch.updated||Date.now(),msgs:ms};
-            }
-          }
-          const edits=Array.isArray(c.wiki.edits)?c.wiki.edits.filter(ed=>ed&&typeof ed==='object'&&typeof ed.pageId==='string'&&typeof ed.after==='string').slice(0,25).map(ed=>({id:String(ed.id||'we_'+rid()),ts:+ed.ts||Date.now(),pageId:ed.pageId,pageTitle:typeof ed.pageTitle==='string'?ed.pageTitle:ed.pageId,pageKind:ed.pageKind==='html'?'html':'md',quote:typeof ed.quote==='string'?ed.quote:'',label:typeof ed.label==='string'?ed.label:'Updated page',before:typeof ed.before==='string'?ed.before:'',after:ed.after,chatId:typeof ed.chatId==='string'?ed.chatId:''})):[];
-          c.wiki={pages:cleanPages,order:ord,done,updated:+c.wiki.updated||Date.now(),...(typeof c.wiki.title==='string'&&c.wiki.title?{title:c.wiki.title}:{}),...(Object.keys(chats).length?{chats,activeChat:chats[c.wiki.activeChat]?c.wiki.activeChat:''}:{}),...(edits.length?{edits}:{})};
-        }
-      }
-    }
+    const useSync=i===0&&opts.hostedSync&&opts.hostedSync.shareId&&opts.hostedSync.key;
+    const salt=useSync?(opts.hostedSync.salt||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')):null;
+    const remoteHash=useSync?await convSyncHash(src):null;
+    const {conv:c,tMap,mMap,restore,assetMap}=await prepareImportedConv(src,files,{id,salt,made,assetMap:{}});
+    if(opts.titleSuffix&&i===0)c.title=c.title+opts.titleSuffix;
     try{const r=await io.store.save(id,c,0);if(linkId&&r?.current){toast('This link has already been imported.');continue}if(!r||!r.rev)throw new Error('not saved')}catch(e){console.warn(e);toast('Couldn’t save the imported conversation.');continue}
-    n++;first=first||{id,title:c.title,hasWiki:!!(c.wiki&&c.wiki.pages&&Object.keys(c.wiki.pages).length)};
-    for(const k of Array.isArray(d.cards)?d.cards:[]){
-      if(!k||typeof k.front!=='string'||typeof k.back!=='string'||!k.front.trim()||(k.conv&&k.conv!==old))continue;
-      const newThread=(k.thread&&tMap.get(k.thread))||'main';
-      const newAt=k.at&&typeof k.at==='object'&&mMap.has(k.at.msg)?{...k.at,msg:mMap.get(k.at.msg),thread:tMap.get(k.at.thread)||c.msgs[mMap.get(k.at.msg)].thread}:null;
-      const card={id:'k'+rid()+rid(),conv:id,convTitle:c.title,thread:c.threads[newThread]?newThread:'main',at:newAt,where:typeof k.where==='string'?k.where:'',src:typeof k.src==='string'?k.src:'',front:k.front,back:k.back,status:'inbox',created:Date.now(),due:null,fsrs:null,reviews:[]};
-      if(k.quote&&typeof k.quote.text==='string')card.quote=k.quote.msg&&mMap.has(k.quote.msg)?{...k.quote,msg:mMap.get(k.quote.msg)}:{...k.quote};
-      if(k.image&&typeof k.image==='object'){card.image={...k.image};await restore(card.image);if(!card.image.asset&&!card.image.data)delete card.image}
-      await putCard(card);nc++;
+    if(useSync&&io.shareSync){
+      const localBaseHash=await convSyncHash(c);
+      await io.shareSync.put(id,{shareId:opts.hostedSync.shareId,key:opts.hostedSync.key,salt,remoteHash,localBaseHash,base:canonicalConvForSync(c),assetMap,syncedAt:Date.now(),expires:opts.hostedSync.expires||0}).catch(()=>{});
     }
+    n++;first=first||{id,title:c.title,hasWiki:!!(c.wiki&&c.wiki.pages&&Object.keys(c.wiki.pages).length)};
+    nc+=await importCardsForConv(d,old,id,c,tMap,mMap,restore,false);
   }
   if(!first)return false;
   await loadList();invalidate('conv-list');await openConv(first.id,{atTop:true});
-  if(first.hasWiki)app.openWikiPane();
+  if(first.hasWiki)openWikiPane();
   toast(`Opened “${trunc(first.title,50)}”${n>1?` and ${n-1} more`:''}${nc?`, with ${nc} card${nc>1?'s':''} in your inbox`:''}.${window.DemoReplies?' It’s kept only in this browser; delete it from the sidebar to remove it.':''}`);
   return true;
+}
+async function applyHostedReplacement(convId,existing,nextConv,d,oldConvId,tMap,mMap,restore,syncMeta){
+  const rev=(state.conv&&state.conv.id===convId&&state.conv.rev)||existing.rev||0;
+  let saved=await io.store.save(convId,nextConv,rev);
+  if(saved&&saved.current){
+    saved=await io.store.save(convId,nextConv,saved.current.rev||0);
+  }
+  if(!saved||!saved.rev)throw new Error('Could not save the updated conversation.');
+  nextConv.rev=saved.rev;
+  const nc=await importCardsForConv(d,oldConvId,convId,nextConv,tMap,mMap,restore,true);
+  if(io.shareSync&&syncMeta){
+    await io.shareSync.put(convId,syncMeta).catch(()=>{});
+  }
+  await idxWrite(nextConv,null).catch(()=>{});
+  await loadList();invalidate('conv-list');
+  if(state.conv&&state.conv.id===convId){
+    const prevUi=state.conv.ui;
+    nextConv.ui=prevUi;
+    setConv(nextConv);
+    if(nextConv.wiki&&Object.keys(nextConv.wiki.pages||{}).length&&!state.conv.ui.open.includes('wiki'))openWikiPane();
+  }else{
+    await openConv(convId);
+    if(nextConv.wiki&&Object.keys(nextConv.wiki.pages||{}).length)openWikiPane();
+  }
+  return nc;
+}
+async function handleHostedUpdate(convId,existing,syncRec,d,snapshot,shareId,shareKey,fromManual=false){
+  if(!d||d.digress!==DIGRESS_V||!Array.isArray(d.conversations)||!d.conversations.length){toast('That link is damaged and couldn’t be read.');return false}
+  const c0=d.conversations[0];
+  if(!c0||fresh(c0).length){toast('That share link is damaged and couldn’t be opened.');return false}
+  const newRemoteHash=await convSyncHash(c0);
+  if(syncRec&&syncRec.remoteHash&&syncRec.remoteHash===newRemoteHash&&!existing.trashed){
+    if(io.shareSync)await io.shareSync.put(convId,{...syncRec,syncedAt:Date.now(),expires:snapshot.expires||syncRec.expires||0}).catch(()=>{});
+    refreshShareSync(convId);
+    if(fromManual){toast('Already up to date.');return true}
+    const title=esc(trunc(existing.title||'Shared conversation',80));
+    return new Promise(resolve=>askConfirm('Already imported',`<p>You already have the latest version of “${title}”.</p>`,
+      async()=>{await openConv(convId);resolve(true)},
+      {ok:'Open existing copy',kind:'primary',onCancel:()=>resolve(false)}));
+  }
+  const files=d.files&&typeof d.files==='object'?d.files:{};
+  const salt=(syncRec&&syncRec.salt)||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const prevAssetMap=(syncRec&&syncRec.assetMap)?{...syncRec.assetMap}:{};
+  const {conv:theirs,tMap,mMap,restore,assetMap}=await prepareImportedConv(c0,files,{id:convId,salt,assetMap:prevAssetMap});
+  preserveLocalDocOnUpdate(existing,theirs);
+  const localHash=await convSyncHash(existing);
+  const localEdited=!syncRec||!syncRec.localBaseHash||localHash!==syncRec.localBaseHash;
+  const title=esc(trunc(theirs.title||existing.title||'Shared conversation',80));
+  const nMsgs=Object.keys(theirs.msgs||{}).length;
+  const nBranches=Object.values(theirs.threads||{}).filter(t=>t&&t.parent&&!t.alt).length;
+  const nWiki=theirs.wiki&&theirs.wiki.pages?Object.keys(theirs.wiki.pages).length:0;
+  const stats=[`${nMsgs} message${nMsgs===1?'':'s'}`];
+  if(nBranches)stats.push(`${nBranches} branch${nBranches===1?'':'es'}`);
+  if(nWiki)stats.push(`${nWiki} Wiki page${nWiki===1?'':'s'}`);
+
+  const baseSync=canonicalConvForSync(theirs);
+  const baseHash=await convSyncHash(theirs);
+  const makeSyncMeta=()=>({
+    shareId,key:shareKey,salt,remoteHash:newRemoteHash,
+    localBaseHash:baseHash,base:baseSync,assetMap,
+    syncedAt:Date.now(),expires:snapshot.expires||0,
+  });
+
+  if(existing.trashed){
+    return new Promise(resolve=>askConfirm('Update available (in Trash)',`<p>Your copy of “${title}” is in Trash, and a newer version is available (${esc(stats.join(' · '))}).</p>
+      <div class="xopts">
+        <label class="xopt"><input type="radio" name="upAct" value="restore" checked><span><b>Restore and update</b><small>Brings it back from Trash with the latest updates.</small></span></label>
+        <label class="xopt"><input type="radio" name="upAct" value="separate"><span><b>Open as a separate copy</b><small>Leaves the trashed copy untouched and imports fresh.</small></span></label>
+      </div>`,async()=>{
+        const act=document.querySelector('[name=upAct]:checked')?.value||'restore';
+        try{
+          if(act==='separate'){resolve(await importDigressData(d,'link',null,{titleSuffix:' (updated)'}));return}
+          await app.restoreConv(convId);
+          const freshExisting=await io.store.get(convId)||existing;
+          applyPersonalFields(freshExisting,theirs);
+          delete theirs.trashed;
+          const sm=makeSyncMeta();
+          const nc=await applyHostedReplacement(convId,freshExisting,theirs,d,c0.id,tMap,mMap,restore,sm);
+          toast(`Restored and updated “${trunc(theirs.title,44)}”${nc?` (+${nc} card${nc===1?'':'s'})`:''}.`);
+          resolve(true);
+        }catch(e){toast((e&&e.message)||'Could not update.');resolve(false)}
+      },{ok:'Continue',kind:'primary',wide:true,onCancel:()=>resolve(false)}));
+  }
+
+  if(!localEdited){
+    return new Promise(resolve=>askConfirm('Update available',`<p>A newer version of <b>“${title}”</b> is available (${esc(stats.join(' · '))}).</p>
+      <div class="xopts">
+        <label class="xopt"><input type="radio" name="upAct" value="update" checked><span><b>Update my copy</b><small>Replaces with the latest version while keeping your layout, reading mark, folder, and any document you attached.</small></span></label>
+        <label class="xopt"><input type="radio" name="upAct" value="separate"><span><b>Open as a separate copy</b><small>Keeps your existing copy and imports this version alongside it.</small></span></label>
+      </div>`,async()=>{
+        const act=document.querySelector('[name=upAct]:checked')?.value||'update';
+        try{
+          if(act==='separate'){resolve(await importDigressData(d,'link',null,{titleSuffix:' (updated)'}));return}
+          applyPersonalFields(existing,theirs);
+          const sm=makeSyncMeta();
+          const nc=await applyHostedReplacement(convId,existing,theirs,d,c0.id,tMap,mMap,restore,sm);
+          toast(`Updated “${trunc(theirs.title,44)}”${nc?` (+${nc} new card${nc===1?'':'s'})`:''}.`);
+          resolve(true);
+        }catch(e){toast((e&&e.message)||'Could not update.');resolve(false)}
+      },{ok:'Update',kind:'primary',wide:true,onCancel:()=>resolve(false)}));
+  }
+
+  // Recipient edited locally: test 3-way merge cleanly in memory first.
+  const mergeRes=syncRec&&syncRec.base
+    ?mergeSharedUpdate(syncRec.base,existing,theirs,ThreadOps,{newId:(k)=>(k==='t'?'t':'m')+rid()})
+    :{ok:false,reason:'This copy was imported before sync tracking was added.'};
+  const mergeParts=[];
+  if(mergeRes.ok){
+    if(mergeRes.stats.addedMsgs)mergeParts.push(`+${mergeRes.stats.addedMsgs} message${mergeRes.stats.addedMsgs===1?'':'s'}`);
+    if(mergeRes.stats.addedBranches)mergeParts.push(`+${mergeRes.stats.addedBranches} branch${mergeRes.stats.addedBranches===1?'':'es'}`);
+    if(mergeRes.stats.addedWikiPages)mergeParts.push(`+${mergeRes.stats.addedWikiPages} Wiki page${mergeRes.stats.addedWikiPages===1?'':'s'}`);
+  }
+  return new Promise(resolve=>askConfirm('Update available (local changes)',`<p>A newer version of <b>“${title}”</b> is available (${esc(stats.join(' · '))}), and you’ve made local changes to your copy.</p>
+    <div class="xopts">
+      ${mergeRes.ok
+        ?`<label class="xopt"><input type="radio" name="upAct" value="merge" checked><span><b>Merge updates</b><small>Keeps your local branches and edits, and pulls in the author’s updates${mergeParts.length?' ('+esc(mergeParts.join(', '))+')':''}.</small></span></label>`
+        :`<div class="pm-note">Automatic merge isn’t available here (${esc(mergeRes.reason)}). Choose how to handle the update:</div>`}
+      <label class="xopt"><input type="radio" name="upAct" value="separate"${mergeRes.ok?'':' checked'}><span><b>Open as a separate copy</b><small>Leaves your edited copy untouched and imports the update as a new conversation.</small></span></label>
+      <label class="xopt"><input type="radio" name="upAct" value="replace"><span><b>Replace my copy</b><small>Overwrites your copy with the latest version (your local messages and branches here will be replaced; personal folder, reading mark, and card reviews stay).</small></span></label>
+    </div>`,async()=>{
+      const act=document.querySelector('[name=upAct]:checked')?.value||(mergeRes.ok?'merge':'separate');
+      try{
+        if(act==='separate'){resolve(await importDigressData(d,'link',null,{titleSuffix:' (updated)'}));return}
+        const chosen=act==='merge'&&mergeRes.ok?mergeRes.conv:theirs;
+        if(act==='replace')applyPersonalFields(existing,chosen);
+        const sm=makeSyncMeta();
+        const nc=await applyHostedReplacement(convId,existing,chosen,d,c0.id,tMap,mMap,restore,sm);
+        toast(act==='merge'
+          ?`Merged updates into “${trunc(chosen.title,44)}”${nc?` (+${nc} new card${nc===1?'':'s'})`:''}.`
+          :`Replaced “${trunc(chosen.title,44)}” with the latest version${nc?` (+${nc} new card${nc===1?'':'s'})`:''}.`);
+        resolve(true);
+      }catch(e){toast((e&&e.message)||'Could not update.');resolve(false)}
+    },{ok:mergeRes.ok?'Merge updates':'Continue',kind:'primary',wide:true,onCancel:()=>resolve(false)}));
+}
+async function checkSharedUpdates(convId){
+  if(!convId||!io.shareSync)return;
+  await flushNow();
+  let syncRec=null;
+  try{syncRec=await io.shareSync.get(convId)}catch(_){}
+  if(!syncRec||!syncRec.shareId||!syncRec.key){toast('This conversation isn’t linked to a hosted share.');return}
+  setStatus('Checking for updates…');
+  try{
+    const existing=await convFull(convId);
+    const snapshot=await io.sharing.read(syncRec.shareId);
+    const d=await openSnapshot(snapshot.bytes,syncRec.key);
+    setStatus('Ready');
+    await handleHostedUpdate(convId,existing,syncRec,d,snapshot,syncRec.shareId,syncRec.key,true);
+  }catch(e){
+    setStatus('Ready');
+    toast((e&&e.message)||'Could not check for updates.');
+  }
 }
 async function importDigress(file){
   let d;
@@ -974,10 +1393,10 @@ async function importShareHash(hash){
   const hosted=hostedParts(hash),token=parseShareHash(hash);if(!hosted&&!token)return false;
   // Clear #share= from the address bar immediately so reloading never prompts a second time.
   try{history.replaceState(history.state,'',location.pathname+location.search)}catch(e){}
-  let d,expires,linkId;
+  let d,expires,updated=0,linkId;
   try{
     await io.ready;
-    // Use the entire fragment (including the hosted key) without storing that key.
+    // Use the entire fragment (including the hosted key) without storing that key for inline links.
     // Inline links also work on plain HTTP, where WebCrypto is unavailable.
     if(token&&token.length>SHARE_MAX_LEN*2)throw new Error('This share link is too large to open.');
     const fragment=hosted?hash:'#share='+token;
@@ -986,7 +1405,7 @@ async function importShareHash(hash){
       : !hosted && sigOf(token).replace(':','-');
     linkId=fingerprint?'cshare-'+fingerprint:null;
     const existing=linkId&&await io.store.get(linkId);
-    if(existing){
+    if(existing&&!hosted){
       const title=esc(trunc(existing.title||'Shared conversation',80));
       return new Promise(resolve=>askConfirm('Already imported',existing.trashed
         ? `<p>Your copy of “${title}” is in Trash. Restore it to continue reading.</p>`
@@ -994,9 +1413,25 @@ async function importShareHash(hash){
         async()=>{if(existing.trashed)await app.restoreConv(linkId);await openConv(linkId);resolve(true)},
         {ok:existing.trashed?'Restore and open':'Open existing copy',kind:'primary',onCancel:()=>resolve(false)}));
     }
+    if(existing&&hosted){
+      let snapshot=null,syncRec=null;
+      try{syncRec=io.shareSync?await io.shareSync.get(linkId):null}catch(_){}
+      try{
+        snapshot=await io.sharing.read(hosted[1]);
+        d=await openSnapshot(snapshot.bytes,hosted[2]);
+      }catch(_){
+        const title=esc(trunc(existing.title||'Shared conversation',80));
+        return new Promise(resolve=>askConfirm('Already imported',existing.trashed
+          ? `<p>Your copy of “${title}” is in Trash. Restore it to continue reading.</p>`
+          : `<p>You already have “${title}” in your library.</p>`,
+          async()=>{if(existing.trashed)await app.restoreConv(linkId);await openConv(linkId);resolve(true)},
+          {ok:existing.trashed?'Restore and open':'Open existing copy',kind:'primary',onCancel:()=>resolve(false)}));
+      }
+      return await handleHostedUpdate(linkId,existing,syncRec,d,snapshot,hosted[1],hosted[2],false);
+    }
     if(hosted){
       const snapshot=await io.sharing.read(hosted[1]);
-      d=await openSnapshot(snapshot.bytes,hosted[2]);expires=snapshot.expires;
+      d=await openSnapshot(snapshot.bytes,hosted[2]);expires=snapshot.expires;updated=snapshot.updated||0;
     }else d=await decodeSharePayload(token);
   }catch(e){toast((e&&e.message)||'That share link couldn’t be read.');return false}
   if(!d||d.digress!==DIGRESS_V||!Array.isArray(d.conversations)||!d.conversations.length){toast(d&&d.digress>DIGRESS_V?'That link is from a newer Digress. Update this one to open it.':'That isn’t a Digress link.');return false}
@@ -1005,17 +1440,19 @@ async function importShareHash(hash){
   const title=typeof c0.title==='string'&&c0.title?c0.title:'Shared conversation';
   const nMsgs=Object.keys(c0.msgs||{}).length;
   const nBranches=Object.values(c0.threads||{}).filter(t=>t&&t.parent&&!t.alt).length;
+  const nWiki=c0.wiki&&c0.wiki.pages?Object.keys(c0.wiki.pages).length:0;
   const nCards=Array.isArray(d.cards)?d.cards.length:0;
   const days=expires?Math.max(1,Math.ceil((expires-Date.now())/86400000)):0;
   const expiryNote=expires?`Link expires ${new Date(expires).toLocaleString()} (within ${days} day${days===1?'':'s'}). Opening saves a separate copy.`:'Nothing was uploaded; opening adds a local copy to your Digress.';
   const parts=[`${nMsgs} message${nMsgs===1?'':'s'}`];
   if(nBranches)parts.push(`${nBranches} branch${nBranches===1?'':'es'}`);
+  if(nWiki)parts.push(`${nWiki} Wiki page${nWiki===1?'':'s'}`);
   if(c0.doc&&!c0.doc.left)parts.push('with document');
   if(nCards)parts.push(`${nCards} flashcard${nCards===1?'':'s'}`);
   return new Promise((resolve)=>{
     askConfirm('Open shared conversation?',
       `<p><b>${esc(trunc(title,80))}</b></p><p style="color:var(--muted);font-size:13px;margin-top:4px">${esc(parts.join(' · '))}. ${esc(expiryNote)}</p>`,
-      async()=>{resolve(await importDigressData(d,'link',linkId))},
+      async()=>{resolve(await importDigressData(d,'link',linkId,hosted?{hostedSync:{shareId:hosted[1],key:hosted[2],expires,updated}}:{}))},
       {ok:'Open',kind:'primary',onCancel:()=>resolve(false)});
   });
 }
@@ -1264,6 +1701,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, fresh, importDigress, importShareHash, connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, checkSharedUpdates, refreshShareSync, fresh, importDigress, importShareHash, connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }

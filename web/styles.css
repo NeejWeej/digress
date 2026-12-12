@@ -437,6 +437,8 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 /* Prompts & skills */
 .create-row{display:flex;flex-wrap:wrap;column-gap:5px}.create-row .newbtn{width:auto;flex:1 0 auto;justify-content:center;padding-inline:3px;gap:3px;font-size:13px;white-space:nowrap}.create-row .i{width:14px;height:14px}
 .share-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}.share-entry>div{min-width:0}.share-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}.share-entry code{overflow-wrap:anywhere}.share-entry button{white-space:nowrap}.share-entry strong{overflow-wrap:anywhere}.share-entry small{display:block;color:var(--muted)}
+.share-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger);vertical-align:middle}
+.pmi.off{display:none}
 #modal:has(#shareList) #mCancel{display:none}
 .sbrow{display:flex;gap:5px}.sbrow .newbtn{flex:1 1 0;min-width:0;padding:7px 5px;gap:4px;font-size:12px;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sbrow .newbtn .i{width:13px;height:13px;flex:none}
 .ppnote{color:var(--muted);font-size:13px;line-height:1.5;margin:-4px 0 12px}.ppnote code{font-size:12px}
@@ -1278,6 +1280,12 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .xsize.good{border-color:color-mix(in srgb,var(--accent) 40%,var(--line));color:var(--ink)}
 .xsize.warn{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));color:var(--ink)}
 .xsize.over{border-color:var(--danger);color:var(--danger)}
+.xhosted-box{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.xhosted-box label{display:flex;flex-direction:column;gap:4px;cursor:default}
+.xhosted-box select,.pm-input,.pm-select{width:100%;box-sizing:border-box;border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font:13px var(--sans);background:var(--panel);color:var(--ink);outline:none}
+.xhosted-box select:focus,.pm-input:focus,.pm-select:focus{border-color:var(--accent)}
+.pm-sec{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);margin:10px 0 4px}
+.pm-note{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
 .xnote{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--muted);font-size:12.5px}.xnote .i{width:14px;height:14px;color:var(--accent)}
 /* motion: overlays fade in and their boxes rise a little; all of it off for anyone whose device asks for less */
 @keyframes dgFade{from{opacity:0}}

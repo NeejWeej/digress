@@ -116,11 +116,11 @@ async def main():
         menu = await pane_menu(pg, 'b1')
         rows = await pg.evaluate(ROWS, 'b1')
         acts = [r['act'] or r['cls'] for r in rows]
-        check('a branch’s menu: Takeaway, Fold into Wiki, Export or share, Reuse this pane, Pin branch, separator, Delete branch', [r['act'] for r in rows if r['tag'] == 'BUTTON'] == ['take', 'foldwiki', 'export', 'swap', 'pin', 'delb'] and 'pmsep' in rows[-2]['cls'], rows)
+        check('a branch’s menu: Takeaway, Fold into Wiki, Promote or move, Export or share, Reuse this pane, Pin branch, separator, Delete branch', [r['act'] for r in rows if r['tag'] == 'BUTTON'] == ['take', 'foldwiki', 'promote', 'export', 'swap', 'pin', 'delb'] and 'pmsep' in rows[-2]['cls'], rows)
         check('…Delete branch is last and red', rows[-1]['act'] == 'delb' and 'dz' in rows[-1]['cls'].split(), rows[-1])
         check('…every row has a title, a description and a tooltip', all(r['b'] and r['small'] and r['title'] for r in rows if r['tag'] == 'BUTTON'), rows)
         titles = [r['b'] for r in rows if r['tag'] == 'BUTTON']
-        check('…the titles read Takeaway, Fold into Wiki, Export or share, Reuse this pane, Pin branch, Delete branch', titles == ['Takeaway', 'Fold into Wiki', 'Export or share', 'Reuse this pane', 'Pin branch', 'Delete branch'], titles)
+        check('…the titles read Takeaway, Fold into Wiki, Promote or move, Export or share, Reuse this pane, Pin branch, Delete branch', titles == ['Takeaway', 'Fold into Wiki', 'Promote or move', 'Export or share', 'Reuse this pane', 'Pin branch', 'Delete branch'], titles)
         await pg.screenshot(path=OUT + '/pane_menu_branch.png')
         await pg.keyboard.press('Escape')
         await pane_menu(pg, 'main')

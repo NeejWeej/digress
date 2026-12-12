@@ -597,10 +597,14 @@ def main():
         with open(stub, 'w') as f:
             f.write("""let deletes=0;
             globalThis.fetch = async (url, opts) => {
+              if (Object.keys(opts.headers).some(k=>/^x-share-(title|key|meta)$/i.test(k))) throw new Error('private metadata leaked');
               if (opts.method === 'DELETE' && url === 'https://storage.example/publish/'+'a'.repeat(32)
                   && opts.headers.Authorization === 'Bearer server-only-test' && opts.redirect === 'error')
                 return new Response(null, {status: ++deletes === 1 ? 404 : 204});
-              if (Object.keys(opts.headers).some(k=>k.toLowerCase()==='x-share-title'||k.toLowerCase()==='x-share-key')) throw new Error('private metadata leaked');
+              if (opts.method === 'PUT' && url === 'https://storage.example/publish/'+'a'.repeat(32)
+                  && opts.headers.Authorization === 'Bearer server-only-test' && opts.redirect === 'error'
+                  && opts.body.toString() === 'updated'.repeat(12))
+                return Response.json({id:'a'.repeat(32), expires:Date.now()+120000});
               if (url !== 'https://storage.example/publish' ||
                   opts.headers.Authorization !== 'Bearer server-only-test' || opts.redirect !== 'error' ||
                   opts.body.toString() !== 'opaque'.repeat(12)) throw new Error('unexpected request');
@@ -622,6 +626,20 @@ def main():
         listing = lambda: json.loads(req(base5, 'GET', '/api/share')[1])
         snap = json.loads(receipt)
         check(listing() == [{**snap, 'bytes':72, 'title':'Notes ★', 'key':share_key}], 'private receipt records title, encrypted size and key')
+        check(req(base5, 'PUT', '/api/share/'+'b'*32, raw=b'updated'*12, ctype='application/octet-stream', headers={'X-Share-Title':'Nope'})[0] == 404, 'only a locally tracked share can be updated')
+        check(req(base5, 'PUT', '/api/share/'+snap['id'], raw=b'updated'*12)[0] == 415, 'update requires an explicit binary body')
+        meta_hdr = '%7B%22convId%22%3A%22c1%22%2C%22branchId%22%3A%22b1%22%2C%22options%22%3A%7B%22wiki%22%3Atrue%7D%7D'
+        st_u, upd = req(base5, 'PUT', '/api/share/'+snap['id'], raw=b'updated'*12, ctype='application/octet-stream', headers={'X-Share-Title':'Notes%20v2', 'X-Share-Meta':meta_hdr})
+        snap2 = json.loads(upd)
+        check(st_u == 200 and snap2['id'] == snap['id'] and snap2['expires'] > snap['expires'], 'updating a tracked share refreshes expiry under the same id')
+        rows_after_upd = listing()
+        check(len(rows_after_upd) == 1 and rows_after_upd[0]['title'] == 'Notes v2' and rows_after_upd[0]['bytes'] == 84 and rows_after_upd[0]['convId'] == 'c1' and rows_after_upd[0]['branchId'] == 'b1' and rows_after_upd[0]['options'] == {'wiki': True}, 'private receipt updates title, size, and source metadata')
+        # share_sync collection persists per-conversation sync state and cleans up when the conversation is deleted
+        check(req(base5, 'PUT', '/api/store/convs/csync1', {'id':'csync1','title':'Synced','threads':{'main':{'id':'main','title':'Main','colorIdx':0}},'order':{'main':[]},'msgs':{}})[0] == 200, 'save synced conv')
+        check(req(base5, 'PUT', '/api/store/share_sync/csync1', {'shareId':snap['id'],'key':share_key,'salt':'abc'})[0] == 200, 'save share_sync record')
+        check(json.loads(req(base5, 'GET', '/api/store/share_sync/csync1')[1])['shareId'] == snap['id'], 'read share_sync record')
+        check(req(base5, 'DELETE', '/api/store/convs/csync1')[0] == 200, 'delete synced conv')
+        check(req(base5, 'GET', '/api/store/share_sync/csync1')[0] == 404, 'deleting conv cleans up its share_sync record')
         check(req(base5, 'DELETE', '/api/share/'+'b'*32)[0] == 404, 'only a locally tracked share can be retired')
         target = '/api/share/'+snap['id']
         check(req(base5, 'DELETE', target)[0] == 502 and listing(), 'unconfirmed retirement preserves receipt for retry')
