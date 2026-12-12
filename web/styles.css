@@ -234,6 +234,10 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .app.sizing{cursor:col-resize;user-select:none}
 .cvnosel,.cvnosel *{user-select:none !important;-webkit-user-select:none !important}
 .app.noside{grid-template-columns:0 1fr}
+/* iPad Home Screen apps can blur the top row. Give WebKit a full-width fixed edge
+   even in Zen. Above 10px it samples the background colour directly. Clipping to
+   the empty text keeps the edge from painting over the Zen tab. */
+.ipad-status-edge{position:fixed;inset:0 0 auto;height:12px;z-index:46;pointer-events:none;background-color:var(--panel);-webkit-background-clip:text;background-clip:text}
 /* Zen: only the panes (no top bar, sidebar or wires); the tab at the top of the screen, or ⌘/Ctrl+., brings them back */
 .app.zen{grid-template-rows:0 1fr;grid-template-columns:0 1fr}
 .app.zen .top,.app.zen .side,.app.zen .sgrip{display:none !important}

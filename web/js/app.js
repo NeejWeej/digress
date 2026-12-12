@@ -1522,6 +1522,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&zen&&$('#app').clas
 /* ---------- installed as an app (Install app on Android; manifest.webmanifest) ---------- */
 // installed: opened from the home screen in its own window, not in a browser tab
 const installedApp=()=>matchMedia('(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)').matches;
+if(IS_IPAD && (navigator.standalone || installedApp())){
+  const edge=document.createElement('div');
+  edge.className='ipad-status-edge';
+  document.body.appendChild(edge);
+}
 /* Android's back gesture, in the installed app. A browser tab goes back a page; here that would close the app.
    So back closes whatever is open on top (a dialog, a menu, search, flashcards, the sidebar, the branch popup),
    never a pane or anything you'd lose; with nothing open, the first back says how to leave and only a second
