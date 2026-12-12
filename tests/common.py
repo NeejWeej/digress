@@ -5,7 +5,7 @@ with tests/fakes/page-server.js standing in for the server, and its CDN librarie
 node_modules (run `npm install` first), so they need no network.
 Set CHROME_PATH to use a specific Chrome; otherwise Playwright's own Chromium is used.
 """
-import asyncio, json, os, re, sys, time
+import asyncio, inspect, json, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -206,7 +206,7 @@ async def saved(pg, layout=False, timeout=30000):
 
 
 async def soon(pg, js, arg=None, timeout=10000):
-    """Wait for a condition; True if it came true in time, False if not (for a check() to report)."""
+    """Wait for a synchronous JS condition. For promises use poll(lambda: pg.evaluate(...))."""
     try:
         await pg.wait_for_function(js, arg=arg, timeout=timeout)
         return True
@@ -235,11 +235,12 @@ async def pane_menu(pg, tid):
 
 
 async def poll(fn, timeout=15, every=0.1):
-    """Call fn until it returns something truthy (or the time is up); returns its last value."""
-    end = time.time() + timeout
+    """Call fn until its result is truthy or time runs out. Await async checks before testing truthiness."""
+    end = time.monotonic() + timeout
     while True:
         v = fn()
-        if v or time.time() > end: return v
+        if inspect.isawaitable(v): v = await v
+        if v or time.monotonic() >= end: return v
         await asyncio.sleep(every)
 
 

@@ -52,10 +52,18 @@ async def main():
         flashed = lambda: pg.evaluate("[...document.querySelectorAll('#cv .cnode.flash')].map(n=>n.dataset.ctid)")
         camxf = lambda: pg.evaluate("document.getElementById('world').style.transform")
 
+        async def focus_pane(tid):
+            await pg.locator(f'.pane[data-tid="{tid}"] .msg.assistant .body').first.click()
+            # Clicking can scroll the reply into view. Take the layout snapshot only
+            # once notePaneSpot has recorded that scroll in the pane's reading spot.
+            await frames(pg)
+            await pg.wait_for_function("tid => !document.querySelector(`.pane[data-tid=\"${tid}\"]`).__lag", arg=tid)
+
         # visit the canvas once so it has a camera, then come back
         await view('canvas'); await calm(pg); await view('cols'); await calm(pg)
         await pg.locator(f'.pane[data-tid="{b1}"] .pb').evaluate('e=>e.scrollTop=120')
-        await pg.locator(f'.pane[data-tid="{b1}"] .msg.assistant .body').first.click(); await frames(pg)
+        await focus_pane(b1)
+        await pg.wait_for_function("tid => !!__digress.conv.ui.pspot?.[tid]", arg=b1)
         s0, sc0 = await state(), await scrolls()
 
         # in view: it flashes and the camera stays
@@ -67,7 +75,8 @@ async def main():
         check('after the flash, the card stays quietly marked “You were here”', here == [[b1], 'You were here'], here)
         await pg.screenshot(path=OUT + '/canvas_arrive.png')
         await view('cols'); await calm(pg)
-        check('round trip: the layout is exactly as it was', await state() == s0)
+        after = await state()
+        check('round trip: the layout is exactly as it was', after == s0, [s0, after])
         await view('canvas'); await calm(pg)
         cvb = await pg.locator('#cv').bounding_box()
         bx, by = cvb['x'] + 30, cvb['y'] + cvb['height'] - 60   # empty background, bottom left
@@ -109,7 +118,7 @@ async def main():
         far = await camxf()
         check('(the test panned the canvas away)', far != before, [before, far])
         await view('cols'); await calm(pg)
-        await pg.locator(f'.pane[data-tid="{b2}"] .msg.assistant .body').first.click(); await frames(pg)
+        await focus_pane(b2)
         s1 = await state()
         await view('canvas'); await calm(pg)
         vis = await pg.evaluate(f"""(()=>{{const c=document.getElementById('cv').getBoundingClientRect(),h=document.querySelector('#cv .cnode[data-ctid="{b2}"] .ch').getBoundingClientRect();
@@ -123,7 +132,7 @@ async def main():
         await view('canvas'); await calm(pg)
         await pg.evaluate("__digress.conv.ui.cv.fold=['main']")
         await view('cols'); await calm(pg)
-        await pg.locator(f'.pane[data-tid="{b1}"] .msg.assistant .body').first.click(); await frames(pg)
+        await focus_pane(b1)
         s2 = await state()
         await view('canvas'); await calm(pg)
         check('a card folded away: the card holding it flashes', await flashed() == ['main'], await flashed())

@@ -13,7 +13,7 @@ The real server, with long conversations stored through its API.
 Asserts and exits non-zero."""
 import asyncio, json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
-from common import soon, frames, settle, quiet, saved
+from common import soon, poll, frames, settle, quiet, saved
 from common import pane_menu
 from sync_common import setup, check, fails
 from test_server import req
@@ -46,9 +46,16 @@ SPOTTED = "tid=>!!(__digress.conv.ui.pspot&&__digress.conv.ui.pspot[tid])"
 # the spot kept for a pane is the one it's at now (noted a moment after scrolling stops): the character at its reading line
 NOTED = """async tid=>{const s=(__digress.conv.ui.pspot||{})[tid];if(!s||s.at==null)return false;const {charPos}=await import('/js/anchors.js');
   const pe=document.querySelector(`.pane[data-tid="${tid}"]`),pb=pe.querySelector('.pb'),r=pb.getBoundingClientRect();
-  const c=document.caretRangeFromPoint?document.caretRangeFromPoint(r.left+pb.clientWidth/2,r.top+pb.clientHeight*0.15):null;if(!c)return true;
-  const m=c.startContainer.parentElement&&c.startContainer.parentElement.closest('.msg');return !!m&&m.dataset.mid===s.mid&&charPos(m,c.startContainer,c.startOffset)===s.at}"""
+  const c=document.caretRangeFromPoint(r.left+pb.clientWidth/2,r.top+pb.clientHeight*0.15);
+  if(!c||c.startContainer.nodeType!==3)return false;
+  // A caret past the last character of a paragraph points one beyond the saved character.
+  const node=c.startContainer, m=node.parentElement.closest('.msg'), off=Math.min(c.startOffset,node.length-1);
+  return !!m&&m.dataset.mid===s.mid&&charPos(m,node,off)===s.at}"""
 MATH = "document.querySelectorAll('.pane[data-tid=main] .math .katex, .pane[data-tid=main] mjx-container').length>=2"
+
+async def scroll_to_spot(pg, tid, fraction):
+    await pg.evaluate(SCROLL, [tid, fraction])
+    assert await poll(lambda: pg.evaluate(NOTED, tid), timeout=10), f'{tid}: reading spot never matched the pane at {fraction}'
 
 def same(a, b):   # the same text at the reading line (a character either way), at the same height
     return bool(a and b and (a['text'][15:35] in b['text'] or b['text'][15:35] in a['text']) and abs(a['y'] - b['y']) <= 4)
@@ -68,8 +75,8 @@ async def main():
         check(await A.evaluate(MARK, 'main') and (await A.evaluate(MARK, 'main'))['bottom'], '(the first time, a pane opens at its end)')
 
         # read partway down both panes, then leave at once (before the delayed save) and come back
-        await A.evaluate(SCROLL, ['main', 0.45]); await soon(A, NOTED, 'main')
-        await A.evaluate(SCROLL, ['t1', 0.3]); await soon(A, NOTED, 't1')
+        await scroll_to_spot(A, 'main', 0.45)
+        await scroll_to_spot(A, 't1', 0.3)
         m0, b0 = await A.evaluate(MARK, 'main'), await A.evaluate(MARK, 't1')
         await open_(A, 'cSHORT'); await quiet(A)
         lay = json.loads(req(s.base, 'GET', '/api/layout/cLONG')[1])
@@ -128,7 +135,7 @@ async def main():
         check((await A.evaluate(MARK, 'main'))['bottom'], 'a pane left at the bottom comes back at the bottom', await A.evaluate(MARK, 'main'))
 
         # scrolling right after coming back isn't undone
-        await A.evaluate(SCROLL, ['main', 0.45]); await soon(A, NOTED, 'main'); spot = await A.evaluate(MARK, 'main')
+        await scroll_to_spot(A, 'main', 0.45); spot = await A.evaluate(MARK, 'main')
         await open_(A, 'cSHORT'); await open_(A, 'cLONG')
         box = await A.locator('.pane[data-tid=main] .pb').bounding_box()
         await A.mouse.move(box['x'] + box['width'] / 2, box['y'] + 200); await A.mouse.wheel(0, -900); await settle(A, 350)
@@ -138,7 +145,7 @@ async def main():
         check(abs(now['top'] - after_wheel) <= 2 and not same(spot, now), 'scrolling right after coming back is left where you scrolled to', [spot, after_wheel, now])
 
         # a search result opening the conversation goes to its passage, not the saved spot
-        await A.evaluate(SCROLL, ['main', 0.7]); await soon(A, NOTED, 'main')
+        await scroll_to_spot(A, 'main', 0.7)
         await open_(A, 'cSHORT')
         await A.keyboard.press('Control+k'); await A.locator('#palIn').fill('Long sentence 2 attention lets token 2')
         # (the other conversations are indexed when search first opens: wait for the passage's own result)
@@ -150,9 +157,9 @@ async def main():
         check(hit and hit['inView'], 'a search result opening it goes to the passage it found (still in view after the spot would have been held)', hit)
 
         # two windows on the same conversation: each its own spot, and one scrolling doesn't move the other
-        await A.evaluate(SCROLL, ['main', 0.45]); await soon(A, NOTED, 'main'); mA = await A.evaluate(MARK, 'main')
+        await scroll_to_spot(A, 'main', 0.45); mA = await A.evaluate(MARK, 'main')
         B = await s.window(ctx, '/#c=cLONG'); await soon(B, "id=>__digress.conv&&__digress.conv.id===id", 'cLONG'); await held(B)
-        await B.evaluate(SCROLL, ['main', 0.2]); await soon(B, NOTED, 'main'); mB = await B.evaluate(MARK, 'main')
+        await scroll_to_spot(B, 'main', 0.2); mB = await B.evaluate(MARK, 'main')
         topA = (await A.evaluate(MARK, 'main'))['top']
         await settle(B, 2500)   # deliberate: past the delayed save, so a save of B's spot had its chance to reach A
         check((await A.evaluate(MARK, 'main'))['top'] == topA, 'scrolling in one window doesn’t move the other window’s pane')
@@ -164,7 +171,7 @@ async def main():
 
         # what a spot points at is deleted in the other window while this one is away: the branch window 1 was
         # reading partway down is deleted in window 2; coming back, its spot is dropped, and main's still holds
-        await A.evaluate(SCROLL, ['t1', 0.4]); await soon(A, NOTED, 't1'); mA = await A.evaluate(MARK, 'main')
+        await scroll_to_spot(A, 't1', 0.4); mA = await A.evaluate(MARK, 'main')
         await open_(A, 'cSHORT'); await quiet(A)
         check('t1' in json.dumps(json.loads(req(s.base, 'GET', '/api/layout/cLONG')[1])), '(window 1 left with a spot in the branch)')
         await pane_menu(B, 't1'); await B.locator('.pane[data-tid=t1] [data-delb]').first.click(); await B.locator('#mOk').click()

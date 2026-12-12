@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, base64, json, struct, sys, zlib
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, frames, quiet, soon, OUT, answered
+from common import launch_args, goto_app, booted, frames, quiet, soon, OUT, answered, calm
 
 fails = []
 def check(name, ok, detail=''):
@@ -227,12 +227,17 @@ async def main():
             await pg.wait_for_function(f"(() => {{ const i = document.querySelector('{pane} .oimg img'); return i && i.naturalWidth }})()", timeout=15000)
             check('…its pane shows the picture', True)
             await pg.locator(f'{pane} .ol [data-back]').click()
-            await soon(pg, f"!!document.querySelector('{DOC} .anchor.flash[data-tid={shot['id']}]')")
-            check('…and Show in source finds its text', True)
+            check('…and Show in source finds its text',
+                  await soon(pg, f"!!document.querySelector('{DOC} .anchor.flash[data-tid={shot['id']}]')"))
+            await calm(pg)
         # 5. zoomed in, far down the document
         for _ in range(2): await pg.locator(f'{DOC} [data-act=zin]').click(); await frames(pg, 2)
         check('the document pane is zoomed', await pg.evaluate(f"getComputedStyle(document.querySelector('{DOC} .docwrap')).zoom") == '1.25')
-        target = pg.locator(f'{DOC} p', has_text='Target xray yankee zulu'); await target.scroll_into_view_if_needed(); await frames(pg, 4)
+        # The drag starts above and to the left of the paragraph. Keep that margin
+        # visible and let the pane finish scrolling before measuring either end.
+        target = pg.locator(f'{DOC} p', has_text='Target xray yankee zulu')
+        await target.evaluate("p => p.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})")
+        await calm(pg)
         check('…and scrolled far down', await pg.evaluate(f"document.querySelector('{DOC} .pb').scrollTop") > 1500)
         tp = await target.bounding_box(); im2 = await pg.locator(f'{DOC} .dimg').nth(1).bounding_box()
         x0, y0, x1, y1 = tp['x'] - 6, tp['y'] - 6, im2['x'] + im2['width'] + 20, im2['y'] + im2['height'] * 0.5

@@ -7,7 +7,7 @@ none of those rows, and omits "cached" from the label.
 Asserts and exits non-zero."""
 import asyncio, json, re, sys
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, settle, soon
+from common import launch_args, goto_app, booted, calm, frames
 
 fails = []
 def check(name, ok, detail=''):
@@ -39,11 +39,19 @@ async def open_page(b, view):
     await goto_app(pg); await booted(pg)
     return pg
 
-async def exercise(pg, where, label0, label1, blank):
+async def open_usage(pg, button):
+    # A scroll outside the popup dismisses it. Let the browser deliver any scroll
+    # needed to reach the button before clicking, especially in a tall canvas card.
+    await button.scroll_into_view_if_needed()
+    await frames(pg)
+    await button.click()
+    await frames(pg)
+    await pg.locator('#usagePop.open').wait_for(timeout=5000)
+
+async def exercise(pg, where, blank):
     L0 = pg.locator(f'{where} .msg[data-mid=a0] button.ctxu[data-act=ctxinfo]')
     check(f'{where}: the label is a button with the numbers and cache hit', await L0.count() == 1 and (await L0.text_content()).strip() == '20k / 200k context · 75% cached', await L0.all_text_contents())
-    await L0.click()
-    await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, L0)
     rows = dict(await pg.evaluate(ROWS))
     note = await pg.locator('#usagePop .unote').text_content()
     check(f'{where}: Input, from the cache, new and Output', rows.get('Input') == '20,000' and rows.get('from the cache') == '15,000 (75%)' and rows.get('new') == '5,000' and rows.get('Output') == '900', rows)
@@ -54,27 +62,27 @@ async def exercise(pg, where, label0, label1, blank):
     check(f'{where}: the popup is on screen', inside)
     await pg.keyboard.press('Escape'); await pg.wait_for_function("!document.querySelector('#usagePop.open')", timeout=5000)
     check(f'{where}: Escape closes it', True)
-    await L0.click(); await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, L0)
     await pg.mouse.click(*blank); await pg.wait_for_function("!document.querySelector('#usagePop.open')", timeout=5000)
     check(f'{where}: a click elsewhere closes it', True)
-    await L0.click(); await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, L0)
     await L0.click(); await pg.wait_for_function("!document.querySelector('#usagePop.open')", timeout=5000)
     check(f'{where}: the label again closes it', True)
     # uncached reply with no window and no cache TTL
     L1 = pg.locator(f'{where} .msg[data-mid=a1] button.ctxu')
     check(f'{where}: uncached reply omits cached from the label', (await L1.text_content()).strip() == '1.5k context', await L1.all_text_contents())
-    await L1.click(); await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, L1)
     rows = dict(await pg.evaluate(ROWS))
     check(f'{where}: a one-request reply with no window or TTL shows none of those rows', rows.get('Input') == '1,500' and rows.get('from the cache') == 'none' and rows.get('new') == '1,500' and rows.get('Output') == '80' and 'Requests' not in rows and 'Context window' not in rows and 'Prompt cache' not in rows, rows)
     await pg.keyboard.press('Escape'); await pg.wait_for_function("!document.querySelector('#usagePop.open')", timeout=5000)
     # expired cache window
-    await pg.locator(f'{where} .msg[data-mid=a2] button.ctxu').click(); await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, pg.locator(f'{where} .msg[data-mid=a2] button.ctxu'))
     rows = dict(await pg.evaluate(ROWS))
     note = await pg.locator('#usagePop .unote').text_content()
     check(f'{where}: an expired cache window says expired', rows.get('Prompt cache') == 'expired' and '5m cache window has passed' in note, (rows, note))
     await pg.keyboard.press('Escape'); await pg.wait_for_function("!document.querySelector('#usagePop.open')", timeout=5000)
     # 1h cache window
-    await pg.locator(f'{where} .msg[data-mid=a3] button.ctxu').click(); await pg.locator('#usagePop.open').wait_for(timeout=5000)
+    await open_usage(pg, pg.locator(f'{where} .msg[data-mid=a3] button.ctxu'))
     rows = dict(await pg.evaluate(ROWS))
     note = await pg.locator('#usagePop .unote').text_content()
     check(f'{where}: a 1h cache window notes 1h', bool(re.match(r'^until .+\(\d+m\)$', rows.get('Prompt cache', ''))) and '1h from the last request' in note, (rows, note))
@@ -85,14 +93,14 @@ async def main():
         b = await p.chromium.launch(**launch_args())
         pg = await open_page(b, 'panes')
         await pg.wait_for_selector('.pane[data-tid=main] .msg[data-mid=a0] .ctxu')
-        await exercise(pg, '.pane[data-tid=main]', None, None, (650, 880))
+        await exercise(pg, '.pane[data-tid=main]', (650, 880))
         await pg.close()
         pg = await open_page(b, 'canvas')
         CARD = '#cv .cnode[data-ctid=main]'
-        await pg.wait_for_selector(CARD + ' .crs'); await settle(pg, 200)
+        await pg.wait_for_selector(CARD + ' .crs'); await calm(pg)
         await pg.evaluate(f"document.querySelector('{CARD} [data-cact=exp]').click()")
-        await pg.wait_for_selector(CARD + ' .cfull .msg.assistant'); await settle(pg, 300)
-        await exercise(pg, CARD + ' .cfull', None, None, (5, 880))
+        await pg.wait_for_selector(CARD + ' .cfull .msg.assistant'); await calm(pg)
+        await exercise(pg, CARD + ' .cfull', (5, 880))
         await pg.close(); await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
     sys.exit(1 if fails else 0)
