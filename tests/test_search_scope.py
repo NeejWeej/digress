@@ -3,7 +3,7 @@ thread; the magnifier in a pane's floating buttons opens search already narrowed
 outside the scope don't show, and opening one lands in its thread. Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, answered, settle
+from common import ROOT, OUT, launch_args, goto_app, booted, answered, changed
 from common import CORS
 
 MAP = {
@@ -48,9 +48,11 @@ async def main():
         rows = lambda: pg.evaluate("[...document.querySelectorAll('#palRes .pr .ps')].map(e=>e.textContent)")   # result rows only (not group headers)
         async def results(q):
             await pg.locator('#palIn').fill(q)
-            await pg.wait_for_function("q=>document.querySelector('#palIn').value===q&&(document.querySelector('#palRes .pr')||document.querySelector('#palRes .pempty'))", arg=q)
-            await pg.wait_for_timeout(250)   # (deliberate: past the 90 ms debounce, so the rows are for q)
+            await pg.locator('#palRes .pr .ps').first.wait_for()
             return await rows()
+
+        async def next_scope():
+            await changed(pg, "document.querySelector('#palRes').innerHTML", pg.keyboard.press('Tab'))
 
         # the magnifier in the branch pane
         pane = pg.locator(f'.pane[data-tid="{tid}"]'); await pane.hover()
@@ -63,13 +65,13 @@ async def main():
         r = await results('quokka')
         check('only that thread’s matches show', any('Rottnest' in x for x in r) and not any('marsupial' in x or 'Elsewhere' in x for x in r), r)
         await pg.screenshot(path=OUT + '/search_scope.png')
-        await pg.keyboard.press('Tab'); await settle(pg, 300)   # the chips go Everywhere · This conversation · This thread; Tab wraps
+        await next_scope()   # the chips go Everywhere · This conversation · This thread; Tab wraps
         r = await rows()
         check('Tab: everywhere', any('Elsewhere' in x for x in r), r)
-        await pg.keyboard.press('Tab'); await settle(pg, 300)
+        await next_scope()
         r = await rows()
         check('Tab again: this conversation (main and branch, not the other conversation)', any('Rottnest' in x for x in r) and any('marsupial' in x for x in r) and not any('Elsewhere' in x for x in r), r)
-        await pg.keyboard.press('Tab'); await settle(pg, 300)   # back to this thread
+        await next_scope()   # back to this thread
         await pg.locator('#palRes .pr').first.click()
         await pg.wait_for_function("()=>!document.querySelector('#pal.show')&&!!CSS.highlights.get('digress-hit')", timeout=10000)
         check('opening a thread result lands in that thread', await pg.evaluate("!!CSS.highlights.get('digress-hit')&&[...CSS.highlights.get('digress-hit')][0].startContainer.parentElement.closest('.pane').dataset.tid") == tid)

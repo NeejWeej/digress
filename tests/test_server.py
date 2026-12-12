@@ -49,9 +49,12 @@ def wait_port(port, timeout=10):
 
 
 def wait_until(fn, timeout=10):
-    """Call fn until it returns something truthy (or the time is up); returns its last value."""
-    end = time.time() + timeout
-    while not (v := fn()) and time.time() < end: time.sleep(0.05)
+    """Require a server-side condition, even when the caller discards the result."""
+    end = time.monotonic() + timeout
+    while not (v := fn()):
+        if time.monotonic() >= end:
+            raise AssertionError(f'Condition not met within {timeout} s (last value: {v!r})')
+        time.sleep(0.05)
     return v
 
 

@@ -68,10 +68,12 @@ async def main():
         async def open_(pg, cid):
             await pg.locator(f'#clist [data-conv="{cid}"]').first.click(); await soon(pg, "id=>__digress.conv&&__digress.conv.id===id", cid)
         async def held(pg):   # past the time a restored spot is held (math and the rest laid out)
-            await soon(pg, MATH); await settle(pg, 1400)
+            await soon(pg, MATH)
+            await soon(pg, "() => [...document.querySelectorAll('#panes .pane')].every(el => !el.__restoring)")
+            await settle(pg)
         await open_(A, 'cLONG'); await held(A)
         # (seeded through the API, it has no search entry yet: opening search indexes the open conversation, as a save would)
-        await A.keyboard.press('Control+k'); await soon(A, "!!document.querySelector('#pal.show')"); await settle(A, 600); await A.keyboard.press('Escape')
+        await A.keyboard.press('Control+k'); await soon(A, "!!document.querySelector('#pal.show')"); await A.locator("#palRes .pr").first.wait_for(); await A.keyboard.press('Escape')
         check(await A.evaluate(MARK, 'main') and (await A.evaluate(MARK, 'main'))['bottom'], '(the first time, a pane opens at its end)')
 
         # read partway down both panes, then leave at once (before the delayed save) and come back
@@ -138,7 +140,7 @@ async def main():
         await scroll_to_spot(A, 'main', 0.45); spot = await A.evaluate(MARK, 'main')
         await open_(A, 'cSHORT'); await open_(A, 'cLONG')
         box = await A.locator('.pane[data-tid=main] .pb').bounding_box()
-        await A.mouse.move(box['x'] + box['width'] / 2, box['y'] + 200); await A.mouse.wheel(0, -900); await settle(A, 350)
+        await A.mouse.move(box['x'] + box['width'] / 2, box['y'] + 200); await A.mouse.wheel(0, -900); await settle(A)
         after_wheel = (await A.evaluate(MARK, 'main'))['top']
         await held(A)
         now = await A.evaluate(MARK, 'main')
@@ -161,7 +163,7 @@ async def main():
         B = await s.window(ctx, '/#c=cLONG'); await soon(B, "id=>__digress.conv&&__digress.conv.id===id", 'cLONG'); await held(B)
         await scroll_to_spot(B, 'main', 0.2); mB = await B.evaluate(MARK, 'main')
         topA = (await A.evaluate(MARK, 'main'))['top']
-        await settle(B, 2500)   # deliberate: past the delayed save, so a save of B's spot had its chance to reach A
+        await settle(B, observe_ms=2500)   # deliberate: past the delayed save, so a save of B's spot had its chance to reach A
         check((await A.evaluate(MARK, 'main'))['top'] == topA, 'scrolling in one window doesn’t move the other window’s pane')
         await open_(A, 'cSHORT'); await open_(B, 'cSHORT'); await open_(A, 'cLONG'); await open_(B, 'cLONG'); await held(A); await held(B)
         check(same(mA, await A.evaluate(MARK, 'main')), 'window 1 comes back to its own spot', [mA, await A.evaluate(MARK, 'main')])

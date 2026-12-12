@@ -11,7 +11,7 @@
 // with the text so far to stream, onSearch to report a web search the way the server does. With window.fakeTools
 // set, health says tools work; tools is what the page offered (names) and callTool runs one in the page as the
 // server does ({tool} down the stream, the page posts api/chat/tool), resolving to {parts} or {error}.
-// Until window.fakeLLM exists, /api/health waits (up to 6 s), like a server that is slow to start.
+// No model means offline immediately. Slow-start tests hold the promise returned by use() until the click.
 // Conversations, the search index and files are kept in localStorage, so they survive a reload.
 (() => {
   const realFetch = window.fetch.bind(window);
@@ -38,7 +38,6 @@
   const textOf = (c) => (typeof c === 'string' ? c : c.map((p) => (p.type === 'text' ? p.text : '[image]')).join(''));
 
   async function waitForModel() {
-    for (let i = 0; i < 60 && !window.fakeLLM; i++) await new Promise((r) => setTimeout(r, 100));
     return window.fakeLLM ? await window.fakeLLM.use('sample') : null;
   }
 

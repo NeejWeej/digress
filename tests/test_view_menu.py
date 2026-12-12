@@ -50,7 +50,7 @@ async def open_page(b, w, h, touch=False):
     await goto_app(pg); await booted(pg)
     if not touch:   # (on a phone the sidebar is put away, and the caret doesn't need this conversation)
         await pg.locator('#clist .citem').first.click(); await pg.wait_for_function("__digress.conv.id==='cVIEW'")
-    await settle(pg, 300)
+    await settle(pg)
     return pg, errs
 
 async def main():
@@ -66,36 +66,36 @@ async def main():
         check('…marked open on the caret', await pg.locator('#viewMore').get_attribute('aria-expanded') == 'true')
         check('Expand all panes is greyed out with nothing collapsed', await pg.locator(f'{MENU} [data-expandall]').is_disabled())
         await pg.screenshot(path=OUT + '/view_menu.png')
-        await pg.keyboard.press('Escape'); await settle(pg, 100)
+        await pg.keyboard.press('Escape'); await settle(pg)
         check('Esc closes it', await pg.locator(MENU).count() == 0 and await pg.locator('#viewMore').get_attribute('aria-expanded') == 'false')
 
-        await pg.locator('#themeB').click(); await settle(pg, 100)
+        await pg.locator('#themeB').click(); await settle(pg)
         check('Appearance holds only how things look now (no Fit, no Lines)', await pg.locator('.thmenu.open [data-fitscreen], .thmenu.open [data-wires]').count() == 0
               and await pg.locator('.thmenu.open [data-theme]').count() > 3)
-        await pg.mouse.click(800, 450); await settle(pg, 100)
+        await pg.mouse.click(800, 450); await settle(pg)
 
         # Expand all panes: every collapsed pane, with Undo
-        await pg.evaluate("__digress.conv.ui.collapsed=['t2','t4']"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
+        await pg.evaluate("__digress.conv.ui.collapsed=['t2','t4']"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         check('with panes collapsed it’s available', not await pg.locator(f'{MENU} [data-expandall]').is_disabled())
-        await pg.locator(f'{MENU} [data-expandall]').click(); await settle(pg, 200)
+        await pg.locator(f'{MENU} [data-expandall]').click(); await settle(pg)
         check('Expand all panes expands every collapsed pane, and closes the menu', await pg.evaluate(COLLAPSED) == [] and await pg.locator(MENU).count() == 0, await pg.evaluate(COLLAPSED))
         toast = await pg.evaluate("document.querySelector('#toast').textContent")
         check('…leaving a note with Undo', 'Expanded 2 panes' in toast and await pg.locator('#toast .tact').text_content() == 'Undo', toast)
-        await pg.locator('#toast .tact').click(); await settle(pg, 200)
+        await pg.locator('#toast .tact').click(); await settle(pg)
         check('Undo puts back exactly the ones that were collapsed', await pg.evaluate(COLLAPSED) == ['t2', 't4'], await pg.evaluate(COLLAPSED))
 
-        await pg.locator('button[data-v=canvas]').click(); await settle(pg, 300)
+        await pg.locator('button[data-v=canvas]').click(); await settle(pg)
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         check('in Canvas it’s greyed out (collapsing is a Columns and Rows thing)', await pg.locator(f'{MENU} [data-expandall]').is_disabled())
-        await pg.mouse.click(800, 600); await settle(pg, 100)
+        await pg.mouse.click(800, 600); await settle(pg)
         check('a click elsewhere closes the menu', await pg.locator(MENU).count() == 0)
-        await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
+        await pg.locator('button[data-v=cols]').click(); await settle(pg)
 
         # Zen from the menu, and its tab back out
-        await pg.locator('#viewMore').click(); await pg.locator(f'{MENU} [data-zen]').click(); await settle(pg, 200)
+        await pg.locator('#viewMore').click(); await pg.locator(f'{MENU} [data-zen]').click(); await settle(pg)
         check('Zen from the menu hides the top bar', await pg.evaluate("document.querySelector('#app').classList.contains('zen')"))
-        await pg.locator('#zenX').click(); await settle(pg, 200)
+        await pg.locator('#zenX').click(); await settle(pg)
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         check('…and the row isn’t ticked once you’ve left it', await pg.locator(f'{MENU} [data-zen]').get_attribute('aria-checked') == 'false')
         check('no page errors', not errs, '; '.join(errs[:5]))
@@ -103,7 +103,7 @@ async def main():
         # a phone: a caret you can hit with a finger
         for w in (390, 340):
             ph, errs2 = await open_page(b, w, 800, touch=True)
-            if not await ph.locator('#viewMore').is_visible(): await ph.locator('#moreB').tap(); await settle(ph, 200)
+            if not await ph.locator('#viewMore').is_visible(): await ph.locator('#moreB').tap(); await settle(ph)
             box = await ph.locator('#viewMore').bounding_box()
             check(f'at {w} px the caret is a finger’s width (at least 44 × 40)', box and box['width'] >= 44 and box['height'] >= 40, box)
             await ph.locator('#viewMore').tap(); await soon(ph, f"document.querySelector('{MENU}')")

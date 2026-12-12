@@ -86,7 +86,7 @@ async def main():
         await pg.reload()
         await booted(pg)
         await pg.wait_for_function("()=>__digress.cards.size===4")
-        await settle(pg, 200)
+        await settle(pg)
         # Check ... menu when cards are OFF on a conversation that already has cards (e.g. imported)
         await pg.locator(f'.pane[data-tid="{tid}"] [data-act=pmenu]').click()
         br_off_btn = pg.locator(f'.pane[data-tid="{tid}"] [data-act=mkcards]')
@@ -107,7 +107,7 @@ async def main():
         await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.locator('#cardsModal [data-kact=close]').click()
         await pg.wait_for_function("()=>!document.querySelector('#cardsModal.show')")
-        await settle(pg, 200)
+        await settle(pg)
 
         # Check ... menu counts on main and branch (branch has cards + isn't marked done)
         await pg.locator('.pane[data-tid=main] [data-act=pmenu]').click()

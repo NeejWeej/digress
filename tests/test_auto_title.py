@@ -65,7 +65,7 @@ async def main():
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill(LONG + ' again'); await answered(pg, ta.press('Enter'))
         await soon(pg, f"() => {TITLES} === 3")
         await pg.evaluate("(()=>{const t=document.getElementById('cTitle');t.focus();t.textContent='My own name';t.blur()})()")
-        await pg.evaluate("window.__go()"); await frames(pg, 6); await settle(pg, 300)
+        await pg.evaluate("window.__go()"); await settle(pg)
         check('a title you set while it ran is kept', await pg.evaluate("__digress.conv.title") == 'My own name', await pg.evaluate("__digress.conv.title"))
         await pg.evaluate("window.__hold = null")
 
@@ -73,7 +73,7 @@ async def main():
         await pg.locator('#newConv').click(); await frames(pg)
         n = await pg.evaluate(TITLES)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('Explain the Raft consensus algorithm'); await answered(pg, ta.press('Enter'))
-        await settle(pg, 400)
+        await settle(pg, observe_ms=400)   # deliberate: allow time for an unwanted title call
         check('a short, clear question stays the title (no call)', await pg.evaluate(TITLES) == n and await pg.evaluate("__digress.conv.title") == 'Explain the Raft consensus algorithm')
 
         # a GPT conversation: Terra

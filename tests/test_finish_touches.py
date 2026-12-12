@@ -69,7 +69,7 @@ async def main():
             check('…how many come back soon', 'to see again soon' in t, t)
             check('…when the next card is due', 'Next card due in' in t, t)
             check('…a bar of the ratings', await pg.locator('#cardsModal .kdbar i').count() == 2)
-            await settle(pg, 400); await pg.locator('#cardsModal .kbox').screenshot(path=OUT + '/review_done.png')
+            await settle(pg); await pg.locator('#cardsModal .kbox').screenshot(path=OUT + '/review_done.png')
             await pg.locator('#cardsModal [data-kact=activity]').click(); await frames(pg)
             check('“See your activity” goes there', await soon(pg, "()=>document.getElementById('activity').classList.contains('show')") and not await pg.locator('#cardsModal.show').count())
         check('no page errors', not errs, errs[:3])

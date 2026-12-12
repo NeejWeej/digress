@@ -197,11 +197,10 @@ function streamInto(body,m){
     body.__streamMd='';body.__liveKey=stepKey;
     return true;
   }
-  const mReady=!!state.mathReady;
   let changed=false;
-  if(body.__streamMd!==m.content||body.__streamMath!==mReady){
+  if(body.__streamMd!==m.content){
     renderRich(body,m.content,false);
-    body.__streamMd=m.content;body.__streamMath=mReady;body.__liveKey='';
+    body.__streamMd=m.content;body.__liveKey='';
     changed=true;
   }
   const liveEl=body.lastElementChild&&body.lastElementChild.classList.contains('live')?body.lastElementChild:null;

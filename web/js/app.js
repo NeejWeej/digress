@@ -190,7 +190,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, widgetsIdle,
+  renderRich, renderMathText, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -1967,11 +1967,19 @@ syncPick();
 /* ---------- boot ---------- */
 window.__mathReady=()=>{
   if(mathReady)return;mathReady=true;
-  if(conv)for(const tid of conv.ui.open){try{renderPane(tid)}catch(e){console.warn(e)}}
   if(conv&&conv.doc&&state.docState&&state.docState.loaded&&state.docState.kind!=='pdf')renderDocPane(true);
   if(conv&&conv.ui.open.includes('wiki'))renderWikiPane();
-  if(conv&&conv.ui.view==='canvas')renderCanvas();
   if($('#cardsModal').classList.contains('show'))renderCards();
+  // Replacing pane or canvas children here drops native text selections.
+  // While restoring a reading spot, don't let the browser's own scroll
+  // anchoring look like a user scroll and cancel holdPaneSpot.
+  const restoring=[];
+  for(const el of paneEls.values())if(el.__restoring){
+    const pb=el.querySelector(':scope>.pb');
+    if(pb)restoring.push([pb,pb.scrollTop]);
+  }
+  typesetPendingMath();
+  for(const [pb,top] of restoring)if(pb.scrollTop!==top)pb.scrollTop=top;
 };
 try{if(sessionStorage.getItem('digress:zen')==='1')setZen(true)}catch(e){}
 setConv(newConv());

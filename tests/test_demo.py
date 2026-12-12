@@ -11,7 +11,7 @@ Built fresh from web/ here, so a change to the page that breaks the demo fails t
 Asserts and exits non-zero."""
 import asyncio, re, json, os, sys, tempfile
 from playwright.async_api import async_playwright
-from common import OUT, launch_args, build_site, goto_site, booted, answered, soon, frames, PDF_DRAWN_JS, settle
+from common import OUT, launch_args, build_site, goto_site, booted, answered, soon, frames, PDF_DRAWN_JS, settle, saved
 from common import pane_menu
 
 fails = []
@@ -59,7 +59,7 @@ async def main():
               const a=(c.order[t.id]||[]).map(id=>c.msgs[id]).find(m=>m.role==='assistant');return {page:t.anchorPage,text:t.regionText||'',reply:a?(a.content||a.text||''):''}})()""")
             fp = await pg.evaluate("""(()=>{const c=__digress.conv,t=Object.values(c.threads).find(t=>/false-positive rate/.test(t.title||''));if(!t)return null;
               const last=c.order[t.id].map(id=>c.msgs[id]).filter(m=>m.role==='assistant').at(-1);return {id:t.id,last:(last.content||'').slice(0,60)}})()""")
-            await pg.locator('#tree .mnode', has_text='false-positive rate').first.click(); await settle(pg, 800)
+            await pg.locator('#tree .mnode', has_text='false-positive rate').first.click(); await settle(pg)
             cut = pg.locator(f'.pane[data-tid="{fp["id"]}"] .tkcut') if fp else None
             check('the false-positive branch goes on after its takeaway, and a line shows where the takeaway ends',
                   fp and fp['last'].startswith('Then a positive result means') and await cut.count() == 1, fp)
@@ -138,7 +138,7 @@ async def main():
 
             # kept in this browser across a reload
             await soon(pg, "()=>__digress.sync.sent&&!document.querySelector('#status').textContent.includes('Saving')")
-            await pg.wait_for_timeout(500)   # (deliberate: let the last save land)
+            await saved(pg, layout=True)
             n1 = await pg.evaluate("Object.keys(__digress.conv.msgs).length")
             await pdf_settled(pg); await pg.reload(); await booted(pg)
             await soon(pg, "()=>__digress.conv&&__digress.conv.title.startsWith('Bayes')")
@@ -354,7 +354,7 @@ async def main():
             # Unlock vs Forget race: if Forget completes while Unlock is awaiting Google's key check,
             # the tab stays disconnected, the saved record stays absent, and chat falls back to demo replies.
             await lock_pg.evaluate("document.querySelector('#demoSide [data-demo=conn]').click()")
-            if not await soon(lock_pg, "() => !!document.querySelector('#connModal.show .cnrow[data-cid=gemini] .cnkey')", timeout=10000):
+            if not await soon(lock_pg, "() => !!document.querySelector('#connModal.show .cnrow[data-cid=gemini] .cnkey')", timeout=10000, must=False):
                 diag = await lock_pg.evaluate("({ secure: window.isSecureContext, subtle: !!(window.crypto && crypto.subtle), modal: (document.getElementById('connModal')||{}).className, html: (document.getElementById('connModal')||{}).innerText })")
                 raise RuntimeError(f'Connections modal did not show key input: {diag}')
             await lock_pg.locator('#connModal .cnrow[data-cid=gemini] .cnkey').fill('race-key-9999')

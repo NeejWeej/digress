@@ -52,7 +52,6 @@ async def main():
         desc = 'guarantee copies agree'
         await pg.locator('#palIn').fill(desc)
         await pg.locator('#palRes .pr.pai').wait_for(timeout=10000)
-        await pg.wait_for_timeout(250)   # (deliberate: past the 90 ms debounce, so the rows are for the description)
         rows = await pg.evaluate("[...document.querySelectorAll('#palRes .pr')].map(e=>e.textContent)")
         check('plain search doesn’t find the passage, and a row offers to find it with AI', not any('Log Matching' in r for r in rows) and 'Describe it instead' in rows[-1], rows)
         await pg.locator('#palRes .pr.pai').click()

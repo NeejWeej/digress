@@ -81,7 +81,7 @@ async def main():
         await header_btn(pg, 'Work', 'fprompt')
         await pg.locator('#modal.show #fSysEd').wait_for()
         check('the prompt dialog shows the folder’s prompt', await pg.locator('#fSysEd').input_value() == WORK)
-        await settle(pg, 200); await pg.screenshot(path=OUT + '/folder_prompts_dialog.png')
+        await settle(pg); await pg.screenshot(path=OUT + '/folder_prompts_dialog.png')
         NEW = 'You are a careful reviewer.'
         await pg.locator('#fSysEd').fill(NEW); await pg.locator('#mOk').click()
         await soon(pg, f"()=>({FPROMPTS})().Work==={json.dumps(NEW)}")
@@ -115,9 +115,9 @@ async def main():
 
         # same prompt already, or a folder without one: nothing asked
         await file_into(pg, 'c2', '')
-        await file_into(pg, 'c2', 'Work'); await settle(pg, 300)
+        await file_into(pg, 'c2', 'Work'); await settle(pg)
         check('a conversation with the same prompt is not asked', not await pg.locator('#modal.show').count())
-        await file_into(pg, 'c2', 'Plain'); await settle(pg, 300)
+        await file_into(pg, 'c2', 'Plain'); await settle(pg)
         check('a folder without a prompt asks nothing', not await pg.locator('#modal.show').count())
 
         # rename carries the prompt; remove drops it, conversations keep theirs

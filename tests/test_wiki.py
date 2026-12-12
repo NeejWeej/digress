@@ -12,7 +12,7 @@
 Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from common import OUT, launch_args, goto_app, booted, answered, soon, calm, pane_menu
+from common import OUT, launch_args, goto_app, booted, answered, soon, poll, calm, pane_menu
 from test_pane_zoom import MAP
 
 FAKE = r"""
@@ -325,7 +325,7 @@ async def main():
         await pg.locator('.thapp.open button[data-theme="dark"]').click()
         await soon(pg, "() => document.documentElement.dataset.theme === 'dark'")
         await pg.keyboard.press('Escape')
-        await pg.wait_for_timeout(120)
+        await poll(lambda: frame.locator('body').evaluate("(el, bg) => getComputedStyle(el).backgroundColor !== bg", bg_paper))
         bg_dark = await frame.locator('body').evaluate("el => getComputedStyle(el).backgroundColor")
         check('switching Digress theme live-updates the sandboxed HTML Wiki page colors',
               bg_paper != bg_dark, f'{bg_paper} -> {bg_dark}')
@@ -637,16 +637,16 @@ async def main():
         check('clicking Wikis filter pill displays conversations with Wikis',
               await pg.locator('.lib-card').count() == 1)
 
-        # Close Wiki pane first (via Escape out of Library, then toggle) and verify clicking Wiki · 2p badge reopens it!
+        # Close Wiki pane first (Escape out of Library, then ×) and verify clicking Wiki · 2p badge reopens it!
         await pg.keyboard.press('Escape')
         await soon(pg, "() => !document.querySelector('#libraryPage.show')")
-        await pg.locator('#wikiB').click()
-        await soon(pg, "() => !document.querySelector('.pane[data-tid=wiki]')")
+        await pg.locator('.pane[data-tid=wiki] [data-act=close]').click()
+        await pg.locator('.pane[data-tid=wiki]').wait_for(state='detached')
         await pg.locator('#libraryBtn').click()
         await soon(pg, "() => !!document.querySelector('#libraryPage.show')")
         await pg.locator('.lib-wbadge').first.click()
-        await soon(pg, "() => !document.querySelector('#libraryPage.show') && !!document.querySelector('.pane[data-tid=wiki]')")
-        check('clicking Wiki · 2p badge in Library opens straight into the Wiki pane', True)
+        check('clicking Wiki · 2p badge in Library opens straight into the Wiki pane',
+              await soon(pg, "() => !document.querySelector('#libraryPage.show') && !!document.querySelector('.pane[data-tid=wiki]')"))
 
         # 12. Export .digress directly from the Wiki pane's ⋯ menu; importing remaps #ref= links and auto-opens Wiki
         await pane_menu(pg, 'wiki')

@@ -6,6 +6,7 @@ node_modules (run `npm install` first), so they need no network.
 Set CHROME_PATH to use a specific Chrome; otherwise Playwright's own Chromium is used.
 """
 import asyncio, inspect, json, os, re, sys, time
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -156,14 +157,10 @@ async def quiet(pg, timeout=15000):
     await pg.evaluate("delete window.__quiet")
 
 
-async def settle(pg, ms=0, timeout=10000):
-    """After an action: wait ms (the time it used to wait, so never less), then until nothing on the page is moving
-    (the camera, scrolls in panes and cards, panes and cards changing size: see calm()), giving up quietly after
-    timeout. Slow machines (CI's WebKit) finish a glide or a smooth scroll later than a fixed wait allows."""
-    if ms: await pg.wait_for_timeout(ms)
-    try: await calm(pg, timeout=timeout)
-    except Exception as e:
-        if 'Timeout' not in type(e).__name__ and 'Timeout' not in str(e): raise
+async def settle(pg, *, observe_ms=0, timeout=10000):
+    """Wait through a deliberate observation period, then require layout to be stable."""
+    if observe_ms: await pg.wait_for_timeout(observe_ms)
+    await calm(pg, timeout=timeout)
 
 
 async def booted(pg, timeout=30000):
@@ -205,14 +202,14 @@ async def saved(pg, layout=False, timeout=30000):
     await pg.wait_for_function(js, timeout=timeout)
 
 
-async def soon(pg, js, arg=None, timeout=10000):
-    """Wait for a synchronous JS condition. For promises use poll(lambda: pg.evaluate(...))."""
+async def soon(pg, js, arg=None, timeout=10000, *, must=True):
+    """Require a synchronous JS condition. Only use must=False for an explicitly handled timeout."""
     try:
         await pg.wait_for_function(js, arg=arg, timeout=timeout)
         return True
-    except Exception as e:
-        if 'Timeout' not in type(e).__name__ and 'Timeout' not in str(e): raise
-        return False
+    except PlaywrightTimeout as exc:
+        if not must: return False
+        raise AssertionError(f'Condition not met within {timeout} ms: {js}') from exc
 
 
 async def frames(pg, n=2):
@@ -235,12 +232,14 @@ async def pane_menu(pg, tid):
 
 
 async def poll(fn, timeout=15, every=0.1):
-    """Call fn until its result is truthy or time runs out. Await async checks before testing truthiness."""
+    """Return the first truthy result of a sync or async check. Raise if none arrives in time."""
     end = time.monotonic() + timeout
     while True:
         v = fn()
         if inspect.isawaitable(v): v = await v
-        if v or time.monotonic() >= end: return v
+        if v: return v
+        if time.monotonic() >= end:
+            raise AssertionError(f'Poll timed out after {timeout} s (last value: {v!r})')
         await asyncio.sleep(every)
 
 
@@ -262,7 +261,7 @@ async def come_back(pg, until='()=>true', arg=None, tries=10, must=True):
     for _ in range(tries):
         c0 = await pg.evaluate('window.__revChecks || 0')
         await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-        if await soon(pg, f"([c0, a]) => (window.__revChecks || 0) > c0 && ({until})(a)", [c0, arg], timeout=1000): return True
+        if await soon(pg, f"([c0, a]) => (window.__revChecks || 0) > c0 && ({until})(a)", [c0, arg], timeout=1000, must=False): return True
     if must: raise AssertionError(f'the page never caught up ({until}, {arg!r})')
     return False
 
@@ -285,9 +284,12 @@ async def calm(pg, timeout=10000):
 
 async def changed(pg, expr, action, timeout=10000):
     """Run `action` (a coroutine) and wait until the JS expression `expr` gives something else than before it."""
-    before = await pg.evaluate(f"JSON.stringify({expr})")
+    # Playwright maps JS undefined to Python None, which returns as JS null. Compare strings
+    # on both sides so an initially missing value cannot count as a change on its own.
+    snapshot = f"(JSON.stringify({expr}) ?? 'undefined')"
+    before = await pg.evaluate(snapshot)
     await action
-    await pg.wait_for_function(f"b => JSON.stringify({expr}) !== b", arg=before, timeout=timeout)
+    await pg.wait_for_function(f"b => {snapshot} !== b", arg=before, timeout=timeout)
 
 
 # Math has loaded and rendered (KaTeX + any MathJax fallback) and every diagram is drawn

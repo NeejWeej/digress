@@ -71,7 +71,8 @@ async def open_app(b, installed, w=1300, h=800, ipad=False):
     return pg, errs
 
 async def back(pg):
-    await pg.evaluate('history.back()'); await pg.wait_for_timeout(250)
+    await pg.evaluate("window.__wentBack = false; addEventListener('popstate', () => window.__wentBack = true, {once:true}); history.back()")
+    await soon(pg, "window.__wentBack")
 
 async def main():
     server_part()

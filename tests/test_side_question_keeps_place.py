@@ -55,7 +55,7 @@ async def run(p, layout, w, h, how, noanchor):
     btn = '.msg[data-mid=a1] [data-act=wbranch]'
     await pg.wait_for_selector(btn)
     await pg.evaluate(f"document.querySelector('{btn}').scrollIntoView({{block: 'center'}})")
-    await settle(pg, 300)
+    await settle(pg)
     here = await pg.evaluate(AT_LINE); await pg.evaluate(NOTE_CHAR)
     check(tag + 'set up: scrolled well into the reply', here is not None and here.startswith('A '), here)
     if how == 'button':
@@ -64,7 +64,7 @@ async def run(p, layout, w, h, how, noanchor):
         await pg.evaluate(SELECT)
         await pg.locator('#popIn').fill('Why quick?'); await pg.locator('#popIn').press('Enter')
     await soon(pg, "document.querySelectorAll('.pane').length >= 2")
-    await settle(pg, 500)
+    await settle(pg)
     after = await pg.evaluate(AT_LINE)
     # in Rows the pane gets shorter, and so does the reading line's distance from its top: only the character is compared
     if layout == 'cols': check(tag + 'the paragraph at the reading line is the same', after == here, [here, after])

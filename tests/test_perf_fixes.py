@@ -94,7 +94,7 @@ async def test_app_perf(p):
         # Fling-scroll rapidly down through the 24-page PDF at 200% zoom to trigger both race and pixel budget
         await pg.locator('.pane[data-tid=doc] [data-act=zin]').click()
         await pg.locator('.pane[data-tid=doc] [data-act=zin]').click()
-        await settle(pg, 300)
+        await pg.wait_for_function(PDF_DRAWN_JS)
         await pg.evaluate("""async () => {
           const pb = document.querySelector('.pane[data-tid=doc] .pb');
           const max = pb.scrollHeight - pb.clientHeight;
@@ -104,10 +104,10 @@ async def test_app_perf(p):
           }
           pb.scrollTop = max;
         }""")
-        await settle(pg, 500)
+        await pg.wait_for_function(PDF_DRAWN_JS)
         # Wait for any in-flight renders to settle
         await soon(pg, "()=>document.querySelectorAll('.dpage[data-page=\"24\"] canvas').length === 1", timeout=10000)
-        await settle(pg, 400)
+        await settle(pg)
 
         stats = await pg.evaluate("""() => {
           const canvases = [...document.querySelectorAll('.dpage canvas')];
