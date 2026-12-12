@@ -1106,15 +1106,17 @@ async function openPromoteBranch(tid){
 }
 // --- import & hosted-link sync ---
 async function refreshShareSync(convId){
-  if(!convId||!io.shareSync){state.shareSync=null;return}
+  if(!convId||!io.shareSync||!String(convId).startsWith('cshare-')){state.shareSync=null;return}
   try{
     const rec=await io.shareSync.get(convId);
     if(state.conv&&state.conv.id===convId){
-      state.shareSync=rec&&rec.shareId&&rec.key?{...rec,convId}:null;
-      updateHeader('main');
+      const next=rec&&rec.shareId&&rec.key?{...rec,convId}:null;
+      const changed=!!state.shareSync!==!!next||(next&&state.shareSync&&next.syncedAt!==state.shareSync.syncedAt);
+      state.shareSync=next;
+      if(changed)updateHeader('main');
     }
   }catch(_){
-    if(state.conv&&state.conv.id===convId){state.shareSync=null;updateHeader('main')}
+    if(state.conv&&state.conv.id===convId&&state.shareSync){state.shareSync=null;updateHeader('main')}
   }
 }
 function fresh(c){

@@ -784,7 +784,7 @@ function setConv(c,o={}){
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
   state.shareSync=null;
-  if(c&&c.id)refreshShareSync(c.id);
+  if(c&&c.id&&String(c.id).startsWith('cshare-'))refreshShareSync(c.id);
   if(prev&&prev!==c){
     const pj=saveJobs.get(prev.id);
     if(pj){
