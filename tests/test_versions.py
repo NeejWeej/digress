@@ -105,11 +105,23 @@ async def main():
         await card.locator('[data-usev]').click(); await frames(pg)
         check('…and its “Use this version” swaps it in', await pg.evaluate(mainq) == ['Q1b why are there two tides a day?', 'Q3 follow-up'], await pg.evaluate(mainq))
         check('…the canvas stays, and the old one is offered for deleting', await pg.evaluate("__digress.conv.ui.view") == 'canvas' and 'Delete the old version' in await pg.locator('#toast').inner_text())
-        # 3D canvas toggle turns on cleanly and Lock in 2D tears down cleanly
-        await pg.click('#z3d'); await frames(pg, 2)
-        check('3D canvas activates with Z-layers and 3D rods', await pg.locator('#cv.cv3d').count() == 1 and await pg.locator('#cv3dBar .cv3d-l').count() >= 2 and await pg.locator('#world .edge3d').count() >= 1)
-        await pg.click('#z3dLock'); await frames(pg, 2)
-        check('Lock in 2D cleans up all 3D state', await pg.locator('#cv.cv3d').count() == 0 and await pg.locator('#world .edge3d').count() == 0 and await pg.locator('#cv3dBar').is_hidden())
+        # A real Edit/Redo tree is navigable without swapping versions.
+        await pg.click('#viewMore'); await pg.click('[data-canvas3d]')
+        await pg.locator('.space-map[open] .space-card[aria-pressed=true]').wait_for()
+        check('3D shows the two alternatives', await pg.locator('.space-card b', has_text='Alternative').count() == 2)
+        await pg.locator('.space-picker select').select_option(vb_tid)
+        await frames(pg)
+        await pg.evaluate('Promise.all(document.querySelector(".space-world").getAnimations().map(a=>a.finished))')
+        await pg.screenshot(path=OUT + '/versions_3d.png')
+        offset = await pg.evaluate('''() => {
+          const card=document.querySelector('.space-card[aria-pressed=true]').getBoundingClientRect();
+          const stage=document.querySelector('.space-stage').getBoundingClientRect();
+          return Math.hypot(card.left+card.right-stage.left-stage.right,card.top+card.bottom-stage.top-stage.bottom)/2;
+        }''')
+        check('the selected alternative lands at the orbit center', offset < 2, offset)
+        await pg.click('.space-map [data-jump]')
+        check('Open in 2D focuses the other version without swapping', await pg.locator('.space-map').count() == 0 and
+              await pg.evaluate('__digress.conv.ui.cv.sel') == vb_tid and await pg.evaluate(mainq) == ['Q1b why are there two tides a day?', 'Q3 follow-up'])
         await page_saved(pg); s = await saved(); check('…and the saved conversation is well formed', not s['bad'], s['bad'])
         check('no page errors', not errs, errs[:3])
         await b.close()

@@ -3,7 +3,7 @@ and scrolling inside a card without moving the canvas. Touches go through CDP so
 real gesture handling (touch-action, pointercancel) applies. Asserts and exits non-zero."""
 import asyncio, re, sys
 from playwright.async_api import async_playwright
-from common import ROOT, PAGE, OUT, launch_args, goto_app, booted, answered, calm, chromium_only
+from common import ROOT, PAGE, OUT, launch_args, goto_app, booted, answered, calm, chromium_only, frames
 chromium_only('touch input through the Chrome DevTools Protocol')
 from common import CORS
 
@@ -48,12 +48,18 @@ async def main():
         cdp = await ctx.new_cdp_session(pg)
 
         async def touch(paths, steps=10):
-            """paths: list of ((x0,y0),(x1,y1)), one per finger, moved together."""
-            pts = lambda t: [{'x': a[0] + (c[0] - a[0]) * t, 'y': a[1] + (c[1] - a[1]) * t, 'id': i} for i, (a, c) in enumerate(paths)]
-            await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pts(0)})
-            for s in range(1, steps + 1):
-                await cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pts(s / steps)})
-                await pg.wait_for_timeout(16)
+            """One path per finger. Move together between successive points without lifting."""
+            def points(segment, t):
+                result = []
+                for i, path in enumerate(paths):
+                    a, c = path[segment:segment+2]
+                    result.append({'x': a[0] + (c[0] - a[0])*t, 'y': a[1] + (c[1] - a[1])*t, 'id': i})
+                return result
+            await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': points(0, 0)})
+            for segment in range(len(paths[0])-1):
+                for s in range(1, steps + 1):
+                    await cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': points(segment, s / steps)})
+                    await frames(pg, 1)
             await cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
             await calm(pg)   # until nothing moves (a fling, or a camera that shouldn't move)
 
@@ -111,6 +117,99 @@ async def main():
             check('expanded card has a body', False)
 
         await pg.screenshot(path=OUT + '/touch1.png')
+        # Try 3D on a tablet, starting with the same 2D layout.
+        await pg.set_viewport_size({'width': 1024, 'height': 820})
+        await calm(pg)
+        before = await camera()
+        if not await pg.locator('#viewMore').is_visible():
+            await pg.tap('#moreB')
+        await pg.tap('#viewMore')
+        await pg.tap('[data-canvas3d]')
+        selected = pg.locator('.space-card[aria-pressed=true]')
+        await selected.wait_for()
+
+        async def bounds():
+            r = await selected.bounding_box()
+            return r['x'] + r['width']/2, r['y'] + r['height']/2, r['width'], r['height']
+
+        async def view():
+            return await pg.locator('.space-world').evaluate("""e=>[
+                e.style.getPropertyValue('--orbit'), new DOMMatrix(getComputedStyle(e).transform).a]""")
+
+        x, y, w, h = await bounds()
+        angle, scale = await view()
+        await touch([((500, 390), (560, 420))])
+        px, py, pw, ph = await bounds()
+        check('dragging a card pans 3D by default', abs(px-x-60) < 3 and abs(py-y-30) < 3 and
+              abs(pw-w) < 3 and abs(ph-h) < 3 and await view() == [angle, scale])
+
+        await touch([((500, 390), (502, 393)), ((630, 390), (631, 388))], steps=2)
+        check('finger wobble and release over a card leave the view alone', await bounds() == (px,py,pw,ph))
+
+        # Uneven parallel motion stays a pan, even when the fingers spread later.
+        await touch([((350, 340), (358, 340), (390, 350), (384, 360)),
+                     ((510, 340), (510, 340), (553, 349), (615, 365))], steps=4)
+        mx, my, mw, mh = await bounds()
+        check('two fingers pan without orbiting', await view() == [angle, scale] and
+              abs(mx-px-69.5) < 3 and abs(my-py-22.5) < 3)
+
+        async def center(selector):
+            r = await pg.locator('.space-nav '+selector).bounding_box()
+            return r['x'] + r['width']/2, r['y'] + r['height']/2
+
+        nav = pg.locator('.space-nav')
+        initial = await nav.bounding_box()
+        rx, ry = await center('[data-resize]')
+        await touch([((rx,ry), (rx-48,ry+48))])
+        large = await nav.bounding_box()
+        check('touch resize grows inward without moving the map', abs(large['width']-initial['width']-48)<2 and
+              abs(large['x']-initial['x']+48)<2 and await bounds() == (mx,my,mw,mh) and await view() == [angle,scale])
+        gx, gy = await center('[data-grip]')
+        await touch([((gx, gy), (gx-760, gy+410))])
+        cx, cy = await center('[data-home]')
+        moved = await nav.bounding_box()
+        check('grip moves just the control', abs(moved['x']-large['x']+760)<2 and abs(moved['y']-large['y']-410)<2 and
+              moved['width']==large['width'] and
+              await bounds() == (mx,my,mw,mh) and await view() == [angle, scale])
+        await touch([((cx, cy), (cx+108, cy+52))])
+        ox, oy, ow, oh = await bounds()
+        tilted, k = await view()
+        check('dragging past the cube orbits around the selection and keeps the new angle',
+              tilted != angle and k == scale and abs(ox-mx) < 3 and abs(oy-my) < 3 and
+              ow < mw-10 and await center('[data-home]') == (cx,cy), (ox, oy, ow, tilted, k))
+
+        # Start with a pinch, then drift and twist. Only the moving midpoint and span count.
+        await touch([((360, 340), (340, 340), (430, 360)),
+                     ((520, 340), (540, 340), (622, 416))])
+        zx, zy, zw, zh = await bounds()
+        check('pinch locks out orbit and twist', (await view())[0] == tilted and
+              abs(zw-ow*1.25) < 3 and abs(zh-oh*1.25) < 3, (zw, zh))
+        check('zoom tracks the moving midpoint', abs(zx-(526+(ox-440)*1.25)) < 3 and
+              abs(zy-(388+(oy-340)*1.25)) < 3, (zx, zy))
+        await touch([((cx, cy), (cx+340, cy+230))])
+        check('the cube can turn behind the card and tilt down to the limit',
+              'rotateX(-80deg)' in (await view())[0] and not await selected.locator('strong').is_visible())
+        await touch([((cx, cy), (cx, cy-475))])
+        check('tilting up stops before cards flip upside down', 'rotateX(80deg)' in (await view())[0])
+        await pg.tap('.space-map [data-home]')
+        await frames(pg)
+        await pg.evaluate('Promise.all(document.querySelector(".space-world").getAnimations().map(a=>a.finished))')
+        check('the cube restores the upright front', await selected.locator('strong').is_visible() and
+              all(abs(a-b) < 3 for a, b in zip(await bounds(), (x,y,w,h))))
+        check('reset leaves the cube in reach', await center('[data-home]') == (cx,cy))
+        await touch([(await center('[data-grip]'), (1, 815))])
+        for width, height in [(1024,820), (390,844), (844,390)]:
+            await pg.set_viewport_size({'width': width, 'height': height})
+            await frames(pg)
+            check(f'cube stays within the map at {width}x{height}', await pg.evaluate("""() => {
+                const r = document.querySelector('.space-nav').getBoundingClientRect();
+                const s = document.querySelector('.space-stage').getBoundingClientRect();
+                return r.left >= s.left && r.bottom <= s.bottom && r.left < s.left+15 && r.bottom > s.bottom-15;
+            }"""))
+        await pg.set_viewport_size({'width': 1024, 'height': 820})
+        await calm(pg)
+        await pg.tap('.space-map [data-exit]')
+        check('3D gestures leave 2D Canvas and browser zoom alone', await camera() == before and await pg.evaluate('visualViewport.scale') == 1)
         check('no page errors', not errs, '; '.join(errs[:5]))
         await b.close()
     sys.exit(1 if fails else 0)

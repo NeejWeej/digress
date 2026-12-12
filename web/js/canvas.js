@@ -78,118 +78,10 @@ function visParentId(tid){if(tid==='doc')return null;if(tid==='main')return stat
 function cvState(){const u=state.conv.ui;u.cv=u.cv||{};u.cv.pos=u.cv.pos||{};u.cv.size=u.cv.size||{};u.cv.open=u.cv.open||[];u.cv.fold=u.cv.fold||[];return u.cv}
 function foldHidden(tid){if(tid!=='doc'&&tid!=='main'&&hiddenNow(tid))return true;let p=visParentId(tid);while(p){if(cvState().fold.includes(p))return true;p=visParentId(p)}return false}
 function descendants(tid){const out=[];const go=id=>kidsOf(id).forEach(k=>{out.push(k.id);go(k.id)});go(tid);return out}
-const cam3d={on:false,mode:'orbit',rx:16,ry:-24,tz:0,focus:0};
-let camRAF=0,glideT=0;
-function applyCamNow(){
-  const w=$('#world');
-  w.style.transform=cam3d.on
-    ?`translate3d(${cam.x}px,${cam.y}px,${cam3d.tz}px) scale(${cam.k}) rotateX(${cam3d.rx}deg) rotateY(${cam3d.ry}deg)`
-    :`translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+function applyCam(){
+  $('#world').style.transform=`translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
   if($('#dock').children.length)drawEdgesSoon();
 }
-function applyCam(glide){
-  const cv=$('#cv');
-  if(glide&&cv){cv.classList.add('cv3d-glide');clearTimeout(glideT);glideT=setTimeout(()=>cv.classList.remove('cv3d-glide'),260)}
-  if(!cam3d.on||glide){if(camRAF){cancelAnimationFrame(camRAF);camRAF=0}applyCamNow();return}
-  if(!camRAF)camRAF=requestAnimationFrame(()=>{camRAF=0;applyCamNow()});
-}
-function compute3dLayers(){
-  const layerOf=new Map(),meta=[{idx:0,tid:'main',label:'Main',mod:threadModel('main')}];
-  if(state.conv&&state.conv.doc)layerOf.set('doc',0);
-  layerOf.set('main',0);
-  const alts=Object.values(state.conv?state.conv.threads:{}).filter(t=>t.alt&&!hiddenNow(t.id)).sort((a,b)=>(a.created||0)-(b.created||0));
-  alts.forEach((t,i)=>{
-    const idx=i+1;layerOf.set(t.id,idx);
-    const lbl=(t.title||'Take').replace(/^(Earlier main\s*·\s*|↻\s*)/i,'');
-    meta.push({idx,tid:t.id,label:trunc(lbl,24),mod:threadModel(t.id),color:isDocMainAlt(t)?'var(--faint)':color(t)});
-  });
-  const resolve=(tid)=>{
-    if(layerOf.has(tid))return layerOf.get(tid);
-    const t=T(tid);if(!t||!t.parent){layerOf.set(tid,0);return 0}
-    const l=resolve(isDocBranch(t)?'doc':t.parent);layerOf.set(tid,l);return l;
-  };
-  for(const tid of Object.keys(state.conv?state.conv.threads:{}))resolve(tid);
-  return {layerOf,meta};
-}
-function active3dTarget(meta){
-  const S=cvState();
-  if(S.sel&&(S.sel==='doc'||T(S.sel)))return S.sel;
-  const m=meta&&meta[cam3d.focus];
-  if(m&&T(m.tid))return m.tid;
-  if(cvHere&&(cvHere==='doc'||T(cvHere)))return cvHere;
-  return 'main';
-}
-function activePathSet(meta){
-  const set=new Set();
-  if(!cam3d.on||!state.conv)return set;
-  let cur=active3dTarget(meta),n=0;
-  while(cur&&n++<200){set.add(cur);cur=visParentId(cur)}
-  return set;
-}
-function apply3dLayers(glide){
-  const cv=$('#cv'),bar=$('#cv3dBar'),btn=$('#z3d');
-  if(!cv||!bar||!btn)return;
-  const wasOn=cv.classList.contains('cv3d');
-  if(!cam3d.on&&!wasOn)return;
-  cv.classList.toggle('cv3d',cam3d.on);
-  btn.classList.toggle('on',cam3d.on);
-  if(!cam3d.on){
-    if(camRAF){cancelAnimationFrame(camRAF);camRAF=0}
-    bar.style.display='none';bar.innerHTML='';
-    for(const el of cvNodes.values()){el.style.removeProperty('--z');el.style.removeProperty('--dx');el.style.removeProperty('--dy');el.removeAttribute('data-zdepth');el.classList.remove('in-path')}
-    drawEdges();
-    applyCam(glide);return;
-  }
-  const {layerOf,meta}=compute3dLayers();
-  const n=meta.length;
-  if(cam3d.focus>=n)cam3d.focus=0;
-  const pathSet=activePathSet(meta);
-  // In 3D mode, stack alt takes directly behind the card they're an alternative to (same X, stepped in Z),
-  // while side questions stay to the right (+X) on their parent's Z-plane.
-  const shiftOf=new Map();
-  const getShift=(tid)=>{
-    if(shiftOf.has(tid))return shiftOf.get(tid);
-    const el=cvNodes.get(tid),t=tid==='doc'?null:T(tid);
-    if(!el||!t||el.classList.contains('docked')){shiftOf.set(tid,[0,0]);return [0,0]}
-    if(t.alt){
-      const refId=isDocMainAlt(t)?'main':t.parent;
-      const ref=cvNodes.get(refId);
-      if(ref&&!ref.classList.contains('docked')){
-        const [rx,ry]=getShift(refId);
-        const s=[ref.offsetLeft+rx-el.offsetLeft,ref.offsetTop+ry-el.offsetTop];
-        shiftOf.set(tid,s);return s;
-      }
-    }
-    const pid=visParentId(tid);
-    const s=pid?getShift(pid):[0,0];
-    shiftOf.set(tid,s);return s;
-  };
-  for(const [tid,el] of cvNodes){
-    if(el.classList.contains('docked')){el.style.removeProperty('--z');el.style.removeProperty('--dx');el.style.removeProperty('--dy');el.removeAttribute('data-zdepth');el.classList.remove('in-path');continue}
-    const l=layerOf.get(tid)||0;
-    const dist=tid==='doc'?0:(l-cam3d.focus+n)%n;
-    const [dx,dy]=getShift(tid);
-    el.style.setProperty('--dx',`${dx}px`);
-    el.style.setProperty('--dy',`${dy}px`);
-    el.style.setProperty('--z',`${-dist*200}px`);
-    el.dataset.zdepth=String(dist);
-    el.classList.toggle('in-path',pathSet.has(tid));
-  }
-  bar.style.display='flex';
-  bar.innerHTML=`<span class="cv3d-seg" role="group" aria-label="Drag mode">`+
-    `<button type="button" class="cv3d-m${cam3d.mode==='orbit'?' on':''}" data-zmode="orbit" title="Drag empty space to orbit in 3D (Shift-drag or 2 fingers to pan)">Orbit</button>`+
-    `<button type="button" class="cv3d-m${cam3d.mode==='pan'?' on':''}" data-zmode="pan" title="Drag empty space to pan X/Y (Shift-drag to orbit)">Pan</button></span>`+
-    meta.map(m=>`<button type="button" class="cv3d-l${m.idx===cam3d.focus?' on':''}" data-zlayer="${m.idx}" title="Bring this timeline plane to the front"><span class="cv3d-d" style="background:${m.color||'var(--accent)'}"></span><span>${esc(m.label)}</span>${m.mod?`<small>${esc(m.mod)}</small>`:''}</button>`).join('')+
-    `<button type="button" class="cv3d-lock" id="z3dLock" title="Return to 2D Canvas focused on the highlighted path">Lock in 2D</button>`+
-    `<button type="button" class="cv3d-rst" id="z3dRst" title="Reset 3D angle and depth">Reset</button>`;
-  bar.querySelectorAll('[data-zmode]').forEach(b=>{b.onclick=(e)=>{e.stopPropagation();cam3d.mode=b.dataset.zmode;apply3dLayers()}});
-  bar.querySelectorAll('[data-zlayer]').forEach(b=>{b.onclick=(e)=>{e.stopPropagation();cam3d.focus=+b.dataset.zlayer;const m=meta[cam3d.focus];if(m&&T(m.tid))cvState().sel=m.tid;apply3dLayers(true)}});
-  const lock=$('#z3dLock');if(lock)lock.onclick=(e)=>{e.stopPropagation();const target=active3dTarget(meta);cam3d.on=false;apply3dLayers(true);requestAnimationFrame(()=>focusCard(target))};
-  const rst=$('#z3dRst');if(rst)rst.onclick=(e)=>{e.stopPropagation();cam3d.rx=16;cam3d.ry=-24;cam3d.tz=0;applyCam(true)};
-  drawEdges();
-  applyCam(glide);
-}
-function toggle3d(){cam3d.on=!cam3d.on;if(cam3d.on){cam3d.rx=16;cam3d.ry=-24;cam3d.tz=0}apply3dLayers(true)}
 function canvasMsgEl(m){
   const key=msgKey(m);
   if(!m.pending){const hit=cvMsgCache.get(m.id);if(hit&&hit.key===key)return hit.el}
@@ -412,7 +304,6 @@ function renderCanvas(){
   placeDocked();
   for(const tid of rebuilt){const k=keep[tid],n=nodes[tid];if(!k||!n)continue;const f=n.querySelector('.cfull');if(f)f.scrollTop=k.st;if(k.focus){const i=n.querySelector('.cask textarea');i&&i.focus()}}
   applyStack();
-  apply3dLayers();
   drawEdges();
   if(!camFitted){fitCanvas();camFitted=true}else applyCam();
   markHere();placeDocPane();invalidate('badges');
@@ -424,70 +315,29 @@ function boxW(el,wr){
   if(el.classList.contains('docked')){const r=el.getBoundingClientRect();return {offsetLeft:(r.left-wr.left)/cam.k,offsetTop:(r.top-wr.top)/cam.k,offsetWidth:r.width/cam.k,offsetHeight:r.height/cam.k}}
   return {offsetLeft:el.offsetLeft,offsetTop:el.offsetTop,offsetWidth:el.offsetWidth,offsetHeight:el.offsetHeight};
 }
-function localAnchorY(pEl,a){
-  let y=a.offsetHeight/2,n=a;
-  while(n&&n!==pEl){y+=n.offsetTop;if(n.classList&&n.classList.contains('cfull'))y-=n.scrollTop;n=n.offsetParent}
-  return pEl.offsetTop+y;
-}
 function drawEdges(){
   const world=$('#world'),edges=$('#edges');if(!state.conv||state.conv.ui.view!=='canvas'){return}
-  world.querySelectorAll('.edge-plane,.edge3d-wrap').forEach(n=>n.remove());
-  const wr=world.getBoundingClientRect();
-  const zOf=(el)=>cam3d.on?parseFloat(el.style.getPropertyValue('--z'))||0:0;
-  const dxOf=(el)=>cam3d.on?parseFloat(el.style.getPropertyValue('--dx'))||0:0;
-  const dyOf=(el)=>cam3d.on?parseFloat(el.style.getPropertyValue('--dy'))||0:0;
-  const pathSet=cam3d.on?activePathSet():new Set();
-  let paths='';
-  const planes=new Map(),rods=[];
+  const wr=world.getBoundingClientRect();let paths='';
   for(const t of Object.values(state.conv.threads)){
     const pid=visParentId(t.id);if(!pid)continue;
     const cEl=cvNodes.get(t.id),pEl=cvNodes.get(pid);if(!cEl||!pEl||!cEl.isConnected||!pEl.isConnected)continue;
-    const p0=boxW(pEl,wr),c0=boxW(cEl,wr);
-    const p={offsetLeft:p0.offsetLeft+dxOf(pEl),offsetTop:p0.offsetTop+dyOf(pEl),offsetWidth:p0.offsetWidth,offsetHeight:p0.offsetHeight};
-    const c={offsetLeft:c0.offsetLeft+dxOf(cEl),offsetTop:c0.offsetTop+dyOf(cEl),offsetWidth:c0.offsetWidth,offsetHeight:c0.offsetHeight};
+    const p=boxW(pEl,wr),c=boxW(cEl,wr);
     const isMainAlt=isDocMainAlt(t),isAlt=!!t.alt;
-    const onPath=cam3d.on&&pathSet.has(t.id)&&pathSet.has(pid);
     const a=pid==='doc'?(t.id==='main'||isMainAlt?null:pEl.querySelector(`[data-cdocrow="${qid(t.id)}"]`)):(pEl.querySelector(`.cfull sup.fn[data-tid="${qid(t.id)}"]`)||pEl.querySelector(`.cfull .bchip[data-tid="${qid(t.id)}"]`)||pEl.querySelector(`[data-cmid="${qid(t.anchorMsg)}"]`)||pEl.querySelector(`.cfull .msg[data-mid="${qid(t.anchorMsg)}"]`));
     let ay;
-    if(a){ay=cam3d.on?localAnchorY(pEl,a)+dyOf(pEl):((a.getClientRects()[0]||a.getBoundingClientRect()).top+(a.getClientRects()[0]||a.getBoundingClientRect()).height/2-wr.top)/cam.k}
+    if(a){const r=a.getClientRects()[0]||a.getBoundingClientRect();ay=(r.top+r.height/2-wr.top)/cam.k}
     else ay=p.offsetTop+p.offsetHeight/2;
     const top=p.offsetTop+30,bot=p.offsetTop+p.offsetHeight-12;const off=ay<top||ay>bot;ay=Math.min(Math.max(ay,top),bot);
-    const z1=zOf(pEl),z2=zOf(cEl);
-    const sameCol=cam3d.on&&Math.abs(z2-z1)>1&&Math.abs(c.offsetLeft-p.offsetLeft)<40;
-    const right=sameCol?false:(c.offsetLeft>=p.offsetLeft+p.offsetWidth/2);
-    const ax=sameCol?p.offsetLeft+p.offsetWidth/2:(right?p.offsetLeft+p.offsetWidth:p.offsetLeft);
-    const bx=sameCol?c.offsetLeft+c.offsetWidth/2:(right?c.offsetLeft:c.offsetLeft+c.offsetWidth),by=c.offsetTop+18;
-    const col=onPath?'var(--accent)':(t.id==='main'||isMainAlt?'var(--faint)':color(t));
-    const op=onPath?1:(t.resolved?0.45:(off?0.55:(isAlt?0.78:0.95)));
-    if(cam3d.on&&Math.abs(z2-z1)>1){
-      const dx=bx-ax,dy=by-ay,dz=z2-z1,len=Math.hypot(dx,dy,dz);
-      if(len>1){
-        const yaw=Math.atan2(-dz,dx),pitch=Math.atan2(dy,Math.hypot(dx,dz));
-        rods.push(`<div class="edge3d${isAlt?' dashed':''}${onPath?' in-path':''}" style="--ec:${col};opacity:${op};width:${len.toFixed(1)}px;transform:translate3d(${ax.toFixed(1)}px,${ay.toFixed(1)}px,${z1.toFixed(1)}px) rotateY(${yaw.toFixed(4)}rad) rotateZ(${pitch.toFixed(4)}rad)"></div>`);
-      }
-      continue;
-    }
+    const right=c.offsetLeft>=p.offsetLeft+p.offsetWidth/2;
+    const ax=right?p.offsetLeft+p.offsetWidth:p.offsetLeft;
+    const bx=right?c.offsetLeft:c.offsetLeft+c.offsetWidth,by=c.offsetTop+18;
+    const col=t.id==='main'||isMainAlt?'var(--faint)':color(t);
+    const op=t.resolved?0.45:(off?0.55:(isAlt?0.78:0.95));
     const dx=Math.max(30,Math.abs(bx-ax)/2)*(right?1:-1);
     const dash=off?' stroke-dasharray="5 4"':(isAlt?' stroke-dasharray="6 4"':'');
-    const sw=onPath?'2.8':(isAlt?'1.55':'1.8');
-    const pcls=onPath?' class="edge-path"':'';
-    const seg=`<path${pcls} d="M${ax} ${ay} C${ax+dx} ${ay},${bx-dx} ${by},${bx} ${by}" fill="none" stroke="${col}" stroke-width="${sw}" opacity="${op}"${onPath?' stroke-dasharray="10 6"':dash}/><circle cx="${ax}" cy="${ay}" r="${onPath?'4.2':(isAlt?'3':'3.5')}" fill="${col}" opacity="${op}"/>`;
-    if(cam3d.on&&z1!==0){planes.set(z1,(planes.get(z1)||'')+seg)}
-    else paths+=seg;
+    paths+=`<path d="M${ax} ${ay} C${ax+dx} ${ay},${bx-dx} ${by},${bx} ${by}" fill="none" stroke="${col}" stroke-width="${isAlt?'1.55':'1.8'}" opacity="${op}"${dash}/><circle cx="${ax}" cy="${ay}" r="${isAlt?'3':'3.5'}" fill="${col}" opacity="${op}"/>`;
   }
   edges.innerHTML=paths;
-  if(cam3d.on){
-    for(const [z,pHtml] of planes){
-      const s=document.createElementNS('http://www.w3.org/2000/svg','svg');
-      s.setAttribute('class','edge-plane');s.setAttribute('width','1');s.setAttribute('height','1');
-      s.style.transform=`translateZ(${z}px)`;s.innerHTML=pHtml;
-      world.insertBefore(s,edges.nextSibling);
-    }
-    if(rods.length){
-      const w=document.createElement('div');w.className='edge3d-wrap';w.innerHTML=rods.join('');
-      world.insertBefore(w,edges.nextSibling);
-    }
-  }
 }
 function fitCanvas(){
   const nodes=[...document.querySelectorAll('#world .cnode')];if(!nodes.length)return;
@@ -696,7 +546,6 @@ function setCardZoom(tid,z){
 /* stacking: the card you last touched sits on top, and the order is remembered */
 function raiseCard(tid){
   const S=cvState();S.z=(S.z||[]).filter(x=>x!==tid&&(x==='doc'||state.conv.threads[x]));S.z.push(tid);S.sel=tid;applyStack();
-  if(cam3d.on)apply3dLayers();
 }
 function applyStack(){
   const S=cvState(),z=S.z||[];
@@ -769,7 +618,7 @@ function canvasAction(act,tid,btn){
   const startPinch=()=>{
     if(cd){for(const s of Object.values(cd.start)){s.el.style.left=s.x+'px';s.el.style.top=s.y+'px'}cd.n.classList.remove('lift');showSnapPreview(null);cd=null;drawEdgesSoon()}
     pan=null;dd=null;cv.classList.remove('drag');
-    const g=two();pinch={...g,k:cam.k,x:cam.x,y:cam.y,tz:cam3d.tz};
+    const g=two();pinch={...g,k:cam.k,x:cam.x,y:cam.y};
   };
   // a canvas drag (pan, move or resize a card) owns its press: no text is selected anywhere while it lasts, not even
   // in the docked document or a card it passes over, and checkSelection opens no branch popup from it (state.cvTook)
@@ -802,14 +651,9 @@ function canvasAction(act,tid,btn){
       const start={};move.forEach(id=>{const el=$('#cv').querySelector(`.cnode[data-ctid="${id}"]`);if(el)start[id]={el,x:el.offsetLeft,y:el.offsetTop}});
       cvTake();cd={sx:e.clientX,sy:e.clientY,start,moved:false,n,tid,snap:!e.shiftKey,zone:null};(()=>{try{h.setPointerCapture(e.pointerId)}catch(_){}})();e.preventDefault();return;
     }
-    if(e.target.closest('.cnode,.cvtools,.cv3d-bar'))return;
+    if(e.target.closest('.cnode,.cvtools'))return;
     {const S=cvState();if(S.sel){S.sel=null;applyStack()}}
     cvTake();e.preventDefault();
-    if(cam3d.on){
-      const swap=e.shiftKey||e.button===2;
-      const doOrbit=(cam3d.mode==='orbit')!==swap;
-      if(doOrbit){pan={orbit:true,x:e.clientX,y:e.clientY,rx:cam3d.rx,ry:cam3d.ry};cv.classList.add('drag');(()=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}})();return}
-    }
     pan={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y};cv.classList.add('drag');(()=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}})();
   });
   cv.addEventListener('pointermove',e=>{
@@ -817,12 +661,6 @@ function canvasAction(act,tid,btn){
     if(pinch){
       if(pts.size<2)return;
       const g=two();
-      if(cam3d.on){
-        // 2-finger gesture in 3D: pan X/Y with midpoint + fly along Z with pinch spread
-        cam.x=pinch.x+(g.mx-pinch.mx);cam.y=pinch.y+(g.my-pinch.my);
-        cam3d.tz=Math.max(-1200,Math.min(900,(pinch.tz||0)+(g.d-pinch.d)*3.2));
-        applyCam();return;
-      }
       const k=Math.min(2.5,Math.max(0.15,pinch.k*g.d/pinch.d));
       // keep the world point that was under the starting midpoint under the current midpoint
       cam.x=g.mx-(pinch.mx-pinch.x)*(k/pinch.k);cam.y=g.my-(pinch.my-pinch.y)*(k/pinch.k);cam.k=k;applyCam();return;
@@ -866,11 +704,6 @@ function canvasAction(act,tid,btn){
       drawEdgesSoon();return;
     }
     if(!pan)return;
-    if(pan.orbit){
-      cam3d.ry=pan.ry+(e.clientX-pan.x)*0.32;
-      cam3d.rx=Math.max(-75,Math.min(75,pan.rx-(e.clientY-pan.y)*0.32));
-      applyCam();return;
-    }
     cam.x=pan.cx+e.clientX-pan.x;cam.y=pan.cy+e.clientY-pan.y;applyCam();
   });
   const end=e=>{
@@ -908,20 +741,14 @@ function canvasAction(act,tid,btn){
     pan=null;cv.classList.remove('drag');
   };
   cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
-  cv.addEventListener('contextmenu',e=>{if(cam3d.on&&!e.target.closest('.cnode,.cvtools,.cv3d-bar'))e.preventDefault()});
   cv.addEventListener('dblclick',e=>{const hz=e.target.closest('.cnode .rzh');if(hz){const n=hz.closest('.cnode');delete cvState().size[sizeKey(n.dataset.ctid,n.classList.contains('exp'))];renderCanvas();save();return}
     const h=e.target.closest('.cnode .ch');if(h&&!e.target.closest('button,[data-resolve]')){const id=h.closest('.cnode').dataset.ctid;if(id==='doc')openDocPane();else openFromCanvas(id);return}
-    if(cam3d.on&&!e.target.closest('.cnode,.cvtools,.cv3d-bar')){cam3d.rx=16;cam3d.ry=-24;cam3d.tz=0;applyCam(true)}});
+  });
   cv.addEventListener('wheel',e=>{
     const zc=e.altKey&&e.target.closest('.cnode');
     if(zc){e.preventDefault();if(cvState().sel!==zc.dataset.ctid)raiseCard(zc.dataset.ctid);setCardZoom(zc.dataset.ctid,cardZoom(zc.dataset.ctid)*Math.exp(-e.deltaY*0.002));return}
     if(e.target.closest('.cq,.cfull,.cdocpane')&&!e.ctrlKey)return;   // scroll the card's content (or the docked document), not the canvas
     e.preventDefault();const r=cv.getBoundingClientRect();
-    if(cam3d.on&&!e.ctrlKey){
-      cam3d.tz=Math.max(-1200,Math.min(900,cam3d.tz-e.deltaY*1.4));
-      if(Math.abs(e.deltaX)>1)cam.x-=e.deltaX;
-      applyCam();return;
-    }
     if(e.ctrlKey||Math.abs(e.deltaY)>=Math.abs(e.deltaX))zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-r.left,e.clientY-r.top);
     else{cam.x-=e.deltaX;applyCam()}
   },{passive:false});
@@ -933,7 +760,6 @@ function canvasAction(act,tid,btn){
   $('#zHere').onclick=()=>{const n=cvHere&&$('#cv').querySelector(`.cnode[data-ctid="${cvHere}"]`);if(n){panToCard(n);n.classList.remove('flash');void n.offsetWidth;n.classList.add('flash')}};
   $('#zIn').onclick=()=>zoomAt(1.2);$('#zOut').onclick=()=>zoomAt(1/1.2);$('#zFit').onclick=fitCanvas;
   $('#zTidy').onclick=()=>{cvState().pos={};renderCanvas();fitCanvas();save()};
-  $('#z3d').onclick=toggle3d;
   $('#zViews').onclick=(e)=>{e.stopPropagation();$('#cvViews').classList.contains('open')?closeViews():openViews()};
 })();
 /* ---------- canvas views ----------
@@ -1126,11 +952,88 @@ function openFromCanvas(tid,mid){
   openThread(tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);invalidate('panes');
   if(mid)revealMsg(tid,mid);
 }
-function setView(v){
+// A jump has a destination, independent of the pane marked "You were here".
+// Draw outside #world so the outline and label stay legible even at 15%.
+let dismissDestination=null;
+function markDestination(id,label){
+  const card=cvNodes.get(id),cv=$('#cv');
+  if(!card?.isConnected)return;
+  card.classList.remove('flash');
+  const ring=document.createElement('div'),tag=document.createElement('span');
+  ring.className='cv-destination';
+  tag.textContent=label;
+  ring.append(tag);cv.append(ring);
+  const place=()=>{
+    if(!card.isConnected||!card.classList.contains('picked'))return clear();
+    const box=cv.getBoundingClientRect(),r=card.getBoundingClientRect();
+    const x=r.left-box.left,y=r.top-box.top;
+    ring.style.transform=`translate(${x}px,${y}px)`;
+    ring.style.width=r.width+'px';ring.style.height=r.height+'px';
+    // Keep the tag inside a full-screen dock, and off the existing origin tag.
+    const origin=card.classList.contains('here')&&$('#cvHereTag');
+    const gap=10+(origin?origin.offsetHeight*cam.k:0);
+    ring.classList.toggle('inside',y<gap+30);
+    tag.style.bottom=y<gap+30?'':`calc(100% + ${gap}px)`;
+  };
+  const change=new MutationObserver(place),size=new ResizeObserver(place);
+  const fade=ring.animate([{opacity:1,offset:.85},{opacity:0}],3200);
+  function clear(){
+    change.disconnect();size.disconnect();
+    fade.onfinish=fade.oncancel=null;fade.cancel();
+    ring.remove();dismissDestination=null;
+  }
+  dismissDestination=clear;
+  fade.onfinish=fade.oncancel=clear;
+  change.observe(card.parentNode,{childList:true,attributes:true,attributeFilter:['style']});
+  change.observe(card,{attributes:true,attributeFilter:['style','class']});
+  size.observe(card);size.observe(cv);
+  place();
+}
+// A session owns the pending import too. Leaving this view or conversation
+// invalidates it before any late module response can mount a stale map.
+let explorer=null;
+function closeExplorer(){
+  dismissDestination?.();
+  if(!explorer)return false;
+  explorer.abort();explorer=null;
+  return true;
+}
+async function openExplorer(){
+  if(!state.conv||explorer)return;
+  dismissDestination?.();
+  explorer=new AbortController();
+  const {signal}=explorer;
+  const conv=state.conv;
+  const start=conv.ui.view==='canvas'?conv.ui.cv?.sel||cvHere:focusedPane();
+  try{
+    const {explore}=await import('./canvas3d.js');
+    if(signal.aborted)return;
+    explore({conv,start,kidsOf,threadModel,signal,close:closeExplorer,jump(id,label){
+      closeExplorer();
+      if(conv!==state.conv||(id==='doc'?!conv.doc:!T(id)||hiddenNow(id)))return;
+      if(conv.ui.view!=='canvas')setView('canvas',{skipArrival:true});
+      // A full-screen dock would hide the destination. Keep a document to
+      // the side where it fits, just like following a marker from the PDF.
+      const dock=cvState().dock;
+      if(!dock[id])for(const [tid,r] of Object.entries(dock)){
+        if(r.w<.99||r.h<.99)continue;
+        if(tid==='doc'&&cvRect().width>=540)dockCard(tid,REGIONS.left);
+        else restoreCard(tid);
+      }
+      focusCard(id);raiseCard(id);
+      markDestination(id,label);
+    }});
+  }catch(err){
+    if(signal.aborted)return;
+    closeExplorer();console.error(err);toast('Could not open 3D Canvas.');
+  }
+}
+function setView(v,{skipArrival=false}={}){
+  closeExplorer();
   if(v!=='canvas')clearHere();
   // the panes are hidden while the canvas shows, and Safari forgets a hidden element's scroll: note each pane's, to put back
   if(v==='canvas'&&state.conv.ui.view!=='canvas')for(const [tid,el] of paneEls){if(tid==='doc')continue;const pb=el.querySelector(':scope>.pb');if(pb)el.__viewTop=pb.scrollTop}   // (the document keeps its own spot: noteDocSpot)
-  if(v==='canvas'){const from=state.conv.ui.view!=='canvas'?focusedPane():null;state.conv.ui.view='canvas';$('#stage').classList.add('canvas');hidePop();renderCanvas();if(from)requestAnimationFrame(()=>cvArrive(from))}
+  if(v==='canvas'){const from=!skipArrival&&state.conv.ui.view!=='canvas'?focusedPane():null;state.conv.ui.view='canvas';$('#stage').classList.add('canvas');hidePop();renderCanvas();if(from)requestAnimationFrame(()=>cvArrive(from))}
   else{
     const was=state.conv.ui.view;state.conv.ui.view='panes';$('#stage').classList.remove('canvas');
     if(v!==state.conv.ui.layout){state.conv.ui.layout=v;state.conv.ui.sizes={}}
@@ -1180,7 +1083,7 @@ $('#resetOrder').addEventListener('click',()=>{state.conv.ui.open=branchOrder();
     renderCanvas, drawEdgesSoon, fitCanvas, focusCard,
     get lastPane() { return lastPane; }, set lastPane(v) { lastPane = v; },
     clearHere, curPane, markCur, keyClose, contentScale, REGIONS, placeDocked, dockCard,
-    restoreCard, canvasRevealSource, canvasAction, syncViewsUI, closeViews, setView,
+    openExplorer, closeExplorer, restoreCard, canvasRevealSource, canvasAction, syncViewsUI, closeViews, setView,
     get tabReady() { return tabReady; }, set tabReady(v) { tabReady = v; },
     get camFitted() { return camFitted; }, set camFitted(v) { camFitted = v; },
     tabName, syncViewSeg, autosizeCask,

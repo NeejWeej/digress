@@ -774,6 +774,7 @@ async function deleteConv(id){
   if(conv&&conv.id===id)await openNextAfter(id);else renderConvList();
 }
 function setConv(c,o={}){
+  CANVAS_MOD.closeExplorer();
   const prev=conv;
   if(prev&&prev!==c){flushPaneSpots();flushDocSpot();flushWikiSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
   clearHere();closeCitePop();   // "You were here" belongs to this conversation's canvas visit
@@ -1527,6 +1528,7 @@ const installedApp=()=>matchMedia('(display-mode: standalone), (display-mode: fu
    one, right after, closes the app. It works by keeping one extra history entry (BACK_GUARD) on top. */
 const BACK_GUARD={digressBack:1},BACK_AGAIN_MS=2500;
 function closeTopmost(){
+  if(CANVAS_MOD.closeExplorer())return true;
   const tree=document.querySelector('dialog.tree-overview[open]');if(tree){tree.close();return true}
   const lb=document.querySelector('.lightbox');if(lb){lb.click();return true}
   const fo=document.querySelector('.dg-over,.wg-over');if(fo&&fo.__close){fo.__close();return true}
@@ -1697,7 +1699,10 @@ floatRow.innerHTML=`${ic('pin')}<span>Floating widgets</span><span class="ck">${
 const zenRow=document.createElement('button');zenRow.className='thzen';zenRow.dataset.zen='';zenRow.setAttribute('role','menuitemcheckbox');zenRow.setAttribute('aria-checked','false');
 zenRow.title='Hide everything but the panes, for reading. ⌘. / Ctrl+. or the tab at the top leaves it';
 zenRow.innerHTML=`${ic('zen')}<span>Zen</span><kbd class="thkey">${keyLabel(IS_IPAD?'Ctrl+.':'Mod+.')}</kbd><span class="ck">${ic('check')}</span>`;
-viewMenu.append(fitRow,expandRow,wireRow,floatRow,zenRow);
+const spaceRow=document.createElement('button');spaceRow.className='thexp';spaceRow.dataset.canvas3d='';spaceRow.setAttribute('role','menuitem');
+spaceRow.title='Explore branches and versions in 3D. Escape returns to this view.';
+spaceRow.innerHTML=`${ic('cube')}<span>3D Canvas</span>`;
+viewMenu.append(fitRow,expandRow,spaceRow,wireRow,floatRow,zenRow);
 function expandAll(){
   if(!conv)return;const ui=conv.ui,was=ui.collapsed.slice();if(!was.length)return;
   ui.collapsed=[];delete ui.focusPrev;layout();save();
@@ -1721,6 +1726,7 @@ viewMenu.addEventListener('click',e=>{e.stopPropagation();
   if(e.target.closest('button[data-wires]'))return setWires(settings.wires===false,true);
   if(e.target.closest('button[data-floatwg]')){const on=!floatVisible();setFloatVisible(on,on);floatRow.setAttribute('aria-checked',on?'true':'false');return}
   const done=(fn)=>{closeViewMenu();if(moreMenu.classList.contains('open'))closeMore();fn()};
+  if(e.target.closest('button[data-canvas3d]'))return done(()=>{(viewMore.offsetWidth?viewMore:moreB).focus({preventScroll:true});CANVAS_MOD.openExplorer()});
   if(e.target.closest('button[data-fitscreen]'))return done(fitScreen);
   const x=e.target.closest('button[data-expandall]');if(x&&!x.disabled)return done(expandAll);
   if(e.target.closest('button[data-zen]'))return done(()=>setZen(!zen));
