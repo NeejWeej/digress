@@ -73,7 +73,8 @@ async def main():
             await pg.reload(); await booted(pg)   # now the page and its libraries go through the worker, which keeps them
             check('the page is controlled by it', await pg.evaluate('!!navigator.serviceWorker.controller'))
             check('online: the Review button shows the 2 due cards', '2 due' in await pg.locator('#reviewBtn').text_content())
-            await pg.wait_for_function(CACHED, arg=asset, polling=100)
+            check('page, scripts and card image are cached before going offline',
+                  await poll(lambda: pg.evaluate(CACHED, asset), timeout=30))
             # a widget's sandboxed frame loads too (a navigation through the worker): it must not replace the page's copy
             wconv = {'id': 'cW', 'title': 'Widget', 'created': 1, 'updated': 2, 'nextColor': 0, 'threads': {'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1}},
                      'order': {'main': ['u1', 'a1']}, 'msgs': {'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},

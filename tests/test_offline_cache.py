@@ -9,7 +9,7 @@ Tests against the real server and real service worker (web/sw.js):
 Asserts and exits non-zero."""
 import asyncio, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from playwright.async_api import async_playwright
-from common import OUT, launch_args, BOOT_WATCH, booted, soon, frames, poll, quiet
+from common import launch_args, BOOT_WATCH, booted, soon, saved, poll, quiet
 from test_server import CDN, FAKES, SERVER, free_port, req
 
 fails = []
@@ -124,8 +124,11 @@ async def main():
             await quiet(pg); await pg.reload(); await booted(pg)
             await pg.wait_for_function("!!navigator.serviceWorker.controller")
             await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c1'")
-            await soon(pg, "() => document.querySelector('.docpane') !== null")
-            await soon(pg, f"async () => {{ const {{ openLocalCache }} = await import('/js/localcache.js'); return await openLocalCache().hasFile('{pdf_id}'); }}")
+            await pg.wait_for_selector('.docpane')
+            # wait_for_function can accept the Promise itself even when it resolves to false.
+            cache = await pg.evaluate_handle("async () => (await import('/js/localcache.js')).openLocalCache()")
+            check('PDF is in the capped cache before going offline',
+                  await poll(lambda: cache.evaluate('(c, id) => c.hasFile(id)', pdf_id), timeout=10))
             # Warm MiniSearch script in SW cache while online so offline search works in WebKit without network
             await pg.evaluate("fetch('/lib/minisearch@7.1.0/dist/umd/index.js').catch(()=>{})")
 
@@ -174,8 +177,13 @@ async def main():
             # 4. Phase 2: Edit c1 offline, reload STILL offline, then reconnect with a concurrent server edit (409 -> ThreadOps.merge)
             t = pg.locator('#cTitle')
             await t.click(); await pg.keyboard.press('ControlOrMeta+a'); await pg.keyboard.type('Edited on subway'); await pg.keyboard.press('Enter')
+            await saved(pg, timeout=10000)
+            dirty = await pg.evaluate("""async () => {
+              const { openLocalCache } = await import('/js/localcache.js');
+              return (await openLocalCache().listDirty()).map(d => [d.id, d.local.title]);
+            }""")
             check('offline edit saves to IndexedDB dirty outbox',
-                  await soon(pg, "async () => { const { openLocalCache } = await import('/js/localcache.js'); const d = await openLocalCache().listDirty(); return d.length === 1 && d[0].local.title === 'Edited on subway'; }"))
+                  dirty == [['c1', 'Edited on subway']], dirty)
 
             # Reload while STILL offline: edit must persist!
             await quiet(pg); await pg.reload(); await booted(pg)
@@ -201,8 +209,13 @@ async def main():
             check('reconnect 3-way merges offline rename with concurrent server branch',
                   merged.get('title') == 'Edited on subway' and 'b_remote' in merged.get('threads', {}) and 'a_rem' in merged.get('msgs', {}),
                   {'title': merged.get('title'), 'threads': list(merged.get('threads', {}).keys())})
-            check('dirty outbox is empty after merge (base snapshot dropped)',
-                  await soon(pg, "async () => { const { openLocalCache } = await import('/js/localcache.js'); return (await openLocalCache().listDirty()).length === 0; }"))
+            cache = await pg.evaluate_handle("async () => (await import('/js/localcache.js')).openLocalCache()")
+            check('dirty outbox is empty and merged conversation is cached',
+                  await poll(lambda: cache.evaluate("""async c => {
+                    if ((await c.listDirty()).length) return false;
+                    const merged = await c.getConv('c1');
+                    return merged?.title === 'Edited on subway' && !!merged.threads.b_remote && !!merged.msgs.a_rem;
+                  }"""), timeout=10))
             check('no page errors', not errs, '; '.join(errs[:3]))
             await b.close()
     finally:
