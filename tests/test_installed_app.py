@@ -1,4 +1,5 @@
-"""Digress as an installed app (Install app on Android).
+"""Digress as an installed app.
+  - The iPad Home Screen app gives WebKit a fixed status bar colour without covering the Zen tab.
   - The server serves the manifest (standalone, its icons) and the icons, with the right types and sizes.
   - The status bar color (theme-color) is the top bar's, and follows the theme.
   - Installed, Android's back closes what's open on top (a menu, search, the sidebar on a phone), never a pane;
@@ -52,7 +53,7 @@ def server_part():
         finally:
             proc.terminate()
 
-async def open_app(b, installed, w=1300, h=800):
+async def open_app(b, installed, w=1300, h=800, ipad=False):
     pg = await b.new_page(viewport={'width': w, 'height': h}); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     async def route(r):
@@ -63,6 +64,9 @@ async def open_app(b, installed, w=1300, h=800):
         await r.continue_()
     await pg.route('**/*', route); await pg.add_init_script(FAKE)
     if installed: await pg.add_init_script(INSTALLED)
+    if ipad:
+        await pg.add_init_script("""Object.defineProperty(navigator,'platform',{value:'MacIntel'});
+            Object.defineProperty(navigator,'maxTouchPoints',{value:5});""")
     await goto_app(pg); await booted(pg); await frames(pg)
     return pg, errs
 
@@ -89,8 +93,30 @@ async def main():
         check('…and Zen doesn’t go full screen', await pg.evaluate("document.documentElement.closest('#x')===null && !document.fullscreenElement") and await pg.evaluate("document.querySelector('#app').classList.contains('zen')"))
         await pg.close()
 
+        # Playwright has no native status bar. Check the edge WebKit samples and the actual hit target.
+        pg, errs = await open_app(b, False, 834, 1174, ipad=True)
+        check('an iPad browser tab has no status edge', not await pg.locator('.ipad-status-edge').count())
+        await pg.close()
+        pg, errs = await open_app(b, True, 834, 1174, ipad=True)
+        edge = pg.locator('.ipad-status-edge')
+        check('iPad Home Screen: fixed edge spans the top in the header colour', await edge.evaluate("""el => {
+          const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+          return s.position==='fixed' && r.top===0 && r.left===0 && r.right===innerWidth && r.height>10
+            && s.backgroundColor===getComputedStyle(document.querySelector('.top')).backgroundColor
+            && s.backgroundClip==='text' && !el.textContent;
+        }"""))
+        await pg.keyboard.press('Control+.')
+        await pg.set_viewport_size({'width': 1194, 'height': 814})
+        await pg.wait_for_function("document.elementFromPoint(innerWidth/2,4)?.id==='zenX'")
+        check('Zen after rotation: the edge still spans the screen', (await edge.bounding_box())['width'] == 1194)
+        await pg.mouse.click(597, 4)
+        check('the top of the Zen tab still leaves Zen', await pg.locator('.top').is_visible())
+        check('iPad: no page errors', not errs, errs[:3])
+        await pg.close()
+
         # installed, on a phone-sized screen
         pg, errs = await open_app(b, True, 400, 820)
+        check('other installed apps have no iPad status edge', not await pg.locator('.ipad-status-edge').count())
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await frames(pg)
         check('installed: an extra history entry keeps back inside the app', await pg.evaluate('!!(history.state&&history.state.digressBack)'))
