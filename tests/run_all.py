@@ -6,9 +6,10 @@ browser process alive and giving every test fresh isolated BrowserContexts (cook
 IndexedDB, service workers, cache). Pass `--isolated` to spawn a separate Python + browser process per
 test file. The slowest run first, by the times recorded last run, so the long ones don't end up last.
 
-    python3 tests/run_all.py [-j N] [--isolated] [--shard K/N] [name ...]"""
+    python3 tests/run_all.py [-j N] [--isolated] [--shard K/N [--balance]] [name ...]"""
 import json, os, queue, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from sharding import ci_weights, split_tests
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
@@ -16,11 +17,14 @@ cpus = os.cpu_count() or 2
 jobs = max(1, min(10, cpus - 2 if cpus > 4 else cpus // 2))
 isolated = False
 shard = None
+balance = False
 while args:
     if args[0] == '-j':
         jobs = int(args[1]); args = args[2:]
     elif args[0] == '--isolated':
         isolated = True; args = args[1:]
+    elif args[0] == '--balance':
+        balance = True; args = args[1:]
     elif args[0] == '--shard':
         k, n = (int(x) for x in args[1].split('/'))
         assert 1 <= k <= n, f'bad --shard {args[1]}'
@@ -28,16 +32,20 @@ while args:
     else:
         break
 only = args
+if balance and not shard:
+    sys.exit('--balance requires --shard K/N')
 arts = os.path.join(here, '.artifacts'); os.makedirs(arts, exist_ok=True)
 times_file = os.path.join(arts, 'durations.json')
 try: last = json.load(open(times_file))
 except Exception: last = {}
 
 names = sorted(n for n in os.listdir(here) if n.startswith('test_') and n.endswith('.py') and (not only or any(o in n for o in only)))
-names.sort(key=lambda n: -last.get(n, 60))   # unknown ones count as slow-ish
 if shard:
     k, n = shard
-    names = [name for i, name in enumerate(names) if i % n == k - 1]
+    weights = ci_weights(os.getenv('DIGRESS_BROWSER', 'chromium')) if balance else None
+    names = split_tests(names, n, weights)[k - 1]
+else:
+    names.sort(key=lambda n: -last.get(n, 60))   # unknown ones count as slow-ish
 
 def run_isolated(name):
     t = time.time()

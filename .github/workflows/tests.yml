@@ -7,14 +7,38 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Use the original four alphabetical shards per browser
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - id: split
+        # One switch for the whole run. Set the repository variable to true for a quick rollback.
+        env:
+          BASELINE: ${{ inputs.baseline || vars.DIGRESS_CI_BASELINE == 'true' }}
+        shell: python
+        run: |
+          import json, os
+          baseline = os.environ['BASELINE'] == 'true'
+          counts = {'chromium': 4, 'webkit': 4} if baseline else {'chromium': 6, 'webkit': 7}
+          jobs = [{'browser': browser, 'shard': k, 'total': count, 'balanced': not baseline}
+                  for browser, count in counts.items() for k in range(1, count + 1)]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('matrix=' + json.dumps({'include': jobs}), file=out)
   test:
-    name: test (${{ matrix.browser }}, ${{ matrix.shard }}/4)
+    needs: plan
+    name: test (${{ matrix.browser }}, ${{ matrix.shard }}/${{ matrix.total }})
     runs-on: ubuntu-latest
     # Prebuilt Playwright image has Chromium, WebKit, and all system libraries pre-installed (skips apt-get + browser downloads).
     # Keep the tag in step with tests/webkit/Containerfile.
@@ -23,9 +47,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false   # a failure in one engine doesn't cancel the other
-      matrix:
-        browser: [chromium, webkit]
-        shard: [1, 2, 3, 4]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       DIGRESS_BROWSER: ${{ matrix.browser }}
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
@@ -38,7 +60,7 @@ jobs:
       - run: npm ci   # the libraries the page loads from CDNs; the tests serve them from node_modules
       - run: npm run lint
       - run: pip install --no-cache-dir --break-system-packages playwright==1.65.0
-      - run: python3 tests/run_all.py -j 2 --shard ${{ matrix.shard }}/4
+      - run: python3 tests/run_all.py -j 2 --shard ${{ matrix.shard }}/${{ matrix.total }} ${{ matrix.balanced && '--balance' || '' }}
       - name: Keep the logs and screenshots of a failed run
         if: failure()
         uses: actions/upload-artifact@v7
