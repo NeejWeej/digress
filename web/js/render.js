@@ -550,25 +550,47 @@ export function createRenderer() {
     closeSide,
   });
 
+  // A stream can replace its unfinished tail many times before KaTeX loads.
+  // Keep the parsed formula with its span without retaining discarded DOM.
+  const pendingMath = new WeakMap();
+
+  function typesetFormula(s, m, mathDefs) {
+    const preamble = formulaDefinitions(m.t, mathDefs);
+    const tex = preamble ? preamble.prefix + m.t : m.t;
+    const h = preamble?.optionalDefault ? null : texHtml(tex, m.d);
+    if (h != null) { s.innerHTML = h; return; }
+    const k = (preamble ? 'article|' : '') + (m.d ? 'D' : 'I') + tex, done = MJC.get(k);
+    if (done) { s.innerHTML = done; return; }
+    // KaTeX can't: shown as written until MathJax (in the sandbox) has drawn it
+    s.classList.add('raw');
+    s.textContent = m.raw;
+    mjSvg(tex, m.d, !!preamble).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
+  }
+
+  function typesetPendingMath() {
+    for (const s of document.querySelectorAll('span.math.raw')) {
+      const pending = pendingMath.get(s);
+      if (!pending) continue;
+      pendingMath.delete(s);
+      s.classList.remove('raw');
+      typesetFormula(s, pending.m, pending.mathDefs);
+    }
+    invalidate('wires-soon');
+    if (state.conv?.ui.view === 'canvas') invalidate('edges-soon');
+  }
+
   function typesetMathSpans(el, maths, o = {}) {
-    const mReady = state.mathReady;
-    if (maths.length && !mReady) loadMath();
+    if (maths.length && !state.mathReady) loadMath();
     el.querySelectorAll('span.math').forEach((s) => {
       const m = maths[+s.dataset.i];
       if (!m) return;
       mathSource.set(s, m.raw);
-      if (mReady) {
-        const preamble = formulaDefinitions(m.t, o.mathDefs);
-        const tex = preamble ? preamble.prefix + m.t : m.t;
-        const h = preamble?.optionalDefault ? null : texHtml(tex, m.d);
-        if (h != null) { s.innerHTML = h; return; }
-        const k = (preamble ? 'article|' : '') + (m.d ? 'D' : 'I') + tex, done = MJC.get(k);
-        if (done) { s.innerHTML = done; return; }
-        // KaTeX can't: shown as written until MathJax (in the sandbox) has drawn it
-        mjSvg(tex, m.d, !!preamble).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
+      if (state.mathReady) typesetFormula(s, m, o.mathDefs);
+      else {
+        pendingMath.set(s, { m, mathDefs: o.mathDefs });
+        s.classList.add('raw');
+        s.textContent = m.raw;
       }
-      s.classList.add('raw');
-      s.textContent = m.raw;
     });
   }
 
@@ -659,7 +681,7 @@ export function createRenderer() {
   }
 
   function renderRich(el, md, final, o = {}) {
-    if (final) { delete el.__streamMd; delete el.__liveKey; delete el.__streamMath; delete el.__richMath; }
+    if (final) { delete el.__streamMd; delete el.__liveKey; }
     const maths = [];
     let src = md || '';
     if (!final && !o.doc) src = stubTrailingCite(src);
@@ -670,14 +692,13 @@ export function createRenderer() {
     // Incremental streaming patch: keep already-finished top-level blocks (and finished list/blockquote items)
     // untouched in the DOM so scrolling, scroll anchoring and text selection aren't disrupted every 70 ms.
     if (!final && !o.doc && !marker) {
-      const mReady = !!state.mathReady;
       const tmp = document.createElement('div');
       tmp.innerHTML = html;
       const tmpCodes = [...tmp.querySelectorAll('pre code')];
       const openCode = ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? tmpCodes[tmpCodes.length - 1] : null;
       const liveEl = el.lastElementChild && el.lastElementChild.classList.contains('live') ? el.lastElementChild : null;
       const oldKids = [...el.children].filter((n) => n !== liveEl);
-      if (el.__richMath === mReady && oldKids.length && oldKids[0].__streamKey != null && onlyElems(el, liveEl) && onlyElems(tmp)) {
+      if (oldKids.length && oldKids[0].__streamKey != null && onlyElems(el, liveEl) && onlyElems(tmp)) {
         const newKids = [...tmp.children];
         const newKeys = collectStreamKeys(tmp, maths, openCode);
         let k = 0;
@@ -723,7 +744,6 @@ export function createRenderer() {
       el.append(...tmp.childNodes);
       postProcessRich(el, maths, false, o, openCode, cpys);
       if (keys) applyStreamKeys(el, keys, null);
-      el.__richMath = mReady;
       return;
     }
     const cpys = [...el.querySelectorAll('.cbx>.cpy')];
@@ -1194,6 +1214,7 @@ export function createRenderer() {
     purifyNoRemote,
     renderRich,
     renderMathText,
+    typesetPendingMath,
     renderMermaid,
     loadMath,
     loadMermaid,

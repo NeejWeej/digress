@@ -1,5 +1,5 @@
 """Streaming replies patch incrementally so scrolling isn't fought or jittered.
-  1. Completed paragraphs, math, code blocks and list items keep the exact same DOM nodes across stream ticks.
+  1. The first KaTeX load and later stream ticks preserve completed blocks and the reader's text selection.
   2. Scrolling up slightly from the bottom stops auto-follow instead of shoving the reader back down.
   3. Scrolling down through a streaming reply never jumps backward and preserves text selection in earlier blocks.
   4. Finishing the stream renders the final reply cleanly with no page errors.
@@ -50,21 +50,28 @@ async def main():
         await pg.add_init_script(FAKE)
         await goto_app(pg); await booted(pg)
 
+        # Make the first formula arrive as raw TeX, even on a fast machine.
+        requested, release = asyncio.Event(), asyncio.Event()
+        async def hold_katex(route):
+            requested.set()
+            await asyncio.wait_for(release.wait(), timeout=15)
+            await route.fallback()
+        await pg.route('**/katex.min.js*', hold_katex)
         ta = pg.locator('.pane[data-tid=main] .composer textarea')
         await ta.fill('Explain in detail')
         await ta.press('Enter')
 
         # Wait for first streamed content (heading, paragraph, code block, list)
         await soon(pg, "document.querySelectorAll('.pane[data-tid=main] .msg.assistant .body li').length === 2")
-        # Loading KaTeX rebuilds the body independently of streaming. Capture the
-        # completed blocks after the formula renders, still on the first chunk.
-        await pg.locator('.pane[data-tid=main] .msg.assistant .body .math .katex').wait_for()
+        await asyncio.wait_for(requested.wait(), timeout=10)
+        formula = pg.locator('.pane[data-tid=main] .msg.assistant .body .math')
+        assert await formula.inner_text() == '$x^2 + 1$'
         await pg.evaluate("""() => {
             const b = document.querySelector('.pane[data-tid=main] .msg.assistant .body');
             window.__refs = {
                 h3: b.querySelector('h3'),
                 p: b.querySelector('p'),
-                math: b.querySelector('.math .katex'),
+                formula: b.querySelector('.math'),
                 cbx: b.querySelector('.cbx'),
                 li0: b.querySelector('ul > li'),
             };
@@ -74,6 +81,16 @@ async def main():
             r.setStart(tn, 0); r.setEnd(tn, 5);
             const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
         }""")
+        assert await pg.evaluate("getSelection().toString()") == 'Alpha'
+        release.set()
+        await formula.locator('.katex').wait_for()
+        assert await pg.evaluate("getSelection().toString()") == 'Alpha', 'first math render cleared selection'
+        assert await pg.evaluate("""() => {
+            const r = __refs;
+            r.math = r.formula.querySelector('.katex');
+            return r.math?.isConnected && !r.formula.classList.contains('raw') &&
+                r.h3.isConnected && r.p.isConnected && r.cbx.isConnected && r.li0.isConnected;
+        }"""), 'first math render replaced completed blocks'
 
         # Advance to t2 (list item 2 finished, list item 3 added)
         await pg.evaluate("window.__streamGate.t1()")
