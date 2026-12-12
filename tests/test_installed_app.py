@@ -10,7 +10,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, os, struct, sys, tempfile
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames, soon
+from common import BROWSER, ROOT, OUT, launch_args, goto_app, booted, answered, frames, soon, quiet, saved
 from common import CORS
 from test_server import start, req
 
@@ -53,8 +53,8 @@ def server_part():
         finally:
             proc.terminate()
 
-async def open_app(b, installed, w=1300, h=800, ipad=False):
-    pg = await b.new_page(viewport={'width': w, 'height': h}); errs = []
+async def open_app(b, installed, w=1300, h=800, ipad=False, **options):
+    pg = await b.new_page(viewport={'width': w, 'height': h}, **options); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     async def route(r):
         u = r.request.url
@@ -116,7 +116,7 @@ async def main():
         await pg.close()
 
         # installed, on a phone-sized screen
-        pg, errs = await open_app(b, True, 400, 820)
+        pg, errs = await open_app(b, True, 400, 820, is_mobile=True, has_touch=True)
         check('other installed apps have no iPad status edge', not await pg.locator('.ipad-status-edge').count())
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await frames(pg)
@@ -146,6 +146,17 @@ async def main():
         # Zen doesn't go full screen, even installed on a touch screen: full screen turns off pinch-zoom on Android
         await pg.keyboard.press('Control+.'); await soon(pg, "() => document.querySelector('#app').classList.contains('zen')")
         check('installed on a touch screen: Zen hides the top bar but doesn’t go full screen', await pg.evaluate("document.querySelector('#app').classList.contains('zen') && !document.fullscreenElement"))
+        if BROWSER == 'chromium':  # CDP can zoom the page independently of the pane's own zoom.
+            await saved(pg)
+            cdp = await pg.context.new_cdp_session(pg)
+            await cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 1.12})
+            await quiet(pg)
+            await pg.reload(); await booted(pg); await quiet(pg)
+            scale, top = await pg.locator('#zenX').evaluate("""el => [
+                visualViewport.scale, el.getBoundingClientRect().top - visualViewport.offsetTop]""")
+            check('a zoomed reload keeps the whole Zen tab on screen', abs(scale - 1.12) < 0.01 and top >= 0, [scale, top])
+            await pg.locator('#zenX').tap()
+            check('the tab still leaves Zen', await pg.locator('.top').is_visible())
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')
