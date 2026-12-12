@@ -57,7 +57,7 @@ PW = "document.querySelector('.docpane .dpage').offsetWidth"
 async def scroll_to(pg, n, frac):
     await pg.evaluate(f"""(()=>{{const pb=document.querySelector('.docpane .pb'),d=document.querySelector('.docpane .dpage[data-page="{n}"]');
       pb.scrollTop+=d.getBoundingClientRect().top+d.getBoundingClientRect().height*{frac}-(pb.getBoundingClientRect().top+pb.clientHeight*0.15)}})()""")
-    await settle(pg, 300)
+    await settle(pg)
 
 def same(a, b): return a[0] == b[0] and abs(a[1] - b[1]) < 0.02
 
@@ -83,7 +83,7 @@ async def main():
         check('the document opens with all its pages', await pg.locator('.docpane .dpage').count() == 12)
 
         async def zoom(action):
-            await changed(pg, PW, action); await pdf_drawn(pg); await settle(pg, 300)
+            await changed(pg, PW, action); await pdf_drawn(pg); await settle(pg)
 
         # zoom keeps the page and the spot on it, wherever on the page you were
         for frac in (0.1, 0.6, 0.95):
@@ -104,21 +104,21 @@ async def main():
         # collapsing and expanding the document pane
         await scroll_to(pg, 6, 0.6); w0 = await pg.evaluate(WHERE)
         await doc.hover(); await doc.locator('[data-act=collapse]').click(); await soon(pg, "document.querySelector('.docpane').classList.contains('rail')")
-        await doc.click(position={'x': 10, 'y': 200}); await soon(pg, "!document.querySelector('.docpane').classList.contains('rail')"); await pdf_drawn(pg); await settle(pg, 300)
+        await doc.click(position={'x': 10, 'y': 200}); await soon(pg, "!document.querySelector('.docpane').classList.contains('rail')"); await pdf_drawn(pg); await settle(pg)
         check('collapsing and expanding the document keeps the page and the spot on it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
 
         # its focus button (the pages are laid out again at the new width, both ways)
         await scroll_to(pg, 7, 0.85); w0 = await pg.evaluate(WHERE); pw0 = await pg.evaluate(PW)
-        await doc.hover(); await changed(pg, PW, doc.locator('[data-act=focus]').click()); await pdf_drawn(pg); await settle(pg, 300)
+        await doc.hover(); await changed(pg, PW, doc.locator('[data-act=focus]').click()); await pdf_drawn(pg); await settle(pg)
         check('focusing the document keeps it (pages laid out wider)', same(w0, await pg.evaluate(WHERE)) and await pg.evaluate(PW) > pw0 * 1.3, f'{w0} -> {await pg.evaluate(WHERE)}')
-        await changed(pg, PW, doc.locator('[data-act=focus]').click()); await pdf_drawn(pg); await settle(pg, 300)
+        await changed(pg, PW, doc.locator('[data-act=focus]').click()); await pdf_drawn(pg); await settle(pg)
         check('…and unfocusing it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
 
         # a neighbouring pane collapsing widens the document
         await scroll_to(pg, 4, 0.7); w0 = await pg.evaluate(WHERE)
-        await main_.hover(); await changed(pg, PW, main_.locator('[data-act=collapse]').click()); await pdf_drawn(pg); await settle(pg, 300)
+        await main_.hover(); await changed(pg, PW, main_.locator('[data-act=collapse]').click()); await pdf_drawn(pg); await settle(pg)
         check('the main thread collapsing (the document gets wider) keeps it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
-        await changed(pg, PW, main_.click(position={'x': 10, 'y': 200})); await pdf_drawn(pg); await settle(pg, 300)
+        await changed(pg, PW, main_.click(position={'x': 10, 'y': 200})); await pdf_drawn(pg); await settle(pg)
         check('…and expanding it again', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
 
         # the page you're on goes with a question (PROMPTS.lookingAt): saved on the question as lookAt

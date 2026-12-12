@@ -147,7 +147,7 @@ async def main():
         await pg.locator('#scQuestion').fill('What is the strongest objection here?')
         await pg.locator('#scGo').click()
         await soon(pg, "!document.getElementById('shareClipModal').classList.contains('show')")
-        await settle(pg, 200)
+        await settle(pg)
 
         clip_info = await pg.evaluate("""() => {
           const convs = Object.keys(localStorage).filter(k => k.startsWith('fakesrv:convs/')).map(k => JSON.parse(localStorage.getItem(k)));
@@ -197,7 +197,7 @@ async def main():
               await pg.locator('#scGo').text_content())
         await pg.locator('#scGo').click()
         await soon(pg, "!document.getElementById('shareClipModal').classList.contains('show')")
-        await settle(pg, 150)
+        await settle(pg)
 
         main_draft = await pg.evaluate("document.querySelector('.pane[data-tid=\"main\"] textarea')?.value || ''")
         check('clipping article into existing branch drafts quote in composer',
@@ -222,7 +222,7 @@ async def main():
         await pg.locator('#scModeDoc').click()
         await pg.locator('#scGo').click()
         await soon(pg, "!document.getElementById('shareClipModal').classList.contains('show')")
-        await settle(pg, 200)
+        await settle(pg)
         doc_title = await pg.evaluate("document.querySelector('.docpane .ph-title')?.textContent || ''")
         check('409 warning link opens as document after Fetch anyway', 'Plain Notes' in doc_title, doc_title)
 

@@ -9,7 +9,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import FIX, ROOT, CORS, OUT, launch_args, goto_app, booted, settle, soon, quiet
+from common import FIX, ROOT, CORS, OUT, launch_args, goto_app, booted, settle, soon, quiet, saved
 
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -54,7 +54,7 @@ async def main():
         await pg.add_init_script("window.fakeLLM={use:async()=>async()=>({text:'ok'})}")
         await pg.add_init_script("if(!localStorage.getItem('fakesrv:convs/cOVER'))localStorage.setItem('fakesrv:convs/cOVER'," + json.dumps(json.dumps(conv())) + ")")
         await goto_app(pg); await booted(pg)
-        await pg.locator('#clist .citem').first.click(); await pg.wait_for_function("__digress.conv.id==='cOVER'"); await settle(pg, 300)
+        await pg.locator('#clist .citem').first.click(); await pg.wait_for_function("__digress.conv.id==='cOVER'"); await settle(pg)
 
         w = await pg.evaluate(WHERE)
         check('at 1280 px four panes don’t fit: two are past the right edge', w == {'main': 'in', 't2': 'in', 't3': 'out', 't4': 'out'}, w)
@@ -69,63 +69,63 @@ async def main():
         check('first pane is reachable from the opposite edge', (await pg.evaluate(WHERE))['main'] == 'in')
 
         # Fit to this screen: collapses just enough that the rest fit, keeping the pane you're in and its neighbour
-        await pg.evaluate("document.querySelector('#panes').scrollLeft=1e6"); await settle(pg, 200)
-        await pg.locator('.pane[data-tid=t3] textarea').click(); await settle(pg, 100)   # the pane you're in: Branch t3
-        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 300)
+        await pg.evaluate("document.querySelector('#panes').scrollLeft=1e6"); await settle(pg)
+        await pg.locator('.pane[data-tid=t3] textarea').click(); await settle(pg)   # the pane you're in: Branch t3
+        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg)
         check('Fit to this screen collapses the two that don’t fit: t3 (the pane you’re in) and t4 beside it stay open',
               await pg.evaluate(COLLAPSED) == ['main', 't2'], await pg.evaluate(COLLAPSED))
         over = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollWidth>w.clientWidth+1})()")
         check('…and now everything fits: nothing past the edge', not over and set((await pg.evaluate(WHERE)).values()) == {'in'}, await pg.evaluate(WHERE))
         toast = await pg.evaluate("document.querySelector('#toast').textContent")
         check('its note says so, with Undo', 'Collapsed 2 panes so the rest fit' in toast and await pg.locator('#toast .tact').text_content() == 'Undo', toast)
-        await pg.locator('#toast .tact').click(); await settle(pg, 200)
+        await pg.locator('#toast .tact').click(); await settle(pg)
         check('Undo puts them back', await pg.evaluate(COLLAPSED) == [], await pg.evaluate(COLLAPSED))
-        await pg.evaluate("document.querySelector('#panes').scrollLeft=0"); await settle(pg, 200)
+        await pg.evaluate("document.querySelector('#panes').scrollLeft=0"); await settle(pg)
 
         # Collapse others puts back what was collapsed before (t4 was), not every pane expanded
         t2 = pg.locator('.pane[data-tid=t2]')
-        await t2.hover(); await t2.locator('[data-act=collapse]').first.click(); await settle(pg, 200)
-        await pg.evaluate("document.querySelector('.pane[data-tid=t3] [data-act=collapse]').click()"); await settle(pg, 200)
+        await t2.hover(); await t2.locator('[data-act=collapse]').first.click(); await settle(pg)
+        await pg.evaluate("document.querySelector('.pane[data-tid=t3] [data-act=collapse]').click()"); await settle(pg)
         check('(two panes collapsed by hand)', await pg.evaluate(COLLAPSED) == ['t2', 't3'], await pg.evaluate(COLLAPSED))
         m = pg.locator('.pane[data-tid=main]')
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 200)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
         check('Collapse others collapses the rest', await pg.evaluate(COLLAPSED) == ['t2', 't3', 't4'], await pg.evaluate(COLLAPSED))
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 200)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
         check('turning it off puts back the two that were collapsed before', await pg.evaluate(COLLAPSED) == ['t2', 't3'], await pg.evaluate(COLLAPSED))
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 200)
-        await pg.keyboard.press('Escape'); await settle(pg, 200)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
+        await pg.keyboard.press('Escape'); await settle(pg)
         check('so does Esc', await pg.evaluate(COLLAPSED) == ['t2', 't3'], await pg.evaluate(COLLAPSED))
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 300)
-        await quiet(pg); await pg.reload(); await booted(pg); await pg.wait_for_function("__digress.conv&&__digress.conv.id==='cOVER'"); await settle(pg, 300)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
+        await saved(pg, layout=True); await quiet(pg); await pg.reload(); await booted(pg); await pg.wait_for_function("__digress.conv&&__digress.conv.id==='cOVER'"); await settle(pg)
         check('(still collapsed after a reload)', await pg.evaluate(COLLAPSED) == ['t2', 't3', 't4'], await pg.evaluate(COLLAPSED))
         m = pg.locator('.pane[data-tid=main]')
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 200)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
         check('and turning it off after a reload still puts back the layout from before', await pg.evaluate(COLLAPSED) == ['t2', 't3'], await pg.evaluate(COLLAPSED))
         # a pane expanded by hand meanwhile is the layout from then on: Collapse others off expands the rest
-        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg, 200)
+        await m.hover(); await m.locator('[data-act=focus]').click(); await settle(pg)
         await pg.locator('.rail-stack').first.click(); await soon(pg, "document.querySelector('.rspop [data-rsexpand=t4]')")
-        await pg.locator('.rspop [data-rsexpand=t4]').click(); await settle(pg, 200)
+        await pg.locator('.rspop [data-rsexpand=t4]').click(); await settle(pg)
         check('a pane expanded by hand while the others are collapsed is the layout from then on (the saved one is dropped)',
               await pg.evaluate(COLLAPSED) == ['t2', 't3'] and await pg.evaluate("!('focusPrev' in __digress.conv.ui)"), [await pg.evaluate(COLLAPSED), await pg.evaluate("Object.keys(__digress.conv.ui)")])
-        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
+        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
 
         # in Rows the same, top to bottom (each pane at least 340 px tall)
-        await pg.locator('button[data-v=rows]').click(); await settle(pg, 300)
+        await pg.locator('button[data-v=rows]').click(); await settle(pg)
         await pg.keyboard.press('Alt+Digit4')
         check('fourth row is brought fully into view', (await pg.evaluate(WHERE))['t4'] == 'in')
         tall = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")
-        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 300)
+        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg)
         after = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")
         n = len(await pg.evaluate(COLLAPSED))
         check('in Rows, Fit collapses just enough that the rest fit top to bottom', tall and not after and 0 < n < 4, [tall, after, await pg.evaluate(COLLAPSED)])
-        await pg.locator('#toast .tact').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg, 200)
+        await pg.locator('#toast .tact').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
 
         # where everything fits, Fit says Fitted
         await pg.set_viewport_size({'width': 1900, 'height': 1000})
-        await settle(pg, 400)
+        await settle(pg)
         w = await pg.evaluate(WHERE)
         check('at 1900 px they all fit', set(w.values()) == {'in'}, w)
-        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg, 100)
+        await pg.evaluate("document.querySelector('[data-fitscreen]').click()"); await settle(pg)
         check('…and Fit to this screen says Fitted', await pg.evaluate("document.querySelector('#status').textContent") == 'Fitted to this screen')
 
         check('no page errors', not errs, '; '.join(errs[:5]))

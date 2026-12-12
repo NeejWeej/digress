@@ -209,10 +209,11 @@ async def run_browser_tests():
                 }""")
 
                 # Click Conv B, then release first PUT while navigation is waiting
-                nav_task = asyncio.create_task(pg.locator('.citem[data-conv="c_slow_b"]').click())
-                await asyncio.sleep(0.3)
-                release_first_put.set()
-                await nav_task
+                try:
+                    await pg.locator('.citem[data-conv="c_slow_b"]').click()
+                    assert await pg.evaluate("__digress.conv.id === 'c_slow_a' && __digress.sync.saving")
+                finally:
+                    release_first_put.set()
                 await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c_slow_b'")
                 route_state['delay_slow_a'] = False
 

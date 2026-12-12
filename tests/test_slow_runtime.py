@@ -1,7 +1,8 @@
-import asyncio, sys, os
+"""Ask a starter question while health is still waiting for the model."""
+import asyncio
 from playwright.async_api import async_playwright
 
-from common import ROOT, PAGE, OUT, FIX, CHROME, launch_args, goto_app, settled, steady
+from common import ROOT, PAGE, OUT, launch_args, goto_app, settled, steady
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -32,7 +33,10 @@ def attn(q, k, v):
 
 That is why attention is described as soft dictionary lookup.`;
 window.__calls = [];
-setTimeout(()=>{window.fakeLLM = { use: async (n) => { await new Promise(r=>setTimeout(r,1500));
+const ready = new Promise(resolve => { window.releaseModel = resolve; });
+window.fakeLLM = { use: async (n) => {
+  window.modelRequested = true;
+  await ready;
   if (n === 'sample') return async (input, opts) => {
     window.__calls.push(input);
     let out = '';
@@ -40,10 +44,10 @@ setTimeout(()=>{window.fakeLLM = { use: async (n) => { await new Promise(r=>setT
     return {text: out, truncated: false};
   };
   return null;
-}};},2000);
+}};
 """
 
-async def main():
+async def ask_before_ready(page, screenshot):
     async with async_playwright() as p:
         b = await p.chromium.launch(**launch_args())
         pg = await b.new_page(viewport={'width': 1500, 'height': 900})
@@ -60,9 +64,11 @@ async def main():
             await r.continue_()
         await pg.route('**/*', route)
         await pg.add_init_script(FAKE)
-        await goto_app(pg)
-        await pg.wait_for_timeout(300)   # deliberate: click before the slow model (2 s + 1.5 s) is ready
+        await goto_app(pg, page)
+        await pg.wait_for_function('window.modelRequested')
         await pg.locator('[data-ask]').first.click()
+        assert await pg.evaluate('__calls.length === 0')
+        await pg.evaluate('releaseModel()')
         await settled(pg, 1, timeout=20000)
         assert await pg.locator('.err').count() == 0 and await pg.locator('.msg.assistant').count() == 1
         w0 = await pg.evaluate("document.getElementById('stage').getBoundingClientRect().width")
@@ -70,9 +76,10 @@ async def main():
         await steady(pg, "document.getElementById('stage').getBoundingClientRect().width")
         w1 = await pg.evaluate("document.getElementById('stage').getBoundingClientRect().width")
         assert w1 > w0, (w0, w1)
-        await pg.screenshot(path=OUT + '/s5.png')
+        await pg.screenshot(path=OUT + '/' + screenshot)
         assert not [e for e in errs if e.startswith('PAGEERR')], errs[:10]
         print('all passed')
         await b.close()
 
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(ask_before_ready(PAGE, 'slow_runtime.png'))

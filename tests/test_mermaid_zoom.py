@@ -89,7 +89,9 @@ async def main():
         # hold an arrow: it keeps going
         st = s3['st']; bb = await box.locator('[data-mmz=d]').bounding_box()
         if not s3['dn']:
-            await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down(); await pg.wait_for_timeout(900); await pg.mouse.up(); await pg.wait_for_timeout(200)
+            await pg.mouse.move(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); await pg.mouse.down()
+            await pg.wait_for_timeout(900)   # deliberate: hold the arrow through repeated scrolls
+            await pg.mouse.up(); await calm(pg)
             s4 = await pg.evaluate(STATE, SEL)
             check('holding ↓ glides on', s4['st'] > st + 30 or s4['dn'], [st, s4['st']])
 

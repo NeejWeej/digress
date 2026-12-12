@@ -290,7 +290,7 @@ async def test_failed_recovery_copy_keeps_local_work():
                   t.dispatchEvent(new Event('blur'));
                 }""")
                 await asyncio.wait_for(copy_attempted.wait(), timeout=10)
-                await settle(pg, 300)
+                await settle(pg)
                 st1 = await pg.evaluate("() => ({id: __digress.conv.id, title: __digress.conv.title, hasLocal: !!__digress.conv.msgs.u_local})")
                 check('failed recovery copy on unmergeable 409 keeps local conversation intact',
                       st1['id'] == 'c_loss' and st1['title'] == 'My Local Work' and st1['hasLocal'],
@@ -307,7 +307,7 @@ async def test_failed_recovery_copy_keeps_local_work():
                   t.dispatchEvent(new Event('blur'));
                 }""")
                 await asyncio.wait_for(copy_attempted.wait(), timeout=10)
-                await settle(pg, 300)
+                await settle(pg)
                 st2 = await pg.evaluate("() => ({id: __digress.conv.id, title: __digress.conv.title, hasU2: !!__digress.conv.msgs.u2})")
                 check('failed recovery copy on 410 remote deletion keeps local conversation open instead of blank',
                       st2['id'] == 'c_loss' and st2['title'] == 'My Local Work 2' and st2['hasU2'],

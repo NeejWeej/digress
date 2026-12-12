@@ -36,14 +36,14 @@ async def post_clip(pg, payload):
       window.postMessage({ digressClip: 1, id, payload }, location.origin);
     })""", payload)
 
-async def draft_in_store(pg, tid, cid=None, expect=None):
+async def draft_matches(pg, tid, expected, cid=None):
     cid = cid or await pg.evaluate("__digress.conv.id")
-    if expect is not None:
-        await soon(pg, "({cid, tid, expect}) => { try { const d = JSON.parse(localStorage.getItem('digress:drafts') || '{}'); return ((d[cid] || {})[tid] || {}).v === expect; } catch { return false; } }", arg={'cid': cid, 'tid': tid, 'expect': expect})
-    else:
-        await pg.wait_for_timeout(320)
+    await soon(pg, """([cid, tid, expected]) => {
+        const drafts = JSON.parse(localStorage.getItem('digress:drafts') || '{}');
+        return (drafts[cid]?.[tid]?.v ?? null) === expected;
+    }""", [cid, tid, expected])
     d = await pg.evaluate(DRAFTS)
-    return ((d or {}).get(cid) or {}).get(tid, {}).get('v')
+    return ((d or {}).get(cid) or {}).get(tid, {}).get('v') == expected
 
 async def view(pg, v):
     await pg.evaluate("v => document.querySelector(`#viewSeg button[data-v=${v}]`).click()", v)
@@ -86,7 +86,7 @@ async def main():
         await pg.locator(pane_box('main')).fill('half a question in main')
         await pg.locator(pane_box(bt)).fill('half a question in the branch')
         check('the drafts are kept per conversation and thread on this device',
-              await draft_in_store(pg, 'main') == 'half a question in main' and await draft_in_store(pg, bt) == 'half a question in the branch', await pg.evaluate(DRAFTS))
+              await draft_matches(pg, 'main', 'half a question in main') and await draft_matches(pg, bt, 'half a question in the branch'), await pg.evaluate(DRAFTS))
         check('…and are not part of the conversation', 'draft' not in json.dumps(await pg.evaluate("__digress.conv.ui")).lower())
         await reload(pg)
         check('main’s draft is there after a reload', await pg.locator(pane_box('main')).input_value() == 'half a question in main')
@@ -99,7 +99,7 @@ async def main():
         check('the canvas card shows the pane’s draft (main)', await pg.locator(card_box('main')).input_value() == 'half a question in main')
         check('…and the branch’s', await pg.locator(card_box(bt)).input_value() == 'half a question in the branch')
         await pg.locator(card_box(bt)).fill('typed on the canvas')
-        check('typing in the card is kept as the same draft', await draft_in_store(pg, bt) == 'typed on the canvas')
+        check('typing in the card is kept as the same draft', await draft_matches(pg, bt, 'typed on the canvas'))
         await view(pg, 'cols')
         check('the pane shows what was typed in the card', await pg.locator(pane_box(bt)).input_value() == 'typed on the canvas')
         await pg.locator(pane_box(bt)).fill('typed in the pane again')
@@ -113,14 +113,14 @@ async def main():
         # 3. send clears it: from the card, then from the pane, each also after a reload
         n0 = await pg.evaluate("Object.keys(__digress.conv.msgs).length")
         await answered(pg, pg.locator(f'#cv .cnode[data-ctid="{bt}"] [data-cact=ask]').click())
-        check('sending from the card clears the draft', await draft_in_store(pg, bt) is None and await pg.locator(card_box(bt)).input_value() == '', await pg.evaluate(DRAFTS))
+        check('sending from the card clears the draft', await draft_matches(pg, bt, None) and await pg.locator(card_box(bt)).input_value() == '', await pg.evaluate(DRAFTS))
         await view(pg, 'cols')
         check('…and the pane’s box', await pg.locator(pane_box(bt)).input_value() == '')
         await reload(pg)
         check('…and it stays cleared after a reload (the other draft is still there)',
               await pg.locator(pane_box(bt)).input_value() == '' and await pg.locator(pane_box('main')).input_value() == 'half a question in main')
         await answered(pg, pg.locator(pane_box('main')).press('Enter'))
-        check('sending from the pane clears the draft', await draft_in_store(pg, 'main') is None and await pg.locator(pane_box('main')).input_value() == '', await pg.evaluate(DRAFTS))
+        check('sending from the pane clears the draft', await draft_matches(pg, 'main', None) and await pg.locator(pane_box('main')).input_value() == '', await pg.evaluate(DRAFTS))
         await view(pg, 'canvas'); await open_card(pg, 'main')
         check('…and the card’s box', await pg.locator(card_box('main')).input_value() == '')
         await view(pg, 'cols')
@@ -139,7 +139,7 @@ async def main():
         await pg.locator(card_box('main')).fill('this belongs to conversation B')
         await view(pg, 'cols')
         check('…typing there stays there', await pg.locator(pane_box('main')).input_value() == 'this belongs to conversation B'
-              and await draft_in_store(pg, 'main', cidA) == 'this belongs to conversation A', await pg.evaluate(DRAFTS))
+              and await draft_matches(pg, 'main', 'this belongs to conversation A', cidA), await pg.evaluate(DRAFTS))
         await pg.locator(f'#side .citem[data-conv="{cidA}"]').click()
         await soon(pg, f"() => __digress.conv.id === '{cidA}'")
         await pg.locator(pane_box('main')).wait_for()
@@ -149,7 +149,7 @@ async def main():
         check('…on the canvas too', await pg.locator(card_box('main')).input_value() == 'this belongs to conversation A')
         await pg.locator(card_box('main')).fill('')
         await view(pg, 'cols')
-        check('emptying a draft removes it', await draft_in_store(pg, 'main') is None and await pg.locator(pane_box('main')).input_value() == '')
+        check('emptying a draft removes it', await draft_matches(pg, 'main', None) and await pg.locator(pane_box('main')).input_value() == '')
 
         # 5. the clipper's "Add to current thread" on the canvas: the selected card's box
         await view(pg, 'canvas'); await open_card(pg, 'main', bt)
@@ -159,7 +159,7 @@ async def main():
         check('clip on the canvas drafts into the selected card', ack.get('ok') and ack.get('threadId') == bt, ack)
         val = await pg.locator(card_box(bt)).input_value()
         check('…its box has the quote', 'Clipped line for the card.' in val and 'A page' in val, val)
-        check('…it is kept as that thread’s draft', 'Clipped line for the card.' in (await draft_in_store(pg, bt) or ''))
+        check('…it is kept as that thread’s draft', await draft_matches(pg, bt, val))
         check('…and not in main’s box', await pg.locator(card_box('main')).input_value() == '')
         await view(pg, 'cols')
         check('…the pane shows it too', 'Clipped line for the card.' in await pg.locator(pane_box(bt)).input_value())

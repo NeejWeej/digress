@@ -82,7 +82,15 @@ async def main():
         for i in range(8): await ask('main', f'And then what happens, part {i + 1}?')
         await pg.evaluate(f"__digress.conv.ui.open.push('{b1}')"); await relayout(); await soon(pg, f"!!document.querySelector('.pane[data-tid=\"{b1}\"]')")
         # (scrolled to the end: closing widens the parent and its text reflows, so compare what's in view, not pixels)
-        pb = pg.locator('.pane[data-tid="main"] .pb'); await pb.evaluate('e=>e.scrollTop=e.scrollHeight')
+        pb = pg.locator('.pane[data-tid="main"] .pb')
+        # A resize can still be restoring the previous spot, and setting scrollTop at
+        # the bottom again fires no scroll event. Make a real trip back to the end.
+        await calm(pg)
+        await soon(pg, "!document.querySelector('.pane[data-tid=main]').__restoring")
+        await pb.evaluate('e => e.scrollTop = 0')
+        await calm(pg)
+        assert await pb.evaluate('e => e.scrollTop === 0')
+        await pb.evaluate('e => e.scrollTop = e.scrollHeight')
         await soon(pg, "()=>{const el=document.querySelector('.pane[data-tid=\"main\"]');return !!(el&&el.__spot&&el.__spot.bottom)}")
         await calm(pg)
         at_end = "e=>[Math.round(e.scrollTop), e.scrollHeight-e.clientHeight-e.scrollTop<4]"

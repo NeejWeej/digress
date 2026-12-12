@@ -42,14 +42,14 @@ async def opened(b, a1=OK1, view='canvas', init='', w=1300):
     await pg.add_init_script("if(!sessionStorage.getItem('s')){sessionStorage.setItem('s','1');" + seed(a1, view) + "}" + LLM + init)
     await goto_app(pg); await booted(pg)
     if view == 'canvas':
-        await pg.wait_for_selector(CARD + ' .crs'); await settle(pg, 200)
+        await pg.wait_for_selector(CARD + ' .crs'); await settle(pg)
     else:
-        await pg.wait_for_selector('.pane[data-tid=main] .msg.assistant'); await settle(pg, 200)
+        await pg.wait_for_selector('.pane[data-tid=main] .msg.assistant'); await settle(pg)
     return pg
 
 async def expand(pg):
     await pg.evaluate(f"document.querySelector('{CARD} [data-cact=exp]').click()")
-    await pg.wait_for_selector(CARD + ' .cfull .msg.assistant'); await settle(pg, 300)
+    await pg.wait_for_selector(CARD + ' .cfull .msg.assistant'); await settle(pg)
 
 async def click(pg, sel):   # the camera moves when a card opens, so click through the page
     await pg.evaluate("s => { const e = document.querySelector(s); if (!e) throw new Error('no ' + s); e.click() }", sel)
@@ -77,7 +77,7 @@ async def main():
         await click(pg, foot('a1') + ' [data-act=wbranch]')
         ok = await soon(pg, f"n => document.querySelectorAll('#cv .cnode').length === n + 1", n0)
         check('Side question: a new card opens', ok)
-        await settle(pg, 300)
+        await settle(pg)
         st = await pg.evaluate("""() => { const t = Object.values(__digress.conv.threads).find(t => t.id !== 'main'); if (!t) return null;
           const c = document.querySelector('#cv .cnode[data-ctid="' + t.id + '"]'); const ta = c && c.querySelector('.cask textarea');
           return {full: !!(c && c.querySelector('.cfull')), focus: !!ta && document.activeElement === ta} }""")
@@ -88,7 +88,7 @@ async def main():
         pg = await opened(b); await expand(pg)
         await click(pg, foot('a0') + ' [data-act=redo]')
         ok = await soon(pg, "Object.values(__digress.conv.threads).some(t => t.alt)")
-        await settle(pg, 500)
+        await settle(pg)
         alt = await pg.evaluate("Object.values(__digress.conv.threads).filter(t => t.alt).map(t => t.id)")
         has = bool(alt) and await pg.evaluate("id => !!document.querySelector('#cv .cnode[data-ctid=\"' + id + '\"]')", alt[0])
         check('Redo: an alt thread (version) with its own card', ok and has, (alt, has))

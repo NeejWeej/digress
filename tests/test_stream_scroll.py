@@ -31,9 +31,9 @@ window.fakeLLM = {
     await step('t2');
 
     for (let i = 1; i <= 16; i++) {
+      await step('section' + i);
       s += '\n\n### Later section ' + i + '\n\nParagraph ' + i + ' with enough text to scroll. ' + 'Additional explanation sentences. '.repeat(8);
       opts.onText({text: s});
-      await new Promise((r) => setTimeout(r, 80));
     }
     await step('done');
     return {text: s};
@@ -56,14 +56,15 @@ async def main():
 
         # Wait for first streamed content (heading, paragraph, code block, list)
         await soon(pg, "document.querySelectorAll('.pane[data-tid=main] .msg.assistant .body li').length === 2")
-        await frames(pg, 2)
-
-        # Capture DOM node references for completed blocks (h3, p, .cbx, first li)
+        # Loading KaTeX rebuilds the body independently of streaming. Capture the
+        # completed blocks after the formula renders, still on the first chunk.
+        await pg.locator('.pane[data-tid=main] .msg.assistant .body .math .katex').wait_for()
         await pg.evaluate("""() => {
             const b = document.querySelector('.pane[data-tid=main] .msg.assistant .body');
             window.__refs = {
                 h3: b.querySelector('h3'),
                 p: b.querySelector('p'),
+                math: b.querySelector('.math .katex'),
                 cbx: b.querySelector('.cbx'),
                 li0: b.querySelector('ul > li'),
             };
@@ -85,16 +86,25 @@ async def main():
             return {
                 h3: b.querySelector('h3') === r.h3,
                 p: b.querySelector('p') === r.p,
+                math: b.querySelector('.math .katex') === r.math,
                 cbx: b.querySelector('.cbx') === r.cbx,
                 li0: b.querySelector('ul > li') === r.li0,
                 sel: getSelection().toString(),
             };
         }""")
-        check('completed blocks and first list item keep exact DOM identity', kept['h3'] and kept['p'] and kept['cbx'] and kept['li0'], kept)
+        check('completed blocks and first list item keep exact DOM identity', kept['h3'] and kept['p'] and kept['math'] and kept['cbx'] and kept['li0'], kept)
         check('text selection in earlier paragraph survives stream tick', kept['sel'] == 'Alpha', kept)
 
-        # Let the long tail stream while we test scrolling up slightly from bottom and scrolling down
+        # Advance by rendered sections so both fast and slow browsers get a real
+        # streaming update after each wheel event. Keep the final reply pending.
+        async def section(i):
+            await pg.evaluate("i => __streamGate['section' + i]()", i)
+            await soon(pg, """i => document.querySelector('.pane[data-tid=main] .msg.assistant .body h3:last-of-type')
+                ?.textContent === 'Later section ' + i""", i)
+
         await pg.evaluate("window.__streamGate.t2()")
+        for i in range(1, 8):
+            await section(i)
         await soon(pg, "document.querySelector('.pane[data-tid=main] .pb').scrollHeight > 1400")
         await frames(pg, 2)
 
@@ -102,7 +112,11 @@ async def main():
         pb_box = await pg.locator('.pane[data-tid=main] .pb').bounding_box()
         await pg.mouse.move(pb_box['x'] + pb_box['width'] / 2, pb_box['y'] + pb_box['height'] / 2)
         await pg.mouse.wheel(0, -35)
-        await asyncio.sleep(0.25)
+        await soon(pg, """() => {
+            const pb = document.querySelector('.pane[data-tid=main] .pb');
+            return pb.scrollHeight - pb.scrollTop - pb.clientHeight > 25;
+        }""")
+        await section(8)
         up_state = await pg.evaluate("""() => {
             const pb = document.querySelector('.pane[data-tid=main] .pb');
             return {top: pb.scrollTop, gap: pb.scrollHeight - pb.scrollTop - pb.clientHeight};
@@ -116,9 +130,10 @@ async def main():
             window.__tops = [pb.scrollTop];
             pb.addEventListener('scroll', () => window.__tops.push(pb.scrollTop));
         }""")
-        for _ in range(8):
+        for i in range(9, 17):
             await pg.mouse.wheel(0, 140)
-            await asyncio.sleep(0.09)
+            await section(i)
+        await frames(pg)
         tops = await pg.evaluate("window.__tops")
         decs = [(tops[i - 1], tops[i]) for i in range(1, len(tops)) if tops[i] < tops[i - 1] - 1]
         check('scrolling down during streaming never shoves back up', not decs and tops[-1] > 600, {'end': tops[-1], 'decs': decs[:5]})
@@ -126,7 +141,10 @@ async def main():
         # Earlier blocks STILL have the exact same DOM nodes
         still_kept = await pg.evaluate("""() => {
             const b = document.querySelector('.pane[data-tid=main] .msg.assistant .body');
-            return b.querySelector('h3') === window.__refs.h3 && b.querySelector('.cbx') === window.__refs.cbx;
+            const r = window.__refs;
+            return b.querySelector('h3') === r.h3 && b.querySelector('.cbx') === r.cbx &&
+                b.querySelector('p') === r.p && b.querySelector('.math .katex') === r.math &&
+                b.querySelector('ul > li') === r.li0;
         }""")
         check('earlier blocks stayed untouched through entire stream', still_kept)
 

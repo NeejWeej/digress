@@ -37,7 +37,7 @@ async def opened(b, n, branches):
     pg.on('pageerror', lambda e: fails.append('pageerror ' + str(e)[:200]))
     await pg.add_init_script("if(!sessionStorage.getItem('s')){sessionStorage.setItem('s','1');" + seed(n, branches) + "}" + FAKE)
     await goto_app(pg); await booted(pg)
-    await pg.wait_for_selector(CARD + ' .crs'); await settle(pg, 200)
+    await pg.wait_for_selector(CARD + ' .crs'); await settle(pg)
     return pg
 
 async def main():
@@ -62,7 +62,7 @@ async def main():
         # a gap expands the card at its message
         await pg.locator(CARD + ' .cr.gap').nth(1).click()
         check('clicking a gap expands the card', await soon(pg, f"() => !!document.querySelector('{CARD} .cfull')"))
-        await settle(pg, 300)
+        await settle(pg)
         vis = await pg.evaluate(f"""() => {{ const f = document.querySelector('{CARD} .cfull'), m = f && f.querySelector('.msg[data-mid=a8]');
           if (!m) return null; const fr = f.getBoundingClientRect(), mr = m.getBoundingClientRect();
           return {{top: mr.top - fr.top, bot: mr.bottom - fr.bottom, st: f.scrollTop}} }}""")

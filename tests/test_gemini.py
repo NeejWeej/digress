@@ -8,7 +8,7 @@
 Asserts and exits non-zero."""
 import json, os, shutil, stat, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(__file__))
-from test_server import start, req, chat, chat_with_tools, free_port, FAKES
+from test_server import start, req, chat, chat_with_tools, free_port, wait_port, FAKES
 
 fails = []
 def check(ok, what, detail=''):
@@ -22,7 +22,7 @@ def main():
     try:
         gport = free_port(); glog = os.path.join(tmp, 'gemini.log'); open(glog, 'w').close()
         procs.append(subprocess.Popen(['node', os.path.join(FAKES, 'fake-gemini.mjs'), str(gport)], stdout=subprocess.PIPE, env={**os.environ, 'FAKE_LOG': glog}))
-        time.sleep(0.5)
+        wait_port(gport)
         data = os.path.join(tmp, 'data')
         proc, base = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': '/nonexistent/claude', 'DATA_DIR': data, 'GEMINI_API_BASE': f'http://127.0.0.1:{gport}/v1beta',
                             'GEMINI_WAIT_MS': '3000', 'GEMINI_RETRY_MS': '200'}); procs.append(proc)

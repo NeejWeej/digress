@@ -7,7 +7,7 @@
 Asserts and exits non-zero."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import ROOT, OUT, launch_args, goto_app, booted, answered, settle
+from common import ROOT, OUT, launch_args, goto_app, booted, answered, calm, quiet
 from common import CORS
 
 MAP = {
@@ -50,8 +50,8 @@ async def main():
             if not await pg.locator('#pal.show').count():
                 await pg.keyboard.press('Control+k'); await pg.locator('#pal.show').wait_for()
             await pg.locator('#palIn').fill(q)
-            await pg.wait_for_function("q=>document.querySelector('#palRes .pr .ps')&&document.querySelector('#palIn').value===q", arg=q, timeout=10000)
-            await pg.wait_for_timeout(250)   # (deliberate: past the 90 ms debounce, so the rows are for q)
+            # Each query has a distinct highlighted term. Old rows can survive the input debounce.
+            await pg.locator('#palRes .pr .ps mark', has_text='matching' if 'matching' in q else 'leader').first.wait_for()
             return await pg.evaluate("[...document.querySelectorAll('#palRes .pr')].map(e=>[e.querySelector('.pk').textContent,e.querySelector('.ps').textContent])")
         rows = await search('log matching property')
         check('a phrase past the old cutoff is found, first', rows and 'Log Matching Property' in rows[0][1], rows[:2])
@@ -61,7 +61,7 @@ async def main():
         rows = await search('log matching property')
         await pg.locator('#palRes .pr').first.click()
         await pg.wait_for_function("id=>__digress.conv.id===id&&!!CSS.highlights.get('digress-hit')", arg=long_id, timeout=10000)
-        await pg.wait_for_timeout(700)   # (deliberate: the smooth scroll to the words)
+        await calm(pg)
         hl = await pg.evaluate("""(()=>{const rs=[...CSS.highlights.get('digress-hit')],pb=document.querySelector('.pane[data-tid=main] .pb').getBoundingClientRect(),r=rs[0].getBoundingClientRect();
             return [rs.map(x=>x.toString().toLowerCase()),r.top>pb.top&&r.bottom<pb.bottom]})()""")
         check('opening it lands on the phrase deep in the reply', set(hl[0]) >= {'log', 'matching', 'property'} and hl[1], hl)
@@ -69,7 +69,7 @@ async def main():
 
         # an index in the old format (whole messages, cut at 6,000) is rebuilt
         await pg.evaluate("""id=>{const k='fakesrv:index/'+id,d=JSON.parse(localStorage.getItem(k));delete d.v;d.e=d.e.filter(e=>!/matching/i.test(e.x));localStorage.setItem(k,JSON.stringify(d))}""", long_id)
-        await pg.locator(f'#side .citem[data-conv]').filter(has_text='zebras').first.click(); await settle(pg, 300)
+        await pg.locator(f'#side .citem[data-conv]').filter(has_text='zebras').first.click(); await pg.wait_for_function("id => __digress.conv.id !== id", arg=long_id); await quiet(pg)
         await pg.reload(); await booted(pg)
         await pg.keyboard.press('Control+k'); await pg.locator('#pal.show').wait_for()
         await pg.wait_for_function("id=>(JSON.parse(localStorage.getItem('fakesrv:index/'+id))||{}).v===2", arg=long_id, timeout=15000)

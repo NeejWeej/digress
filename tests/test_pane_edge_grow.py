@@ -58,21 +58,19 @@ async def main():
         await pg.mouse.move(edge[0] - 30, y, steps=5); await frames(pg)
         w1 = (await size(br))[0]
         fit = await pg.evaluate("(()=>{const b=document.querySelector('#panes'),cs=getComputedStyle(b);return b.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-10})()")
-        await pg.mouse.move(edge[0] - 2, y); await pg.wait_for_timeout(200)
+        await pg.mouse.move(edge[0] - 2, y); await pg.wait_for_timeout(200)   # deliberate: shorter than the edge hold
         check('a moment at the edge doesn’t grow it yet (a drag that just ends there stays as dragged)', abs((await size(br))[0] - w1) < 30, [w1, await size(br)])
         # note when it snaps (in the page's own clock), to tell "waits there" from "a slow machine took longer than the hold"
         await pg.evaluate("window.__snapAt = 0; new MutationObserver(() => { if (!window.__snapAt && document.querySelector('.gut.snap')) window.__snapAt = performance.now() }).observe(document.getElementById('panes'), {attributes: true, subtree: true, attributeFilter: ['class']})")
-        try:
-            await pg.wait_for_function("document.querySelector('.gut.snap')", timeout=4000); snapped = True
-        except Exception: snapped = False
+        await pg.locator('.gut.snap').wait_for(timeout=4000)
         ws = (await size(br))[0]
-        check('held there, it grows until the pane fills the window, and stops', snapped and abs(ws - fit) < 2, [w1, ws, fit])
+        check('held there, it grows until the pane fills the window, and stops', abs(ws - fit) < 2, [w1, ws, fit])
         check('…saying so', await pg.evaluate("!!document.querySelector('#snapTag.on')") and 'Fits the window' in await pg.locator('#snapTag').inner_text())
         await pg.wait_for_timeout(300)   # deliberate: part-way into the hold (700 ms)
         held, since = await pg.evaluate(f"[document.querySelector('#panes > .pane[data-tid=\"{br}\"]').getBoundingClientRect().width, performance.now() - window.__snapAt]")
         check('…and waits there', abs(held - fit) < 2 or since > 650, [held, fit, round(since)])   # (past the hold already: this machine is too slow to see it)
         await pg.screenshot(path=OUT + '/pane_edge_snap.png')
-        await pg.wait_for_timeout(1300)
+        await pg.wait_for_timeout(1300)   # deliberate: measure growth over a fixed time
         w2 = (await size(br))[0]; sl = (await scroll())[0]
         check('still held, it carries on past the screen', w2 > fit + 150, [w0, w1, fit, w2])
         check('…capped: no more than about 700px a second', w2 - fit < 900, w2 - fit)
@@ -102,9 +100,7 @@ async def main():
         await pg.evaluate(f"(()=>{{__digress.conv.ui.sizes['{br}']=420;document.querySelector('.pane[data-tid=\"{br}\"]').style.flex='0 0 420px'}})()"); await frames(pg)
         r = await gut.bounding_box(); x, y = r['x'] + r['width'] / 2, r['y'] + 200
         await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(edge[0] - 2, y, steps=5)
-        try:
-            await pg.wait_for_function("document.querySelector('.gut.snap')", timeout=4000)
-        except Exception: pass
+        await pg.locator('.gut.snap').wait_for(timeout=4000)
         # right to the snap, a little left, right again: it snaps every time
         await pg.mouse.move(edge[0] - 2 - 70, y, steps=3); await frames(pg)
         check('a little left of the snap lets it go', (await size(br))[0] < fit - 50 and not await pg.evaluate("!!document.querySelector('.gut.snap')"), [await size(br), fit])
@@ -121,7 +117,9 @@ async def main():
         await pg.mouse.move(x, y); await pg.mouse.down()
         await pg.mouse.move(x, edge[1] - 30, steps=5); await frames(pg)
         h1 = (await size(br))[1]
-        await pg.mouse.move(x, edge[1] - 2); await pg.wait_for_timeout(3200)
+        await pg.mouse.move(x, edge[1] - 2)
+        await pg.wait_for_function('''([tid, h]) => document.querySelector('#panes').scrollTop > 0 &&
+            document.querySelector(`.pane[data-tid="${tid}"]`).getBoundingClientRect().height > h + 200''', arg=[br, h1])
         h2 = (await size(br))[1]; st = (await scroll())[1]
         await pg.mouse.up(); await frames(pg)
         check('Rows: held at the bottom edge, the last pane keeps growing', h2 > h1 + 200, [h0, h1, h2])
@@ -135,12 +133,12 @@ async def main():
         w_fill = (await size(br))[0]; sl_fill = (await scroll())[0]
         r = await gut.bounding_box(); gx, gy = r['x'] + r['width'] / 2, r['y'] + 200
         await pg.mouse.move(gx, gy); await pg.mouse.down()
-        await pg.wait_for_timeout(600)
+        await pg.wait_for_timeout(600)   # deliberate: an unmoved hold must not grow
         w_hold = (await size(br))[0]; sl_hold = (await scroll())[0]
         check('holding the right-edge handle of a filler pane without moving does not jump or scroll off-screen',
               abs(w_hold - w_fill) < 2 and abs(sl_hold - sl_fill) < 2, [w_fill, w_hold, sl_fill, sl_hold])
         # dragging slowly inward inside EDGE_ZONE shrinks smoothly without edge-grow fighting back
-        await pg.mouse.move(gx - 20, gy, steps=4); await pg.wait_for_timeout(500)
+        await pg.mouse.move(gx - 20, gy, steps=4); await pg.wait_for_timeout(500)   # deliberate: no growth after dragging inward
         w_in = (await size(br))[0]; sl_in = (await scroll())[0]
         await pg.mouse.up(); await frames(pg)
         check('dragging inward inside EDGE_ZONE shrinks cleanly without edge-grow fighting back',

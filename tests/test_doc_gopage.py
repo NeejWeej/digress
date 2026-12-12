@@ -2,7 +2,7 @@
 it as it was; a number past the end goes to the last page. Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from common import ROOT, FIX, OUT, launch_args, goto_app, booted, PDF_DRAWN_JS
+from common import ROOT, FIX, OUT, launch_args, goto_app, booted, PDF_DRAWN_JS, calm
 from common import CORS
 
 MAP = {
@@ -43,9 +43,19 @@ async def main():
         inp = hdr.locator('.pgin')
         check('clicking “Page N” turns it into a number box', await inp.is_visible() and await inp.input_value() == '1')
         await pg.screenshot(path=OUT + '/doc_gopage.png')
-        await inp.fill('3'); await inp.press('Enter')
+        # Check the browser's search tool against the PDF the reader actually opened.
+        # Its page numbers must work in the page box in WebKit as well as Chromium.
+        await pg.wait_for_function('__digress.docState?.loaded')
+        result = await pg.evaluate("""async () => {
+            const trail = [];
+            const reply = await __digress.runDocTool('search', {queries: ['wide heads']}, trail);
+            return {reply, trail};
+        }""")
+        assert result['trail'] == [{'t': 'search', 'q': 'wide heads', 'n': 1, 'pages': [3]}], result
+        assert '[p. 3]' in result['reply']['parts'][0]['text'], result
+        await inp.fill(str(result['trail'][0]['pages'][0])); await inp.press('Enter')
         await pg.wait_for_function("document.querySelector('.docpane .ph-origin').textContent.startsWith('Page 3')", timeout=10000)
-        await pg.wait_for_timeout(400)   # (deliberate: let the scroll settle before measuring)
+        await calm(pg)
         check('Enter jumps to that page', await top() == 3 and not await inp.count(), await top())
 
         await hdr.locator('[data-gopage]').click(); await hdr.locator('.pgin').fill('1'); await hdr.locator('.pgin').press('Escape')

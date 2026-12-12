@@ -48,7 +48,7 @@ async def main():
         doc = pg.locator('.pane[data-tid=doc]')
 
         # expand (Collapse others), go to page 14, then un-expand: watch every frame
-        await doc.hover(); await doc.locator('[data-act=focus]').click(); await settle(pg, 400); await pdf_drawn(pg)
+        await doc.hover(); await doc.locator('[data-act=focus]').click(); await settle(pg); await pdf_drawn(pg)
         await scroll_to(pg, 14, 0.4); await pdf_drawn(pg)
         w0 = await pg.evaluate(WHERE)
         sample = pg.evaluate(SAMPLE)

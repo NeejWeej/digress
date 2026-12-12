@@ -54,7 +54,7 @@ async def main():
         await pg.add_init_script(seed)
         await goto_app(pg); await booted(pg)
         await soon(pg, "() => !!document.querySelector('.docpane .docbody') && !!document.querySelector('.pane[data-tid=main] .msg[data-mid=a12]')")
-        await settle(pg, 150)
+        await settle(pg)
 
         check('thread pane has search and jump controls in header, no floating .jump pill',
               await pg.locator('.pane[data-tid=main] .ph-act [data-act=jsearch]').count() == 1
@@ -102,7 +102,7 @@ async def main():
         await pg.locator('#newDoc').click()
         await pg.set_input_files('#docFile', imp_path)
         await soon(pg, "() => __digress.conv && __digress.conv.id !== 'cnav' && !!document.querySelector('.pane[data-tid=main] .msg[data-mid]')")
-        await settle(pg, 300)
+        await settle(pg)
         imp_top = await pg.evaluate("() => document.querySelector('.pane[data-tid=main] .pb').scrollTop")
         check('imported conversation opens at the top instead of the bottom', imp_top < 10, imp_top)
         check('no page errors (desktop)', not errs, errs[:3])

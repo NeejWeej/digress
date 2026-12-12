@@ -40,7 +40,7 @@ async def main():
         check('a failed save says it’s retrying', await soon(pg, "()=>/retrying/.test(document.getElementById('status').textContent)"), await pg.locator('#status').text_content())
         check('…and the server doesn’t have it yet', await pg.evaluate(SERVER_TITLE) == 'Saved one')
         check('…with one small popup saying it keeps trying', await soon(pg, "()=>[...document.querySelectorAll('.toast.show')].some(t=>/keeps trying in the background/.test(t.textContent))"))
-        await pg.wait_for_timeout(2600)   # (deliberate: past the first retry, which fails too)
+        await soon(pg, "__digress.sync.tries >= 1 && __digress.sync.failed && !__digress.sync.saving")
         n = await pg.evaluate("new Set(__shown.filter(t => /keeps trying/.test(t))).size && __shown.filter((t, i, a) => /keeps trying/.test(t) && !/keeps trying/.test(a[i - 1] || '')).length")
         check('…not one per retry (shown once, through a failed retry)', n == 1, await pg.evaluate("__shown"))
 

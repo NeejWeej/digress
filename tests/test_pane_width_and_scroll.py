@@ -213,7 +213,6 @@ async def main():
         await pg.locator('#clist [data-conv=c1]').click(); await pg.wait_for_function("__digress.conv.id === 'c1'"); await frames(pg, 5)
         frame = pg.frame_locator('.pane[data-tid=wiki] iframe.wiki-frame')
         await frame.locator('.card').first.wait_for(state='visible')
-        ok_html = await soon(pg, "true")  # let iframe settle
         for _ in range(40):
             hy1 = await frame.locator('body').evaluate("() => Math.round(window.scrollY)")
             if abs(hy1 - hy0) < 10: break

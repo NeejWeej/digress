@@ -169,7 +169,7 @@ async def main():
               not await pg.evaluate("CSS.highlights.has('digress-hit')"))
         # Click non-matching citation -> falls back cleanly (no fake highlight)
         await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(1).click()
-        await settle(pg, 300)
+        await settle(pg)
         check('non-matching PDF citation degrades cleanly without fake highlight',
               not await pg.evaluate("CSS.highlights.has('digress-hit')"))
 

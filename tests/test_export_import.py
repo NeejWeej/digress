@@ -70,7 +70,7 @@ async def main():
         check('the export dialog offers Digress, Shareable link, Markdown and Anki', await pg.locator('[name=xfmt]').count() == 4)
         check('…the document and the cards are left out unless ticked', not await pg.locator('#xDoc').is_checked() and not await pg.locator('#xCards').is_checked())
         check('…and it says nothing is uploaded', 'Nothing is uploaded' in await pg.locator('#mBody').inner_text())
-        await settle(pg, 400); await pg.locator('#modal .mbox').screenshot(path=OUT + '/export_dialog.png')
+        await settle(pg); await pg.locator('#modal .mbox').screenshot(path=OUT + '/export_dialog.png')
         await pg.locator('#mCancel').click()
 
         sent.clear()
@@ -374,7 +374,7 @@ async def main():
         await pg.evaluate("window.__badFetches = []; window.__chatBodies = [];")
         await pg.locator('.pane[data-tid=main] textarea').fill('follow up')
         await pg.locator('.pane[data-tid=main] .sendb').click()
-        await soon(pg, "() => [...document.querySelectorAll('.toast')].some(t => /couldn’t be loaded|nothing was sent/.test(t.textContent))", timeout=5000)
+        await pg.locator('.pane[data-tid=main] .msg.assistant').last.locator('.err',has_text='nothing was sent').wait_for(timeout=5000)
         bad_res = await pg.evaluate("({ fetches: window.__badFetches, bodies: (window.__chatBodies || []).length })")
         check('invalid ref.data causes zero fetches and sends zero bytes to the provider',
               not bad_res['fetches'] and bad_res['bodies'] == 0, bad_res)

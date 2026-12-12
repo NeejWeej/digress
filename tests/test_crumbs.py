@@ -1,8 +1,8 @@
 """Branch header breadcrumb: earlier ancestors are links that flash where the path continues;
-the direct parent is plain text (the quote already goes there)."""
+the direct parent and the quote both jump up one level."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
-from common import ROOT, FIX, launch_args, goto_app, booted, frames, calm
+from common import ROOT, FIX, launch_args, goto_app, booted, calm
 from common import CORS
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -39,8 +39,9 @@ async def main():
         await pg.add_init_script(FAKE)
         await pg.add_init_script("localStorage.setItem('fakesrv:convs/cCRUMB'," + json.dumps(json.dumps(c)) + ")")
         await goto_app(pg); await booted(pg)
-        await pg.locator('#clist .citem').first.click(); await pg.wait_for_function("__digress.conv.id==='cCRUMB'"); await calm(pg)
+        await pg.locator('#clist .citem').first.click(); await pg.wait_for_function("__digress.conv.id==='cCRUMB'")
         o = pg.locator('.pane[data-tid=t3] .ph-origin')
+        await o.locator('[data-crumb]').nth(1).wait_for()
         print('t3 header:', await o.text_content())
         check((await o.text_content()).startswith('↳ Main › Why complex?'), 'the breadcrumb still reads Main › Why complex?')
         crumbs = await o.evaluate("o=>[...o.querySelectorAll('[data-crumb]')].map(c=>[c.textContent,c.dataset.via,c.title])")
@@ -48,17 +49,23 @@ async def main():
         check(len(crumbs) == 2 and crumbs[0][0] == 'Main' and crumbs[0][1] == 't1' and 'branches off the main thread' in crumbs[0][2], 'the grandparent is a link, with its tooltip')
         check(crumbs[1][0] == 'Why complex?' and crumbs[1][1] == 't3' and 'where this branch starts' in crumbs[1][2], 'the parent is a link too (going up a level)')
         # clicking the parent flashes where t3 starts in t1 (as the quote does)
-        await o.locator('[data-crumb]').last.dispatch_event('click'); await calm(pg)
+        parent = pg.locator('.pane[data-tid=t1] .anchor.flash[data-tid=t3]').first
+        await o.locator('[data-crumb]').last.dispatch_event('click')
+        await parent.wait_for()
         fl = await pg.evaluate("[...document.querySelectorAll('.anchor.flash')].map(a=>[a.closest('.pane').dataset.tid,a.dataset.tid])")
         check(['t1', 't3'] in fl, 'clicking the parent flashes where t3 starts in t1')
-        await calm(pg)
-        await o.locator('[data-crumb]').first.click(); await calm(pg)
+        await o.locator('[data-crumb]').first.click()
+        await pg.locator('.pane[data-tid=main] .anchor.flash[data-tid=t1]').first.wait_for()
         fl = await pg.evaluate("[...document.querySelectorAll('.anchor.flash')].map(a=>[a.closest('.pane').dataset.tid,a.dataset.tid])")
         print('flashing after Main:', fl)
         check(['main', 't1'] in fl, 'clicking Main flashes where t1 branches off the main thread')
         # the quote still goes to where t3 starts in t1
         # (dispatched: with three panes the quote is clipped under the header buttons)
-        await o.locator('.oqt[data-back]').dispatch_event('click'); await calm(pg)
+        # Flash classes outlive the animation. Require a fresh flash from this click.
+        await pg.locator('.pane[data-tid=t1] .anchor.flash[data-tid=t3]').evaluate_all(
+            "els => els.forEach(el => el.classList.remove('flash'))")
+        await o.locator('.oqt[data-back]').dispatch_event('click')
+        await parent.wait_for()
         fl = await pg.evaluate("[...document.querySelectorAll('.anchor.flash')].map(a=>[a.closest('.pane').dataset.tid,a.dataset.tid])")
         check(['t1', 't3'] in fl, 'the quote flashes where t3 starts in t1')
         # in a narrow window the line is cut off: a ⌄ shows; it wraps the line, and folds it back
