@@ -67,6 +67,17 @@ async def main():
         await pg.wait_for_function("document.querySelector('#dock .docpane .ph-origin').textContent.startsWith('Page 2')", timeout=10000)
         check('its own buttons work (jump to page 2), and it stays on the canvas', await pg.evaluate("__digress.conv.ui.view") == 'canvas')
 
+        # 3D must never reparent or recreate the live PDF, even from a full-screen dock.
+        original = await pb.element_handle()
+        top = await pb.evaluate('e=>e.scrollTop')
+        await pg.click('#viewMore')
+        await pg.click('[data-canvas3d]')
+        await pg.locator('.space-card[data-thread=doc]').wait_for()
+        await pg.select_option('.space-picker select', bt)
+        await pg.keyboard.press('Escape')
+        check('3D preserves the live PDF and reading spot', await original.evaluate(
+            "(e,top)=>e===document.querySelector('#dock .docpane .pb') && Math.abs(e.scrollTop-top)<2", top))
+
         hidden = await host.evaluate("h=>['.pgrip','[data-act=collapse]','[data-act=focus]'].map(q=>{const e=h.querySelector('.ph '+q);return !e||e.getClientRects().length===0})")
         check('docked, it has no buttons for panes (reorder, collapse, focus)', all(hidden), hidden)
 

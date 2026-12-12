@@ -55,6 +55,7 @@ Digress keeps them apart. Every question about a passage becomes a **branch** an
 <img src="docs/media/canvas.png" alt="The same conversation as cards on a canvas in the dark theme, one card expanded to read in place, connected by lines from each highlight to its branch" width="700">
 
 - **Columns** (side-by-side panes with connector wires), **Rows** (full-width stacked panes), and **Canvas** (infinite pan/zoom board with docking, per-card zoom, full-screen reading, and saved views).
+- **3D Canvas** in the view dropdown lets you explore branches and alternate versions. Select a card and choose **Open in 2D** to go there, or press `Esc` to return to your original view.
 - **Focused reading:** collapsible strips, **Collapse others**, **Zen mode** (`⌘.`), reading-mark ribbons, inline LaTeX math, syntax-highlighted code, zoomable Mermaid diagrams, interactive diagrams the model writes (run sealed: no network, no access to your data), 25+ themes (including blue-free night themes and PDF color modes), and 15+ fonts.
 
 ### Remember & organize

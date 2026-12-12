@@ -1,5 +1,5 @@
 """The view menu: the caret at the end of Columns · Rows · Canvas.
-  - It holds Fit to this screen, Expand all panes, Lines between panes and Zen (the first and third moved here from
+  - It holds Fit to this screen, Expand all panes, 3D Canvas, Lines between panes and Zen (the first and fourth moved here from
     Appearance, which now holds only how things look; Zen has no button of its own any more).
   - Expand all panes is greyed out with nothing collapsed, and in Canvas; otherwise it expands every collapsed pane,
     and the note it leaves has Undo, which puts back exactly those.
@@ -62,7 +62,7 @@ async def main():
         check('Zen has no button of its own any more', await pg.locator('#zenB').count() == 0)
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         rows = await pg.locator(f'{MENU} button').evaluate_all("bs=>bs.map(b=>b.querySelector('span').textContent)")
-        check('the view menu: Fit to this screen, Expand all panes, Lines between panes, Floating widgets, Zen', rows == ['Fit to this screen', 'Expand all panes', 'Lines between panes', 'Floating widgets', 'Zen'], rows)
+        check('the view menu: Fit to this screen, Expand all panes, 3D Canvas, Lines between panes, Floating widgets, Zen', rows == ['Fit to this screen', 'Expand all panes', '3D Canvas', 'Lines between panes', 'Floating widgets', 'Zen'], rows)
         check('…marked open on the caret', await pg.locator('#viewMore').get_attribute('aria-expanded') == 'true')
         check('Expand all panes is greyed out with nothing collapsed', await pg.locator(f'{MENU} [data-expandall]').is_disabled())
         await pg.screenshot(path=OUT + '/view_menu.png')
@@ -108,7 +108,7 @@ async def main():
             check(f'at {w} px the caret is a finger’s width (at least 44 × 40)', box and box['width'] >= 44 and box['height'] >= 40, box)
             await ph.locator('#viewMore').tap(); await soon(ph, f"document.querySelector('{MENU}')")
             hs = await ph.locator(f'{MENU} button').evaluate_all("bs=>bs.map(b=>b.getBoundingClientRect().height)")
-            check(f'…a tap opens the menu, with rows a finger can hit, 44 px tall ({w} px)', len(hs) == 5 and min(hs) >= 44, hs)
+            check(f'…a tap opens the menu, with rows a finger can hit, 44 px tall ({w} px)', len(hs) == 6 and min(hs) >= 44, hs)
             inside = await ph.evaluate("(()=>{const m=document.querySelector('.thview.open').getBoundingClientRect();return m.left>=0&&m.right<=innerWidth&&m.top>=0&&m.bottom<=innerHeight})()")
             check(f'…and the menu fits on the screen ({w} px)', inside)
             await ph.screenshot(path=OUT + f'/view_menu_phone_{w}.png')
