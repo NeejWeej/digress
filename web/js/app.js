@@ -1984,7 +1984,8 @@ window.__mathReady=()=>{
 try{if(sessionStorage.getItem('digress:zen')==='1')setZen(true)}catch(e){}
 setConv(newConv());
 if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathReady();
-{const ta=paneEls.get('main')&&paneEls.get('main').querySelector('textarea');ta&&ta.focus()}
+// On a zoomed reload, scrolling to the initial composer can push the top bar or Zen tab offscreen.
+paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
   const hadController=!!navigator.serviceWorker.controller;
