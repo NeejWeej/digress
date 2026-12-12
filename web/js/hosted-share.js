@@ -8,17 +8,24 @@ export function hostedParts(hash) {
   return /^#snapshot=([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(hash);
 }
 
-export async function sealSnapshot(file) {
+export async function sealSnapshot(file, existingKey = null) {
   const text = JSON.stringify(file);
   if (new Blob([text]).size > FILE_MAX_DECODED) throw new Error('Snapshot exceeds the import size limit.');
   const gz = await gzipBytes(text);
   const size = gz.length + 28; // 12 byte IV and 16 byte authentication tag
   if (size > HOSTED_LIMIT) throw new Error(`Encrypted snapshot exceeds the ${HOSTED_LIMIT / 1024 ** 2} MiB limit (${size.toLocaleString()} bytes).`);
-  const key = crypto.getRandomValues(new Uint8Array(32));
+  let keyBytes;
+  if (existingKey) {
+    if (!shareKey.test(existingKey)) throw new Error('Invalid snapshot key.');
+    keyBytes = fromBase64Url(existingKey);
+    if (keyBytes.length !== 32) throw new Error('Invalid snapshot key.');
+  } else {
+    keyBytes = crypto.getRandomValues(new Uint8Array(32));
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aes = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  const aes = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, gz);
-  return { body: new Blob([iv, encrypted], { type: 'application/octet-stream' }), key: toBase64Url(key) };
+  return { body: new Blob([iv, encrypted], { type: 'application/octet-stream' }), key: existingKey || toBase64Url(keyBytes) };
 }
 
 export async function openSnapshot(bytes, key) {

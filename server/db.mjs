@@ -153,6 +153,8 @@ export function openDb(dataDir, opts = {}) {
     CREATE TABLE IF NOT EXISTS hosted_shares (
       host TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
       bytes INTEGER NOT NULL, expires INTEGER NOT NULL, key TEXT NOT NULL DEFAULT '',
+      conv_id TEXT NOT NULL DEFAULT '', branch_id TEXT NOT NULL DEFAULT '',
+      options TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(host, id)
     );
     CREATE TABLE IF NOT EXISTS layouts (
@@ -191,9 +193,12 @@ export function openDb(dataDir, opts = {}) {
       INSERT INTO passages_fts(passages_fts, rowid, x) VALUES ('delete', old.rowid, old.x);
     END;
   `);
-    if (!db.prepare('PRAGMA table_info(hosted_shares)').all().some((c) => c.name === 'key')) {
-      db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
-    }
+    const shareCols = new Set(db.prepare('PRAGMA table_info(hosted_shares)').all().map((c) => c.name));
+    if (!shareCols.has('key')) db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
+    if (!shareCols.has('conv_id')) db.exec("ALTER TABLE hosted_shares ADD COLUMN conv_id TEXT NOT NULL DEFAULT ''");
+    if (!shareCols.has('branch_id')) db.exec("ALTER TABLE hosted_shares ADD COLUMN branch_id TEXT NOT NULL DEFAULT ''");
+    if (!shareCols.has('options')) db.exec("ALTER TABLE hosted_shares ADD COLUMN options TEXT NOT NULL DEFAULT ''");
+    if (!shareCols.has('updated')) db.exec("ALTER TABLE hosted_shares ADD COLUMN updated INTEGER NOT NULL DEFAULT 0");
     const convCols = new Set(db.prepare('PRAGMA table_info(convs)').all().map((c) => c.name));
     if (!convCols.has('msg_count')) {
       db.exec("ALTER TABLE convs ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 0");
@@ -518,6 +523,7 @@ export function openDb(dataDir, opts = {}) {
         stDeleteConv.run(id);
         stDeleteLayout.run(id);
         stDeleteDoc.run('index', id);
+        stDeleteDoc.run('share_sync', id);
         stDeletePassages.run(id);
       } else {
         stDeleteDoc.run(coll, id);
@@ -572,6 +578,7 @@ export function openDb(dataDir, opts = {}) {
         stDeleteConv.run(r.id);
         stDeleteLayout.run(r.id);
         stDeleteDoc.run('index', r.id);
+        stDeleteDoc.run('share_sync', r.id);
         stDeletePassages.run(r.id);
         if (r.drop_cards) stDeleteCardsOf.run(r.id);
         gone++;
@@ -750,13 +757,43 @@ export function openDb(dataDir, opts = {}) {
     db,
     dbPath,
     migratedCount,
-    recordShare(host, id, title, bytes, expires, key = '') {
-      db.prepare('INSERT INTO hosted_shares (host, id, title, bytes, expires, key) VALUES (?, ?, ?, ?, ?, ?)').run(host, id, title, bytes, expires, key || '');
+    recordShare(host, id, title, bytes, expires, key = '', meta = {}) {
+      const convId = typeof meta.convId === 'string' ? meta.convId : '';
+      const branchId = typeof meta.branchId === 'string' ? meta.branchId : '';
+      const options = meta.options && typeof meta.options === 'object' ? JSON.stringify(meta.options) : '';
+      const updated = Number.isSafeInteger(meta.updated) ? meta.updated : 0;
+      db.prepare('INSERT INTO hosted_shares (host, id, title, bytes, expires, key, conv_id, branch_id, options, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(host, id, title, bytes, expires, key || '', convId, branchId, options, updated);
+    },
+    updateShare(host, id, title, bytes, expires, meta = {}) {
+      const cur = db.prepare('SELECT conv_id, branch_id, options FROM hosted_shares WHERE host=? AND id=?').get(host, id);
+      if (!cur) return false;
+      const convId = typeof meta.convId === 'string' ? meta.convId : cur.conv_id;
+      const branchId = typeof meta.branchId === 'string' ? meta.branchId : cur.branch_id;
+      const options = meta.options && typeof meta.options === 'object' ? JSON.stringify(meta.options) : cur.options;
+      const updated = Number.isSafeInteger(meta.updated) ? meta.updated : Date.now();
+      db.prepare('UPDATE hosted_shares SET title=?, bytes=?, expires=?, conv_id=?, branch_id=?, options=?, updated=? WHERE host=? AND id=?')
+        .run(title, bytes, expires, convId, branchId, options, updated, host, id);
+      return true;
     },
     listShares(host) {
-      db.prepare('DELETE FROM hosted_shares WHERE expires <= ?').run(Date.now());
-      return db.prepare('SELECT id,title,bytes,expires,key FROM hosted_shares WHERE host=? ORDER BY expires DESC, rowid DESC').all(host)
-        .map(({ id, title, bytes, expires, key }) => (key ? { id, title, bytes, expires, key } : { id, title, bytes, expires }));
+      const now = Date.now();
+      // Keep recently expired shares (up to 365 days) so the publisher can revive the same URL by updating, or retire explicitly.
+      db.prepare('DELETE FROM hosted_shares WHERE expires <= ?').run(now - 365 * 864e5);
+      return db.prepare('SELECT id,title,bytes,expires,key,conv_id,branch_id,options,updated FROM hosted_shares WHERE host=? ORDER BY expires DESC, rowid DESC').all(host)
+        .map(({ id, title, bytes, expires, key, conv_id, branch_id, options, updated }) => {
+          let parsedOpts = null;
+          if (options) { try { parsedOpts = JSON.parse(options); } catch { /* ignore */ } }
+          return {
+            id, title, bytes, expires,
+            ...(key ? { key } : {}),
+            ...(conv_id ? { convId: conv_id } : {}),
+            ...(branch_id ? { branchId: branch_id } : {}),
+            ...(parsedOpts ? { options: parsedOpts } : {}),
+            ...(updated ? { updated } : {}),
+            ...(expires <= now ? { expired: true } : {}),
+          };
+        });
     },
     hasShare(host, id) {
       return !!db.prepare('SELECT 1 FROM hosted_shares WHERE host=? AND id=?').get(host, id);

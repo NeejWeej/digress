@@ -100,6 +100,7 @@ async function initConnectors(){
     io.files=cache?cachedFiles(serverFiles(srv),cache,{offline:()=>!!io.offline}):serverFiles(srv);
     io.skills=cache?cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline}):serverStore('skills');
     io.prompts=cache?cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline}):serverStore('prompts');
+    io.shareSync=serverStore('share_sync');
     if(cache&&io.store.flushDirty){
       const drain=()=>io.store.flushDirty(mergeOfflineConv).then((ok)=>{if(ok)loadList()}).catch(()=>{});
       drain();
@@ -127,6 +128,7 @@ async function offlineMode(){
   io.files=cachedFiles(serverFiles(),cache,{offline:()=>!!io.offline});
   io.skills=cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline});
   io.prompts=cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline});
+  io.shareSync=memoryStore();
   showBanner(true,hasCached?OFFLINE_CACHED:OFFLINE);
   const tryBack=async()=>{
     if(!await findServer())return;
@@ -143,7 +145,7 @@ async function offlineMode(){
   const t=setInterval(tryBack,15000);addEventListener('online',tryBack);
 }
 // opened without its server (e.g. the HTML file on its own): nothing is saved and there's no model
-function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.files=noFiles;showBanner(true,NO_SERVER)}
+function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.files=noFiles;showBanner(true,NO_SERVER)}
 const NO_SERVER='Digress needs its server: run `npm start` in the digress folder and open the address it prints.';
 
 /* ---------- images (web/js/media.js) ---------- */
@@ -160,7 +162,8 @@ const {
 const {
   openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
-  isDigressFile, convMarkdown, openExport, openSharedLinks, importDigress, importShareHash,
+  isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, checkSharedUpdates, refreshShareSync,
+  importDigress, importShareHash,
   connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
 
@@ -780,6 +783,8 @@ function setConv(c,o={}){
   clearHere();closeCitePop();   // "You were here" belongs to this conversation's canvas visit
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
+  state.shareSync=null;
+  if(c&&c.id&&String(c.id).startsWith('cshare-'))refreshShareSync(c.id);
   if(prev&&prev!==c){
     const pj=saveJobs.get(prev.id);
     if(pj){
@@ -1217,6 +1222,8 @@ document.addEventListener('click',e=>{
       case 'newfromdoc':newFromDoc();break;
       case 'back':revealAnchor(tid);break;
       case 'export':openExport(conv.id,(tid==='main'||tid==='doc'||tid==='wiki'||tid==='wiki-chat')?undefined:tid);break;
+      case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
+      case 'checkupdate':if(conv&&conv.id)checkSharedUpdates(conv.id);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
       case 'jsearch':openPalette('','thread',tid);break;
@@ -1951,7 +1958,7 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport,
+  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,

@@ -3,11 +3,17 @@ import { PUBLIC_DEMO_URL } from './share.js';
 import { convPreviewStats } from './text.js';
 
 export function shareConnector(config = {}) {
+  const metaHdr = (meta) => (meta && typeof meta === 'object' ? { 'X-Share-Meta': encodeURIComponent(JSON.stringify(meta)) } : {});
   return {
     viewerUrl: config.viewerUrl || PUBLIC_DEMO_URL,
-    publish: config.publish && globalThis.crypto?.subtle ? async (body, title, key) =>
+    publish: config.publish && globalThis.crypto?.subtle ? async (body, title, key, meta) =>
       (await okOrThrow(await fetch('api/share', { method: 'POST', body,
-        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')), ...(key ? { 'X-Share-Key': key } : {}) } }))).json() : null,
+        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')), ...(key ? { 'X-Share-Key': key } : {}), ...metaHdr(meta) } }))).json() : null,
+    update: config.publish && globalThis.crypto?.subtle ? async (id, body, title, meta) => {
+      if (!shareId.test(id)) throw new Error('Invalid snapshot ID.');
+      return (await okOrThrow(await fetch('api/share/' + encodeURIComponent(id), { method: 'PUT', body,
+        headers: { 'X-Share-Title': encodeURIComponent(Array.from(title || '').slice(0, 300).join('')), ...metaHdr(meta) } }))).json();
+    } : null,
     list: config.publish ? async () => (await okOrThrow(await fetch('api/share', { cache: 'no-store' }))).json() : null,
     retire: config.publish ? async id => okOrThrow(await fetch('api/share/' + encodeURIComponent(id), { method: 'DELETE' })) : null,
     async read(id) {
@@ -16,7 +22,8 @@ export function shareConnector(config = {}) {
       if (!response.ok) throw new Error(response.status === 404 ? 'Snapshot unavailable or expired.' : 'Could not download snapshot.');
       const expires = Number(response.headers.get('X-Share-Expires'));
       if (!Number.isSafeInteger(expires) || expires <= Date.now()) throw new Error('Snapshot unavailable or expired.');
-      return { bytes: await boundedBytes(response.body, HOSTED_LIMIT), expires };
+      const updated = Number(response.headers.get('X-Share-Updated')) || 0;
+      return { bytes: await boundedBytes(response.body, HOSTED_LIMIT), expires, updated };
     },
   };
 }

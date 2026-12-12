@@ -278,11 +278,13 @@ function paneEl(tid){
         +pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
         +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
+        +pmi('data-act="checkupdate"','versions','Check for updates','Pull updates from the shared link','Check whether the shared link for this conversation has newer updates','off')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
         +pmi('data-act="foldwiki"','wiki','Fold into Wiki','Update this chat’s Wiki with what you learned here','Have the Wiki agent read this branch and fold its conclusions into the Wiki')
         +pmi('data-act="mkcards"','cards','Draft flashcards','From this branch, into your inbox','Have the model draft flashcards from this branch into your inbox','kmk')
+        +pmi('data-act="promote"','ext','Promote or move','To its own conversation, or into another','Promote this branch to its own conversation, or move it into an existing conversation')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this branch')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
@@ -689,6 +691,15 @@ function updateHeader(tid){
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:isWikiBranch(t)?'':' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}${wTag}`;
     syncFoldWikiButtons(el,tid);
   }else o.innerHTML=brCount(tid,nb,tid==='main'&&(!!state.conv.doc||!!(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length)));
+  const cu_=el.querySelector('.pmenu [data-act="checkupdate"]');
+  if(cu_){
+    const sync=tid==='main'&&state.shareSync&&state.shareSync.convId===state.conv.id?state.shareSync:null;
+    cu_.classList.toggle('off',!sync);
+    if(sync){
+      const when=sync.syncedAt?`Last checked ${new Date(sync.syncedAt).toLocaleDateString(undefined,{month:'short',day:'numeric'})}`:'Pull updates from the shared link';
+      const sm=cu_.querySelector('small');if(sm)sm.textContent=when;
+    }
+  }
   const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
   el.classList.toggle('is-swap',state.conv.ui.swap===tid);
   const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}

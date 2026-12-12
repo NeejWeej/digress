@@ -15,11 +15,22 @@ export default {
         const bytes = await boundedBytes(request.body, HOSTED_LIMIT);
         if (bytes.length <= 28) return error('Empty snapshot', 400);
         const id = crypto.randomUUID().replaceAll('-', '');
-        const expiration = Math.floor(Date.now() / 1000) + TTL;
-        await env.SHARES.put(id, bytes, { expiration, metadata: { expires: expiration * 1000 } });
+        const now = Date.now();
+        const expiration = Math.floor(now / 1000) + TTL;
+        await env.SHARES.put(id, bytes, { expiration, metadata: { expires: expiration * 1000, updated: now } });
         return Response.json({ id, expires: expiration * 1000 }, { status: 201 });
       }
       const id = path.slice('/shares/'.length);
+      if (request.method === 'PUT' && shareId.test(id)) {
+        if (!env.UPLOAD_SECRET || request.headers.get('Authorization') !== 'Bearer ' + env.UPLOAD_SECRET) return error('Unauthorized', 401);
+        if (request.headers.get('Content-Type') !== 'application/octet-stream') return error('Expected encrypted bytes', 415);
+        const bytes = await boundedBytes(request.body, HOSTED_LIMIT);
+        if (bytes.length <= 28) return error('Empty snapshot', 400);
+        const now = Date.now();
+        const expiration = Math.floor(now / 1000) + TTL;
+        await env.SHARES.put(id, bytes, { expiration, metadata: { expires: expiration * 1000, updated: now } });
+        return Response.json({ id, expires: expiration * 1000 }, { status: 200 });
+      }
       if (request.method === 'DELETE' && shareId.test(id)) {
         if (!env.UPLOAD_SECRET || request.headers.get('Authorization') !== 'Bearer ' + env.UPLOAD_SECRET) return error('Unauthorized', 401);
         await env.SHARES.delete(id);
@@ -29,7 +40,8 @@ export default {
       const { value, metadata } = await env.SHARES.getWithMetadata(id, 'arrayBuffer');
       if (!value || !metadata || metadata.expires <= Date.now()) return error('Snapshot unavailable or expired', 404);
       return new Response(value, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff', 'X-Share-Expires': String(metadata.expires) } });
+        'X-Content-Type-Options': 'nosniff', 'X-Share-Expires': String(metadata.expires),
+        ...(metadata.updated ? { 'X-Share-Updated': String(metadata.updated) } : {}) } });
     } catch (e) { return e instanceof RangeError ? error('Snapshot too large', 413) : error('Storage unavailable', 503); }
   },
 };

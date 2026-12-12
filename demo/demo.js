@@ -154,7 +154,7 @@
       t.onerror = t.onabort = () => no(t.error || new Error('the demo’s storage refused it'));
     });
   };
-  const delConv = (id) => kv.batch((s) => { s.delete('convs/' + id); s.delete('meta/convs/' + id); s.delete('layout/' + id); s.delete('index/' + id); });
+  const delConv = (id) => kv.batch((s) => { s.delete('convs/' + id); s.delete('meta/convs/' + id); s.delete('layout/' + id); s.delete('index/' + id); s.delete('share_sync/' + id); });
   const putFile = (id, rec) => kv.batch((s) => { s.put(rec, 'file/' + id); s.put({ type: rec.type, at: rec.at || 0 }, 'meta/file/' + id); });
   const delFile = (id) => kv.batch((s) => { s.delete('file/' + id); s.delete('meta/file/' + id); });
 

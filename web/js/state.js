@@ -139,7 +139,7 @@ export const folderPreamble = (c) => folderPreambleOf(c, CUSTOM, PROMPTS);
 export const folderSources = (c) => folderSourcesOf(c, CUSTOM);
 
 /* ---------- shared mutable runtime state ---------- */
-export const io = { llm: null, store: null, layout: null, index: null, files: null, cards: null, ready: null };
+export const io = { llm: null, store: null, layout: null, index: null, files: null, cards: null, shareSync: null, ready: null };
 export const modelLabel = (v) => {
   if (!v) return '';
   if (typeof v === 'object') v = v.model || v.id || '';
@@ -159,6 +159,7 @@ export const state = {
   conv: null,
   convList: [],
   convListLoaded: false,
+  shareSync: null,
   docState: null,
   mathReady: false,
   popState: null,

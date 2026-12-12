@@ -83,13 +83,47 @@
     if (p[1] === 'share') {
       if (!window.fakeSharing?.publish) return json({error:'Hosted sharing is disabled.'}, 503);
       const receipts = JSON.parse(localStorage.getItem('fakesrv:shares') || '{}');
-      if (method === 'GET') return json(Object.values(receipts).filter(s => s.expires > Date.now()));
+      const parseMeta = (raw) => {
+        if (!raw) return {};
+        try { return JSON.parse(decodeURIComponent(raw)) || {}; } catch { return {}; }
+      };
+      if (method === 'GET') {
+        const now = Date.now();
+        return json(Object.values(receipts).map((s) => (s.expires <= now ? { ...s, expired: true } : s)));
+      }
       if (method === 'POST') {
         const receipt = await window.fakeShareUpload(init.body);
         const key = init.headers['X-Share-Key'] || '';
-        receipts[receipt.id] = {...receipt, bytes:init.body.size, title:decodeURIComponent(init.headers['X-Share-Title']), ...(key ? { key } : {})};
+        const meta = parseMeta(init.headers['X-Share-Meta']);
+        receipts[receipt.id] = {
+          ...receipt, bytes: init.body.size, title: decodeURIComponent(init.headers['X-Share-Title']),
+          ...(key ? { key } : {}),
+          ...(meta.convId ? { convId: meta.convId } : {}),
+          ...(meta.branchId ? { branchId: meta.branchId } : {}),
+          ...(meta.options ? { options: meta.options } : {}),
+          ...(Object.keys(meta).length ? { updated: Date.now() } : {}),
+        };
         localStorage.setItem('fakesrv:shares', JSON.stringify(receipts));
         return json(receipt, 201);
+      }
+      if (method === 'PUT' && p[2] && receipts[p[2]]) {
+        const fn = window.fakeShareUpdate || window.fakeShareUpload;
+        const receipt = await fn(init.body, p[2]);
+        const meta = parseMeta(init.headers['X-Share-Meta']);
+        const prev = receipts[p[2]];
+        receipts[p[2]] = {
+          ...prev,
+          id: p[2],
+          expires: receipt.expires,
+          bytes: init.body.size,
+          title: decodeURIComponent(init.headers['X-Share-Title']),
+          ...(meta.convId ? { convId: meta.convId } : {}),
+          ...(meta.branchId !== undefined ? { branchId: meta.branchId } : {}),
+          ...(meta.options ? { options: meta.options } : {}),
+          updated: Date.now(),
+        };
+        localStorage.setItem('fakesrv:shares', JSON.stringify(receipts));
+        return json({ id: p[2], expires: receipt.expires }, 200);
       }
       if (method === 'DELETE' && receipts[p[2]]) {
         delete receipts[p[2]];
@@ -247,7 +281,7 @@
         return json({ ok: true, rev: d.rev });
       }
       if (method === 'PATCH') { const v = localStorage.getItem(k + id); if (!v) return json({ error: 'Not found' }, 404); localStorage.setItem(k + id, JSON.stringify({ ...JSON.parse(v), ...JSON.parse(init.body) })); return json({ ok: true }); }
-      if (method === 'DELETE') { localStorage.removeItem(k + id); if (coll === 'convs') localStorage.removeItem(KEY + 'layout/' + id); return json({ ok: true }); }
+      if (method === 'DELETE') { localStorage.removeItem(k + id); if (coll === 'convs') { localStorage.removeItem(KEY + 'layout/' + id); localStorage.removeItem(KEY + 'share_sync/' + id); } return json({ ok: true }); }
     }
     if (p[1] === 'files') {
       if (method === 'POST') {

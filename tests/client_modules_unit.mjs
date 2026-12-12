@@ -9,6 +9,9 @@ import {
   PUBLIC_DEMO_URL, SHARE_GOOD_LEN, SHARE_MAX_LEN,
   encodeSharePayload, decodeSharePayload, buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   parseInlineImageDataUrl, normalizePageIndex,
+  clipBranchMarkdown, promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
+  deterministicRemapConvIds, canonicalConvForSync, convSyncHash,
+  preserveLocalDocOnUpdate, mergeSharedUpdate, isCardDuplicate,
 } from '../web/js/share.js';
 import { offlineCards } from '../web/js/connectors.js';
 import fs from 'node:fs';
@@ -483,6 +486,249 @@ await test('encrypted snapshots authenticate contents and expire in storage', as
   assert.equal((await retire('unit-test')).status, 204);
   env.SHARES.put = () => { throw new Error('quota'); };
   assert.equal((await upload(body, 'unit-test')).status, 503);
+});
+
+await test('share.js: sliceBranch drops wiki for non-wiki branches and keeps it for wiki branches', () => {
+  const conv = {
+    id: 'c1', title: 'Clippings',
+    threads: {
+      main: { id: 'main', title: 'Main', colorIdx: 0 },
+      clip1: { id: 'clip1', parent: 'main', anchorMsg: 'CLIP', anchorText: 'Tweet', title: 'RL clip', colorIdx: 1 },
+      w1: { id: 'w1', parent: 'main', anchorMsg: 'WIKI', anchorWikiPage: 'intro', anchorText: 'Overview', title: 'Wiki Q', colorIdx: 2 },
+    },
+    order: { main: [], clip1: ['m1'], w1: ['m2'] },
+    msgs: {
+      m1: { id: 'm1', thread: 'clip1', role: 'user', content: 'Explain RL' },
+      m2: { id: 'm2', thread: 'w1', role: 'user', content: 'Explain wiki' },
+    },
+    wiki: { pages: { intro: { id: 'intro', title: 'Intro', kind: 'md', content: 'Hello' } }, order: ['intro'], done: {} },
+  };
+  const sc = sliceBranch(conv, 'clip1');
+  assert.equal(sc.wiki, undefined);
+  assert.deepEqual([...ThreadOps.check(sc)], []);
+  const sw = sliceBranch(conv, 'w1');
+  assert.ok(sw.wiki && sw.wiki.pages.intro);
+  assert.deepEqual([...ThreadOps.check(sw)], []);
+});
+
+await test('share.js: promoteBranchToConv converts CLIP branch to doc+main or keeps branch shape', () => {
+  const src = {
+    id: 'c_tw', title: 'Twitter clippings', nextColor: 3, system: 'Be crisp.',
+    threads: {
+      main: { id: 'main', title: 'Main', colorIdx: 0 },
+      clip1: {
+        id: 'clip1', parent: 'main', anchorMsg: 'CLIP', anchorTitle: 'GRPO Explained',
+        anchorUrl: 'https://x.com/user/status/123', anchorText: 'Group relative policy optimization removes the critic.',
+        anchorImages: [{ asset: 'a'.repeat(32), type: 'image/png', w: 400, h: 300 }],
+        title: 'GRPO Explained', colorIdx: 1, llm: ['claude-sonnet-5-5', 'medium'],
+      },
+      sub1: { id: 'sub1', parent: 'clip1', anchorMsg: 'm2', anchorText: 'critic', title: 'Why no critic?', colorIdx: 2 },
+    },
+    order: { main: [], clip1: ['m1', 'm2'], sub1: ['m3'] },
+    msgs: {
+      m1: { id: 'm1', thread: 'clip1', role: 'user', content: 'Break this down' },
+      m2: { id: 'm2', thread: 'clip1', role: 'assistant', content: 'GRPO uses group baselines instead of a critic.' },
+      m3: { id: 'm3', thread: 'sub1', role: 'user', content: 'How does variance behave?' },
+    },
+  };
+  const asDoc = promoteBranchToConv(src, 'clip1', { id: 'c_rl', title: 'RL Notes', clipAsDoc: true, originShares: ['f'.repeat(32)] });
+  assert.ok(asDoc && asDoc.promotedAsDoc);
+  assert.deepEqual([...ThreadOps.check(asDoc.conv)], []);
+  assert.equal(asDoc.conv.doc.kind, 'text');
+  assert.equal(asDoc.conv.doc.source, 'https://x.com/user/status/123');
+  assert.ok(asDoc.docText.includes('Group relative policy optimization'));
+  assert.ok(asDoc.docText.includes('[Image: Clipped image 1](https://digress.invalid/clip-image/1 "digress-image")'));
+  assert.equal(asDoc.conv.doc.images['https://digress.invalid/clip-image/1'].asset, 'a'.repeat(32));
+  assert.deepEqual(asDoc.conv.order.main, ['m1', 'm2']);
+  assert.equal(asDoc.conv.threads.sub1.parent, 'main');
+  assert.deepEqual(asDoc.conv.originShares, ['f'.repeat(32)]);
+  assert.deepEqual(asDoc.conv.llm, ['claude-sonnet-5-5', 'medium']);
+
+  const asBranch = promoteBranchToConv(src, 'clip1', { id: 'c_rl2', title: 'RL Collection', clipAsDoc: false });
+  assert.ok(asBranch && !asBranch.promotedAsDoc);
+  assert.equal(asBranch.conv.doc, undefined);
+  assert.deepEqual([...ThreadOps.check(asBranch.conv)], []);
+  assert.deepEqual(Object.keys(asBranch.conv.threads).sort(), ['clip1', 'main', 'sub1']);
+});
+
+await test('share.js: graftBranchIntoConv handles CLIP, message, DOC, and WIKI branches without ID clashes', () => {
+  const src = {
+    id: 'c_src', title: 'Twitter clippings',
+    doc: { kind: 'pdf', name: 'paper.pdf', assetId: '1'.repeat(32) },
+    threads: {
+      main: { id: 'main', title: 'Main', colorIdx: 0 },
+      clip2: { id: 'clip2', parent: 'main', anchorMsg: 'CLIP', anchorTitle: 'PPO vs GRPO', anchorText: 'Comparison thread', title: 'PPO vs GRPO', colorIdx: 1 },
+      msgB: { id: 'msgB', parent: 'main', anchorMsg: 'm0', anchorText: 'KL penalty', title: 'KL branch', colorIdx: 2 },
+      docB: { id: 'docB', parent: 'main', anchorMsg: 'DOC', anchorPage: 2, anchorRange: { s: 10, e: 20 }, anchorText: 'Equation 4', anchorShot: { asset: '2'.repeat(32), type: 'image/png', w: 100, h: 50 }, title: 'Eq 4', colorIdx: 3 },
+      wikiB: { id: 'wikiB', parent: 'main', anchorMsg: 'WIKI', anchorWikiPage: 'rl', anchorWikiTitle: 'RL', anchorWikiSnap: 'Wiki excerpt', anchorText: 'reward', title: 'Reward Q', colorIdx: 4 },
+    },
+    order: { main: ['m0'], clip2: ['m1'], msgB: ['m2'], docB: ['m3'], wikiB: ['m4'] },
+    msgs: {
+      m0: { id: 'm0', thread: 'main', role: 'assistant', content: 'KL penalty keeps policy close.' },
+      m1: { id: 'm1', thread: 'clip2', role: 'user', content: 'Compare both' },
+      m2: { id: 'm2', thread: 'msgB', role: 'user', content: 'Why KL?' },
+      m3: { id: 'm3', thread: 'docB', role: 'user', content: 'Explain eq 4' },
+      m4: { id: 'm4', thread: 'wikiB', role: 'user', content: 'Explain reward' },
+    },
+  };
+  const dst = {
+    id: 'c_dst', title: 'RL Notes', nextColor: 2,
+    doc: { kind: 'text', name: 'RL Notes', assetId: '9'.repeat(32) },
+    threads: { main: { id: 'main', title: 'Main', colorIdx: 0 }, clip2: { id: 'clip2', parent: 'main', anchorMsg: 'CLIP', anchorText: 'existing', title: 'Existing', colorIdx: 1 } },
+    order: { main: [], clip2: ['m1'] },
+    msgs: { m1: { id: 'm1', thread: 'clip2', role: 'user', content: 'existing msg' } },
+  };
+  const gClip = graftBranchIntoConv(src, 'clip2', dst, { originShares: ['e'.repeat(32)] });
+  assert.ok(gClip && !gClip.anchorConverted);
+  assert.notEqual(gClip.newTid, 'clip2'); // avoided collision
+  assert.deepEqual([...ThreadOps.check(gClip.conv)], []);
+  assert.equal(gClip.conv.threads[gClip.newTid].anchorMsg, 'CLIP');
+  assert.deepEqual(gClip.conv.originShares, ['e'.repeat(32)]);
+
+  const gMsg = graftBranchIntoConv(src, 'msgB', gClip.conv);
+  assert.ok(gMsg && gMsg.anchorConverted);
+  assert.equal(gMsg.conv.threads[gMsg.newTid].anchorMsg, 'CLIP');
+  assert.deepEqual([...ThreadOps.check(gMsg.conv)], []);
+
+  const gDocDiff = graftBranchIntoConv(src, 'docB', gMsg.conv);
+  assert.ok(gDocDiff && gDocDiff.anchorConverted);
+  assert.equal(gDocDiff.conv.threads[gDocDiff.newTid].anchorMsg, 'CLIP');
+  assert.equal(gDocDiff.conv.threads[gDocDiff.newTid].anchorImages[0].asset, '2'.repeat(32));
+  assert.deepEqual([...ThreadOps.check(gDocDiff.conv)], []);
+
+  const dstSameDoc = { ...dst, doc: { kind: 'pdf', name: 'paper.pdf', assetId: '1'.repeat(32) } };
+  const gDocSame = graftBranchIntoConv(src, 'docB', dstSameDoc);
+  assert.ok(gDocSame && !gDocSame.anchorConverted);
+  assert.equal(gDocSame.conv.threads[gDocSame.newTid].anchorMsg, 'DOC');
+  assert.deepEqual([...ThreadOps.check(gDocSame.conv)], []);
+
+  const gWiki = graftBranchIntoConv(src, 'wikiB', gDocDiff.conv);
+  assert.ok(gWiki && gWiki.anchorConverted);
+  assert.equal(gWiki.conv.threads[gWiki.newTid].anchorMsg, 'CLIP');
+  assert.deepEqual([...ThreadOps.check(gWiki.conv)], []);
+
+  const movedCard = remapCardForMove({ id: 'k1', conv: 'c_src', thread: 'clip2', at: { thread: 'clip2', msg: 'm1' }, front: 'F', back: 'B', status: 'review', fsrs: { s: 10 }, reviews: [{ g: 3 }] }, 'c_dst', 'RL Notes', gClip.tMap, gClip.mMap, 'move');
+  assert.equal(movedCard.id, 'k1');
+  assert.equal(movedCard.status, 'review');
+  assert.equal(movedCard.thread, gClip.newTid);
+  const copiedCard = remapCardForMove({ id: 'k1', conv: 'c_src', thread: 'clip2', at: { thread: 'clip2', msg: 'm1' }, front: 'F', back: 'B', status: 'review', fsrs: { s: 10 }, reviews: [{ g: 3 }] }, 'c_dst', 'RL Notes', gClip.tMap, gClip.mMap, 'copy');
+  assert.notEqual(copiedCard.id, 'k1');
+  assert.equal(copiedCard.status, 'inbox');
+  assert.deepEqual(copiedCard.reviews, []);
+});
+
+await test('hosted-share.js & worker: PUT /shares/:id updates ciphertext with same key and fresh IV', async () => {
+  const v1 = { v: 1, title: 'RL v1' };
+  const v2 = { v: 2, title: 'RL v2' };
+  const s1 = await sealSnapshot(v1);
+  const s2 = await sealSnapshot(v2, s1.key);
+  assert.equal(s2.key, s1.key);
+  const b1 = new Uint8Array(await s1.body.arrayBuffer());
+  const b2 = new Uint8Array(await s2.body.arrayBuffer());
+  assert.notDeepEqual(b1.subarray(0, 12), b2.subarray(0, 12)); // fresh IV every time!
+  assert.deepEqual(await openSnapshot(b2, s1.key), v2);
+  await assert.rejects(() => sealSnapshot(v2, 'bad-key'), /Invalid snapshot key/);
+
+  const store = new Map();
+  const env = { UPLOAD_SECRET: 'sec', SHARES: {
+    put(id, value, options) { store.set(id, { id, value, ...options }); },
+    getWithMetadata(id) { return store.get(id) || {}; },
+    delete(id) { store.delete(id); },
+  } };
+  const root = 'https://example.org/shares';
+  const r1 = await worker.fetch(new Request(root, { method: 'POST', body: s1.body,
+    headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer sec' } }), env);
+  assert.equal(r1.status, 201);
+  const { id } = await r1.json();
+  const badAuth = await worker.fetch(new Request(root + '/' + id, { method: 'PUT', body: s2.body,
+    headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer wrong' } }), env);
+  assert.equal(badAuth.status, 401);
+  const r2 = await worker.fetch(new Request(root + '/' + id, { method: 'PUT', body: s2.body,
+    headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer sec' } }), env);
+  assert.equal(r2.status, 200);
+  const got = await worker.fetch(new Request(root + '/' + id), env);
+  assert.equal(got.status, 200);
+  assert.ok(Number(got.headers.get('X-Share-Updated')) > 0);
+  assert.deepEqual(await openSnapshot(new Uint8Array(await got.arrayBuffer()), s1.key), v2);
+});
+
+await test('share.js: deterministicRemapConvIds + mergeSharedUpdate support multi-step v1->v2->v3 3-way merge', async () => {
+  const salt = '0123456789abcdef0123456789abcdef';
+  const makeRemote = (ver) => ({
+    id: 'c_author', title: 'RL Study', nextColor: 3,
+    doc: { kind: 'pdf', name: 'rl.pdf', left: true },
+    threads: {
+      main: { id: 'main', title: 'Main', colorIdx: 0 },
+      ...(ver >= 2 ? { b_auth: { id: 'b_auth', parent: 'main', anchorMsg: 'm2', anchorText: 'policy', title: 'Author branch', colorIdx: 1 } } : {}),
+    },
+    order: {
+      main: ver === 1 ? ['m1', 'm2'] : ver === 2 ? ['m1', 'm2', 'm3'] : ['m1', 'm2', 'm3', 'm4'],
+      ...(ver >= 2 ? { b_auth: ['m_b1'] } : {}),
+    },
+    msgs: {
+      m1: { id: 'm1', thread: 'main', role: 'user', content: 'What is RL?' },
+      m2: { id: 'm2', thread: 'main', role: 'assistant', content: 'Learning a policy via reward.' },
+      ...(ver >= 2 ? {
+        m3: { id: 'm3', thread: 'main', role: 'user', content: 'And PPO?' },
+        m_b1: { id: 'm_b1', thread: 'b_auth', role: 'user', content: 'Define policy' },
+      } : {}),
+      ...(ver >= 3 ? { m4: { id: 'm4', thread: 'main', role: 'assistant', content: 'PPO clips ratios.' } } : {}),
+    },
+    wiki: {
+      pages: {
+        intro: { id: 'intro', title: 'Intro', kind: 'md', content: ver >= 2 ? 'Updated intro #ref=t/b_auth' : 'Initial intro' },
+        ...(ver >= 3 ? { ppo: { id: 'ppo', title: 'PPO', kind: 'md', content: 'PPO page' } } : {}),
+      },
+      order: ver >= 3 ? ['intro', 'ppo'] : ['intro'],
+      done: {},
+    },
+  });
+
+  const v1 = makeRemote(1);
+  const { mMap: mMap1 } = await deterministicRemapConvIds(v1, salt);
+  assert.ok(!v1.msgs.m1 && !v1.msgs.m2); // sender IDs replaced
+  const localM2 = mMap1.get('m2');
+  const base1 = canonicalConvForSync(v1);
+
+  // Recipient attaches their own PDF, sets folder & mark, and adds a local branch off m2!
+  const mine1 = JSON.parse(JSON.stringify(v1));
+  mine1.id = 'cshare-test';
+  mine1.folder = 'My RL';
+  mine1.pinned = true;
+  mine1.doc = { kind: 'pdf', name: 'rl.pdf', assetId: '7'.repeat(32), mark: ['p', 3, 0.5] };
+  mine1.threads.t_local = { id: 't_local', parent: 'main', anchorMsg: localM2, anchorText: 'reward', title: 'My local Q', colorIdx: 2 };
+  mine1.order.t_local = ['m_local1'];
+  mine1.msgs.m_local1 = { id: 'm_local1', thread: 't_local', role: 'user', content: 'My personal follow-up' };
+
+  // v2 arrives with same salt
+  const v2 = makeRemote(2);
+  await deterministicRemapConvIds(v2, salt);
+  assert.equal(v2.order.main[1], localM2); // deterministic ID match!
+  const r2 = mergeSharedUpdate(base1, mine1, v2, ThreadOps);
+  assert.equal(r2.ok, true);
+  assert.deepEqual([...ThreadOps.check(r2.conv)], []);
+  assert.ok(r2.conv.threads.t_local && r2.conv.msgs.m_local1); // recipient branch preserved!
+  assert.equal(r2.conv.order.main.length, 3); // author's m3 pulled in!
+  assert.equal(r2.conv.doc.assetId, '7'.repeat(32)); // recipient's attached PDF preserved!
+  assert.equal(r2.conv.doc.left, undefined);
+  assert.equal(r2.conv.folder, 'My RL');
+  assert.deepEqual(r2.conv.doc.mark, ['p', 3, 0.5]);
+
+  // v3 arrives: base is v2 (with recipient's doc kept), mine is r2.conv
+  const base2 = canonicalConvForSync(preserveLocalDocOnUpdate(mine1, JSON.parse(JSON.stringify(v2))));
+  const v3 = makeRemote(3);
+  await deterministicRemapConvIds(v3, salt);
+  assert.notEqual(await convSyncHash(r2.conv), await convSyncHash(base2)); // still detects recipient's local branch!
+  const r3 = mergeSharedUpdate(base2, r2.conv, v3, ThreadOps);
+  assert.equal(r3.ok, true);
+  assert.deepEqual([...ThreadOps.check(r3.conv)], []);
+  assert.ok(r3.conv.threads.t_local && r3.conv.msgs.m_local1); // still preserved across v2->v3!
+  assert.equal(r3.conv.order.main.length, 4);
+  assert.ok(r3.conv.wiki.pages.ppo);
+
+  // Card dedup
+  assert.equal(isCardDuplicate({ front: '  What is RL? ', back: 'Learning policy' }, [{ front: 'what is rl?', back: 'Learning policy' }]), true);
+  assert.equal(isCardDuplicate({ front: 'What is PPO?', back: 'Clipped objective' }, [{ front: 'what is rl?', back: 'Learning policy' }]), false);
 });
 
 console.log(`\nall passed (${passed} tests)`);
