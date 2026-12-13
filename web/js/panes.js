@@ -333,6 +333,55 @@ function paneEl(tid){
    scroll, a pane notes what's at its reading line (the message, the paragraph in it, how far into that) or that it's
    at the bottom; a width change puts that back. Safari has no scroll anchoring of its own, and Chrome's misses this. */
 const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,.wg-box,.math.display,mjx-container[display],img,hr';
+const ZOOM_BLOCKS=PANE_BLOCKS+',figure,.aimg';
+// Capture what sits at the reading line before a CSS zoom change (the DOM stays connected, so a live
+// text node or block keeps the exact visual spot across reflows in both Chromium and WebKit).
+function captureScrollSpot(scroller,root,opts){
+  if(!scroller||!root||!scroller.clientHeight||scroller.clientWidth<50)return null;
+  const cached=scroller.__zspot;
+  if(cached&&Math.abs(scroller.scrollTop-cached.top)<=2){
+    const s=cached.spot;
+    if(s.top&&scroller.scrollTop<=2)return s;
+    if(s.bottom&&opts&&opts.keepBottom&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<4)return s;
+    if(s.node&&s.node.isConnected&&root.contains(s.node))return s;
+    if(s.el&&s.el.isConnected&&root.contains(s.el))return s;
+  }
+  scroller.__zspot=null;
+  if(scroller.scrollTop<=2)return {top:true};
+  if(opts&&opts.keepBottom&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<4)return {bottom:true};
+  const sr=scroller.getBoundingClientRect(),y=sr.top+sr.height*app.READ_LINE;
+  const c=caretAt(sr.left+sr.width/2,y);
+  if(c&&root.contains(c.node)&&!c.node.parentElement?.closest('.dmark')){
+    const cr=charRect(c.node,c.off);
+    if(cr&&cr.height&&cr.bottom>=sr.top&&cr.top<=sr.bottom&&Math.abs((cr.top+cr.bottom)/2-y)<=Math.max(48,cr.height*2)){
+      return {node:c.node,off:c.off,y:cr.top-sr.top};
+    }
+  }
+  const blocks=[...root.querySelectorAll(ZOOM_BLOCKS)].filter(b=>!b.parentElement.closest(ZOOM_BLOCKS));
+  const host=blocks.find(b=>{const r=b.getBoundingClientRect();return r.height>0&&r.bottom>y})||blocks[blocks.length-1];
+  if(!host)return null;
+  const r=host.getBoundingClientRect();
+  return {el:host,f:r.height?Math.max(0,Math.min(1,(y-r.top)/r.height)):0};
+}
+function restoreScrollSpot(scroller,spot,scale=1){
+  if(!scroller||!spot)return false;
+  let ok=false;
+  if(spot.top){scroller.scrollTop=0;ok=true}
+  else if(spot.bottom){scroller.scrollTop=scroller.scrollHeight;ok=true}
+  else{
+    const sr=scroller.getBoundingClientRect(),inv=scale>0?scale:1;
+    if(spot.node&&spot.node.isConnected&&scroller.contains(spot.node)){
+      const cr=charRect(spot.node,spot.off);
+      if(cr&&cr.height){scroller.scrollTop+=(cr.top-sr.top-spot.y)/inv;ok=true}
+    }
+    if(!ok&&spot.el&&spot.el.isConnected&&scroller.contains(spot.el)){
+      const r=spot.el.getBoundingClientRect(),y=sr.top+sr.height*app.READ_LINE;
+      scroller.scrollTop+=(r.top+spot.f*r.height-y)/inv;ok=true;
+    }
+  }
+  if(ok)scroller.__zspot={spot,top:scroller.scrollTop};
+  return ok;
+}
 function paneSpotNow(pb){
   if(pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
   const top=pb.getBoundingClientRect().top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
@@ -367,6 +416,7 @@ function notePaneSpot(el){if(el.__restoring)return;const pb=el.querySelector('.p
 function putPaneSpot(el,sp){
   const pb=el.querySelector('.pb');if(!sp||!pb)return;
   if(el.__stopHold)el.__stopHold(true);
+  const gen=(el.__restGen=(el.__restGen||0)+1);
   el.__restoring=true;clearTimeout(el.__spotT);
   const t=sp.text,cr=t&&t.node.isConnected&&pb.contains(t.node)&&charRect(t.node,t.off);
   if(sp.bottom)pb.scrollTop=pb.scrollHeight;
@@ -374,7 +424,8 @@ function putPaneSpot(el,sp){
   else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
     pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE}}
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{el.__restoring=false;el.__spotTop=pb.scrollTop}));
+  pb.__lastTop=pb.scrollTop;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
 }
 /* Where each pane was, kept per conversation in this window's layout (ui.pspot[tid]: saved with api/layout, never with
    the conversation, so another window or device keeps its own), so coming back to the conversation, here or after a
@@ -839,9 +890,33 @@ function editZoom(label,current,apply,lo=50,hi=300){   // lo/hi in percent (a pa
 function setPaneZoom(tid,v){
   if(typeof v==='number')v=Math.round(v*100)/100;
   const pz=state.conv.ui.pz||(state.conv.ui.pz={});if(v===1)delete pz[tid];else pz[tid]=v;
-  applyPaneZoom(tid);save();
-  if(isPdfPane(tid)){if(docViewReady()&&state.docState.pdf)rebuildPdf()}
-  else{if(tid==='wiki')app.syncWikiTheme();wiresSoon()}
+  if(isPdfPane(tid)){
+    applyPaneZoom(tid);save();
+    if(docViewReady()&&state.docState.pdf)rebuildPdf();
+    return;
+  }
+  if(tid==='doc'){
+    app.keepDocZoom(()=>applyPaneZoom(tid));
+    save();wiresSoon();return;
+  }
+  if(tid==='wiki'){
+    app.keepWikiZoom(()=>applyPaneZoom(tid));
+    save();wiresSoon();return;
+  }
+  const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb'),msgs=el&&el.querySelector('.msgs');
+  const spot=el&&el.isConnected&&!el.classList.contains('rail')&&pb&&msgs?captureScrollSpot(pb,msgs,{keepBottom:true}):null;
+  if(spot&&el.__stopHold)el.__stopHold(true);
+  applyPaneZoom(tid);
+  if(spot){
+    const gen=(el.__restGen=(el.__restGen||0)+1);
+    el.__restoring=true;clearTimeout(el.__spotT);
+    restoreScrollSpot(pb,spot,1);
+    pb.__lastTop=pb.scrollTop;
+    if(pb.clientWidth>100){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+    updateJump(el);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
+  }
+  save();wiresSoon();
 }
 function stepPaneZoom(tid,dir){
   const cur=paneZoom(tid);
@@ -1608,6 +1683,6 @@ function wires(){
 
 
   return {
-    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

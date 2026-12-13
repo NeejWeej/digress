@@ -479,6 +479,32 @@ export function createWiki() {
     try { iframe.contentWindow.postMessage({ type: 'wiki:theme', ...theme }, '*'); } catch (e) {}
   }
 
+  function keepWikiZoom(apply) {
+    const el = paneEls.get('wiki');
+    const viewEl = el && el.querySelector('.wk-view');
+    const mdBody = viewEl && viewEl.querySelector('.wk-md-body');
+    const md = viewEl && viewEl.querySelector('.wk-md');
+    const pageId = md && md.dataset.wikipage;
+    const spot = el && el.isConnected && !el.classList.contains('rail') && viewEl && mdBody
+      ? app.captureScrollSpot(viewEl, mdBody)
+      : null;
+    if (spot && el.__stopWkHold) el.__stopWkHold();
+    apply();
+    if (spot) {
+      clearTimeout(el.__wkSpotT);
+      el.__wkSpotT = 0;
+      const gen = (el.__wkRestGen = (el.__wkRestGen || 0) + 1);
+      el.__wkRestoring = true;
+      app.restoreScrollSpot(viewEl, spot, 1);
+      el.__wkLag = false;
+      if (pageId) keepWikiSpot(pageId, viewEl.scrollTop);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (el.__wkRestGen === gen) el.__wkRestoring = false;
+      }));
+    }
+    syncWikiTheme();
+  }
+
   // ---- Deep link parsing & navigation (#ref=t/<tid>[/m/<mid>][?q=...] and #wiki/<slug>) ----
   function parseWikiRef(href) {
     if (typeof href !== 'string') return null;
@@ -2362,6 +2388,7 @@ export function createWiki() {
     selectWikiPage,
     syncWikiTopBtn,
     syncWikiTheme,
+    keepWikiZoom,
     wikiBranches,
     wikiPagesList,
     wikiPageSnap,

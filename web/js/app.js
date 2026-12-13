@@ -176,7 +176,7 @@ const {
 const {
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane,
-  selectWikiPage, syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList,
+  selectWikiPage, syncWikiTopBtn, syncWikiTheme, keepWikiZoom, wikiBranches, wikiPagesList,
   wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef, foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool,
 } = createWiki();
 
@@ -297,7 +297,7 @@ const {
   webSources, queueStream, updateJump, rememberSpot, autosize,
   updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
-  renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
+  captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
 } = PANES_MOD;
 
@@ -327,7 +327,7 @@ const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
-  sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+  sampleDocSpot, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob,
@@ -1949,7 +1949,7 @@ Object.assign(app, {
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
   updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
-  CW, STOP, applyPaneZoom, brCount, curPane, descendants, docInDock, flushNow,
+  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, rememberSpot, renderMermaid,
@@ -1959,7 +1959,7 @@ Object.assign(app, {
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotNow, docThumbUrl, docView,
   docViewReady, editKeep, editZoom, holdScroll, joinable, markCardButtons,
   markCur, movedOn, msgKey, versionBarHtml, openReplyMenu, openUsage, ownSys, placeDocPane,
-  putDocSpot, questionOf, redo, redoBlock, redoKeep, refreshDocAnchors, renderDocPane,
+  putDocSpot, keepDocZoom, questionOf, redo, redoBlock, redoKeep, refreshDocAnchors, renderDocPane,
   renderPane, replyMenuItems, retry, retryBlock, revealDocAnchor, scrollDocToPage, send,
   setConvSystem, setStatus, stopReply, streamInto, syncPicker, syncViewSeg, takeawayCuts,
   tkcutEl, updateDocHeader, versionAfter, versionWhere, versionsOf, versionPills, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, webSources,
@@ -1980,7 +1980,7 @@ Object.assign(app, {
   setConvFlag, openPinnedBranch, unpinRemoteBranch,
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
-  syncWikiTopBtn, syncWikiTheme, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,
+  syncWikiTopBtn, syncWikiTheme, keepWikiZoom, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,
   foldBranchIntoWiki, editWikiPassage, undoWiki, redoWiki, revealWikiAnchor, flushWikiSpot, restoreWikiSpot, runWikiReadTool, openWikiSelPop,
 });
 Object.defineProperty(app, 'zen', { get: () => zen, enumerable: true, configurable: true });
