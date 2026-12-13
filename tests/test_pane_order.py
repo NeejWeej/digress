@@ -172,19 +172,57 @@ async def main():
         check('holding near the left edge auto-scrolls and places the pane before the intact .rail-stack',
               open_front[0] == p4_tid and open_front[1:3] == open0[0:2] and await pg.locator('#panes > .rail-stack').count() == 1,
               f'{open_swap} -> {open_front}')
-        # Collapse the leading pane too: dragging a single rail strip right past the .rail-stack merges cleanly on drop
+        # Collapse the leading pane too: now we have [rail(r0), expanded(e1), rail(r1), expanded, expanded]
         await pg.locator(f'.pane[data-tid="{p4_tid}"] [data-act=collapse]').click(); await frames(pg)
         # p4_tid merged with the 2-pane stack into a 3-pane stack; expand the middle pane so we have [rail, expanded, rail]
         await pg.locator('#panes > .rail-stack').click(); await frames(pg)
         await pg.locator('.rspop .rsgo').nth(1).click(); await frames(pg)
-        # Now drag the first collapsed rail strip past the expanded pane AND past the second collapsed strip
-        r0_tid = await pg.evaluate("document.querySelector('#panes > .pane.rail').dataset.tid")
-        r1_box = await pg.locator('#panes > .pane.rail').nth(1).bounding_box()
-        await drag(pg, pg.locator(f'.pane[data-tid="{r0_tid}"]'), 0, 0, to=(r1_box['x'] + r1_box['width'] + 20, r1_box['y'] + 80))
-        after_rail = await pg.evaluate('__digress.conv.ui.open.slice()')
-        check('dragging a collapsed strip past another collapsed strip stays unstacked mid-drag and merges cleanly on drop',
-              after_rail.index(r0_tid) > 0 and await pg.locator('#panes > .rail-stack').count() == 1 and await pg.locator('.pdrag').count() == 0,
-              str(after_rail))
+        # Now drag the second collapsed rail strip left next to the first strip: verify it stays separate mid-drag and merges only on drop
+        r0_tid, r1_tid = await pg.evaluate("[...document.querySelectorAll('#panes > .pane.rail')].map(e => e.dataset.tid)")
+        r0_box = await pg.locator(f'.pane[data-tid="{r0_tid}"]').bounding_box()
+        r1_box = await pg.locator(f'.pane[data-tid="{r1_tid}"]').bounding_box()
+        await pg.mouse.move(r1_box['x'] + r1_box['width'] / 2, r1_box['y'] + 80)
+        await pg.mouse.down()
+        await pg.mouse.move(r0_box['x'] + r0_box['width'] + 20, r0_box['y'] + 80, steps=12)
+        await frames(pg)
+        mid_single = await pg.evaluate("() => ({rails: document.querySelectorAll('#panes > .pane.rail').length, stacks: document.querySelectorAll('#panes > .rail-stack').length, pdrag: document.querySelectorAll('.pane.rail.pdrag').length, open: __digress.conv.ui.open.slice()})")
+        check('dragging a strip next to another strip keeps them separate while held',
+              mid_single['rails'] == 2 and mid_single['stacks'] == 0 and mid_single['pdrag'] == 1 and abs(mid_single['open'].index(r0_tid) - mid_single['open'].index(r1_tid)) == 1,
+              mid_single)
+        await pg.mouse.up(); await pg.wait_for_timeout(300)   # deliberate: quietUntil
+        after_rail = await pg.evaluate("() => ({rails: document.querySelectorAll('#panes > .pane.rail').length, stacks: document.querySelectorAll('#panes > .rail-stack').length, pdrag: document.querySelectorAll('.pdrag').length, pop: document.querySelectorAll('.rspop').length, open: __digress.conv.ui.open.slice()})")
+        check('…and releasing merges them into one .rail-stack without opening the popover',
+              after_rail['stacks'] == 1 and after_rail['rails'] == 0 and after_rail['pdrag'] == 0 and after_rail['pop'] == 0,
+              after_rail)
+        # Collapse a third pane (not adjacent to the stack) so we have [stack(2), expanded, rail(1), expanded]
+        non_adj_tid = await pg.evaluate("() => [...document.querySelectorAll('#panes > .pane:not(.rail)')][1].dataset.tid")
+        await pg.locator(f'.pane[data-tid="{non_adj_tid}"] [data-act=collapse]').click(); await frames(pg)
+        await pg.evaluate("document.querySelector('#panes').scrollLeft = 0"); await frames(pg)
+        # Drag the 2-pane .rail-stack past the expanded pane next to the single rail strip: stays separate mid-drag, merges to 3 on drop!
+        st_box = await pg.locator('#panes > .rail-stack').bounding_box()
+        r3_box = await pg.locator(f'.pane[data-tid="{non_adj_tid}"]').bounding_box()
+        await pg.mouse.move(st_box['x'] + st_box['width'] / 2, st_box['y'] + 80)
+        await pg.mouse.down()
+        await pg.mouse.move(r3_box['x'] + r3_box['width'] + 20, r3_box['y'] + 80, steps=14)
+        await frames(pg)
+        mid_stack = await pg.evaluate("() => ({rails: document.querySelectorAll('#panes > .pane.rail').length, stacks: document.querySelectorAll('#panes > .rail-stack').length, pdrag: document.querySelectorAll('.rail-stack.pdrag').length, pop: document.querySelectorAll('.rspop').length, stackLen: (document.querySelector('#panes > .rail-stack')?.dataset.stack || '').split(',').filter(Boolean).length})")
+        check('dragging a .rail-stack next to another strip keeps them separate while held',
+              mid_stack['stacks'] == 1 and mid_stack['stackLen'] == 2 and mid_stack['rails'] == 1 and mid_stack['pdrag'] == 1 and mid_stack['pop'] == 0,
+              mid_stack)
+        await pg.mouse.up(); await pg.wait_for_timeout(300)   # deliberate: quietUntil
+        after_stack = await pg.evaluate("() => ({rails: document.querySelectorAll('#panes > .pane.rail').length, stacks: document.querySelectorAll('#panes > .rail-stack').length, pdrag: document.querySelectorAll('.pdrag').length, pop: document.querySelectorAll('.rspop').length, stackLen: (document.querySelector('#panes > .rail-stack')?.dataset.stack || '').split(',').filter(Boolean).length})")
+        check('…and releasing merges the dragged stack with the neighbor into a 3-pane stack',
+              after_stack['stacks'] == 1 and after_stack['stackLen'] == 3 and after_stack['rails'] == 0 and after_stack['pdrag'] == 0 and after_stack['pop'] == 0,
+              after_stack)
+        # Drag the 3-pane stack back to the far left (pure reorder) and verify a click still opens its popover
+        st_box2 = await pg.locator('#panes > .rail-stack').bounding_box()
+        first_box = await pg.locator('#panes > .pane:not(.rail)').first.bounding_box()
+        await drag(pg, pg.locator('#panes > .rail-stack'), 0, 0, to=(first_box['x'] + 10, first_box['y'] + 80))
+        first_el_cls = await pg.evaluate("document.querySelector('#panes').firstElementChild.className")
+        check('dragging a .rail-stack to a non-adjacent spot reorders the stack intact', 'rail-stack' in first_el_cls, first_el_cls)
+        await pg.locator('#panes > .rail-stack').click(); await frames(pg)
+        check('…and clicking the .rail-stack still opens its popover', await pg.locator('.rspop').count() == 1)
+        await pg.keyboard.press('Escape')
 
         check('no page errors', not errs, '; '.join(errs[:3]))
         await pg.close()
