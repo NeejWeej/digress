@@ -1828,13 +1828,13 @@ const convMore=$('#convMore'),convMenu=document.createElement('div');
 convMenu.id='convMenu';convMenu.className='pmenu conv-menu';convMenu.setAttribute('role','menu');
 convMenu.innerHTML=convMenuItems();
 document.body.appendChild(convMenu);
-convMore.innerHTML=ic('chev');
+convMore.querySelector('.ci').innerHTML=ic('chev');
 convMore.onclick=()=>{syncConvMenus();togglePaneMenu(convMore,convMenu)};
-convMenu.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)runConvAct(b.dataset.act)});
+convMenu.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b){closeMore();runConvAct(b.dataset.act)}});
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
-const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
-const MENU_ORDER=new Map([[mSel.closest('.sel'),0],[eSel.closest('.sel'),1],[webT,2],[$('#skillT'),3],[$('#wikiB'),4],[$('#viewSeg'),5],[themeB,6],[$('#resetOrder'),7]]);
+const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,eSel.closest('.sel'),convMore,$('#viewSeg'),mSel.closest('.sel')];
+const MENU_ORDER=new Map([[convMore,0],[mSel.closest('.sel'),1],[eSel.closest('.sel'),2],[webT,3],[$('#skillT'),4],[$('#wikiB'),5],[$('#viewSeg'),6],[themeB,7],[$('#resetOrder'),8]]);
 for(const el of TOP_MOVABLE){el.__home=document.createComment('');el.before(el.__home)}
 let fitting=false;
 function fitTop(){
@@ -1854,7 +1854,7 @@ function closeMore(){moreMenu.classList.remove('open');moreB.setAttribute('aria-
 moreB.onclick=(e)=>{e.stopPropagation();if(moreMenu.classList.contains('open'))return closeMore();
   moreMenu.classList.add('open');moreB.setAttribute('aria-expanded','true');const r=moreB.getBoundingClientRect();
   moreMenu.style.top=(r.bottom+6)+'px';moreMenu.style.left=Math.max(8,Math.min(innerWidth-moreMenu.offsetWidth-8,r.right-moreMenu.offsetWidth))+'px'};
-document.addEventListener('click',e=>{if(moreMenu.classList.contains('open')&&!moreMenu.contains(e.target)&&!themeMenu.contains(e.target)&&!viewMenu.contains(e.target))closeMore()});
+document.addEventListener('click',e=>{if(moreMenu.classList.contains('open')&&!moreMenu.contains(e.target)&&!themeMenu.contains(e.target)&&!viewMenu.contains(e.target)&&!convMenu.contains(e.target))closeMore()});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&moreMenu.classList.contains('open')&&!themeMenu.classList.contains('open')){closeMore()}});
 new ResizeObserver(()=>fitTop()).observe(topBar);
 const topObs=new MutationObserver(()=>fitTop());topObs.observe(topBar,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class'],characterData:true});

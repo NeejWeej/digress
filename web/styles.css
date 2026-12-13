@@ -262,8 +262,8 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .tmore .sel{justify-content:space-between;padding:3px 3px 3px 10px}.tmore .sel span{display:inline !important}.tmore .sel select,.tmore .sel .mpick{max-width:none !important}
 .tmore .seg{justify-content:stretch}.tmore .seg button{flex:1;justify-content:center}.tmore .lbl{display:inline !important}
 .tmore .webt{justify-content:center;padding:7px 9px}
-.tmore #themeB{width:auto;height:32px;justify-content:center;gap:6px;background:var(--user-bg);color:var(--ink)}
-#themeB .mlbl{display:none;font-weight:inherit;font-size:13px}.tmore #themeB .mlbl{display:inline}
+.tmore #themeB,.tmore #convMore{width:auto;height:32px;justify-content:center;gap:6px;background:var(--user-bg);color:var(--ink)}
+#themeB .mlbl,#convMore .mlbl{display:none;font-weight:inherit;font-size:13px}.tmore #themeB .mlbl,.tmore #convMore .mlbl{display:inline}
 .brand{font-weight:600;letter-spacing:-.01em;margin:0 6px 0 4px;display:flex;align-items:center;gap:7px;white-space:nowrap}
 .brand .logo{width:20px;height:20px;color:var(--ink);stroke-width:2}
 .brand .logo .a{stroke:var(--accent)}.brand .logo .fi{fill:currentColor;stroke:none}.brand .logo .fa{fill:var(--accent);stroke:none}
@@ -271,7 +271,9 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .ctitle:hover{background:var(--user-bg)}
 .ctitle:focus{background:var(--user-bg);color:var(--ink)}
 .conv-more{margin-left:-4px;width:24px;height:26px;flex:none;color:var(--muted)}
+.conv-more .ci{display:inline-flex;align-items:center}
 .conv-more .i{width:14px;height:14px}
+.tmore .conv-more{margin-left:0}
 .conv-more[aria-expanded="true"]{background:var(--user-bg);color:var(--ink)}
 .sp{flex:1}
 .seg{display:flex;background:var(--user-bg);border-radius:9px;padding:2px;flex:none}
