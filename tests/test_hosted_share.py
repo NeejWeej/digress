@@ -39,7 +39,7 @@ async def main():
         await sender.locator('#app').evaluate("el=>el.style.setProperty('--sidew','200px')")
         assert (await chat.bounding_box())['y'] < (await doc.bounding_box())['y']
         await sender.locator('#app').evaluate("el=>el.style.removeProperty('--sidew')")
-        await pane_menu(sender, 'main'); await sender.locator('.pane[data-tid=main] [data-act=export]').click()
+        await sender.locator('#convMore').click(); await sender.locator('#convMenu.open [data-act=export]').click()
         await sender.locator('[value=link][name=xfmt]').check()
         assert viewer in await sender.locator('#xLPub').locator('..').inner_text()
         await sender.locator('[value=hosted][name=xfmt]').check()

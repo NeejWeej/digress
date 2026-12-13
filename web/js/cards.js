@@ -201,14 +201,7 @@ export function createCards() {
     if (!conv) return;
     const on = cardsOn();
     const done = (conv.cards && conv.cards.done) || {};
-    const mainEl = paneEls.get('main');
-    const mainBtn = mainEl && mainEl.querySelector('[data-act=cards]');
-    if (mainBtn) {
-      const total = [...CARDS.values()].filter((c) => c.conv === conv.id).length;
-      mainBtn.innerHTML = pmiBody('cards',
-        total ? `Flashcards · ${total}` : 'Flashcards',
-        total ? 'Review, search, draft or manage' : 'Review, draft or turn them on');
-    }
+    app.syncConvMenus && app.syncConvMenus();
     for (const [tid, el] of paneEls) {
       const b = el.querySelector('[data-act=mkcards]');
       if (!b) continue;

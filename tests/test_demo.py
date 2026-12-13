@@ -117,7 +117,7 @@ async def main():
             await pg.keyboard.press('Escape')
 
             # turning flashcards on drafts the sample's cards into the inbox
-            await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
+            await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
             await pg.locator('[data-kact=on]').click(); await soon(pg, "()=>/new/.test(document.querySelector('[data-kact=make]').textContent)")
             await pg.locator('[data-kact=make]').click()
             await soon(pg, "()=>document.querySelector('[data-kact=make]').textContent.includes('Up to date')", timeout=20000)

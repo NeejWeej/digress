@@ -19,16 +19,16 @@
 Asserts and exits non-zero."""
 import asyncio, base64, json, sys
 from playwright.async_api import async_playwright
-from common import launch_args, goto_app, booted, frames, settle, soon, steady, pane_menu, OUT, BROWSER
+from common import launch_args, goto_app, booted, frames, settle, soon, steady, pane_menu, conv_menu, OUT, BROWSER
 
 fails = []
 def check(name, ok, detail=''):
     print(('ok   ' if ok else 'FAIL ') + name, '' if ok else str(detail)[:300])
     if not ok: fails.append(name)
 
-def seed(opened, doc=None, three=False):
-    """A conversation 'pm' with main, a branch b1 and (always defined) a branch b2 of b1; `opened` is the open panes."""
-    conv = {'id': 'pm', 'title': 'Menu', 'created': 1, 'updated': 1, 'rev': 1, 'nextColor': 2,
+def seed(opened, doc=None, three=False, cid='pm', wiki=None, share_sync=None):
+    """A conversation with main, a branch b1 and (always defined) a branch b2 of b1; `opened` is the open panes."""
+    conv = {'id': cid, 'title': 'Menu', 'created': 1, 'updated': 1, 'rev': 1, 'nextColor': 2,
         'threads': {'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1},
             'b1': {'id': 'b1', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'Fine', 'anchorRange': {'s': 0, 'e': 4}, 'title': 'A branch', 'colorIdx': 0, 'created': 1},
             'b2': {'id': 'b2', 'parent': 'b1', 'anchorMsg': 'a2', 'anchorText': 'marks', 'anchorRange': {'s': 3, 'e': 8}, 'title': 'Under it', 'colorIdx': 1, 'created': 1}},
@@ -37,9 +37,11 @@ def seed(opened, doc=None, three=False):
             'u3': {'id': 'u3', 'role': 'user', 'thread': 'b2', 'content': 'Which?', 'ts': 1}, 'a3': {'id': 'a3', 'role': 'assistant', 'thread': 'b2', 'content': 'That one.', 'ts': 1}},
         'order': {'main': ['u1', 'a1'], 'b1': ['u2', 'a2'], 'b2': ['u3', 'a3']}}
     if doc: conv['doc'] = doc
+    if wiki: conv['wiki'] = wiki
     layout = {'devices': {'other': {'at': 1, 'ui': {'open': opened, 'collapsed': [], 'layout': 'cols', 'view': 'panes', 'sizes': {}}}}}
+    extra = f"localStorage.setItem('fakesrv:share_sync/{cid}', {json.dumps(json.dumps(share_sync))});" if share_sync else ''
     return ("if(!sessionStorage.getItem('seeded')){sessionStorage.setItem('seeded','1');"
-            f"localStorage.setItem('fakesrv:convs/pm', {json.dumps(json.dumps(conv))});localStorage.setItem('fakesrv:layout/pm', {json.dumps(json.dumps(layout))});}}"
+            f"localStorage.setItem('fakesrv:convs/{cid}', {json.dumps(json.dumps(conv))});localStorage.setItem('fakesrv:layout/{cid}', {json.dumps(json.dumps(layout))});{extra}}}"
             "window.fakeLLM={use:async()=>async()=>({text:'ok'})};")
 
 WIDE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="40"><rect width="1400" height="40" fill="#39c"/></svg>'
@@ -58,7 +60,7 @@ MD = "\n\n".join([
 BOXES = """(tid) => { const q = s => document.querySelector(`.pane[data-tid="${tid}"] ${s}`), r = e => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, w: b.width, h: b.height, cy: b.y + b.height / 2, r: b.right, b: b.bottom} };
   const ph = q('.ph'), t = q('.ph-title'), act = q('.ph-act'), win = q('.ph-win');
   return {title: r(t), act: r(act), win: r(win), close: r(q('[data-act=close]')), pane: r(q('.ph')), buttons: [...ph.querySelectorAll(':scope > .ph-win > button')].map(b => b.dataset.act)} }"""
-ROWS = """(tid) => [...document.querySelectorAll(`.pane[data-tid="${tid}"] .ph .pmenu > *`)].filter(e => e.getClientRects().length).map(e => ({tag: e.tagName, cls: e.className, act: e.dataset.act || (e.hasAttribute('data-delb') ? 'delb' : ''), b: (e.querySelector('b') || {}).textContent || '', small: (e.querySelector('small') || {}).textContent || '', title: e.getAttribute('title') || ''}))"""
+ROWS = """(tid) => [...document.querySelectorAll(tid === 'top' ? '#convMenu > *' : `.pane[data-tid="${tid}"] .ph .pmenu > *`)].filter(e => e.getClientRects().length).map(e => ({tag: e.tagName, cls: e.className, act: e.dataset.act || e.dataset.wkact || (e.hasAttribute('data-delb') ? 'delb' : ''), b: (e.querySelector('b') || {}).textContent || '', small: (e.querySelector('small') || {}).textContent || '', text: e.textContent.trim(), title: e.getAttribute('title') || ''}))"""
 
 async def stable_scroll(pg, expr="document.getElementById('panes').scrollLeft"):
     """Wait until the value stops changing for a few frames; return it."""
@@ -125,7 +127,7 @@ async def main():
         await pg.keyboard.press('Escape')
         await pane_menu(pg, 'main')
         rows = await pg.evaluate(ROWS, 'main'); titles = [r['b'] for r in rows if r['tag'] == 'BUTTON']
-        check('main’s menu: Wiki, Flashcards, Export or share, Reuse this pane, Pin conversation', titles == ['Wiki', 'Flashcards', 'Export or share', 'Reuse this pane', 'Pin conversation'], titles)
+        check('main’s menu holds only pane-specific items (Reuse this pane)', titles == ['Reuse this pane'], rows)
         check('…with a description and a tooltip each', all(r['small'] and r['title'] for r in rows if r['tag'] == 'BUTTON'), rows)
         await pg.screenshot(path=OUT + '/pane_menu_main.png')
         await pg.keyboard.press('Escape')
@@ -253,6 +255,51 @@ async def main():
             await pg.close()
         else:
             print('skip wheel snap (Chromium only)')
+
+        # ---- 7. conversation-wide menu in top bar (#convMore -> #convMenu) vs pane-only menus + max-height scrolling
+        wiki_data = {'title': 'Study Wiki', 'order': ['intro'], 'pages': {'intro': {'id': 'intro', 'title': 'Overview', 'kind': 'md', 'content': '# Overview\nNotes.'}}}
+        sync_rec = {'shareId': 'sh1', 'key': 'k1', 'syncedAt': 1700000000000}
+        pg = await open_page(b, 1280, 800, seed(['doc', 'main', 'wiki'], doc={'kind': 'text', 'name': 'notes.md', 'text': '# Notes\nHello.'}, cid='cshare-pm', wiki=wiki_data, share_sync=sync_rec))
+        await pg.wait_for_selector('.pane[data-tid=doc]')
+        await pg.wait_for_selector('.pane[data-tid=wiki]')
+        await soon(pg, "!document.querySelector('#convMenu [data-act=checkupdate]').classList.contains('off')")
+        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin'}
+        # pane menus on main, doc, and wiki hold only their own pane-specific actions
+        for tid, expected in (('main', ['restart', 'swap']), ('doc', ['newfromdoc']), ('wiki', ['askwiki', 'catchup', 'newwin', 'delpage', 'delwiki'])):
+            await pane_menu(pg, tid)
+            rows = await pg.evaluate(ROWS, tid)
+            acts = [r['act'] for r in rows if r['tag'] == 'BUTTON']
+            check(f'{tid}’s ⋯ menu stays pane-only ({expected})', acts == expected and not (set(acts) & conv_acts), acts)
+            await pg.keyboard.press('Escape')
+        # top-bar conversation menu right next to #cTitle holds all conversation-wide actions
+        await conv_menu(pg)
+        top_rows = await pg.evaluate(ROWS, 'top')
+        top_acts = [r['act'] for r in top_rows if r['tag'] == 'BUTTON']
+        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin'], top_acts)
+        check('…every row has a title, description and tooltip', all(r['b'] and r['small'] and r['title'] for r in top_rows if r['tag'] == 'BUTTON'), top_rows)
+        await pg.keyboard.press('Escape')
+        check('Esc closes #convMenu and returns focus to #convMore', await soon(pg, "!document.querySelector('#convMenu.open')") and await pg.evaluate("document.activeElement && document.activeElement.id") == 'convMore')
+        # pinning & unpinning from #convMenu updates conv.pinned and flips the label
+        await conv_menu(pg)
+        await pg.locator('#convMenu [data-act=pin]').click()
+        check('Pin from #convMenu pins the conversation', await soon(pg, "!!__digress.conv.pinned"))
+        check('…and updates its label to Unpin conversation', await pg.evaluate("document.querySelector('#convMenu [data-act=pin] b')?.textContent") == 'Unpin conversation')
+        await conv_menu(pg)
+        await pg.locator('#convMenu [data-act=pin]').click()
+        check('Unpin from #convMenu unpins the conversation', await soon(pg, "!__digress.conv.pinned"))
+        check('…and flips its label back to Pin conversation', await pg.evaluate("document.querySelector('#convMenu [data-act=pin] b')?.textContent") == 'Pin conversation')
+        # max-height cap + scroll on a short viewport so tall menus never clip inside the pane
+        await pg.set_viewport_size({'width': 1280, 'height': 260}); await frames(pg, 3)
+        await pane_menu(pg, 'wiki')
+        fit = await pg.evaluate("""() => {
+          const p = document.querySelector('.pane[data-tid=wiki]'), m = p.querySelector('.pmenu');
+          const pr = p.getBoundingClientRect(), mr = m.getBoundingClientRect();
+          return {mrB: mr.bottom, prB: pr.bottom, ih: innerHeight, sh: m.scrollHeight, ch: m.clientHeight, oy: getComputedStyle(m).overflowY};
+        }""")
+        check('short pane: tall .pmenu caps max-height within pane and scrolls', fit['mrB'] <= fit['prB'] + 1 and fit['mrB'] <= fit['ih'] + 1 and fit['sh'] > fit['ch'] and fit['oy'] in ('auto', 'scroll'), fit)
+        await pg.keyboard.press('Escape')
+        check('no page errors (conversation menu)', not pg.errs, pg.errs[:3]); allerrs += pg.errs
+        await pg.close()
 
         check('no page errors', not allerrs, allerrs[:3])
         await b.close()

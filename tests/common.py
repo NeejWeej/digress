@@ -231,6 +231,13 @@ async def pane_menu(pg, tid):
     return pane.locator('.ph .pmenu').first
 
 
+async def conv_menu(pg):
+    """Open the top-bar conversation menu (#convMore -> #convMenu) and wait until it is showing."""
+    await pg.locator('#convMore').click()
+    await pg.locator('#convMenu.open').wait_for(state='visible')
+    return pg.locator('#convMenu')
+
+
 async def poll(fn, timeout=15, every=0.1):
     """Return the first truthy result of a sync or async check. Raise if none arrives in time."""
     end = time.monotonic() + timeout

@@ -6,7 +6,7 @@ where you don't turn them on looks and behaves exactly as if the feature didn't 
 
 ## Turning them on
 
-Open the cards panel with **Flashcards** in the main pane's ⋯ menu and choose **Turn on for this conversation**. It applies
+Open the cards panel with **Flashcards** in the conversation menu beside the title and choose **Turn on for this conversation**. It applies
 to that conversation only. **Turn off for this conversation** (at the bottom of the panel) stops new
 drafts; cards you already have stay.
 

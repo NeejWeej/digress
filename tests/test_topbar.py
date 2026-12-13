@@ -31,7 +31,7 @@ async def main():
             sw, cw = await pg.evaluate("(()=>{const t=document.querySelector('.top');return [t.scrollWidth,t.clientWidth]})()")
             check(f'{w}px: nothing in the top bar is cut off', sw <= cw + 1, (sw, cw))
             reach = {}
-            for sel in ['#mSel', '#eSel', '#webT', '#viewSeg', '#themeB']:
+            for sel in ['#convMore', '#mSel', '#eSel', '#webT', '#viewSeg', '#themeB']:
                 in_bar = await pg.locator(f'.top {sel}').count() and await pg.locator(f'.top {sel}').is_visible()
                 reach[sel] = 'bar' if in_bar else 'menu' if await pg.locator(f'.tmore {sel}').count() else 'nowhere'
             check(f'{w}px: every setting is in the bar or the ⋯ menu', 'nowhere' not in reach.values(), reach)

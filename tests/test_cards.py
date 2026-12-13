@@ -67,7 +67,7 @@ async def main():
         await pg.keyboard.press('Escape')
 
         # turn on for this conversation
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show')")
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show')")
         check('the cards icon opens the panel, explaining it is off', await pg.locator('#cardsModal.show').count() == 1 and 'off for this conversation' in await pg.locator('#cardsModal .kbody').text_content())
         await pg.locator('[data-kact=on]').click(); await soon(pg, "() => document.querySelector('[data-kact=make]').textContent.includes('Make cards · 2 new')")
         check('turned on: "Make cards" offers the 2 threads already answered', 'Make cards · 2 new' in await pg.locator('[data-kact=make]').text_content())
@@ -94,7 +94,7 @@ async def main():
         check('a takeaway is drafted into cards', any(c['src'] == 'takeaway' for c in cards), str(len(cards)))
 
         # Make cards: the remaining 2 threads (main + the first branch); then nothing new
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show [data-kact=make]')")
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await soon(pg, "() => !!document.querySelector('#cardsModal.show [data-kact=make]')")
         check('Make cards counts only what is new', 'Make cards · 2 new' in await pg.locator('[data-kact=make]').text_content(), await pg.locator('[data-kact=make]').text_content())
         await pg.evaluate("window.pauseDrafts = true")
         await pg.locator('[data-kact=make]').click()
@@ -164,7 +164,7 @@ async def main():
         due = [c for c in await stored() if c['status'] == 'active' and c['due'] <= __import__('time').time() * 1000]
         if not due:
             await pg.evaluate("(async()=>{for(const c of CARDS.values())if(c.status==='active'){c.due=Date.now()-1;await putCard(c);break}})()")
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await pg.locator('#cardsModal.show').wait_for()
         await pg.locator('.ktabs [data-ktab=review]').click(); await frames(pg)
         await pg.keyboard.press('Space'); await frames(pg)
         front = await pg.locator('#cardsModal .kfront').text_content()

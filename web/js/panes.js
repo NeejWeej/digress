@@ -9,7 +9,7 @@ import {
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
-import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep } from './panemenu.js';
+import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep, syncConvMenu } from './panemenu.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -274,13 +274,8 @@ function paneEl(tid){
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
     <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
-      ?pmi('data-act="wiki"','wiki','Wiki','Open or build this chat’s living Wiki','Open or build the living Wiki for this conversation')
-        +pmi('data-act="cards"','cards','Flashcards','Review, draft or turn them on','Flashcards for this conversation','kicon')
-        +pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
-        +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this conversation')
-        +pmi('data-act="checkupdate"','versions','Check for updates','Pull updates from the shared link','Check whether the shared link for this conversation has newer updates','off')
+      ?pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
-        +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
         +pmi('data-act="foldwiki"','wiki','Fold into Wiki','Update this chat’s Wiki with what you learned here','Have the Wiki agent read this branch and fold its conclusions into the Wiki')
         +pmi('data-act="mkcards"','cards','Draft flashcards','From this branch, into your inbox','Have the model draft flashcards from this branch into your inbox','kmk')
@@ -659,6 +654,14 @@ function syncFoldWikiButtons(el,tid){
         :'Have the Wiki agent fold what you learned in this branch back into the Wiki';
   }
 }
+function syncConvMenus(){
+  const conv=state.conv;
+  const topMenu=$('#convMenu');
+  if(!conv||!topMenu)return;
+  let cardCount=0;
+  if(app.CARDS)for(const c of app.CARDS.values())if(c.conv===conv.id)cardCount++;
+  syncConvMenu(topMenu,{conv,shareSync:state.shareSync,cardCount});
+}
 function updateHeader(tid){
   if(tid==='doc'){updateDocHeader();const d=paneEls.get('doc');d&&fitOrigin(d);return}
   if(tid==='wiki'){app.updateWikiHeader();return}
@@ -691,18 +694,11 @@ function updateHeader(tid){
     o.innerHTML=`↳ ${crumbs} <sup style="font-size:10px;color:${color(t)}">${branchNum(t)}</sup>${t.anchorText?` · <button type="button" class="oqt" data-back="1" title="Show this passage in its source">${esc(trunc(mathPlain(t.anchorText),70))}</button>`:t.alt?` · <button type="button" class="oqt" data-back="1" title="${t.anchorMsg==='START'?'':'Show the message it starts after'}">${joinable(t)?'moved out':'another version'}, ${esc(versionWhere(t,50))}</button>`:isWikiBranch(t)?'':' · whole reply'}${nb?` · ${brCount(tid,nb)}`:''}${wTag}`;
     syncFoldWikiButtons(el,tid);
   }else o.innerHTML=brCount(tid,nb,tid==='main'&&(!!state.conv.doc||!!(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length)));
-  const cu_=el.querySelector('.pmenu [data-act="checkupdate"]');
-  if(cu_){
-    const sync=tid==='main'&&state.shareSync&&state.shareSync.convId===state.conv.id?state.shareSync:null;
-    cu_.classList.toggle('off',!sync);
-    if(sync){
-      const when=sync.syncedAt?`Last checked ${new Date(sync.syncedAt).toLocaleDateString(undefined,{month:'short',day:'numeric'})}`:'Pull updates from the shared link';
-      const sm=cu_.querySelector('small');if(sm)sm.textContent=when;
-    }
+  if(tid!=='main'){
+    const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} branch`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it'}
   }
   const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
   el.classList.toggle('is-swap',state.conv.ui.swap===tid);
-  const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=tid==='main'?!!state.conv.pinned:!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} ${tid==='main'?'conversation':'branch'}`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=tid==='main'?(pinned?'Unpin this conversation':'Pin this conversation to the top of the sidebar'):(pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it')}
   const f=el.querySelector('[data-act="focus"]');const on=isFocused(tid);f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=tid==='main'?'Main':t.title;
   const sd=el.querySelector('.sdot');if(sd){sd.classList.toggle('res',!!t.resolved);sd.title=t.resolved?'Resolved. Click to mark as still open.':'Open. Click to mark as resolved once you\'ve got it.'}
@@ -1581,6 +1577,6 @@ function wires(){
 
 
   return {
-    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

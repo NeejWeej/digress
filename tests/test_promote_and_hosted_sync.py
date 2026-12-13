@@ -134,8 +134,8 @@ async def main():
         await soon(sender, "__digress.conv?.wiki?.pages?.overview != null")
 
         # Verify provenance prompt in Export -> Hosted link on the promoted conversation!
-        await pane_menu(sender, 'main')
-        await sender.locator('.pane[data-tid=main] [data-act=export]').click()
+        await sender.locator('#convMore').click()
+        await sender.locator('#convMenu.open [data-act=export]').click()
         await sender.locator('[value=hosted][name=xfmt]').check()
         await soon(sender, "document.querySelector('#xHostedMode') && !document.querySelector('#mOk').disabled")
         assert 'A branch here was originally shared' in await sender.locator('#xHostedBox').inner_text()
@@ -171,8 +171,8 @@ async def main():
         }}""")
 
         # 4. Create a new hosted link for "RL Deep Dive" (v1) including document, Wiki, and flashcards.
-        await pane_menu(sender, 'main')
-        await sender.locator('.pane[data-tid=main] [data-act=export]').click()
+        await sender.locator('#convMore').click()
+        await sender.locator('#convMenu.open [data-act=export]').click()
         await sender.locator('[value=hosted][name=xfmt]').check()
         await sender.locator('#xLDoc').check()
         await sender.locator('#xLCards').check()
@@ -208,9 +208,9 @@ async def main():
         rec_cards_v1 = await recipient.evaluate('[...__digress.cards.values()].filter(k => k.conv === __digress.conv.id).length')
         assert rec_cards_v1 == 2
 
-        # Manual "Check for updates" should appear in main's menu and report "Already up to date."
-        await pane_menu(recipient, 'main')
-        chk = recipient.locator('.pane[data-tid=main] [data-act=checkupdate]')
+        # Manual "Check for updates" should appear in the conversation menu and report "Already up to date."
+        await recipient.locator('#convMore').click()
+        chk = recipient.locator('#convMenu.open [data-act=checkupdate]')
         assert await chk.is_visible()
         await chk.click()
         await recipient.get_by_text('Already up to date.', exact=True).wait_for()
@@ -233,8 +233,8 @@ async def main():
           __digress.cards.set('k_rl3', k3);
           await __digress.refresh();
         }""")
-        await pane_menu(sender, 'main')
-        await sender.locator('.pane[data-tid=main] [data-act=export]').click()
+        await sender.locator('#convMore').click()
+        await sender.locator('#convMenu.open [data-act=export]').click()
         await sender.locator('[value=hosted][name=xfmt]').check()
         await soon(sender, f"document.querySelector('#xHostedMode')?.value === '{rl_share_id}' && !document.querySelector('#mOk').disabled")
         assert await sender.locator('#mOk').inner_text() == 'Update hosted link'
@@ -247,8 +247,8 @@ async def main():
         await sender.locator('#mCancel').click()
 
         # 7. Recipient clicks "Check for updates" (no local edits yet) -> Clean update + deduped cards!
-        await pane_menu(recipient, 'main')
-        await recipient.locator('.pane[data-tid=main] [data-act=checkupdate]').click()
+        await recipient.locator('#convMore').click()
+        await recipient.locator('#convMenu.open [data-act=checkupdate]').click()
         await recipient.get_by_text('Update available', exact=True).wait_for()
         await recipient.locator('#mOk').click()
         await soon(recipient, "Object.keys(__digress.conv.msgs).length === 7 && !!__digress.conv.wiki.pages.ppo")
@@ -288,8 +288,8 @@ async def main():
         await sender.locator('#mOk').click()
 
         # Recipient clicks "Check for updates" -> sees local changes + Merge updates!
-        await pane_menu(recipient, 'main')
-        await recipient.locator('.pane[data-tid=main] [data-act=checkupdate]').click()
+        await recipient.locator('#convMore').click()
+        await recipient.locator('#convMenu.open [data-act=checkupdate]').click()
         await recipient.get_by_text('Update available (local changes)', exact=True).wait_for()
         assert await recipient.locator('[name=upAct][value=merge]').is_checked()
         await recipient.locator('#mOk').click()
@@ -320,8 +320,8 @@ async def main():
         await soon(sender, "window.__updateCount === 3")
         share_state['blobs'][rl_share_id] = bytes(await sender.evaluate(f"window.__uploaded['{rl_share_id}']"))
 
-        await pane_menu(recipient, 'main')
-        await recipient.locator('.pane[data-tid=main] [data-act=checkupdate]').click()
+        await recipient.locator('#convMore').click()
+        await recipient.locator('#convMenu.open [data-act=checkupdate]').click()
         await recipient.get_by_text('Update available (local changes)', exact=True).wait_for()
         assert 'Automatic merge' in await recipient.locator('#mBody').inner_text()
         assert await recipient.locator('[name=upAct][value=separate]').is_checked()

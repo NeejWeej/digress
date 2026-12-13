@@ -64,7 +64,7 @@ async def main():
         async def ask(q):
             await main_ta.fill(q); await answered(pg, main_ta.press('Enter')); await frames(pg)
         async def open_panel(foot=True):
-            await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click()
+            await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click()
             await soon(pg, "(f) => !!document.querySelector(f ? '#cardsModal.show .kfoot' : '#cardsModal.show .kpre')", foot)
         async def close_panel():
             await pg.keyboard.press('Escape'); await soon(pg, "() => !document.querySelector('#cardsModal.show')")

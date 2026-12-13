@@ -49,7 +49,7 @@ async def main():
         await pg.route('**/*', route); await pg.add_init_script(FAKE)
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.locator('#cardsModal [data-kact=make]').click(); await soon(pg, f"() => {CARDS}.length === 3")
         await pg.locator('#cardsModal .ktabs [data-ktab=inbox]').click(); await pg.locator('#cardsModal [data-kact=keepall]').click()
         await soon(pg, f"() => {CARDS}.every(c=>c.status==='active')")
