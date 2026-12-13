@@ -496,6 +496,8 @@ export function createWiki() {
       const gen = (el.__wkRestGen = (el.__wkRestGen || 0) + 1);
       el.__wkRestoring = true;
       app.restoreScrollSpot(viewEl, spot, 1);
+      el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
+      el.__wkSpotTop = viewEl.scrollTop;
       el.__wkLag = false;
       if (pageId) keepWikiSpot(pageId, viewEl.scrollTop);
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -668,10 +670,26 @@ export function createWiki() {
     wspotT = setTimeout(() => { wspotT = 0; app.saveLayoutNow(); }, 2000);
     return true;
   }
+  function sampleWikiSpot() {
+    const el = paneEls.get('wiki');
+    if (!state.conv || !el || el.__wkRestoring || el.classList.contains('rail')) return;
+    const viewEl = el.querySelector('.wk-view');
+    const mdBody = viewEl && viewEl.querySelector('.wk-md-body');
+    const md = viewEl && viewEl.querySelector('.wk-md');
+    const pageId = md && md.dataset.wikipage;
+    if (!pageId || !viewEl.clientHeight || !mdBody) return;
+    clearTimeout(el.__wkSpotT);
+    el.__wkSpotT = 0;
+    el.__wkLag = false;
+    el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
+    el.__wkSpotTop = viewEl.scrollTop;
+    keepWikiSpot(pageId, viewEl.scrollTop);
+  }
   function noteWikiSpot(el) {
     const c = state.conv;
     if (!c || !el || el.__wkRestoring || el.classList.contains('rail')) return;
     const viewEl = el.querySelector('.wk-view');
+    if (viewEl && viewEl.__tw && Math.abs(viewEl.clientWidth - viewEl.__tw) > 1) return;
     const md = viewEl && viewEl.querySelector('.wk-md');
     const pageId = md && md.dataset.wikipage;
     if (!pageId || !viewEl.clientHeight) return;
@@ -681,6 +699,11 @@ export function createWiki() {
       el.__wkSpotT = 0;
       if (el.__wkRestoring || el.classList.contains('rail')) return;
       el.__wkLag = false;
+      const mdBody = viewEl.querySelector('.wk-md-body');
+      if (mdBody && viewEl.clientWidth > 100) {
+        el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
+        el.__wkSpotTop = viewEl.scrollTop;
+      }
       keepWikiSpot(pageId, viewEl.scrollTop);
     }, 120);
   }
@@ -990,7 +1013,34 @@ export function createWiki() {
     `;
     el.addEventListener('click', onWikiPaneClick);
     const viewEl = el.querySelector('.wk-view');
-    if (viewEl) viewEl.addEventListener('scroll', () => { invalidate('wires-soon'); noteWikiSpot(el); }, { passive: true });
+    if (viewEl) {
+      viewEl.addEventListener('scroll', () => { invalidate('wires-soon'); noteWikiSpot(el); }, { passive: true });
+      new ResizeObserver(() => {
+        const w = viewEl.clientWidth;
+        if (w < 100) return;
+        if (viewEl.__tw && Math.abs(w - viewEl.__tw) > 1 && el.__wkSpot) {
+          const mdBody = viewEl.querySelector('.wk-md-body');
+          const md = viewEl.querySelector('.wk-md');
+          const pageId = md && md.dataset.wikipage;
+          if (mdBody) {
+            if (el.__stopWkHold) el.__stopWkHold();
+            clearTimeout(el.__wkSpotT);
+            el.__wkSpotT = 0;
+            const gen = (el.__wkRestGen = (el.__wkRestGen || 0) + 1);
+            el.__wkRestoring = true;
+            app.restoreScrollSpot(viewEl, el.__wkSpot, 1);
+            el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
+            el.__wkSpotTop = viewEl.scrollTop;
+            el.__wkLag = false;
+            if (pageId) keepWikiSpot(pageId, viewEl.scrollTop);
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (el.__wkRestGen === gen) el.__wkRestoring = false;
+            }));
+          }
+        }
+        viewEl.__tw = w;
+      }).observe(viewEl);
+    }
     paneEls.set('wiki', el);
     renderWikiPane();
     return el;
@@ -1511,6 +1561,9 @@ export function createWiki() {
           }
         } else {
           // Markdown page: full Digress renderRich + doc citations + wiki/ref links + branch highlights!
+          const prevMd = viewEl.querySelector('.wk-md');
+          const samePage = !!(prevMd && prevMd.dataset.wikipage === page.id && viewEl.clientHeight > 0 && !el.classList.contains('rail'));
+          const keepTop = samePage ? viewEl.scrollTop : 0;
           const pb = document.createElement('div');
           pb.className = 'wk-md-body';
           const md = document.createElement('div');
@@ -1527,9 +1580,28 @@ export function createWiki() {
             for (const t of unmatched) cw.appendChild(makeBranchChip(t));
             pb.appendChild(cw);
           }
-          viewEl.replaceChildren(pb);
-          renderMermaid(md);
-          restoreWikiSpot(page.id);
+          if (samePage && keepTop > 2) {
+            if (el.__stopWkHold) el.__stopWkHold();
+            clearTimeout(el.__wkSpotT);
+            el.__wkSpotT = 0;
+            const gen = (el.__wkRestGen = (el.__wkRestGen || 0) + 1);
+            el.__wkRestoring = true;
+            viewEl.replaceChildren(pb);
+            renderMermaid(md);
+            viewEl.scrollTop = keepTop;
+            el.__wkSpot = app.captureScrollSpot(viewEl, pb);
+            el.__wkSpotTop = viewEl.scrollTop;
+            el.__wkLag = false;
+            keepWikiSpot(page.id, viewEl.scrollTop);
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (el.__wkRestGen === gen) el.__wkRestoring = false;
+            }));
+          } else {
+            el.__wkSpot = null;
+            viewEl.replaceChildren(pb);
+            renderMermaid(md);
+            restoreWikiSpot(page.id);
+          }
         }
       }
     }
@@ -2402,6 +2474,7 @@ export function createWiki() {
     redoWiki,
     revealWikiAnchor,
     flushWikiSpot,
+    sampleWikiSpot,
     restoreWikiSpot,
     runWikiReadTool,
   };

@@ -731,8 +731,10 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(isDoc&&img&&img.shot){t.anchorShot=img.shot;if(img.regionText)t.regionText=img.regionText;if(!range&&img.near)t.anchorAt=img.near;if(img.box)t.anchorBox=img.box}
   if(title)t.title=title;else if(question)t.title=trunc(question,48);else{t.title=anchorText?trunc(mathPlain(anchorText),40):'Side question';t.autoTitle=!anchorText}
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];
+  const srcTid=isDoc?'doc':isWiki?'wiki':parent,srcEl=paneEls.get(srcTid);
+  if(srcEl&&srcEl.__jumping){clearTimeout(srcEl.__jumping);srcEl.__jumping=0}
   if(isDoc)refreshDocAnchors(t.anchorPage);else if(isWiki)app.renderWikiPane();else{m.ver++;renderPane(parent)}
-  openThread(t.id,isDoc?'doc':isWiki?'wiki':parent);invalidate('map');save();
+  openThread(t.id,srcTid);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
   if(question)send(t.id,question);
   else setTimeout(()=>{const ta=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${t.id}"] .cask textarea`):paneEls.get(t.id)&&paneEls.get(t.id).querySelector('textarea');ta&&ta.focus({preventScroll:state.conv.ui.view==='canvas'})},30);

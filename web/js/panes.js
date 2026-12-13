@@ -940,6 +940,11 @@ function renderPane(tid,toBottom){
   // the others are built, the pane is shorter meanwhile and the browser pulls the scroll up (Side question jumped up
   // by a screenful, and the width change that followed then took it as the reader's own jump and left it there)
   const t=T(tid),list=el.querySelector('.msgs'),nodes=[],pb0=el.querySelector('.pb'),top0=pb0.scrollTop;
+  // sample the live spot before rebuilding so a width change right after (e.g. a new branch opening)
+  // never falls back to a stale debounced spot or discards it under el.__lag
+  if(!toBottom&&pb0.clientWidth>100&&pb0.clientHeight&&!el.__restoring){
+    clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb0);el.__spotTop=top0;el.__lag=false;
+  }
   if(t.parent)nodes.push(originCard(t));
   const mids=state.conv.order[tid]||[];
   if(!mids.length)nodes.push(emptyState(t));
@@ -949,7 +954,7 @@ function renderPane(tid,toBottom){
   if(!toBottom&&pb0.scrollTop!==top0)pb0.scrollTop=top0;
   // the noted spot's character may be in a message just rebuilt: note it again in the new one, so a width change
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
-  const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&Math.abs(top0-el.__spotTop)<2&&pb0.clientWidth>100){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
+  const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&pb0.clientWidth>100&&pb0.clientHeight){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
   updateHeader(tid);updateComposer(tid);
   if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
   requestAnimationFrame(()=>updateJump(el));
@@ -1148,16 +1153,22 @@ function layout(){
   resetThreadIdx();
   const wrap=$('#panes'),ui=state.conv.ui;
   const scrollL=wrap.scrollLeft,scrollT=wrap.scrollTop;
-  const keepResizing=wrap.classList.contains('resizing'),keepReordering=wrap.classList.contains('reordering');
-  wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
-  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
-  const seq=[],fresh=[],expanded=[];
   const inDock=docInDock(),dEl=paneEls.get('doc'),wEl=paneEls.get('wiki');
   const docWasFolded=dEl&&dEl.classList.contains('rail');
   const wikiWasFolded=wEl&&wEl.classList.contains('rail');
   const restoreDoc=dEl&&(docWasFolded||dEl.parentNode!==wrap);
-  if(dEl&&!inDock&&!docWasFolded&&isCollapsed('doc'))app.sampleDocSpot();
-  if(wEl&&!wikiWasFolded&&isCollapsed('wiki'))app.flushWikiSpot();
+  // Flush any pending (debounced) live reading spots BEFORE layout mutates className/children and changes pane widths.
+  if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()))app.sampleDocSpot();
+  if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){if(isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot)app.sampleWikiSpot();if(isCollapsed('wiki'))app.flushWikiSpot()}
+  for(const [tid,el] of paneEls){
+    if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||el.classList.contains('rail')||el.parentNode!==wrap||el.__restoring||el.__jumping||!el.__lag)continue;
+    const pb=el.querySelector(':scope>.pb');
+    if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+  }
+  const keepResizing=wrap.classList.contains('resizing'),keepReordering=wrap.classList.contains('reordering');
+  wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
+  for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
+  const seq=[],fresh=[],expanded=[];
   // when every pane not collapsed has a width you dragged it to (always so for the only one), the last of them fills
   // the space: its width is kept (it comes back when a pane without one opens) but only as its least, so closing or
   // collapsing the pane that was taking up the rest doesn't leave them all narrow beside empty space
