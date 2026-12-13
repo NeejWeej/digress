@@ -139,8 +139,77 @@
     ask: function (text, question) { post({ type: 'ask', text: String(text || ''), question: question ? String(question) : '' }); },
   };
 
-  function applyTheme(vars, mode) {
+  var ZOOM_BLOCKS = 'p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.card,.callout,.hero,figure,img,svg,hr';
+  function caretAt(x, y) {
+    if (document.caretRangeFromPoint) {
+      var r = document.caretRangeFromPoint(x, y);
+      if (r && r.startContainer && r.startContainer.nodeType === 3) return { node: r.startContainer, off: r.startOffset };
+    } else if (document.caretPositionFromPoint) {
+      var p = document.caretPositionFromPoint(x, y);
+      if (p && p.offsetNode && p.offsetNode.nodeType === 3) return { node: p.offsetNode, off: p.offset };
+    }
+    return null;
+  }
+  function charRect(node, off) {
+    var n = node.length;
+    if (!n) return null;
+    var a = Math.min(off, n - 1), r = document.createRange();
+    r.setStart(node, a); r.setEnd(node, a + 1);
+    var rs = r.getClientRects();
+    return rs.length ? rs[0] : r.getBoundingClientRect();
+  }
+  var zspot = null;
+  function captureZoomSpot() {
+    if (!root.childNodes.length || !window.innerHeight) return null;
+    var sy = window.scrollY || 0;
+    if (zspot && Math.abs(sy - zspot.top) <= 2) {
+      var s = zspot.spot;
+      if (s.top && sy <= 2) return s;
+      if (s.node && s.node.isConnected && root.contains(s.node)) return s;
+      if (s.el && s.el.isConnected && root.contains(s.el)) return s;
+    }
+    zspot = null;
+    if (sy <= 2) return { top: true };
+    var y = window.innerHeight * 0.15;
+    var c = caretAt(window.innerWidth / 2, y);
+    if (c && root.contains(c.node)) {
+      var cr = charRect(c.node, c.off);
+      if (cr && cr.height && cr.bottom >= 0 && cr.top <= window.innerHeight && Math.abs((cr.top + cr.bottom) / 2 - y) <= Math.max(48, cr.height * 2)) {
+        return { node: c.node, off: c.off, y: cr.top };
+      }
+    }
+    var blocks = Array.prototype.slice.call(root.querySelectorAll(ZOOM_BLOCKS)).filter(function (b) {
+      return !b.parentElement || !b.parentElement.closest(ZOOM_BLOCKS);
+    });
+    var host = null;
+    for (var i = 0; i < blocks.length; i++) {
+      var br = blocks[i].getBoundingClientRect();
+      if (br.height > 0 && br.bottom > y) { host = blocks[i]; break; }
+    }
+    if (!host && blocks.length) host = blocks[blocks.length - 1];
+    if (!host) return null;
+    var hr = host.getBoundingClientRect();
+    return { el: host, f: hr.height ? Math.max(0, Math.min(1, (y - hr.top) / hr.height)) : 0 };
+  }
+  function restoreZoomSpot(spot) {
+    if (!spot) return;
+    if (spot.top) { window.scrollTo(0, 0); zspot = { spot: spot, top: window.scrollY || 0 }; return; }
+    if (spot.node && spot.node.isConnected && root.contains(spot.node)) {
+      var cr = charRect(spot.node, spot.off);
+      if (cr && cr.height) { window.scrollBy(0, cr.top - spot.y); zspot = { spot: spot, top: window.scrollY || 0 }; return; }
+    }
+    if (spot.el && spot.el.isConnected && root.contains(spot.el)) {
+      var r = spot.el.getBoundingClientRect(), y = window.innerHeight * 0.15;
+      window.scrollBy(0, r.top + spot.f * r.height - y);
+      zspot = { spot: spot, top: window.scrollY || 0 };
+    }
+  }
+
+  function applyTheme(vars, mode, preserveSpot) {
     var r = document.documentElement;
+    var prevPz = r.style.getPropertyValue('--pz') || '1';
+    var nextPz = vars && typeof vars === 'object' && typeof vars['--pz'] === 'string' ? vars['--pz'] : prevPz;
+    var spot = preserveSpot && nextPz !== prevPz ? captureZoomSpot() : null;
     if (mode) r.dataset.mode = mode;
     if (vars && typeof vars === 'object') {
       Object.keys(vars).forEach(function (k) {
@@ -149,11 +218,20 @@
         }
       });
     }
+    if (spot) {
+      restoreZoomSpot(spot);
+      var y = Math.round(window.scrollY || 0);
+      if (pageId && y !== lastPosted) {
+        lastPosted = y;
+        post({ type: 'scroll', top: y });
+      }
+    }
   }
 
   var lastPosted = 0;
   var scrollT = 0;
   function renderHtml(html, scrollTop) {
+    zspot = null;
     askBtn.classList.remove('show');
     lastSel = '';
     root.innerHTML = String(html || '');
@@ -257,10 +335,10 @@
     if (e.source !== parent || !e.data) return;
     var d = e.data;
     if (d.type === 'wiki:theme') {
-      applyTheme(d.vars, d.mode);
+      applyTheme(d.vars, d.mode, true);
     } else if (d.type === 'wiki:render') {
       pageId = String(d.pageId || '');
-      applyTheme(d.vars, d.mode);
+      applyTheme(d.vars, d.mode, false);
       renderHtml(d.html || '', d.scrollTop || 0);
     }
   });

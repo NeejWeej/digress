@@ -540,7 +540,11 @@ let czSave=0;
 function setCardZoom(tid,z){
   const S=cvState();S.cz=S.cz||{};z=Math.min(3,Math.max(.5,z));
   if(Math.abs(z-1)<.02)delete S.cz[tid];else S.cz[tid]=Math.round(z*100)/100;
-  const n=$('#cv').querySelector(`.cnode[data-ctid="${tid}"]`);if(n)applyCardZoom(n,tid,n.classList.contains('exp'));
+  const n=$('#cv').querySelector(`.cnode[data-ctid="${tid}"]`);
+  const f=n&&n.classList.contains('docked')?n.querySelector('.cfull'):null;
+  const spot=f?app.captureScrollSpot(f,f,{keepBottom:true}):null;
+  if(n)applyCardZoom(n,tid,n.classList.contains('exp'));
+  if(spot)app.restoreScrollSpot(f,spot,contentScale(n));
   drawEdgesSoon();clearTimeout(czSave);czSave=setTimeout(save,600);
 }
 /* stacking: the card you last touched sits on top, and the order is remembered */

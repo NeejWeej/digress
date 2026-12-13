@@ -774,11 +774,27 @@ function docSpotNow(){const sp=docView.spot;return sp&&state.conv&&sp.conv===sta
 function putDocSpot(m){
   const el=paneEls.get('doc');if(!m||!el)return false;const pb=el.querySelector('.pb');
   const sp=markSpot(m);if(!sp||!pb.clientHeight)return false;
-  clearTimeout(docSpotT);docSpotT=0;docView.restoring=true;
+  clearTimeout(docSpotT);docSpotT=0;
+  const gen=(docView.restGen=(docView.restGen||0)+1);
+  docView.restoring=true;
   const r=sp.host.getBoundingClientRect();
   pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*READ_LINE;
-  docView.spot={conv:state.conv.id,m};requestAnimationFrame(()=>{docView.restoring=false});
+  docView.spot={conv:state.conv.id,m};
+  requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false});
   return true;
+}
+function keepDocZoom(apply){
+  const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb'),b=docBodyEl();
+  const spot=el&&el.isConnected&&!el.classList.contains('rail')&&docViewReady()&&pb&&b?app.captureScrollSpot(pb,b):null;
+  apply();
+  if(!spot)return;
+  clearTimeout(docSpotT);docSpotT=0;
+  const gen=(docView.restGen=(docView.restGen||0)+1);
+  docView.restoring=true;
+  app.restoreScrollSpot(pb,spot,1);
+  placeMark();updateJump(el);
+  const m=readingSpot();if(m){docView.spot={conv:state.conv&&state.conv.id,m};keepDocSpot(m)}
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}));
 }
 // where the reading line is now, as a mark
 function readingSpot(){
@@ -1941,7 +1957,7 @@ async function openPdfFromBlob(blob,name,source){
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotNow, putDocSpot, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+    sampleDocSpot, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
