@@ -364,7 +364,11 @@ function renderDocPane(force){
   }else if(!ready){wrap.innerHTML='<div class="docload">Loading the document…</div>'}
   else if(docState.kind==='pdf'){buildPdfPages(el,wrap)}
   else{
-    const st=el.querySelector('.pb').scrollTop;
+    const pb=el.querySelector('.pb');
+    const keepSpot=force&&docViewReady()&&pb&&pb.clientHeight&&el.isConnected&&!el.classList.contains('rail')&&pb.scrollTop>2?readingSpot():null;
+    const st=pb.scrollTop;
+    const gen=keepSpot?(docView.restGen=(docView.restGen||0)+1):0;
+    if(keepSpot){clearTimeout(docSpotT);docSpotT=0;docView.restoring=true}
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
     const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs});
     docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
@@ -374,7 +378,8 @@ function renderDocPane(force){
     for(const link of document.querySelectorAll('a.pref[data-part],a.pref[data-doccite]'))labelPartLink(link);
     articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
     articleBar(wrap,b);
-    el.querySelector('.pb').scrollTop=st;
+    pb.scrollTop=st;
+    if(keepSpot){docView.spot={conv:state.conv&&state.conv.id,m:keepSpot};keepDocSpot(keepSpot);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}))}
     placeMark();resumeDoc();setTimeout(offerMark,300);
     // the text reflows with the pane's width: put the mark back on its character
     let mt=0;new ResizeObserver(()=>{clearTimeout(mt);mt=setTimeout(()=>{if(b.isConnected&&docMark())placeMark()},150)}).observe(b);
@@ -741,6 +746,7 @@ function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.d
    view can be put back after the pane moves (Columns <-> the canvas's dock: moving an element resets its scroll)
    or is laid out again at another width (the pixels no longer point at the same place). One spot for both views. */
 let docSpotT=0;
+const docSpotPending=()=>!!docSpotT;
 function sampleDocSpot(){
   clearTimeout(docSpotT);docSpotT=0;
   const el=paneEls.get('doc');
@@ -1957,7 +1963,7 @@ async function openPdfFromBlob(blob,name,source){
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+    sampleDocSpot, docSpotPending, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
