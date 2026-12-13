@@ -32,19 +32,74 @@ export const WHY = 'Antigravity CLI ("agy") was not found on PATH. Install Antig
 
 const windows = new Map();
 const variants = new Map(); // baseModelId -> Set<effortSuffix>
+const MODEL_CACHE_MS = 60 * 60 * 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let modelCache = null;
-export const resetModels = () => { modelCache = null; };
+let modelsInflight = null;
+export const resetModels = () => { modelCache = null; modelsInflight = null; };
 export const contextWindow = (id) => windows.get(String(id || '').replace(EFFORT_RE, '')) || null;
 
-// Official headless `/usage` command: returns tab-separated rows like
-// "Gemini Models\tFive Hour Limit Remaining\t34%\t2026-12-02T08:27:58Z"
+function cleanEnv() {
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.GEMINI_API_KEY;
+  delete env.GOOGLE_API_KEY;
+  return env;
+}
+
+function parseLimitsText(text) {
+  let h5 = null, d7 = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const cols = line.split('\t').map((s) => s.trim());
+    if (cols.length < 3 || !/^gemini/i.test(cols[0])) continue;
+    const m = cols[2].match(/(\d+(?:\.\d+)?)\s*%/);
+    if (!m) continue;
+    const leftPct = Math.max(0, Math.min(100, Math.round(Number(m[1]))));
+    const ts = cols[3] ? Date.parse(cols[3]) : NaN;
+    const resetsAt = Number.isFinite(ts) && ts > 86400000 ? ts : null;
+    if (/five\s*hour|5h/i.test(cols[1])) h5 = { leftPct, resetsAt };
+    else if (/week|7d/i.test(cols[1])) d7 = { leftPct, resetsAt };
+  }
+  return h5 || d7 ? { h5, d7 } : null;
+}
+
+function parseLimitsOutput(out) {
+  let parsed = null;
+  try { parsed = JSON.parse(String(out || '').trim()); } catch { /* plain text fallback */ }
+  if (parsed && typeof parsed === 'object') {
+    const groups = parsed.command && parsed.command.data && Array.isArray(parsed.command.data.groups) ? parsed.command.data.groups : null;
+    if (groups) {
+      let h5 = null, d7 = null;
+      for (const g of groups) {
+        if (!g || !/^gemini/i.test(String(g.name || '')) || !Array.isArray(g.buckets)) continue;
+        for (const b of g.buckets) {
+          if (!b || typeof b !== 'object') continue;
+          const frac = typeof b.remaining_fraction === 'number' ? b.remaining_fraction : typeof b.remainingFraction === 'number' ? b.remainingFraction : null;
+          if (frac === null) continue;
+          const leftPct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+          const rt = b.reset_time || b.resetTime;
+          const ts = rt ? Date.parse(rt) : NaN;
+          const resetsAt = Number.isFinite(ts) && ts > 86400000 ? ts : null;
+          const kind = `${b.window || ''} ${b.name || ''} ${b.id || ''}`;
+          if (/five\s*hour|5h/i.test(kind)) h5 = { leftPct, resetsAt };
+          else if (/week|7d/i.test(kind)) d7 = { leftPct, resetsAt };
+        }
+      }
+      if (h5 || d7) return { h5, d7 };
+    }
+    if (typeof parsed.response === 'string') return parseLimitsText(parsed.response);
+  }
+  return parseLimitsText(out);
+}
+
+// Official headless `agy usage --json` subcommand (avoids creating a conversation or log file).
 export async function fetchLimits() {
   if (!available()) return null;
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-agy-u-'));
   try {
     const out = await new Promise((resolve, reject) => {
-      const child = spawn(agyBin(), ['-p', '/usage', '--output-format', 'text'], {
-        cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
+      const child = spawn(agyBin(), ['--log-file', os.devNull, 'usage', '--json'], {
+        cwd: work, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
       const tm = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* ignore */ } reject(new Error('Timed out')); }, 25000);
@@ -53,19 +108,7 @@ export async function fetchLimits() {
       child.on('error', (e) => { clearTimeout(tm); reject(e); });
       child.on('close', () => { clearTimeout(tm); resolve(stdout); });
     });
-    let h5 = null, d7 = null;
-    for (const line of out.split(/\r?\n/)) {
-      const cols = line.split('\t').map((s) => s.trim());
-      if (cols.length < 3 || !/^gemini/i.test(cols[0])) continue;
-      const m = cols[2].match(/(\d+(?:\.\d+)?)\s*%/);
-      if (!m) continue;
-      const leftPct = Math.max(0, Math.min(100, Math.round(Number(m[1]))));
-      const ts = cols[3] ? Date.parse(cols[3]) : NaN;
-      const resetsAt = Number.isFinite(ts) && ts > 86400000 ? ts : null;
-      if (/five\s*hour|5h/i.test(cols[1])) h5 = { leftPct, resetsAt };
-      else if (/week|7d/i.test(cols[1])) d7 = { leftPct, resetsAt };
-    }
-    return h5 || d7 ? { h5, d7 } : null;
+    return parseLimitsOutput(out);
   } catch {
     return null;
   } finally {
@@ -73,8 +116,10 @@ export async function fetchLimits() {
   }
 }
 
-// Locked-down CLI profile so Digress never inherits personal `agentMode: "auto"` or allow-rules from
-// `~/.gemini/antigravity-cli/settings.json`. Auth stays in the OS keyring / default app_data_dir.
+// Locked-down CLI profile under `~/.gemini/antigravity-cli/digress-acp-lock/` (where `--cli_dir_name`
+// actually resolves under `app_data_dir`) so Digress never inherits personal `agentMode: "auto"` or
+// allow-rules from `~/.gemini/antigravity-cli/settings.json`. Auth stays in the OS keyring / default app_data_dir.
+const APP_DATA_DIR_NAME = 'antigravity-cli';
 const LOCK_DIR_NAME = 'digress-acp-lock';
 const LOCK_SETTINGS = JSON.stringify({
   agentMode: 'default',
@@ -87,26 +132,56 @@ const LOCK_SETTINGS = JSON.stringify({
     ],
   },
 });
+function appDataDir() {
+  return path.join(os.homedir(), '.gemini', APP_DATA_DIR_NAME);
+}
+export function lockProfileDir() {
+  return path.join(appDataDir(), LOCK_DIR_NAME);
+}
 async function ensureLockProfile() {
-  const dir = path.join(os.homedir(), '.gemini', LOCK_DIR_NAME);
+  const dir = lockProfileDir();
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(dir, 'settings.json'), LOCK_SETTINGS, { mode: 0o600 });
   return LOCK_DIR_NAME;
+}
+
+// Delete the single throwaway ACP conversation created by Digress after the subprocess exits.
+// Digress stores its own conversations in data/digress.db and replays history on every turn, so
+// keeping per-reply ACP SQLite DBs/brain dirs would only leak disk clutter in `~/.gemini/antigravity-cli/`.
+function cleanupSession(sessionId, exited) {
+  if (!sessionId || !UUID_RE.test(sessionId)) return;
+  const brainDir = path.join(appDataDir(), 'brain', sessionId);
+  const run = async () => {
+    if (exited) await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
+    await new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn(agyBin(), ['--log-file', os.devNull, 'conversations', 'clean', '--yes', sessionId], {
+          cwd: os.tmpdir(), env: cleanEnv(), stdio: 'ignore',
+        });
+      } catch { return resolve(); }
+      const tm = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* ignore */ } resolve(); }, 15000);
+      child.on('error', () => { clearTimeout(tm); resolve(); });
+      child.on('close', () => { clearTimeout(tm); resolve(); });
+    });
+    // `agy conversations clean` deletes `conversations/<id>.db` + its summary entry but leaves `brain/<id>/` behind.
+    await fs.rm(brainDir, { recursive: true, force: true }).catch(() => {});
+  };
+  run().catch(() => {});
 }
 
 // Spawn one `agy acp` subprocess in an isolated empty folder with a minimal JSON-RPC client.
 async function startAcp({ onNotif, onRequest } = {}) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-agy-'));
   const cliDir = await ensureLockProfile().catch(() => null);
-  const env = { ...process.env };
-  delete env.ANTHROPIC_API_KEY;
-  delete env.GEMINI_API_KEY;
-  delete env.GOOGLE_API_KEY;
-  const args = ['acp', '--include-default-customizations=false', ...(cliDir ? ['--cli_dir_name', cliDir] : [])];
+  const env = cleanEnv();
+  const args = ['acp', '--include-default-customizations=false', '--log-file', os.devNull, ...(cliDir ? ['--cli_dir_name', cliDir] : [])];
   const child = spawn(agyBin(), args, {
     cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buf = '', nextId = 1, closed = false, stderr = '';
+  let resolveExited;
+  const exited = new Promise((r) => { resolveExited = r; });
   const pending = new Map();
   const cleanup = () => {
     if (!closed) {
@@ -141,17 +216,18 @@ async function startAcp({ onNotif, onRequest } = {}) {
     }
   });
   child.on('exit', cleanup);
-  child.on('error', (e) => { stderr = e.message; cleanup(); });
+  child.on('close', () => { cleanup(); resolveExited(); });
+  child.on('error', (e) => { stderr = e.message; cleanup(); resolveExited(); });
   const send = (method, params) => new Promise((res, rej) => {
     if (closed) return rej(new Error('Antigravity CLI is not running.'));
     const id = nextId++;
     pending.set(id, { res, rej });
     try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); } catch (e) { pending.delete(id); rej(e); }
   });
-  return { work, child, send, cleanup, stderr: () => stderr };
+  return { work, child, send, cleanup, exited, stderr: () => stderr };
 }
 
-// Parse available Google/Gemini models from ACP session/new (Google-only, grouped by base model id).
+// Parse available Google/Gemini models (Google-only, grouped by base model id).
 function parseGoogleModels(sess) {
   const list = [];
   const seen = new Set();
@@ -174,27 +250,73 @@ function parseGoogleModels(sess) {
   return list;
 }
 
+function parseModelsCli(out) {
+  const avail = [];
+  for (const raw of String(out || '').split(/\r?\n/)) {
+    const line = raw.replace(/\r/g, '').trim();
+    if (!line) continue;
+    const m = line.match(/^(\S+)\s+(.+)$/);
+    if (m) avail.push({ modelId: m[1], name: m[2].trim() });
+  }
+  return parseGoogleModels({ models: { availableModels: avail } });
+}
+
+async function listModelsViaCli() {
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn(agyBin(), ['--log-file', os.devNull, 'models'], {
+      cwd: os.tmpdir(), env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '', stderr = '';
+    const tm = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* ignore */ } reject(new Error('Timed out')); }, 15000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-1000); });
+    child.on('error', (e) => { clearTimeout(tm); reject(e); });
+    child.on('close', (code) => {
+      clearTimeout(tm);
+      if (code === 0) resolve(stdout);
+      else reject(new Error(stderr.trim() || `agy models exited ${code}`));
+    });
+  });
+  return parseModelsCli(out);
+}
+
 export async function listModels() {
   if (!available()) return [];
-  if (modelCache && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.list;
-  let acp = null;
-  try {
-    let win = null;
-    acp = await startAcp({
-      onNotif: (_m, p) => { if (p && p.update && p.update.sessionUpdate === 'usage_update' && Number.isFinite(p.update.size)) win = p.update.size; },
-    });
-    await acp.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
-    const sess = await acp.send('session/new', { cwd: acp.work, mcpServers: [] });
-    const list = parseGoogleModels(sess);
-    if (win) for (const [id] of list) windows.set(id, win);
-    modelCache = { at: Date.now(), list };
-    return list;
-  } catch (e) {
-    console.warn('Antigravity model list failed:', e.message);
-    return modelCache ? modelCache.list : [];
-  } finally {
-    if (acp) acp.cleanup();
-  }
+  if (modelCache && Date.now() - modelCache.at < MODEL_CACHE_MS) return modelCache.list;
+  if (modelsInflight) return modelsInflight;
+  const gen = modelsInflight = (async () => {
+    try {
+      const cliList = await listModelsViaCli();
+      if (cliList.length) {
+        modelCache = { at: Date.now(), list: cliList };
+        return cliList;
+      }
+    } catch { /* fall back to ACP for older agy binaries */ }
+    let acp = null, sessionId = null;
+    try {
+      let win = null;
+      acp = await startAcp({
+        onNotif: (_m, p) => { if (p && p.update && p.update.sessionUpdate === 'usage_update' && Number.isFinite(p.update.size)) win = p.update.size; },
+      });
+      await acp.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const sess = await acp.send('session/new', { cwd: acp.work, mcpServers: [] });
+      sessionId = sess && typeof sess.sessionId === 'string' ? sess.sessionId : null;
+      const list = parseGoogleModels(sess);
+      if (win) for (const [id] of list) windows.set(id, win);
+      modelCache = { at: Date.now(), list };
+      return list;
+    } catch (e) {
+      console.warn('Antigravity model list failed:', e.message);
+      return modelCache ? modelCache.list : [];
+    } finally {
+      if (acp) acp.cleanup();
+      if (sessionId) cleanupSession(sessionId, acp && acp.exited);
+    }
+  })();
+  try { return await gen; }
+  finally { if (modelsInflight === gen) modelsInflight = null; }
 }
 
 export function defaultModel(list, chosen) {
@@ -279,7 +401,7 @@ const MAX_ACP_RECOVERIES = 6;
 
 export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUrl, onLimits }) {
   if (!available()) return fail(res, 503, WHY);
-  let acp = null, out = null, stopped = false, text = '', winSize = null;
+  let acp = null, out = null, stopped = false, text = '', winSize = null, sessionId = null;
   const searched = new Set(), calledTools = [], deniedTools = [], failedTools = [], callNames = new Map();
   let deniedThisTurn = [], deniedIds = new Set(), failedThisTurn = [], textAfterFailure = false, needSep = false;
   const allowedTools = payload.session ? payload.session.tools.map((t) => t.name) : [];
@@ -372,6 +494,7 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
       _meta: { antigravity: { systemPrompt: { append: sysAppend } } },
     };
     const sess = await acp.send('session/new', sessParams);
+    sessionId = sess && typeof sess.sessionId === 'string' ? sess.sessionId : null;
     if (!modelCache) parseGoogleModels(sess);
     const acpModel = pickAcpModel(payload.model, payload.effort);
     try { await acp.send('session/set_model', { sessionId: sess.sessionId, modelId: acpModel }); } catch { /* keep default */ }
@@ -458,5 +581,6 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
     else fail(res, 502, msg);
   } finally {
     if (acp) acp.cleanup();
+    if (sessionId) cleanupSession(sessionId, acp && acp.exited);
   }
 }

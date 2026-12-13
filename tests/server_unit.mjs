@@ -8,7 +8,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
 import { openDb } from '../server/db.mjs';
 import { publicAddress, looksLikeHtml } from '../server/fetchdoc.mjs';
-import { decidePermission, chat as antigravityChat, ACP_ENV_NOTE } from '../server/antigravity.mjs';
+import {
+  decidePermission, chat as antigravityChat, ACP_ENV_NOTE,
+  listModels as antigravityListModels, resetModels as antigravityResetModels,
+  fetchLimits as antigravityFetchLimits, lockProfileDir,
+} from '../server/antigravity.mjs';
 
 let passed = 0;
 function test(name, fn) {
@@ -466,6 +470,213 @@ rl.on('line', async (line) => {
     assert.equal(r4.done.reason, 'blocked tool: run_command');
   } finally {
     delete process.env.FAKE_ACP_MODE;
+    if (prevBin === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prevBin;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await testAsync('antigravity: listModels uses agy models (no ACP session), deduplicates concurrent calls, and fetchLimits uses agy usage --json', async () => {
+  const dir = makeTempDir();
+  const prevBin = process.env.AGY_BIN;
+  const logFile = path.join(dir, 'calls.jsonl');
+  const fakeScript = path.join(dir, 'fake-agy-cli.mjs');
+  const scriptBody = `#!/usr/bin/env node
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('1.5.30-test'); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+if (args.includes('models')) {
+  setTimeout(() => {
+    process.stderr.write('\\r⠋ Fetching available models...\\r');
+    process.stdout.write([
+      'gemini-4-neon-high             Gemini 4 Neon (High)',
+      'gemini-4-neon-medium           Gemini 4 Neon (Medium)',
+      'gemini-4-carbon-low            Gemini 4 Carbon (Low)',
+      'gemini-pro-orchestrator-neon   Orchestrator (Neon)',
+      'claude-opus-5-5-high           Claude Opus 5.5 (High)',
+    ].join('\\n') + '\\n');
+    process.exit(0);
+  }, 40);
+} else if (args.includes('usage')) {
+  if (process.env.FAKE_USAGE_MODE === 'text') {
+    process.stdout.write('Gemini Models\\tFive Hour Limit Remaining\\t62%\\t2026-12-14T02:55:00Z\\nGemini Models\\tWeekly Limit Remaining\\t77%\\t2026-12-19T21:51:00Z\\n');
+  } else {
+    process.stdout.write(JSON.stringify({
+      conversation_id: '',
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [{
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.881, reset_time: '2026-12-14T02:55:43Z' },
+              { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.876, reset_time: '2026-12-19T21:51:43Z' },
+            ],
+          }],
+        },
+      },
+    }));
+  }
+  process.exit(0);
+} else {
+  process.stderr.write('unexpected subcommand: ' + args.join(' '));
+  process.exit(1);
+}
+`;
+  fs.writeFileSync(fakeScript, scriptBody, { mode: 0o755 });
+  try {
+    process.env.AGY_BIN = fakeScript;
+    antigravityResetModels();
+    // Three concurrent calls should deduplicate into a single `agy --log-file <devNull> models` spawn
+    const [a, b, c] = await Promise.all([antigravityListModels(), antigravityListModels(), antigravityListModels()]);
+    assert.deepEqual(a, [['gemini-4-neon', 'Gemini 4 Neon'], ['gemini-4-carbon', 'Gemini 4 Carbon']]);
+    assert.deepEqual(b, a);
+    assert.deepEqual(c, a);
+    // Subsequent call comes from cache
+    const d = await antigravityListModels();
+    assert.deepEqual(d, a);
+    let calls = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(calls.length, 1, 'concurrent + cached listModels should spawn agy only once');
+    assert.deepEqual(calls[0], ['--log-file', os.devNull, 'models']);
+
+    // fetchLimits parses structured JSON output and passes --log-file <devNull>
+    const lim1 = await antigravityFetchLimits();
+    assert.equal(lim1.h5.leftPct, 88);
+    assert.equal(lim1.h5.resetsAt, Date.parse('2026-12-14T02:55:43Z'));
+    assert.equal(lim1.d7.leftPct, 88);
+    assert.equal(lim1.d7.resetsAt, Date.parse('2026-12-19T21:51:43Z'));
+
+    // fetchLimits also supports tab-separated text fallback
+    process.env.FAKE_USAGE_MODE = 'text';
+    const lim2 = await antigravityFetchLimits();
+    assert.equal(lim2.h5.leftPct, 62);
+    assert.equal(lim2.d7.leftPct, 77);
+
+    calls = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(calls[1], ['--log-file', os.devNull, 'usage', '--json']);
+    assert.ok(!calls.some((argv) => argv.includes('acp')), 'neither listModels nor fetchLimits should spawn agy acp');
+  } finally {
+    delete process.env.FAKE_USAGE_MODE;
+    antigravityResetModels();
+    if (prevBin === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prevBin;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await testAsync('antigravity: lock profile resolves under .gemini/antigravity-cli/digress-acp-lock, suppresses logs, and cleans up ephemeral session UUIDs after exit', async () => {
+  const dir = makeTempDir();
+  const fakeHome = path.join(dir, 'home');
+  fs.mkdirSync(fakeHome, { recursive: true });
+  const prevBin = process.env.AGY_BIN;
+  const prevHome = process.env.HOME;
+  const eventsFile = path.join(dir, 'events.jsonl');
+  const fakeScript = path.join(dir, 'fake-agy-lifecycle.mjs');
+  const uuid1 = '11111111-2222-4333-8444-555555555555';
+  const uuid2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const scriptBody = `#!/usr/bin/env node
+import fs from 'node:fs';
+import readline from 'node:readline';
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('1.5.30-test'); process.exit(0); }
+const rec = (ev) => fs.appendFileSync(${JSON.stringify(eventsFile)}, JSON.stringify(ev) + '\\n');
+if (args.includes('conversations')) {
+  rec({ kind: 'clean', args });
+  process.exit(0);
+}
+rec({ kind: 'acp_start', args });
+const sid = process.env.FAKE_SID || ${JSON.stringify(uuid1)};
+const mode = process.env.FAKE_LIFE_MODE || 'ok';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+process.on('SIGTERM', () => {
+  setTimeout(() => { rec({ kind: 'acp_exit', sid }); process.exit(0); }, 25);
+});
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1 } });
+  if (m.method === 'session/new') return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: sid, models: { availableModels: [{ modelId: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' }] } } });
+  if (m.method === 'session/set_model') return send({ jsonrpc: '2.0', id: m.id, result: {} });
+  if (m.method === 'session/prompt') {
+    if (mode === 'hang') return; // wait for client abort / SIGTERM
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+    return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } } });
+  }
+});
+`;
+  fs.writeFileSync(fakeScript, scriptBody, { mode: 0o755 });
+  const waitForEvents = async (pred) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(eventsFile)) {
+        const list = fs.readFileSync(eventsFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+        if (pred(list)) return list;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('Timed out waiting for lifecycle events');
+  };
+  try {
+    process.env.HOME = fakeHome;
+    process.env.AGY_BIN = fakeScript;
+    assert.equal(lockProfileDir(), path.join(fakeHome, '.gemini', 'antigravity-cli', 'digress-acp-lock'));
+
+    // 1. Normal chat completion writes settings.json in the right path, passes --log-file <devNull>, and cleans up uuid1 + brain dir AFTER acp exits
+    const brain1 = path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain', uuid1);
+    const otherBrain = path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain', '99999999-9999-4999-8999-999999999999');
+    fs.mkdirSync(brain1, { recursive: true });
+    fs.mkdirSync(otherBrain, { recursive: true });
+    process.env.FAKE_SID = uuid1;
+    process.env.FAKE_LIFE_MODE = 'ok';
+    const res1 = new EventEmitter();
+    res1.writableFinished = false;
+    res1.end = () => { res1.writableFinished = true; };
+    await antigravityChat(
+      { system: 'Sys', messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }], model: 'gemini-4-neon', effort: 'medium', web: false },
+      res1,
+      { startStream: () => () => {}, sourcesLine: () => null, fail: () => {} },
+    );
+    const ev1 = await waitForEvents((list) => list.some((e) => e.kind === 'clean' && e.args.includes(uuid1)) && !fs.existsSync(brain1));
+    assert.ok(fs.existsSync(path.join(fakeHome, '.gemini', 'antigravity-cli', 'digress-acp-lock', 'settings.json')), 'settings.json written under antigravity-cli/digress-acp-lock');
+    assert.ok(!fs.existsSync(path.join(fakeHome, '.gemini', 'digress-acp-lock')), 'old misplaced ~/.gemini/digress-acp-lock dir must not be created');
+    assert.ok(!fs.existsSync(brain1), 'ephemeral brain/<uuid> dir is removed');
+    assert.ok(fs.existsSync(otherBrain), 'unrelated brain dirs are untouched');
+    const startEv = ev1.find((e) => e.kind === 'acp_start');
+    assert.ok(startEv.args.includes('--log-file') && startEv.args.includes(os.devNull), 'acp receives --log-file <devNull>');
+    assert.ok(startEv.args.includes('--cli_dir_name') && startEv.args.includes('digress-acp-lock'), 'acp receives --cli_dir_name digress-acp-lock');
+    const exitIdx = ev1.findIndex((e) => e.kind === 'acp_exit' && e.sid === uuid1);
+    const cleanIdx = ev1.findIndex((e) => e.kind === 'clean' && e.args.includes(uuid1));
+    assert.ok(exitIdx >= 0 && cleanIdx > exitIdx, 'session cleanup runs strictly after acp subprocess exits');
+    assert.deepEqual(ev1[cleanIdx].args, ['--log-file', os.devNull, 'conversations', 'clean', '--yes', uuid1]);
+
+    // 2. Client abort mid-prompt still cleans up uuid2
+    process.env.FAKE_SID = uuid2;
+    process.env.FAKE_LIFE_MODE = 'hang';
+    const res2 = new EventEmitter();
+    res2.writableFinished = false;
+    res2.end = () => { res2.writableFinished = true; };
+    const chatP = antigravityChat(
+      { system: 'Sys', messages: [{ role: 'user', parts: [{ type: 'text', text: 'abort me' }] }], model: 'gemini-4-neon', effort: 'medium', web: false },
+      res2,
+      {
+        startStream: () => {
+          setTimeout(() => res2.emit('close'), 20);
+          return () => {};
+        },
+        sourcesLine: () => null,
+        fail: () => {},
+      },
+    );
+    await chatP;
+    const ev2 = await waitForEvents((list) => list.some((e) => e.kind === 'clean' && e.args.includes(uuid2)));
+    const exitIdx2 = ev2.findIndex((e) => e.kind === 'acp_exit' && e.sid === uuid2);
+    const cleanIdx2 = ev2.findIndex((e) => e.kind === 'clean' && e.args.includes(uuid2));
+    assert.ok(exitIdx2 >= 0 && cleanIdx2 > exitIdx2, 'aborted session cleanup runs strictly after acp subprocess exits');
+  } finally {
+    delete process.env.FAKE_SID;
+    delete process.env.FAKE_LIFE_MODE;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     if (prevBin === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prevBin;
     fs.rmSync(dir, { recursive: true, force: true });
   }
