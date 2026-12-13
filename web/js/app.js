@@ -23,7 +23,7 @@ import { regionRef, imageBlob, imageURL, clearImgMemo, storeImages, lightbox, se
 import { createDoc } from './doc.js';
 import { createShareTarget, parseSharedQuery, stripSharedQuery } from './share-target.js';
 import { createPanes } from './panes.js';
-import { togglePaneMenu, closePaneMenu } from './panemenu.js';
+import { togglePaneMenu, closePaneMenu, convMenuItems } from './panemenu.js';
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
@@ -295,7 +295,7 @@ const PANES_MOD = createPanes();
 const {
   msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
-  updateComposer, fitOrigin, originRO, updateHeader, altLine, sysScope,
+  updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
@@ -806,7 +806,7 @@ function setConv(c,o={}){
   msgCache.clear();cvMsgCache.clear();clearImgMemo();CANVAS_MOD.cvNodes.clear();$('#cv').querySelectorAll('.cnode').forEach(n=>n.remove());resetThreadIdx();   /* the old conversation's cards: renderCanvas would carry their scroll and unsent text over by thread id */
   for(const el of paneEls.values())el.remove();paneEls.clear();for(const g of gutEls.values())g.remove();gutEls.clear();
   CANVAS_MOD.camFitted=false;
-  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();syncWikiTopBtn();
+  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();syncWikiTopBtn();syncConvMenus();
   $('#stage').classList.toggle('canvas',ui.view==='canvas');if(ui.view==='canvas')renderCanvas();
   syncViewSeg();
   if(!o.keepPending)syncReset(conv);
@@ -1214,16 +1214,15 @@ document.addEventListener('click',e=>{
       case 'pmenu':togglePaneMenu(act);break;
       case 'focus':toggleFocus(tid);break;
       case 'oexp':{const ph=act.closest('.ph'),on=ph.classList.toggle('oexp');act.title=on?'Back to one line':'Show the whole line';fitOrigin(pane);wiresSoon();break}
-      case 'pin':if(tid==='main')setConvFlag(conv.id,{pinned:!conv.pinned});else toggleBranchPin(tid);break;
+      case 'pin':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')toggleBranchPin(tid);break;
       case 'swap':toggleSwap(tid);break;
       case 'collapse':toggleCollapse(tid);break;
       case 'close':closeThread(tid);break;
       case 'restart':startMainOver();break;
       case 'newfromdoc':newFromDoc();break;
       case 'back':revealAnchor(tid);break;
-      case 'export':openExport(conv.id,(tid==='main'||tid==='doc'||tid==='wiki'||tid==='wiki-chat')?undefined:tid);break;
+      case 'export':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openExport(conv.id,tid);break;
       case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
-      case 'checkupdate':if(conv&&conv.id)checkSharedUpdates(conv.id);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
       case 'jsearch':openPalette('','thread',tid);break;
@@ -1239,8 +1238,6 @@ document.addEventListener('click',e=>{
       case 'wreset':if(innerWidth<=760&&!(act.__dragged&&Date.now()-act.__dragged<250))resetPaneWidth(tid);break;
       case 'zfit':setPaneZoom(tid,1);break;
       case 'snip':setSnip(!pane.classList.contains('snipping'));break;
-      case 'cards':openCards('conv');break;
-      case 'wiki':openWikiPane();break;
       case 'foldwiki':if(tid&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')foldBranchIntoWiki(tid);break;
       case 'mkcards':makeCardsFor(tid);break;
       case 'take':{const tk=pane.querySelector('.tk');tk.classList.toggle('show');if(tk.classList.contains('show'))tk.querySelector('input').focus();break}
@@ -1816,6 +1813,24 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&themeMenu.classList.contains
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(settings.theme==='system')setTheme('system')});
 /* The top bar keeps what fits. The rest moves, in this order, into the "more" menu (⋯): the same controls,
    moved, not copied, so they keep working the same way. Rechecked whenever the bar's size or contents change. */
+function runConvAct(actName){
+  if(!conv)return false;
+  switch(actName){
+    case 'wiki':openWikiPane();return true;
+    case 'cards':openCards('conv');return true;
+    case 'export':openExport(conv.id,undefined);return true;
+    case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
+    case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
+    default:return false;
+  }
+}
+const convMore=$('#convMore'),convMenu=document.createElement('div');
+convMenu.id='convMenu';convMenu.className='pmenu conv-menu';convMenu.setAttribute('role','menu');
+convMenu.innerHTML=convMenuItems();
+document.body.appendChild(convMenu);
+convMore.innerHTML=ic('chev');
+convMore.onclick=()=>{syncConvMenus();togglePaneMenu(convMore,convMenu)};
+convMenu.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)runConvAct(b.dataset.act)});
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
 const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,eSel.closest('.sel'),$('#viewSeg'),mSel.closest('.sel')];
@@ -1938,7 +1953,7 @@ Object.assign(app, {
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, rememberSpot, renderMermaid,
-  setConv, setView, showQuote, matchQuote, citeInfo, updateHeader, updateJump, wrapText,
+  setConv, setView, showQuote, matchQuote, citeInfo, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotNow, docThumbUrl, docView,

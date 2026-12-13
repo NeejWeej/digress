@@ -648,9 +648,9 @@ async def main():
         check('clicking Wiki · 2p badge in Library opens straight into the Wiki pane',
               await soon(pg, "() => !document.querySelector('#libraryPage.show') && !!document.querySelector('.pane[data-tid=wiki]')"))
 
-        # 12. Export .digress directly from the Wiki pane's ⋯ menu; importing remaps #ref= links and auto-opens Wiki
-        await pane_menu(pg, 'wiki')
-        await pg.locator('.pane[data-tid=wiki] [data-act="export"]').click()
+        # 12. Export .digress from the conversation menu; importing remaps #ref= links and auto-opens Wiki
+        await pg.locator('#convMore').click()
+        await pg.locator('#convMenu.open [data-act="export"]').click()
         await soon(pg, "() => !!document.querySelector('#modal.show [name=xfmt][value=digress]')")
         await pg.locator('#modal.show [name=xfmt][value=digress]').check()
         check('Export dialog includes Wiki checkbox checked by default',

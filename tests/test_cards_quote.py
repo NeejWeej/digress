@@ -57,7 +57,7 @@ async def main():
         bt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         bta = pg.locator(f'.pane[data-tid="{bt}"] textarea'); await bta.fill('Why scale?'); await answered(pg, bta.press('Enter'))
         # flashcards on for this conversation
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.keyboard.press('Escape'); await frames(pg)
 
         # the branch's Cards button, while drafting

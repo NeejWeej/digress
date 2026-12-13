@@ -1113,10 +1113,10 @@ async function refreshShareSync(convId){
       const next=rec&&rec.shareId&&rec.key?{...rec,convId}:null;
       const changed=!!state.shareSync!==!!next||(next&&state.shareSync&&next.syncedAt!==state.shareSync.syncedAt);
       state.shareSync=next;
-      if(changed)updateHeader('main');
+      if(changed)app.syncConvMenus();
     }
   }catch(_){
-    if(state.conv&&state.conv.id===convId&&state.shareSync){state.shareSync=null;updateHeader('main')}
+    if(state.conv&&state.conv.id===convId&&state.shareSync){state.shareSync=null;app.syncConvMenus()}
   }
 }
 function fresh(c){

@@ -926,7 +926,6 @@ export function createWiki() {
       pmi('data-wkact="askwiki"', 'branch', 'Ask about Wiki', 'Open a branch with access to the whole Wiki', 'Open a Digress branch that can read any page of this Wiki') +
       pmi('data-wkact="catchup"', 'retry', 'Fold in new chats', 'Update Wiki from new branches & replies', 'Let the Wiki agent read new messages and fold them into the Wiki') +
       pmi('data-wkact="newwin"', 'ext', 'Open in new window', 'View this Wiki page standalone', 'Open this Wiki page in a synced browser window') +
-      pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)') +
       pmSep +
       pmi('data-wkact="delpage"', 'trash', 'Delete this page', 'Remove the current Wiki tab', 'Delete only the active page (undoable)') +
       pmi('data-wkact="delwiki"', 'trash', 'Delete Wiki', 'Remove all Wiki pages for this chat', 'Delete the Wiki for this conversation (chat branches stay)', 'dz')

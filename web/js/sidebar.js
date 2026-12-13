@@ -709,7 +709,7 @@ async function setConvFlag(id,patch){
     const cur=state.conv;
     Object.assign(cur,patch);
     if(m)Object.assign(m,patch);
-    renderConvList();updateHeader('main');
+    renderConvList();app.syncConvMenus();
     save(cur);await flushNow(cur);
     return;
   }
@@ -717,7 +717,7 @@ async function setConvFlag(id,patch){
     await io.store.update(id,patch);
   }catch(e){console.warn(e);toast('Couldn\'t update that conversation.');return}
   if(m)Object.assign(m,patch);
-  renderConvList();updateHeader('main');
+  renderConvList();app.syncConvMenus();
 }
 function toggleHidden(tid){
   const t=T(tid);if(!t||!t.parent)return;

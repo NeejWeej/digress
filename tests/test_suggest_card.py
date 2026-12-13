@@ -36,7 +36,7 @@ async def main():
         await ask('Hello.')
         check('cards off: not offered', 'suggest_card' not in (await pg.evaluate('window.__tools'))[-1], await pg.evaluate('window.__tools'))
 
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] .kicon').click(); await pg.locator('[data-kact=on]').click()
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open .kicon').click(); await pg.locator('[data-kact=on]').click()
         await soon(pg, '() => __digress.conv.cards && __digress.conv.cards.on')
         await pg.locator('[data-kact=close]').click(); await frames(pg)
 
@@ -53,7 +53,7 @@ async def main():
         check('a toast says so', True)
 
         # drafting (Make cards) gets the same tools but refuses the call
-        await pane_menu(pg, 'main'); await pg.locator('.pane[data-tid=main] .kicon').click(); await pg.locator('[data-kact=make]').click()
+        await pg.locator('#convMore').click(); await pg.locator('#convMenu.open .kicon').click(); await pg.locator('[data-kact=make]').click()
         await soon(pg, "() => window.__results.some(r => r[0] === 'draft')")
         dr = [v for k, v in await pg.evaluate('window.__results') if k == 'draft'][0]
         check('drafting is offered it too (one prompt cache)', 'suggest_card' in (await pg.evaluate('window.__tools'))[-1])
