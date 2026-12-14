@@ -361,6 +361,13 @@ test('antigravity: decidePermission dynamically allows offered Digress MCP tools
   assert.equal(pick({ name: 'read_file', title: 'Read digress/server/server.mjs', kind: 'read' }, { allowWeb: true, hasMcp: true }), 'deny');
   assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: true, hasMcp: false }), 'allow');
   assert.equal(pick({ name: 'search_web', title: 'Search the web', kind: 'search' }, { allowWeb: false, hasMcp: true }), 'deny');
+  // Lazy-loaded MCP meta-tool wrapper (`call_mcp_tool`) allows ONLY ServerName === 'digress' and an offered ToolName
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool search', rawInput: { ServerName: 'digress', ToolName: 'search', Arguments: { query: 'x' } } }, { allowWeb: false, hasMcp: true, allowedTools: ['search'] }), 'allow');
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool view_page', args: { ServerName: 'digress', ToolName: 'view_page' } }, { allowWeb: false, hasMcp: true, allowedTools: ['view_page'] }), 'allow');
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool search', rawInput: { ServerName: 'digress', ToolName: 'suggest_card' } }, { allowWeb: false, hasMcp: true, allowedTools: ['search'] }), 'deny');
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool search', rawInput: { ServerName: 'other_server', ToolName: 'search' } }, { allowWeb: false, hasMcp: true, allowedTools: ['search'] }), 'deny');
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool search', rawInput: { ToolName: 'search' } }, { allowWeb: false, hasMcp: true, allowedTools: ['search'] }), 'deny');
+  assert.equal(pick({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool search', rawInput: { ServerName: 'digress', ToolName: 'search' } }, { allowWeb: false, hasMcp: false, allowedTools: ['search'] }), 'deny');
 });
 
 await testAsync('antigravity: chat appends ACP_ENV_NOTE and continues across multiple tool denials/failures', async () => {
@@ -564,7 +571,7 @@ if (args.includes('models')) {
   }
 });
 
-await testAsync('antigravity: lock profile resolves under .gemini/antigravity-cli/digress-acp-lock, suppresses logs, and cleans up ephemeral session UUIDs after exit', async () => {
+await testAsync('antigravity: lock profile resolves under .gemini/antigravity-cli/digress-acp-lock, logs to ephemeral work/acp.log (dumped on error), and cleans up ephemeral session UUIDs after exit', async () => {
   const dir = makeTempDir();
   const fakeHome = path.join(dir, 'home');
   fs.mkdirSync(fakeHome, { recursive: true });
@@ -574,6 +581,7 @@ await testAsync('antigravity: lock profile resolves under .gemini/antigravity-cl
   const fakeScript = path.join(dir, 'fake-agy-lifecycle.mjs');
   const uuid1 = '11111111-2222-4333-8444-555555555555';
   const uuid2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const uuid3 = '22222222-3333-4444-8555-666666666666';
   const scriptBody = `#!/usr/bin/env node
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -584,7 +592,11 @@ if (args.includes('conversations')) {
   rec({ kind: 'clean', args });
   process.exit(0);
 }
-rec({ kind: 'acp_start', args });
+const logIdx = args.indexOf('--log-file');
+const logPath = logIdx >= 0 ? args[logIdx + 1] : null;
+const logLine = (s) => { if (logPath) fs.appendFileSync(logPath, s + '\\n'); };
+logLine('I0000 acp boot ok');
+rec({ kind: 'acp_start', args, logPath });
 const sid = process.env.FAKE_SID || ${JSON.stringify(uuid1)};
 const mode = process.env.FAKE_LIFE_MODE || 'ok';
 const rl = readline.createInterface({ input: process.stdin });
@@ -600,6 +612,11 @@ rl.on('line', (line) => {
   if (m.method === 'session/set_model') return send({ jsonrpc: '2.0', id: m.id, result: {} });
   if (m.method === 'session/prompt') {
     if (mode === 'hang') return; // wait for client abort / SIGTERM
+    if (mode === 'crash') {
+      logLine('E0000 simulated-acp-crash-marker');
+      rec({ kind: 'acp_exit', sid });
+      process.exit(1);
+    }
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
     return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } } });
   }
@@ -617,12 +634,15 @@ rl.on('line', (line) => {
     }
     throw new Error('Timed out waiting for lifecycle events');
   };
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...a) => warns.push(a.join(' '));
   try {
     process.env.HOME = fakeHome;
     process.env.AGY_BIN = fakeScript;
     assert.equal(lockProfileDir(), path.join(fakeHome, '.gemini', 'antigravity-cli', 'digress-acp-lock'));
 
-    // 1. Normal chat completion writes settings.json in the right path, passes --log-file <devNull>, and cleans up uuid1 + brain dir AFTER acp exits
+    // 1. Normal chat completion writes settings.json in the right path, logs to ephemeral work/acp.log (deleted on dispose), and cleans up uuid1 + brain dir AFTER acp exits
     const brain1 = path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain', uuid1);
     const otherBrain = path.join(fakeHome, '.gemini', 'antigravity-cli', 'brain', '99999999-9999-4999-8999-999999999999');
     fs.mkdirSync(brain1, { recursive: true });
@@ -637,13 +657,18 @@ rl.on('line', (line) => {
       res1,
       { startStream: () => () => {}, sourcesLine: () => null, fail: () => {} },
     );
-    const ev1 = await waitForEvents((list) => list.some((e) => e.kind === 'clean' && e.args.includes(uuid1)) && !fs.existsSync(brain1));
+    const ev1 = await waitForEvents((list) => {
+      const s = list.find((e) => e.kind === 'acp_start');
+      return s && list.some((e) => e.kind === 'clean' && e.args.includes(uuid1)) && !fs.existsSync(brain1) && !fs.existsSync(s.logPath);
+    });
     assert.ok(fs.existsSync(path.join(fakeHome, '.gemini', 'antigravity-cli', 'digress-acp-lock', 'settings.json')), 'settings.json written under antigravity-cli/digress-acp-lock');
     assert.ok(!fs.existsSync(path.join(fakeHome, '.gemini', 'digress-acp-lock')), 'old misplaced ~/.gemini/digress-acp-lock dir must not be created');
     assert.ok(!fs.existsSync(brain1), 'ephemeral brain/<uuid> dir is removed');
     assert.ok(fs.existsSync(otherBrain), 'unrelated brain dirs are untouched');
     const startEv = ev1.find((e) => e.kind === 'acp_start');
-    assert.ok(startEv.args.includes('--log-file') && startEv.args.includes(os.devNull), 'acp receives --log-file <devNull>');
+    assert.ok(startEv.logPath && startEv.logPath.endsWith(path.sep + 'acp.log'), 'acp receives ephemeral work/acp.log');
+    assert.ok(!fs.existsSync(path.dirname(startEv.logPath)), 'ephemeral work dir and acp.log are deleted after exit');
+    assert.equal(warns.length, 0, 'normal reply logs nothing to console.warn');
     assert.ok(startEv.args.includes('--cli_dir_name') && startEv.args.includes('digress-acp-lock'), 'acp receives --cli_dir_name digress-acp-lock');
     const exitIdx = ev1.findIndex((e) => e.kind === 'acp_exit' && e.sid === uuid1);
     const cleanIdx = ev1.findIndex((e) => e.kind === 'clean' && e.args.includes(uuid1));
@@ -673,7 +698,28 @@ rl.on('line', (line) => {
     const exitIdx2 = ev2.findIndex((e) => e.kind === 'acp_exit' && e.sid === uuid2);
     const cleanIdx2 = ev2.findIndex((e) => e.kind === 'clean' && e.args.includes(uuid2));
     assert.ok(exitIdx2 >= 0 && cleanIdx2 > exitIdx2, 'aborted session cleanup runs strictly after acp subprocess exits');
+
+    // 3. ACP crash dumps tail of ephemeral work/acp.log to console.warn before deleting work dir
+    process.env.FAKE_SID = uuid3;
+    process.env.FAKE_LIFE_MODE = 'crash';
+    const res3 = new EventEmitter();
+    res3.writableFinished = false;
+    res3.end = () => { res3.writableFinished = true; };
+    const errOut = [];
+    await antigravityChat(
+      { system: 'Sys', messages: [{ role: 'user', parts: [{ type: 'text', text: 'crash me' }] }], model: 'gemini-4-neon', effort: 'medium', web: false },
+      res3,
+      { startStream: () => (ev) => errOut.push(ev), sourcesLine: () => null, fail: () => {} },
+    );
+    const ev3 = await waitForEvents((list) => {
+      const starts = list.filter((e) => e.kind === 'acp_start');
+      return starts.length >= 3 && list.some((e) => e.kind === 'clean' && e.args.includes(uuid3)) && !fs.existsSync(starts[2].logPath);
+    });
+    assert.ok(errOut.some((e) => e.error), 'crash streams an error event');
+    assert.ok(warns.some((w) => w.includes('chat failed') && w.includes('simulated-acp-crash-marker')), 'crash dumps acp.log tail to console.warn');
+    assert.ok(!fs.existsSync(path.dirname(ev3.filter((e) => e.kind === 'acp_start')[2].logPath)), 'crashed work dir is still deleted');
   } finally {
+    console.warn = origWarn;
     delete process.env.FAKE_SID;
     delete process.env.FAKE_LIFE_MODE;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
