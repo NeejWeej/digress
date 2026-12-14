@@ -1,6 +1,6 @@
 // Living Wiki pane: agent-maintained multi-page synthesis (Markdown + sandboxed HTML) with deep links
 // back into conversation threads/messages/PDF pages, full Digress branching, fold-in from branches, and Undo.
-import { esc, trunc, plain } from './text.js';
+import { esc, trunc, plain, parseWikiRef, listMessageDiagrams, formatBranchMessage } from './text.js';
 import { isWikiBranch, DOC_TOOL_NAMES, WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from './context.js';
 import { imageBlob, blobB64 } from './media.js';
 import { runId } from './connectors.js';
@@ -14,6 +14,8 @@ export function createWiki() {
   const askConfirm = (...a) => app.askConfirm(...a);
   const autosize = (...a) => app.autosize(...a);
   const brCount = (...a) => app.brCount(...a);
+  const clickCite = (...a) => app.clickCite(...a);
+  const contentScale = (...a) => app.contentScale(...a);
   const createBranch = (...a) => app.createBranch(...a);
   const descendants = (...a) => app.descendants(...a);
   const focusCard = (...a) => app.focusCard(...a);
@@ -103,8 +105,9 @@ export function createWiki() {
     requestAnimationFrame(() => {
       const el = paneEls.get('wiki');
       if (el && el.__stopWkHold) el.__stopWkHold();
+      const viewEl = el?.querySelector('.wk-view');
       const md = el?.querySelector('.wk-md');
-      if (md) showQuote(md, q);
+      if (md && viewEl) showQuote(md, viewEl, q, 1, { exact: false, sticky: true });
     });
   }
 
@@ -507,28 +510,12 @@ export function createWiki() {
     syncWikiTheme();
   }
 
-  // ---- Deep link parsing & navigation (#ref=t/<tid>[/m/<mid>][?q=...] and #wiki/<slug>) ----
-  function parseWikiRef(href) {
-    if (typeof href !== 'string') return null;
-    if (href.startsWith('#wiki/')) {
-      return { kind: 'wiki', slug: decodeURIComponent(href.slice(6)) };
-    }
-    if (!href.startsWith('#ref=')) return null;
-    const raw = href.slice(5);
-    const qi = raw.indexOf('?');
-    const pathPart = qi >= 0 ? raw.slice(0, qi) : raw;
-    const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : '');
-    const q = params.get('q') || '';
-    // #ref=t/<tid> or #ref=t/<tid>/m/<mid>
-    const tm = /^t\/([^/]+)(?:\/m\/([^/]+))?$/.exec(pathPart);
-    if (tm) return { kind: 'thread', tid: decodeURIComponent(tm[1]), mid: tm[2] ? decodeURIComponent(tm[2]) : '', q };
-    // #ref=p/<page> (PDF/doc page)
-    const pm = /^p\/(\d+)$/.exec(pathPart);
-    if (pm) return { kind: 'doc', page: Number(pm[1]), q };
-    // #ref=c/<cid>[/t/<tid>[/m/<mid>]] (cross-conversation, compatible with Folder projects)
-    const cm = /^c\/([^/]+)(?:\/t\/([^/]+)(?:\/m\/([^/]+))?)?$/.exec(pathPart);
-    if (cm) return { kind: 'conv', cid: decodeURIComponent(cm[1]), tid: cm[2] ? decodeURIComponent(cm[2]) : '', mid: cm[3] ? decodeURIComponent(cm[3]) : '', q };
-    return null;
+  // ---- Deep link navigation (#ref=t/<tid>[/m/<mid>[/d/<n>]][?q=...] and #wiki/<slug>) ----
+  function flashEl(el) {
+    if (!el) return;
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
   }
 
   function wikiRefInfo(href) {
@@ -538,10 +525,15 @@ export function createWiki() {
     if (r.kind === 'thread') {
       const t = T(r.tid);
       if (!t) return null;
-      const loc = t.id === 'main' ? 'Main thread' : (t.title || 'Branch');
+      const baseLoc = t.id === 'main' ? 'Main thread' : (t.title || 'Branch');
       const m = r.mid && c.msgs[r.mid];
+      if (r.diagram) {
+        const d = m ? listMessageDiagrams(m.content || '').find((x) => x.index === r.diagram) : null;
+        const label = d ? `${d.kind === 'widget' ? 'Interactive' : 'Mermaid'} diagram ${r.diagram}` : `Diagram ${r.diagram}`;
+        return { loc: `${baseLoc} · ${label}`, quote: r.q || '', preview: d?.hint || '' };
+      }
       const preview = m ? trunc(plain(m.content || ''), 180) : '';
-      return { loc, quote: r.q || '', preview };
+      return { loc: baseLoc, quote: r.q || '', preview };
     }
     if (r.kind === 'doc') {
       return { loc: `${(c.doc && c.doc.name) || 'Document'} · p. ${r.page}`, quote: r.q || '', preview: '' };
@@ -575,6 +567,28 @@ export function createWiki() {
       markBack();
       if (c.ui.view === 'canvas') {
         focusCard(r.tid, r.mid || undefined);
+        if (r.mid && c.msgs[r.mid] && (r.diagram || r.q)) {
+          setTimeout(() => {
+            const n = $('#cv')?.querySelector(`.cnode[data-ctid="${qid(r.tid)}"]`);
+            if (!n) return;
+            const scroller = n.querySelector('.cfull');
+            const msgEl = n.querySelector(`.cfull .msg[data-mid="${qid(r.mid)}"]`);
+            if (!scroller || !msgEl) return;
+            if (r.diagram) {
+              const diag = msgEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[r.diagram - 1];
+              if (diag) {
+                const dr = diag.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+                scroller.scrollBy({ top: (dr.top - sr.top - sr.height / 4) / contentScale(n), behavior: 'smooth' });
+                flashEl(diag);
+              } else {
+                toast('Couldn’t find that diagram in the message.');
+              }
+            } else if (r.q) {
+              const msgBody = msgEl.querySelector('.body');
+              if (msgBody) showQuote(msgBody, scroller, r.q, contentScale(n), { exact: false, sticky: true });
+            }
+          }, 350);
+        }
         return true;
       }
       openThread(r.tid, 'wiki');
@@ -583,12 +597,31 @@ export function createWiki() {
       invalidate('map');
       revealPane(r.tid);
       if (r.mid && c.msgs[r.mid]) {
-        revealMsg(r.tid, r.mid);
-        if (r.q) {
+        if (r.diagram || r.q) {
           requestAnimationFrame(() => {
-            const msgBody = document.querySelector(`.pane[data-tid="${CSS.escape(r.tid)}"] .msg[data-mid="${CSS.escape(r.mid)}"] .body`);
-            if (msgBody) showQuote(msgBody, r.q, { exact: false, sticky: true });
+            const pe = paneEls.get(r.tid);
+            const pb = pe && pe.querySelector('.pb');
+            const msgEl = pe && pe.querySelector(`.msg[data-mid="${qid(r.mid)}"]`);
+            if (!pe || !pb || !msgEl) { revealMsg(r.tid, r.mid); return; }
+            if (pe.__stopHold) pe.__stopHold();
+            if (r.diagram) {
+              const diag = msgEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[r.diagram - 1];
+              if (diag) {
+                const dr = diag.getBoundingClientRect(), br = pb.getBoundingClientRect();
+                pb.scrollBy({ top: dr.top - br.top - br.height / 4, behavior: 'smooth' });
+                flashEl(diag);
+                return;
+              }
+              revealMsg(r.tid, r.mid);
+              toast('Couldn’t find that diagram in the message.');
+              return;
+            }
+            const msgBody = msgEl.querySelector('.body');
+            if (msgBody && showQuote(msgBody, pb, r.q, 1, { exact: false, sticky: true })) return;
+            revealMsg(r.tid, r.mid);
           });
+        } else {
+          revealMsg(r.tid, r.mid);
         }
       }
       return true;
@@ -604,7 +637,8 @@ export function createWiki() {
         await openConv(r.cid);
       }
       if (r.tid && state.conv && state.conv.id === r.cid && T(r.tid)) {
-        openWikiRef(`#ref=t/${encodeURIComponent(r.tid)}${r.mid ? `/m/${encodeURIComponent(r.mid)}` : ''}${r.q ? `?q=${encodeURIComponent(r.q)}` : ''}`, false);
+        const dPart = r.mid && r.diagram ? `/d/${r.diagram}` : '';
+        openWikiRef(`#ref=t/${encodeURIComponent(r.tid)}${r.mid ? `/m/${encodeURIComponent(r.mid)}${dPart}` : ''}${r.q ? `?q=${encodeURIComponent(r.q)}` : ''}`, false);
       }
       return true;
     }
@@ -629,9 +663,14 @@ export function createWiki() {
         if (!parsed) continue;
         a.classList.add('wref');
         a.dataset.wikiref = href;
+        if (parsed.q) a.dataset.wcite = '1';
+        if (parsed.diagram) a.dataset.wdiag = String(parsed.diagram);
         a.removeAttribute('target');
         const info = wikiRefInfo(href);
-        if (info) a.title = `${info.loc}${info.quote ? `: “${trunc(info.quote, 120)}”` : ''}`;
+        if (info) {
+          a.removeAttribute('title');
+          a.setAttribute('aria-label', `${info.loc}${info.quote ? `: “${trunc(info.quote, 120)}”` : ''}`);
+        }
       }
     }
   }
@@ -1720,6 +1759,7 @@ export function createWiki() {
       const allIds = c.order[tid] || [];
       const from = Math.max(0, Number(inp.from || 0) | 0);
       const limit = Math.min(40, Math.max(1, Number(inp.limit || 20) | 0));
+      const charOffset = Math.max(0, Number(inp.charOffset || 0) | 0);
       const slice = allIds.slice(from, from + limit);
       if (slice.length) ctx.readThreads.add(tid);
       const out = [`Thread "${tid}" (${tid === 'main' ? 'Main thread' : (t.title || 'Branch')}) — messages ${from + 1}..${from + slice.length} of ${allIds.length}`];
@@ -1727,12 +1767,18 @@ export function createWiki() {
       const imgParts = [];
       const MAX_TOOL_IMGS = 4;
       const canImages = !!(io.llm && io.llm.supportsImages);
-      for (const mid of slice) {
+      for (let idx = 0; idx < slice.length; idx++) {
+        const mid = slice[idx];
         const m = c.msgs[mid];
         if (!m) continue;
         const role = m.role === 'note' ? 'takeaway' : m.role;
         const link = `#ref=t/${encodeURIComponent(tid)}/m/${encodeURIComponent(mid)}`;
-        const body = String(m.content || '').slice(0, 8000);
+        const body = formatBranchMessage(m.content || '', link, {
+          maxChars: 12000,
+          charOffset: idx === 0 ? charOffset : 0,
+          msgIndex: from + idx,
+          thread: tid,
+        });
         const imgs = Array.isArray(m.images) ? m.images : [];
         let imgNote = '';
         if (imgs.length) {
@@ -1752,7 +1798,8 @@ export function createWiki() {
           }
           imgNote = `\n[Attached images in this message: ${attached.join(', ')}]`;
         }
-        out.push(`\n[${role} ${mid}] (cite as ${link})${imgNote}\n${body}`);
+        const citeHint = (m.content || '').trim() ? `${link}?q=<5-to-10-verbatim-words>` : link;
+        out.push(`\n[${role} ${mid}] (cite as ${citeHint})${imgNote}\n${body}`);
       }
       if (from + slice.length < allIds.length) {
         out.push(`\n(${allIds.length - from - slice.length} more messages follow; call read_branch with from=${from + slice.length}.)`);
@@ -2208,7 +2255,7 @@ export function createWiki() {
     if (wr) {
       e.preventDefault();
       e.stopPropagation();
-      openWikiRef(wr.dataset.wikiref, !!(e.metaKey || e.ctrlKey));
+      clickCite(wr, !!(e.metaKey || e.ctrlKey));
       return;
     }
 

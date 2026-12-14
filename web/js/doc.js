@@ -913,7 +913,9 @@ async function goToPage(n,quote){
     await scrollDocToPage(n,false);await renderPdfPage(n);revealPane('doc');
     const pg=el.querySelector(`.dpage[data-page="${n}"]`),pb=el.querySelector('.pb');
     if(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
-    await scrollDocToPage(n,true);return;
+    await scrollDocToPage(n,true);
+    toast(`Couldn’t locate that exact quote on p. ${n}.`);
+    return;
   }
   requestAnimationFrame(async()=>{await scrollDocToPage(n);revealPane('doc')});
 }
@@ -1126,7 +1128,7 @@ function linkPages(root,opts){
       }else if(c.kind==='part'){
         c.items.forEach((x,i)=>{
           if(i)frag.append(s.slice(c.items[i-1].end,x.at));
-          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end):'');
+          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end).trimStart():'');
           const attrs=x.quote?{part:x.num,cite:x.quote}:{part:x.num};
           const aria=x.quote?`Show “${x.quote}” in part ${x.num}`:`Show part ${x.num} in the document`;
           frag.append(mk(label,attrs,aria));
@@ -1134,7 +1136,7 @@ function linkPages(root,opts){
       }else{
         c.items.forEach((x,i)=>{
           if(i)frag.append(s.slice(c.items[i-1].end,x.at));
-          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end):'');
+          const label=(i===0?s.slice(c.start,x.at):'')+s.slice(x.at,x.headEnd)+(i===c.items.length-1?s.slice(x.end,c.end).trimStart():'');
           const attrs=x.quote?{page:x.num,cite:x.quote}:{page:x.num};
           const aria=x.quote?`Show “${x.quote}” on page ${x.num}`:`Show page ${x.num} in the document`;
           frag.append(mk(label,attrs,aria));

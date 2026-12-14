@@ -248,7 +248,7 @@ export function remapConvIds(c, makeId) {
   c.msgs = msgs;
   // Remap thread & message IDs inside Wiki deep links (#ref=t/<tid>[/m/<mid>]) and catch-up checkpoints (wiki.done)
   if (c.wiki && typeof c.wiki === 'object') {
-    const rewriteRefs = (text) => typeof text !== 'string' ? text : text.replace(/#ref=t\/([^/?#"'`\s)]+)(?:\/m\/([^/?#"'`\s)]+))?/g, (full, rawTid, rawMid) => {
+    const rewriteRefs = (text) => typeof text !== 'string' ? text : text.replace(/#ref=t\/([^/?#"'`\s)]+)(?:\/m\/([^/?#"'`\s)]+)(?:\/d\/(\d+))?)?/g, (full, rawTid, rawMid, diag) => {
       let tid = rawTid, mid = rawMid;
       try { tid = decodeURIComponent(rawTid); } catch (_) {}
       if (rawMid) { try { mid = decodeURIComponent(rawMid); } catch (_) {} }
@@ -257,7 +257,7 @@ export function remapConvIds(c, makeId) {
       if (mid) {
         const nm = mMap.get(mid);
         if (!nm) return `#ref=t/${encodeURIComponent(nt)}`;
-        return `#ref=t/${encodeURIComponent(nt)}/m/${encodeURIComponent(nm)}`;
+        return `#ref=t/${encodeURIComponent(nt)}/m/${encodeURIComponent(nm)}${diag ? `/d/${diag}` : ''}`;
       }
       return `#ref=t/${encodeURIComponent(nt)}`;
     });

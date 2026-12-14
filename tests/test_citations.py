@@ -73,12 +73,12 @@ async def main():
         # With doc context explicitly passed to linkPages, all three kinds link
         r2 = await pg.evaluate("""() => {
           const d = document.createElement('div');
-          d.innerHTML = 'A [p. 4 "short exact phrase"], B [part 2 "second section"], C [earlier "prior point"], <code>[p. 4 "in code"]</code>.';
+          d.innerHTML = 'A [p. 4 "short exact phrase"], B [part 2 "second section"], C [earlier "prior point"], D [p. 6 "trailing space before bracket" ], <code>[p. 4 "in code"]</code>.';
           __digress.linkPages(d);
           return [...d.querySelectorAll('a.pref')].map(a => [a.textContent, a.dataset.page||a.dataset.part||a.dataset.earlier, a.dataset.cite]);
         }""")
-        check('linkPages parses PDF, part, and earlier quoted citations (skipping code)',
-              r2 == [['[p. 4]', '4', 'short exact phrase'], ['[part 2]', '2', 'second section'], ['[earlier]', '1', 'prior point']], r2)
+        check('linkPages parses PDF, part, earlier, and trailing-space quoted citations (skipping code)',
+              r2 == [['[p. 4]', '4', 'short exact phrase'], ['[part 2]', '2', 'second section'], ['[earlier]', '1', 'prior point'], ['[p. 6]', '6', 'trailing space before bracket']], r2)
         # Mixed lists combining quoted and plain citations
         r3 = await pg.evaluate("""() => {
           const d = document.createElement('div');
@@ -167,10 +167,11 @@ async def main():
         await pg.locator('.docpane .pb').click(position={'x': 20, 'y': 20}); await frames(pg)
         check('clicking in document pane clears sticky highlight',
               not await pg.evaluate("CSS.highlights.has('digress-hit')"))
-        # Click non-matching citation -> falls back cleanly (no fake highlight)
+        # Click non-matching citation -> falls back cleanly (no fake highlight) and toasts honestly
         await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(1).click()
+        await soon(pg, "() => (document.querySelector('#toast')?.textContent || '').includes('Couldn’t locate that exact quote on p. 1')")
         await settle(pg)
-        check('non-matching PDF citation degrades cleanly without fake highlight',
+        check('non-matching PDF citation degrades cleanly without fake highlight and shows honest toast',
               not await pg.evaluate("CSS.highlights.has('digress-hit')"))
 
         # 3. Markdown document exact-passage jump ([part N "…"])

@@ -107,11 +107,13 @@ Structure & pages:
 
 Linking & provenance (make links natural and unobtrusive):
 - Cross-link Wiki pages: \`[Leader Election](#wiki/leader-election)\` (in HTML: \`<a class="wpage" href="#wiki/leader-election">Leader Election</a>\`).
-- Link key conclusions, counterexamples, or "why not X?" derivations back to the exact chat message using the link targets returned by \`read_branch\` / \`search_conversation\`:
-  - Markdown: \`[see proof](#ref=t/<tid>/m/<mid>?q=exact+5+to+10+word+quote)\` or \`[Figure 8 branch](#ref=t/<tid>)\`.
-  - HTML: \`<a class="wref" href="#ref=t/<tid>/m/<mid>?q=exact+quote">see proof</a>\`.
-  - Never invent thread or message IDs — use only exact IDs from tool results.
-  - Stay self-contained and grounded: never leave vague unattributed references like "the slide" or "as mentioned above" without naming what source/topic it actually is and citing \`#ref=t/<tid>/m/<mid>\`. When a message includes attached images or slides, describe their concrete contents clearly so the Wiki stands on its own.
+- Link key conclusions, counterexamples, or "why not X?" derivations back to the exact chat passage or diagram using the link targets returned by \`read_branch\` / \`search_conversation\`:
+  - Specific claim in a message (preferred): \`[see proof](#ref=t/<tid>/m/<mid>?q=exact+5+to+10+word+quote)\` (copy 5 to 10 consecutive verbatim words from the message so clicking jumps straight to and highlights that sentence).
+  - Specific Mermaid or interactive diagram in a message: \`[try the pairing](#ref=t/<tid>/m/<mid>/d/<n>)\` using the exact \`/d/<n>\` target shown in \`read_branch\`.
+  - Whole branch or short message only: \`[Figure 8 branch](#ref=t/<tid>)\` or \`[the original question](#ref=t/<tid>/m/<mid>)\`.
+  - HTML: \`<a class="wref" href="#ref=t/<tid>/m/<mid>?q=exact+quote">see proof</a>\` or \`<a class="wref" href="#ref=t/<tid>/m/<mid>/d/<n>">try diagram</a>\`.
+  - Never invent thread, message, or diagram IDs — use only exact IDs from tool results.
+  - Stay self-contained and grounded: never leave vague unattributed references like "the slide" or "as mentioned above" without naming what source/topic it actually is and citing \`#ref=t/<tid>/m/<mid>?q=...\` (or \`#ref=t/<tid>/m/<mid>/d/<n>\` for a diagram). When a message includes attached images or slides, describe their concrete contents clearly so the Wiki stands on its own.
 ${hasDoc ? '- You may also cite the source document with `[p. N "exact phrase"]` (PDF) or `[part N "exact phrase"]` (Markdown/article).\n' : ''}
 CRITICAL — Theme contract for \`kind: "html"\` pages:
 Digress has 25+ themes (light, dark, sepia, high-contrast, blue-free night modes). Every HTML page receives live theme CSS variables and a built-in base stylesheet automatically.
@@ -129,7 +131,7 @@ Digress has 25+ themes (light, dark, sepia, high-contrast, blue-free night modes
 After calling your edit tools, reply briefly to the learner (2–5 concise bullets) summarizing what pages you created or updated.`,
     starter: (note) => `Inspect this conversation (use list_branches and read_branch to read the main thread and branches) and build a clean, well-organized starter Wiki that captures our real understanding and conclusions, with deep links (#ref=...) back to key discussions.${note ? `\n\nLearner's direction: ${note}` : ''}`,
     catchUp: (summary) => `Update this Wiki to incorporate the new discussions since our last update:\n${summary}\n\nRead the new messages with read_branch, update or add pages as needed, link back to key derivations/branches where helpful, and call wiki_resolve_branch for any Wiki-originated branch whose insight you folded in.`,
-    foldBranch: (tid, title, note, isFromWiki) => `Fold the insights and conclusions from branch “${title}” (thread id: ${tid}) into this Wiki. First read the branch with read_branch({thread: "${tid}"}) and inspect the relevant existing Wiki page(s) with wiki_list_pages / wiki_read_page. Update or add Wiki content cleanly, include a subtle #ref=t/${tid}/m/<mid> link back to the branch where provenance is helpful${isFromWiki ? `, and call wiki_resolve_branch({thread: "${tid}"}) once folded in` : ''}.${note ? `\n\nLearner's note: ${note}` : ''}`,
+    foldBranch: (tid, title, note, isFromWiki) => `Fold the insights and conclusions from branch “${title}” (thread id: ${tid}) into this Wiki. First read the branch with read_branch({thread: "${tid}"}) and inspect the relevant existing Wiki page(s) with wiki_list_pages / wiki_read_page. Update or add Wiki content cleanly, include subtle #ref=t/${tid}/m/<mid>?q=exact+verbatim+quote links (or #ref=t/${tid}/m/<mid>/d/<n> for diagrams) back to the branch where provenance is helpful${isFromWiki ? `, and call wiki_resolve_branch({thread: "${tid}"}) once folded in` : ''}.${note ? `\n\nLearner's note: ${note}` : ''}`,
     editPassage: (pageId, pageTitle, quote, instruction) => `The learner highlighted this exact passage on Wiki page “${pageTitle}” (id: "${pageId}"):\n> ${String(quote || '').replace(/\n+/g, '\n> ')}\n\nEdit instruction: ${instruction}\n\nFirst inspect the page with wiki_read_page({id: "${pageId}"}) (and check relevant conversation threads with read_branch if needed for accuracy or source links). Then make a clean targeted update with wiki_patch_page (or wiki_write_page if a structural/HTML redesign is needed) while keeping the rest of the page intact.`,
   },
 
@@ -210,7 +212,7 @@ ${docs.map((d) => `<doc name="${d.name}" file="${d.file}">\n${d.text}\n</doc>`).
     cite: (pdf) => 'Attach a citation as soon as you state the claim it supports, even in a bullet or midway through a sentence. Split a dense summary into short sentences if that makes the evidence clearer. '
       + `For example: The sample shrank [${pdf ? 'p.' : 'part'} 2 "only twelve samples survived the winter"], but its average age increased [${pdf ? 'p.' : 'part'} 3 "the remaining samples were older on average"]. Never stack citations for different claims at the end. `
       + 'Use the actual source number and copy 5 to 12 consecutive, distinctive words verbatim from that passage. Choose words the learner can find in the prose; keep your own paraphrase outside the quotes. '
-      + (pdf ? 'A plain [p. N] is useful for a whole page, figure or table, or when the extracted wording is unreliable.'
+      + (pdf ? 'Never skip over an inline formula or symbol in the middle of a quoted phrase—pick a clean consecutive prose run before or after the equation instead. A plain [p. N] is useful for a whole page, figure or table, or when the extracted wording is unreliable.'
         : 'Markdown parts are arbitrary chunks that can cross headings. For a claim drawn from several parts, cite the strongest supporting passage; add another quoted passage when it supports a different point. Reserve bare [part N] for a broad reference or material without a suitable text quote.'),
 
     // with the document tools

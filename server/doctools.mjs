@@ -122,13 +122,14 @@ export const WIKI_READ_TOOLS = [
   },
   {
     name: 'read_branch',
-    description: 'Read messages from any thread or branch in this conversation (pass thread id from list_branches, e.g. "main" or a branch id). Returns each message’s id, role, text, and ready-to-use citation link target (#ref=t/<tid>/m/<mid>). Optionally pass "from" (0-based message index) and "limit" (default 20, max 40).',
+    description: 'Read messages from any thread or branch in this conversation (pass thread id from list_branches, e.g. "main" or a branch id). Returns each message’s id, role, text, inline diagram citation links (#ref=t/<tid>/m/<mid>/d/<n>), and passage citation template (#ref=t/<tid>/m/<mid>?q=...). Optionally pass "from" (0-based message index), "limit" (default 20, max 40), and "charOffset" (0-based character offset to continue reading a truncated long message).',
     schema: {
       type: 'object',
       properties: {
         thread: { type: 'string', description: 'Thread id from list_branches (e.g. "main" or a branch id).' },
         from: { type: 'integer', minimum: 0, description: '0-based starting message index (optional).' },
         limit: { type: 'integer', minimum: 1, maximum: 40, description: 'Max messages to return (optional, default 20).' },
+        charOffset: { type: 'integer', minimum: 0, description: '0-based character offset for continuing a truncated message (optional, applied to the first returned message).' },
       },
       required: ['thread'], additionalProperties: false,
     },
@@ -164,7 +165,7 @@ for (const t of WIKI_READ_TOOLS) t.description += BUDGET;
 export const WIKI_WRITE_TOOLS = [
   {
     name: 'wiki_write_page',
-    description: 'Create a new Wiki page or replace an existing page’s full content. Choose kind="md" for crisp Markdown reference pages (with LaTeX, Mermaid, interactive ```widget blocks, #wiki/<slug> page links, and #ref=t/<tid>/m/<mid> source citations) or kind="html" for bespoke visual/interactive HTML+CSS+JS pages (must use only Digress semantic CSS variables, never hardcoded hex/rgb colors). Use short lowercase kebab-case slugs for id (e.g. "overview", "leader-election").',
+    description: 'Create a new Wiki page or replace an existing page’s full content. Choose kind="md" for crisp Markdown reference pages (with LaTeX, Mermaid, interactive ```widget blocks, #wiki/<slug> page links, #ref=t/<tid>/m/<mid>?q=... passage citations, and #ref=t/<tid>/m/<mid>/d/<n> diagram links) or kind="html" for bespoke visual/interactive HTML+CSS+JS pages (must use only Digress semantic CSS variables, never hardcoded hex/rgb colors). Use short lowercase kebab-case slugs for id (e.g. "overview", "leader-election").',
     schema: {
       type: 'object',
       properties: {

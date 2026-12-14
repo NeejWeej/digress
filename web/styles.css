@@ -1815,6 +1815,7 @@ sup.fn.res{background:transparent;color:var(--c);box-shadow:inset 0 0 0 1.3px va
 .docpane.snipping .docbody{cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}.docpane.snipping .docbody *{pointer-events:none}.docpane.snipping .dimg .iask{display:none}
 @keyframes pgflash{0%,100%{box-shadow:0 1px 3px rgba(0,0,0,.12)}30%{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 45%,transparent)}}
 .dpage.flash{animation:pgflash 1.1s ease 2}
+.mermaid-box.flash,.wg-box.flash,.wg-away.flash{animation:pgflash 1.1s ease 2}
 .textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;-webkit-text-size-adjust:none;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;z-index:2}
 .textLayer :is(span,br):not(.anchor){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
 .textLayer .markedContent{top:0;height:0}
@@ -1904,7 +1905,7 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
 /* touch screens have no hover: show the controls that otherwise appear on hover */
 @media (hover:none){.dmark .mx{opacity:1}.zenx{opacity:.85;height:20px;line-height:18px}.msg.user .uact{opacity:1}.mnode .macts{position:static;opacity:1;pointer-events:auto;background:none;padding:0}.mnode .mpin{display:none}}
 @media (hover:none){.citem .pmark{display:none}}   /* the pin button, always shown here, already says it's pinned */
-@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.tipbox{display:none !important}a.pref:not([data-fcid]){-webkit-touch-callout:none;user-select:none}}
+@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.tipbox{display:none !important}a.pref:not([data-fcid]),a.wref[data-wikiref]{-webkit-touch-callout:none;user-select:none}}
 
 .diagram-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .diagram-editor textarea{box-sizing:border-box;width:100%;font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
