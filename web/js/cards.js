@@ -383,8 +383,8 @@ export function createCards() {
   function matchQuote(root, quote, opts = {}) {
     if (!root || !quote) return null;
     // A verbatim source quote can contain TeX whose rendered glyphs have different text.
-    const sourceMath = opts.exact && (quote.includes('$') || quote.includes('\\(') || quote.includes('\\['));
-    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg'), true, sourceMath);
+    const sourceMath = quote.includes('$') || quote.includes('\\(') || quote.includes('\\[');
+    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg,.katex-mathml'), true, sourceMath);
     if (!nodes.length) return null;
     const low = text.toLowerCase(), ws = quoteWords(quote);
     if (ws.length < (opts.exact ? 2 : 3)) return null;
@@ -421,7 +421,7 @@ export function createCards() {
     return r;
   }
 
-  function showQuote(root, scroller, quote, scale, opts = {}) {
+  function showQuote(root, scroller, quote, scale = 1, opts = {}) {
     if (!root || !scroller) return false;
     const r = matchQuote(root, quote, opts);
     if (!r) return false;

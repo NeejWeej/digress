@@ -68,7 +68,8 @@ function parseListItems(src, pos, itemRe, failed, depth) {
   if (wq) {
     const qStart = headEnd + wq[0].length;
     const tryTail = (afterQ) => {
-      if (src[afterQ] === ']') return { end: afterQ + 1, items: [] };
+      const sp = /^[ \t]*/.exec(src.slice(afterQ))[0].length;
+      if (src[afterQ + sp] === ']') return { end: afterQ + sp + 1, items: [] };
       const sm = CITE_SEP_RE.exec(src.slice(afterQ));
       if (!sm) return null;
       return parseListItems(src, afterQ + sm[0].length, itemRe, failed, depth + 1);
@@ -109,7 +110,10 @@ export function parseCitationAt(src, start, opts = {}) {
     const isEarlier = /^earlier$/i.test(hm[1]);
     if (isEarlier ? !allowEarlier : !allowPart) return null;
     const qStart = start + 1 + hm[0].length;
-    const tryEnd = (afterQ) => (src[afterQ] === ']' ? { end: afterQ + 1 } : null);
+    const tryEnd = (afterQ) => {
+      const sp = /^[ \t]*/.exec(src.slice(afterQ))[0].length;
+      return src[afterQ + sp] === ']' ? { end: afterQ + sp + 1 } : null;
+    };
     const q = parseQuoteAndTail(src, qStart, tryEnd, false)
       || parseQuoteAndTail(src, qStart, tryEnd, true);
     if (!q) return null;
@@ -160,7 +164,7 @@ export function stripCiteQuotes(s) {
       if (i) out += src.slice(c.items[i - 1].end, x.at);
       out += src.slice(x.at, x.headEnd);
     });
-    out += src.slice(c.items[c.items.length - 1].end, c.end);
+    out += src.slice(c.items[c.items.length - 1].end, c.end).trimStart();
     last = c.end;
   }
   return out + src.slice(last);
@@ -365,4 +369,158 @@ export function convPreviewStats(c) {
     snippet = cleanText(firstAsst.content);
   }
   return { msgCount, branchCount, wikiPages, model, snippet };
+}
+
+const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch (_) { return s || ''; } };
+
+// Deep link parser shared by Wiki Markdown/HTML pages and tests:
+// #wiki/<slug>, #ref=t/<tid>[/m/<mid>[/d/<n>]][?q=...], #ref=p/<page>[?q=...], #ref=c/<cid>[/t/<tid>[/m/<mid>[/d/<n>]]][?q=...]
+export function parseWikiRef(href) {
+  if (typeof href !== 'string') return null;
+  if (href.startsWith('#wiki/')) {
+    return { kind: 'wiki', slug: safeDecode(href.slice(6)) };
+  }
+  if (!href.startsWith('#ref=')) return null;
+  const raw = href.slice(5);
+  const qi = raw.indexOf('?');
+  const pathPart = qi >= 0 ? raw.slice(0, qi) : raw;
+  const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : '');
+  const q = params.get('q') || '';
+  const parseDiag = (pathNum) => {
+    const n = pathNum ? Number(pathNum) : (params.get('d') ? Number(params.get('d')) : 0);
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  };
+  const tm = /^t\/([^/]+)(?:\/m\/([^/]+)(?:\/d\/(\d+))?)?$/.exec(pathPart);
+  if (tm) {
+    return {
+      kind: 'thread',
+      tid: safeDecode(tm[1]),
+      mid: tm[2] ? safeDecode(tm[2]) : '',
+      diagram: tm[2] ? parseDiag(tm[3]) : 0,
+      q,
+    };
+  }
+  const pm = /^p\/(\d+)$/.exec(pathPart);
+  if (pm) return { kind: 'doc', page: Number(pm[1]), q };
+  const cm = /^c\/([^/]+)(?:\/t\/([^/]+)(?:\/m\/([^/]+)(?:\/d\/(\d+))?)?)?$/.exec(pathPart);
+  if (cm) {
+    return {
+      kind: 'conv',
+      cid: safeDecode(cm[1]),
+      tid: cm[2] ? safeDecode(cm[2]) : '',
+      mid: cm[3] ? safeDecode(cm[3]) : '',
+      diagram: cm[3] ? parseDiag(cm[4]) : 0,
+      q,
+    };
+  }
+  return null;
+}
+
+function widgetHint(src) {
+  const s = String(src || '');
+  const seen = new Set(), items = [];
+  const add = (raw) => {
+    const t = String(raw || '')
+      .replace(/\$\{[^}]*\}/g, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&(?:nbsp|amp|lt|gt|quot|#39);/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!t || t.length < 2 || t.length > 48 || /^[^a-zA-Z0-9]+$/.test(t)) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(t);
+  };
+  for (const m of s.matchAll(/<(?:h[1-4]|label|button|text)\b[^>]*>([^<]{2,80})<\//gi)) add(m[1]);
+  for (const m of s.matchAll(/data-(?:input|click)\s*=\s*["']([^"']{2,32})["']/gi)) add(m[1].replace(/[_-]+/g, ' '));
+  const parts = [];
+  if (/\bfunction\s+step\s*\(|\bstep\s*\(\s*[a-zA-Z_$]/.test(s)) parts.push('step-through');
+  if (items.length) parts.push('labels: ' + trunc(items.slice(0, 5).join(', '), 120));
+  return parts.join('; ');
+}
+
+function scanDiagramBlocks(md, onBlock) {
+  const lines = String(md || '').split('\n');
+  const out = [];
+  let fence = null, buf = [], diagCount = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!fence) {
+      const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m) {
+        const ch = m[1][0], len = m[1].length, info = m[2] || '';
+        if (ch !== '`' || !info.includes('`')) {
+          const lang = (info.trim().split(/\s+/)[0] || '').toLowerCase();
+          fence = { ch, len, lang, openLine: line };
+          buf = [];
+          continue;
+        }
+      }
+      out.push(line);
+    } else {
+      const closeRe = new RegExp(`^ {0,3}${fence.ch}{${fence.len},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        const src = buf.join('\n');
+        if (fence.lang === 'mermaid' || fence.lang === 'widget') {
+          diagCount++;
+          const rep = onBlock({ index: diagCount, kind: fence.lang, src, openLine: fence.openLine, closeLine: line });
+          if (rep !== null && rep !== undefined) out.push(rep);
+        } else {
+          out.push(fence.openLine, ...buf, line);
+        }
+        fence = null;
+        buf = [];
+      } else {
+        buf.push(line);
+      }
+    }
+  }
+  if (fence) {
+    const src = buf.join('\n');
+    if (fence.lang === 'mermaid' || fence.lang === 'widget') {
+      diagCount++;
+      const rep = onBlock({ index: diagCount, kind: fence.lang, src, openLine: fence.openLine, closeLine: '' });
+      if (rep !== null && rep !== undefined) out.push(rep);
+    } else {
+      out.push(fence.openLine, ...buf);
+    }
+  }
+  return out.join('\n');
+}
+
+export function listMessageDiagrams(md) {
+  const list = [];
+  scanDiagramBlocks(md, (b) => {
+    list.push({ index: b.index, kind: b.kind, hint: b.kind === 'widget' ? widgetHint(b.src) : '' });
+    return null;
+  });
+  return list;
+}
+
+export function formatBranchMessage(md, link, opts = {}) {
+  const maxChars = Math.max(1000, Number(opts.maxChars || 12000));
+  const charOffset = Math.max(0, Number(opts.charOffset || 0) | 0);
+  const formatted = scanDiagramBlocks(md, ({ index, kind, src }) => {
+    const dLink = `${link}/d/${index}`;
+    if (kind === 'widget') {
+      const hint = widgetHint(src);
+      return `[Interactive diagram ${index} — cite as ${dLink}${hint ? ` (${hint})` : ''}]`;
+    }
+    const body = src.length > 500 ? src.slice(0, 500) + '\n…' : src;
+    return `[Mermaid diagram ${index} — cite as ${dLink}]\n\`\`\`mermaid\n${body}\n\`\`\``;
+  });
+  if (charOffset > 0 && charOffset >= formatted.length) {
+    return `[end of message; total length is ${formatted.length} chars]`;
+  }
+  const slice = formatted.slice(charOffset, charOffset + maxChars);
+  const rem = formatted.length - (charOffset + slice.length);
+  if (rem > 0) {
+    const nextOffset = charOffset + slice.length;
+    const more = opts.thread
+      ? `; call read_branch({thread: ${JSON.stringify(opts.thread)}, from: ${opts.msgIndex | 0}, limit: 1, charOffset: ${nextOffset}}) to continue`
+      : '';
+    return `${slice}\n[… truncated: ${rem} chars remaining${more}]`;
+  }
+  return slice;
 }

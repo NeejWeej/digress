@@ -46,7 +46,7 @@ Object.defineProperties(state, {
   modalOk: { get: () => modalOk, set: (v) => { modalOk = v; }, enumerable: true, configurable: true },
 });
 window.__digressBusy = () => streaming.size > 0; // read by the server's dev live-reload, so it never reloads mid-reply
-window.__digress = { get conv() { return conv; }, get sync() { return (conv && saveJobs.get(conv.id)) || emptySync; }, deleteConv: (id) => deleteConv(id), refresh: () => refreshAll(), get convList() { return convList; }, get keys() { return KEYS; }, get custom() { return CUSTOM; }, skillLink: (u) => skillLink(u), putSkill: (t, o) => putSkill(t, o), get cards() { return CARDS; }, runDocTool: (n, i, t, cid) => runDocTool(n, i, t, cid), get docState() { return state.docState; }, set docState(v) { DOC_MOD.docState = v; }, get docView() { return docView; }, linkPages: (r, o) => linkPages(r, o), renderRich: (el, md, f, o) => renderRich(el, md, f, o), plain, convMarkdown: (c) => convMarkdown(c), ingestClip: (p) => ingestClip(p), widgetsIdle: () => widgetsIdle() };   // for tests and the console
+window.__digress = { get conv() { return conv; }, get sync() { return (conv && saveJobs.get(conv.id)) || emptySync; }, deleteConv: (id) => deleteConv(id), refresh: () => refreshAll(), get convList() { return convList; }, get keys() { return KEYS; }, get custom() { return CUSTOM; }, skillLink: (u) => skillLink(u), putSkill: (t, o) => putSkill(t, o), get cards() { return CARDS; }, runDocTool: (n, i, t, cid) => runDocTool(n, i, t, cid), get docState() { return state.docState; }, set docState(v) { DOC_MOD.docState = v; }, get docView() { return docView; }, linkPages: (r, o) => linkPages(r, o), renderRich: (el, md, f, o) => renderRich(el, md, f, o), plain, convMarkdown: (c) => convMarkdown(c), ingestClip: (p) => ingestClip(p), widgetsIdle: () => widgetsIdle(), openWikiRef: (h, w) => openWikiRef(h, w) };   // for tests and the console
 
 /* ---------- connectors: the only code that knows where the app is running ----------
    io.llm    complete({system, messages, model, effort, web, signal, onText, onSearch})
@@ -1160,8 +1160,7 @@ document.addEventListener('click',e=>{
       return;
     }
     e.preventDefault();
-    if(citeSuppressClick===pref&&Date.now()-citeSuppressAt<600){citeSuppressClick=null;return}
-    jumpPref(pref);
+    clickCite(pref);
     return;
   }
   if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
@@ -1354,7 +1353,7 @@ const tipbox=$('#tipbox');let tipFor=null,tipTimer=0;
 function hideTip(){clearTimeout(tipTimer);tipbox.classList.remove('show');tipFor=null}
 // the element whose tooltip applies at this point (converts title= to data-tip= so the browser's own tooltip stays away)
 function tipTarget(from){
-  if(from&&from.closest('a.pref:not([data-fcid])'))return null;   // citations have their own rich hover card
+  if(from&&from.closest('a.pref:not([data-fcid]),a.wref[data-wikiref]'))return null;   // citations have their own rich hover card
   const el=from&&from.closest('[title],[data-tip]');if(!el||el.tagName==='IFRAME')return null;
   if(el.hasAttribute('title')){const t=el.getAttribute('title');el.removeAttribute('title');if(t)el.dataset.tip=t;else delete el.dataset.tip}
   if(!el.dataset.tip)return null;
@@ -1396,16 +1395,22 @@ function closeCitePop(){
   citePop.classList.remove('show','pinned');citeFor=null;citePinned=false;
   return was;
 }
-function jumpPref(pref){
+const CITE_SEL='a.pref:not([data-fcid]),a.wref[data-wikiref]';
+function jumpPref(pref,newWin=false){
   closeCitePop();
   clearHit();   // the last citation's highlight goes, even when this one falls back to its page
+  if(pref.dataset.wikiref){openWikiRef(pref.dataset.wikiref,newWin);return}
   if(pref.dataset.earlier){const msg=pref.closest('.msg');if(msg)goToEarlier(msg.dataset.mid,pref.dataset.cite||'')}
   else if(pref.dataset.part||pref.dataset.doccite)goToDocPart(+(pref.dataset.part||0),pref.dataset.cite||'');
   else goToPage(+pref.dataset.page,pref.dataset.cite||'');
 }
+function clickCite(el,newWin=false){
+  if(citeSuppressClick===el&&Date.now()-citeSuppressAt<600){citeSuppressClick=null;return}
+  jumpPref(el,newWin);
+}
 function showCitePop(el,pinned=false){
   if(!el||!el.isConnected)return;
-  const info=citeInfo(el);if(!info)return;
+  const info=el.dataset.wikiref?wikiRefInfo(el.dataset.wikiref):citeInfo(el);if(!info)return;
   clearTimeout(citeShowT);clearTimeout(citeHideT);citeShowT=0;citeHideT=0;hideTip();
   citeFor=el;citePinned=pinned;
   citePop.replaceChildren();
@@ -1435,7 +1440,7 @@ function showCitePop(el,pinned=false){
 document.addEventListener('mouseover',e=>{
   if(tipHeld||e.buttons||citePinned)return;
   if(e.target.closest('.citepop')){clearTimeout(citeHideT);citeHideT=0;return}
-  const pref=e.target.closest('a.pref:not([data-fcid])');
+  const pref=e.target.closest(CITE_SEL);
   if(pref){
     clearTimeout(citeHideT);citeHideT=0;
     if(pref===citeFor&&citePop.classList.contains('show'))return;
@@ -1452,12 +1457,12 @@ citePop.addEventListener('pointerleave',()=>{if(!citePinned){clearTimeout(citeHi
 citePop.addEventListener('click',e=>{
   if(e.target.closest('a.cp-ext')){e.stopPropagation();closeCitePop();return}
   e.stopPropagation();
-  if(citeFor)jumpPref(citeFor);
+  if(citeFor)jumpPref(citeFor,!!(e.metaKey||e.ctrlKey));
 });
 document.addEventListener('pointerdown',e=>{
-  if(citePop.classList.contains('show')&&!e.target.closest('.citepop')&&!e.target.closest('a.pref:not([data-fcid])'))closeCitePop();
+  if(citePop.classList.contains('show')&&!e.target.closest('.citepop')&&!e.target.closest(CITE_SEL))closeCitePop();
   if(e.pointerType==='touch'){
-    const pref=e.target.closest('a.pref:not([data-fcid])');
+    const pref=e.target.closest(CITE_SEL);
     if(pref){
       clearTimeout(citeHoldT);citeHoldPt=[e.clientX,e.clientY];
       citeHoldT=setTimeout(()=>{citeHoldT=0;citeSuppressClick=pref;citeSuppressAt=Date.now();showCitePop(pref,true)},CITE_HOLD_MS);
@@ -1953,7 +1958,7 @@ Object.assign(app, {
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, rememberSpot, renderMermaid,
-  setConv, setView, showQuote, matchQuote, citeInfo, updateHeader, syncConvMenus, updateJump, wrapText,
+  setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotPending, docSpotNow, docThumbUrl, docView,
