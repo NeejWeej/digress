@@ -170,16 +170,36 @@ function cleanupSession(sessionId, exited) {
   run().catch(() => {});
 }
 
+async function readFileTail(filePath, maxBytes = 2500) {
+  let fh;
+  try {
+    fh = await fs.open(filePath, 'r');
+    const st = await fh.stat();
+    if (!st.size) return null;
+    const len = Math.min(st.size, maxBytes);
+    const buf = Buffer.alloc(len);
+    const { bytesRead } = await fh.read(buf, 0, len, st.size - len);
+    return buf.subarray(0, bytesRead).toString('utf8').trim() || null;
+  } catch {
+    return null;
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
+
 // Spawn one `agy acp` subprocess in an isolated empty folder with a minimal JSON-RPC client.
+// Logs go to an ephemeral `acp.log` inside `work` so normal replies leave zero log clutter on disk,
+// while crashes or empty replies can still dump the tail to stderr/journald before `dispose()` removes `work`.
 async function startAcp({ onNotif, onRequest } = {}) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-agy-'));
+  const logFile = path.join(work, 'acp.log');
   const cliDir = await ensureLockProfile().catch(() => null);
   const env = cleanEnv();
-  const args = ['acp', '--include-default-customizations=false', '--log-file', os.devNull, ...(cliDir ? ['--cli_dir_name', cliDir] : [])];
+  const args = ['acp', '--include-default-customizations=false', '--log-file', logFile, ...(cliDir ? ['--cli_dir_name', cliDir] : [])];
   const child = spawn(agyBin(), args, {
     cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'],
   });
-  let buf = '', nextId = 1, closed = false, stderr = '';
+  let buf = '', nextId = 1, closed = false, disposed = false, stderr = '';
   let resolveExited;
   const exited = new Promise((r) => { resolveExited = r; });
   const pending = new Map();
@@ -190,8 +210,16 @@ async function startAcp({ onNotif, onRequest } = {}) {
       pending.clear();
     }
     if (child.exitCode === null) try { child.kill('SIGTERM'); } catch { /* ignore */ }
-    fs.rm(work, { recursive: true, force: true }).catch(() => {});
   };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    cleanup();
+    Promise.race([exited, new Promise((r) => setTimeout(r, 3000))])
+      .then(() => fs.rm(work, { recursive: true, force: true }))
+      .catch(() => {});
+  };
+  const logTail = (maxBytes = 2500) => readFileTail(logFile, maxBytes);
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
   child.stdout.setEncoding('utf8');
@@ -224,7 +252,7 @@ async function startAcp({ onNotif, onRequest } = {}) {
     pending.set(id, { res, rej });
     try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); } catch (e) { pending.delete(id); rej(e); }
   });
-  return { work, child, send, cleanup, exited, stderr: () => stderr };
+  return { work, logFile, child, send, cleanup, dispose, logTail, exited, stderr: () => stderr };
 }
 
 // Parse available Google/Gemini models (Google-only, grouped by base model id).
@@ -308,10 +336,11 @@ export async function listModels() {
       modelCache = { at: Date.now(), list };
       return list;
     } catch (e) {
-      console.warn('Antigravity model list failed:', e.message);
+      const acpLogTail = acp ? await acp.logTail() : null;
+      console.warn('Antigravity model list failed:', e.message, ...(acpLogTail ? ['\n' + acpLogTail] : []));
       return modelCache ? modelCache.list : [];
     } finally {
-      if (acp) acp.cleanup();
+      if (acp) acp.dispose();
       if (sessionId) cleanupSession(sessionId, acp && acp.exited);
     }
   })();
@@ -382,8 +411,15 @@ export function decidePermission(params, { allowWeb, hasMcp, allowedTools } = {}
   let isDigressMcp = false;
   if (hasMcp) {
     const allowed = new Set(Array.from(allowedTools !== undefined ? allowedTools : DEFAULT_MCP_TOOLS, (t) => String(t || '').toLowerCase()).filter(Boolean));
-    const m = name ? name.match(MCP_NAME_RE) : title.match(MCP_TITLE_RE);
-    isDigressMcp = !!(m && allowed.has(m[1]));
+    if (name === 'call_mcp_tool') {
+      const inp = (tc.rawInput && typeof tc.rawInput === 'object') ? tc.rawInput : (tc.args && typeof tc.args === 'object' ? tc.args : null);
+      const srv = String((inp && (inp.ServerName ?? inp.serverName ?? inp.server_name)) || '').toLowerCase();
+      const tool = String((inp && (inp.ToolName ?? inp.toolName ?? inp.tool_name)) || '').toLowerCase();
+      isDigressMcp = srv === 'digress' && allowed.has(tool);
+    } else {
+      const m = name ? name.match(MCP_NAME_RE) : title.match(MCP_TITLE_RE);
+      isDigressMcp = !!(m && allowed.has(m[1]));
+    }
   }
   const isWeb = allowWeb && (kind === 'search' || /\bsearch_web\b|\bweb\s*search\b/.test(`${name} ${title}`));
   if (isDigressMcp || isWeb) return pick(['allow_once', 'allow_always']);
@@ -561,9 +597,10 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
       else if (failedTools.length) reason = `failed tool: ${failedTools.join(', ')}`;
       else if (stopReason && stopReason !== 'end_turn') reason = `stopped: ${stopReason}`;
       else if (totalThought > 0) reason = `spent ${totalThought} thinking tokens with no output`;
+      const acpLogTail = acp ? await acp.logTail() : null;
       console.warn('[antigravity] empty reply:', JSON.stringify({
         model: acpModel, stopReason, inputTokens: lastIn, outputTokens: totalOut - totalThought, thoughtTokens: totalThought, rounds,
-        calledTools, deniedTools, failedTools, stderrTail: acp.stderr().trim().slice(-300) || null,
+        calledTools, deniedTools, failedTools, stderrTail: acp.stderr().trim().slice(-300) || null, acpLogTail,
       }));
     }
     out({
@@ -577,10 +614,14 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
   } catch (e) {
     if (stopped) return;
     const msg = (e && e.message) || 'Antigravity CLI failed.';
+    const acpLogTail = acp ? await acp.logTail() : null;
+    console.warn('[antigravity] chat failed:', JSON.stringify({
+      error: msg, stderrTail: acp ? acp.stderr().trim().slice(-300) || null : null, acpLogTail,
+    }));
     if (out) { out({ error: msg }); res.end(); }
     else fail(res, 502, msg);
   } finally {
-    if (acp) acp.cleanup();
+    if (acp) acp.dispose();
     if (sessionId) cleanupSession(sessionId, acp && acp.exited);
   }
 }
