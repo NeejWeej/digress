@@ -2368,6 +2368,9 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .wk-md a.wpage:hover{text-decoration-style:solid}
 .wk-md a.wref{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;margin:0 1px;border-radius:5px;border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);background:color-mix(in srgb,var(--accent) 9%,var(--panel-2));color:var(--accent);font:500 .83em/1.35 var(--sans);text-decoration:none;vertical-align:baseline;transition:background .12s,border-color .12s}
 .wk-md a.wref:hover{background:color-mix(in srgb,var(--accent) 18%,var(--panel-2));border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.body ul>li.md-task,.wk-md ul>li.wk-task{list-style:none}
+.body input[type="checkbox"][data-msgchk],.wk-md input[type="checkbox"][data-wkchk]{accent-color:var(--accent);cursor:pointer;width:15px;height:15px;vertical-align:-2px;margin:0 7px 0 -1.35em}
+.body ol>li.md-task input[type="checkbox"][data-msgchk],.wk-md ol>li.wk-task input[type="checkbox"][data-wkchk]{margin-left:0}
 .wk-uchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:24px;padding-top:14px;border-top:1px solid var(--line)}
 
 /* Bespoke HTML Wiki page */

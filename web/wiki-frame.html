@@ -133,10 +133,56 @@
     try { parent.postMessage(Object.assign({ wikiFrame: true, pageId: pageId }, msg), '*'); } catch (e) {}
   }
 
+  // Sandboxed per-page key-value store backed by parent conversation state (never Digress's own origin storage).
+  var storageData = Object.create(null);
+  function badKey(k) { return k === '__proto__' || k === 'constructor' || k === 'prototype'; }
+  function loadStorage(obj) {
+    storageData = Object.create(null);
+    if (obj && typeof obj === 'object') {
+      Object.keys(obj).forEach(function (k) {
+        if (!badKey(k) && typeof obj[k] === 'string') storageData[k] = obj[k];
+      });
+    }
+  }
+  var wikiStorage = {
+    get length() { return Object.keys(storageData).length; },
+    key: function (i) { var ks = Object.keys(storageData); return i >= 0 && i < ks.length ? ks[i] : null; },
+    getItem: function (k) {
+      k = String(k);
+      return !badKey(k) && Object.prototype.hasOwnProperty.call(storageData, k) ? storageData[k] : null;
+    },
+    setItem: function (k, v) {
+      k = String(k);
+      if (badKey(k)) return;
+      v = String(v);
+      storageData[k] = v;
+      post({ type: 'storage', op: 'set', key: k, value: v });
+    },
+    removeItem: function (k) {
+      k = String(k);
+      if (!badKey(k) && Object.prototype.hasOwnProperty.call(storageData, k)) {
+        delete storageData[k];
+        post({ type: 'storage', op: 'remove', key: k });
+      }
+    },
+    clear: function () {
+      storageData = Object.create(null);
+      post({ type: 'storage', op: 'clear' });
+    },
+  };
+  try {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      enumerable: true,
+      get: function () { return wikiStorage; },
+    });
+  } catch (e) {}
+
   window.digress = {
     goPage: function (slug) { post({ type: 'goPage', slug: String(slug || '') }); },
     openRef: function (href, newWindow) { post({ type: 'openRef', href: String(href || ''), newWindow: !!newWindow }); },
     ask: function (text, question) { post({ type: 'ask', text: String(text || ''), question: question ? String(question) : '' }); },
+    storage: wikiStorage,
   };
 
   var ZOOM_BLOCKS = 'p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.card,.callout,.hero,figure,img,svg,hr';
@@ -338,6 +384,7 @@
       applyTheme(d.vars, d.mode, true);
     } else if (d.type === 'wiki:render') {
       pageId = String(d.pageId || '');
+      loadStorage(d.state);
       applyTheme(d.vars, d.mode, false);
       renderHtml(d.html || '', d.scrollTop || 0);
     }

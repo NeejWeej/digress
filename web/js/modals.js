@@ -650,7 +650,7 @@ async function digressFile(id,o={}){
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
   for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
   for(const t of Object.values(c.threads))delete t.pinned;
-  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;if(!withImgs)delete m.images}
+  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;if(!withImgs)delete m.images}
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
     delete c.doc.mark;delete c.doc.unsaved;
@@ -665,7 +665,10 @@ async function digressFile(id,o={}){
   }
   if(c.wiki){
     if(o.wiki===false)delete c.wiki;
-    else if(o.wikiChats===false){delete c.wiki.chats;delete c.wiki.activeChat;delete c.wiki.edits}
+    else{
+      delete c.wiki.state;
+      if(o.wikiChats===false){delete c.wiki.chats;delete c.wiki.activeChat;delete c.wiki.edits}
+    }
   }
   if(withImgs)for(const im of imageRecs(c))if(im.asset)await grab(im.asset,im.type).catch(e=>{console.warn('image left out',e);delete im.asset});
   let cards=[];

@@ -63,6 +63,7 @@
 // @property {Array<{asset?:string, data?:string, type:string, w?:number, h?:number}>} [images]
 // @property {string} [fromThread]              // for role === 'note'
 // @property {string} [upTo]                    // last msg id seen when takeaway was made
+// @property {Object<string, boolean>} [checks] // personal task-list checkbox overrides (keyed by 0-based index; stripped on export)
 // @property {string} [model]
 // @property {string} [effort]
 // @property {Object} [usage]
@@ -460,6 +461,10 @@ const ThreadOps = (() => {
       }
       if (isObj(out.wiki.chats)) {
         if (out.wiki.activeChat && !has(out.wiki.chats, out.wiki.activeChat)) out.wiki.activeChat = '';
+      }
+      if (isObj(out.wiki.state)) {
+        for (const k of Object.keys(out.wiki.state)) if (!has(out.wiki.pages, k)) delete out.wiki.state[k];
+        if (!Object.keys(out.wiki.state).length) delete out.wiki.state;
       }
     }
 

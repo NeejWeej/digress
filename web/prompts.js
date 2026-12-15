@@ -125,7 +125,7 @@ Digress has 25+ themes (light, dark, sepia, high-contrast, blue-free night modes
   - Fonts: \`var(--sans)\`, \`var(--serif)\`, \`var(--uiserif)\`, \`var(--mono)\`
   - Tints: e.g. \`color-mix(in srgb, var(--accent) 12%, var(--panel))\`
 - Useful built-in classes already styled cleanly in every theme: \`.wrap\`, \`.hero\`, \`.grid\`, \`.card\`, \`.callout\`, \`.badge\`, \`.btn\`, \`.wref\`, \`.wpage\`, \`.muted\`, \`.mono\`.
-- In HTML \`<script>\`, \`window.digress.goPage(slug)\`, \`window.digress.openRef(href)\`, and \`window.digress.ask(quote)\` are available; regular \`<a href="#wiki/...">\` and \`<a href="#ref=...">\` links work automatically.
+- In HTML \`<script>\`, \`window.digress.goPage(slug)\`, \`window.digress.openRef(href)\`, \`window.digress.ask(quote)\`, and persistent per-page \`localStorage\` (or \`window.digress.storage\`, saved on the conversation across reloads and devices) are available; regular \`<a href="#wiki/...">\` and \`<a href="#ref=...">\` links work automatically.
 - Keep HTML clean, responsive (works from 360px pane width up to full screen), and self-contained (inline \`<style>\` and \`<script>\` only; no external URLs).
 
 After calling your edit tools, reply briefly to the learner (2–5 concise bullets) summarizing what pages you created or updated.`,
