@@ -4,7 +4,8 @@ import worker from '../demo/shares-worker.mjs';
 import { sealSnapshot, openSnapshot, HOSTED_LIMIT } from '../web/js/hosted-share.js';
 import assert from 'node:assert/strict';
 import { DAY, MIN, fsrsNext, ivlText } from '../web/js/fsrs.js';
-import { esc, trunc, texText, stripCiteQuotes, stubTrailingCite, findCitations, plain, pdfTitleOk, passages, indexEntries, idxPages, sigOf } from '../web/js/text.js';
+import { esc, trunc, texText, stripCiteQuotes, stubTrailingCite, findCitations, plain, pdfTitleOk, passages, indexEntries, idxPages, sigOf, toggleMarkdownCheckbox } from '../web/js/text.js';
+import { marked } from 'marked';
 import {
   PUBLIC_DEMO_URL, SHARE_GOOD_LEN, SHARE_MAX_LEN,
   encodeSharePayload, decodeSharePayload, buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
@@ -729,6 +730,98 @@ await test('share.js: deterministicRemapConvIds + mergeSharedUpdate support mult
   // Card dedup
   assert.equal(isCardDuplicate({ front: '  What is RL? ', back: 'Learning policy' }, [{ front: 'what is rl?', back: 'Learning policy' }]), true);
   assert.equal(isCardDuplicate({ front: 'What is PPO?', back: 'Clipped objective' }, [{ front: 'what is rl?', back: 'Learning policy' }]), false);
+});
+
+await test('toggleMarkdownCheckbox toggles exact task items across nested, quoted, ordered, CRLF, and fenced code', () => {
+  const lex = (s) => marked.lexer(s);
+  const md = [
+    '- [ ] parent   ',
+    '  - [ ] child',
+    '    - [x] grandchild',
+    '',
+    '> - [ ] quoted',
+    '>   - [ ] quoted child',
+    '> > - [X] double quoted',
+    '',
+    '- [ ] dup',
+    '- [ ] dup',
+    '',
+    '```md',
+    '- [ ] fake in fence',
+    '```',
+    '',
+    '    - [ ] fake indented',
+    '',
+    '1. [ ] ordered',
+    '2. [x] ordered done',
+  ].join('\r\n');
+
+  const statesOf = (s) => [...marked.parse(s).matchAll(/<input([^>]*type="checkbox"[^>]*)>/g)].map((m) => m[1].includes('checked'));
+  const init = statesOf(md);
+  assert.equal(init.length, 10);
+  for (let i = 0; i < init.length; i++) {
+    const next = toggleMarkdownCheckbox(md, i, !init[i], lex);
+    assert.equal(next.length, md.length);
+    const after = statesOf(next);
+    const diffs = init.map((v, j) => (v !== after[j] ? j : -1)).filter((j) => j >= 0);
+    assert.deepEqual(diffs, [i]);
+    assert.ok(next.includes('```md\r\n- [ ] fake in fence\r\n```'));
+    assert.ok(next.includes('    - [ ] fake indented'));
+  }
+  // Out-of-bounds index leaves markdown untouched
+  assert.equal(toggleMarkdownCheckbox(md, -1, true, lex), md);
+  assert.equal(toggleMarkdownCheckbox(md, 99, true, lex), md);
+});
+
+await test('ThreadOps.merge merges wiki.state per key and prunes state for deleted pages', () => {
+  const base = {
+    id: 'c1', title: 'T', created: 1, updated: 1, rev: 1, nextColor: 1,
+    threads: { main: { id: 'main', title: 'Main', colorIdx: 0 } },
+    msgs: { m1: { id: 'm1', thread: 'main', role: 'user', content: 'hi' } },
+    order: { main: ['m1'] },
+    wiki: {
+      pages: {
+        overview: { id: 'overview', title: 'Overview', kind: 'html', content: '<p>a</p>' },
+        extra: { id: 'extra', title: 'Extra', kind: 'html', content: '<p>b</p>' },
+      },
+      order: ['overview', 'extra'],
+      done: {},
+      state: { overview: { k0: '0' }, extra: { old: '1' } },
+      updated: 1,
+    },
+  };
+  const mine = JSON.parse(JSON.stringify(base));
+  mine.wiki.state.overview.k1 = 'mine';
+  const theirs = JSON.parse(JSON.stringify(base));
+  theirs.wiki.state.overview.k2 = 'theirs';
+  delete theirs.wiki.pages.extra;
+  theirs.wiki.order = ['overview'];
+  const { conv } = ThreadOps.merge(base, mine, theirs);
+  assert.deepEqual(JSON.parse(JSON.stringify(conv.wiki.state)), { overview: { k0: '0', k1: 'mine', k2: 'theirs' } });
+});
+
+await test('ThreadOps.merge merges m.checks per key without changing signature, and canonicalConvForSync strips checks/wiki.state', () => {
+  const base = {
+    id: 'c1', title: 'T', created: 1, updated: 1, rev: 1, nextColor: 1,
+    threads: { main: { id: 'main', title: 'Main', colorIdx: 0 } },
+    msgs: {
+      m1: { id: 'm1', thread: 'main', role: 'user', content: 'checklist?' },
+      m2: { id: 'm2', thread: 'main', role: 'assistant', content: '- [ ] one\n- [ ] two' },
+    },
+    order: { main: ['m1', 'm2'] },
+    wiki: { pages: { o: { id: 'o', title: 'O', kind: 'html', content: '<p>x</p>' } }, order: ['o'], state: { o: { k: '1' } } },
+  };
+  const mine = JSON.parse(JSON.stringify(base));
+  mine.msgs.m2.checks = { '0': true };
+  const theirs = JSON.parse(JSON.stringify(base));
+  theirs.msgs.m2.checks = { '1': true };
+  const { conv } = ThreadOps.merge(base, mine, theirs);
+  assert.deepEqual(JSON.parse(JSON.stringify(conv.msgs.m2.checks)), { '0': true, '1': true });
+  assert.equal(conv.msgs.m2.content, '- [ ] one\n- [ ] two');
+  assert.equal(ThreadOps.signature(conv, 'm2'), ThreadOps.signature(base, 'm2'));
+  const canon = canonicalConvForSync(conv);
+  assert.equal(canon.msgs.m2.checks, undefined);
+  assert.equal(canon.wiki.state, undefined);
 });
 
 console.log(`\nall passed (${passed} tests)`);

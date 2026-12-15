@@ -36,6 +36,7 @@ export function createCanvas() {
   const isDocMainAlt = (...a) => app.isDocMainAlt(...a);
   const joinable = (...a) => app.joinable(...a);
   const msgKey = (...a) => app.msgKey(...a);
+  const enableMsgCheckboxes = (...a) => app.enableMsgCheckboxes(...a);
   const openDocPane = (...a) => app.openDocPane(...a);
   const openWikiPane = (...a) => app.openWikiPane(...a);
   const revealWikiAnchor = (...a) => app.revealWikiAnchor(...a);
@@ -94,7 +95,7 @@ function canvasMsgEl(m){
   }else el.innerHTML='<div class="body"></div>';
   const body=el.querySelector('.body');
   if(m.pending)streamInto(body,m);
-  else{renderRich(body,m.content,true);if(m.role==='assistant')applyAnchors(body,m);renderMermaid(body).then(drawEdgesSoon);
+  else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.role==='assistant')applyAnchors(body,m);renderMermaid(body).then(drawEdgesSoon);
     if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
     if(m.role==='assistant'){   // the same line under it as in a pane: Side question, Copy, ⋯, Redo / Retry / Continue, model, context, branch chips
       const ws=webSources(m);if(ws)el.appendChild(ws);

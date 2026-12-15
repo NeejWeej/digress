@@ -293,7 +293,7 @@ function wrapText(root,needle,t,opts){
 /* ---------- panes (web/js/panes.js) ---------- */
 const PANES_MOD = createPanes();
 const {
-  msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
+  msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
   updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
@@ -1963,7 +1963,7 @@ Object.assign(app, {
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotPending, docSpotNow, docThumbUrl, docView,
   docViewReady, editKeep, editZoom, holdScroll, joinable, markCardButtons,
-  markCur, movedOn, msgKey, versionBarHtml, openReplyMenu, openUsage, ownSys, placeDocPane,
+  markCur, movedOn, msgKey, enableMsgCheckboxes, versionBarHtml, openReplyMenu, openUsage, ownSys, placeDocPane,
   putDocSpot, keepDocZoom, questionOf, redo, redoBlock, redoKeep, refreshDocAnchors, renderDocPane,
   renderPane, replyMenuItems, retry, retryBlock, revealDocAnchor, scrollDocToPage, send,
   setConvSystem, setStatus, stopReply, streamInto, syncPicker, syncViewSeg, takeawayCuts,

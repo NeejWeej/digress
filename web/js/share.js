@@ -642,7 +642,9 @@ export function canonicalConvForSync(c) {
   for (const m of Object.values(out.msgs || {})) {
     if (!m) continue;
     for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
+    delete m.checks;
   }
+  if (out.wiki && typeof out.wiki === 'object') delete out.wiki.state;
   return out;
 }
 

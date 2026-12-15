@@ -1,6 +1,6 @@
 // Living Wiki pane: agent-maintained multi-page synthesis (Markdown + sandboxed HTML) with deep links
 // back into conversation threads/messages/PDF pages, full Digress branching, fold-in from branches, and Undo.
-import { esc, trunc, plain, parseWikiRef, listMessageDiagrams, formatBranchMessage } from './text.js';
+import { esc, trunc, plain, parseWikiRef, listMessageDiagrams, formatBranchMessage, toggleMarkdownCheckbox } from './text.js';
 import { isWikiBranch, DOC_TOOL_NAMES, WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from './context.js';
 import { imageBlob, blobB64 } from './media.js';
 import { runId } from './connectors.js';
@@ -319,9 +319,11 @@ export function createWiki() {
     const keepChats = c.wiki && c.wiki.chats;
     const keepActive = c.wiki && c.wiki.activeChat;
     const keepEdits = c.wiki && Array.isArray(c.wiki.edits) ? c.wiki.edits : null;
+    const keepState = c.wiki && c.wiki.state && typeof c.wiki.state === 'object' ? c.wiki.state : null;
     const extras = {
       ...(keepChats ? { chats: keepChats, activeChat: keepActive || '' } : {}),
       ...(keepEdits && keepEdits.length ? { edits: keepEdits } : {}),
+      ...(keepState && Object.keys(keepState).length ? { state: keepState } : {}),
     };
     if (snap) {
       c.wiki = { ...JSON.parse(JSON.stringify(snap)), ...extras };
@@ -477,8 +479,9 @@ export function createWiki() {
   function syncWikiTheme() {
     const el = paneEls.get('wiki');
     const iframe = el && el.querySelector('iframe.wiki-frame');
-    if (!iframe || !iframe.contentWindow) return;
     const theme = currentThemePayload();
+    if (pendingFrameRender) Object.assign(pendingFrameRender, theme);
+    if (!iframe || !iframe.contentWindow) return;
     try { iframe.contentWindow.postMessage({ type: 'wiki:theme', ...theme }, '*'); } catch (e) {}
   }
 
@@ -813,8 +816,116 @@ export function createWiki() {
     requestAnimationFrame(tick);
   }
 
+  // ---- Per-page persistent state for sandboxed HTML Wiki pages ----
+  const BAD_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const MAX_STATE_KEYS = 200;
+  const MAX_STATE_KEY_LEN = 200;
+  const MAX_STATE_BYTES = 65536;
+
+  function wikiPageState(c, pageId) {
+    const raw = c && c.wiki && c.wiki.state && c.wiki.state[pageId];
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const k of Object.keys(raw)) {
+      if (!BAD_STATE_KEYS.has(k) && typeof raw[k] === 'string') out[k] = raw[k];
+    }
+    return out;
+  }
+
+  function wikiStateSig(st) {
+    const keys = Object.keys(st || {}).sort();
+    if (!keys.length) return '{}';
+    const norm = {};
+    for (const k of keys) norm[k] = st[k];
+    return JSON.stringify(norm);
+  }
+
+  function applyWikiStorageMsg(iframe, d) {
+    const c = state.conv;
+    const pid = iframe && iframe.__wkPageId;
+    if (!c || !pid || !c.wiki || !c.wiki.pages || !c.wiki.pages[pid]) return;
+    const op = d.op;
+    let changed = false;
+    if (op === 'set') {
+      const k = String(d.key ?? '');
+      if (!k || k.length > MAX_STATE_KEY_LEN || BAD_STATE_KEYS.has(k)) return;
+      const v = String(d.value ?? '');
+      const cur = wikiPageState(c, pid);
+      if (cur[k] === v) return;
+      const next = { ...cur, [k]: v };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_STATE_KEYS || JSON.stringify(next).length > MAX_STATE_BYTES) return;
+      if (!c.wiki.state || typeof c.wiki.state !== 'object') c.wiki.state = {};
+      c.wiki.state[pid] = next;
+      changed = true;
+    } else if (op === 'remove') {
+      const k = String(d.key ?? '');
+      if (!k || BAD_STATE_KEYS.has(k)) return;
+      if (c.wiki.state && c.wiki.state[pid] && Object.prototype.hasOwnProperty.call(c.wiki.state[pid], k)) {
+        delete c.wiki.state[pid][k];
+        if (!Object.keys(c.wiki.state[pid]).length) delete c.wiki.state[pid];
+        if (!Object.keys(c.wiki.state).length) delete c.wiki.state;
+        changed = true;
+      }
+    } else if (op === 'clear') {
+      if (c.wiki.state && c.wiki.state[pid]) {
+        delete c.wiki.state[pid];
+        if (!Object.keys(c.wiki.state).length) delete c.wiki.state;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    c.wiki.updated = Date.now();
+    iframe.__wkStateSig = wikiStateSig(wikiPageState(c, pid));
+    save();
+  }
+
+  // ---- Interactive checkboxes on Markdown Wiki pages ----
+  function enableWikiCheckboxes(md) {
+    if (!md) return;
+    const boxes = md.querySelectorAll('li > input[type="checkbox"][disabled], li > p:first-child > input[type="checkbox"][disabled]');
+    boxes.forEach((cb, i) => {
+      cb.disabled = false;
+      cb.dataset.wkchk = String(i);
+      const li = cb.closest('li');
+      if (li) {
+        li.classList.add('wk-task');
+        li.classList.toggle('wk-done', cb.checked);
+      }
+    });
+  }
+
+  function onWikiPaneChange(e) {
+    const cb = e.target && e.target.closest && e.target.closest('.wk-md input[type="checkbox"][data-wkchk]');
+    if (!cb) return;
+    const c = state.conv;
+    const md = cb.closest('.wk-md');
+    const pid = md && md.dataset.wikipage;
+    const page = pid && c && c.wiki && c.wiki.pages && c.wiki.pages[pid];
+    if (!page || page.kind === 'html') return;
+    const s = sessionOf(c.id);
+    if (s.busy) {
+      cb.checked = !cb.checked;
+      toast('Wait for the Wiki editor to finish before changing checkboxes.');
+      return;
+    }
+    const idx = Number(cb.dataset.wkchk);
+    if (!Number.isInteger(idx) || idx < 0) return;
+    const prev = page.content || '';
+    const next = toggleMarkdownCheckbox(prev, idx, cb.checked);
+    if (next === prev) {
+      cb.checked = !cb.checked;
+      return;
+    }
+    page.content = next;
+    page.updated = Date.now();
+    c.wiki.updated = page.updated;
+    const li = cb.closest('li');
+    if (li) li.classList.toggle('wk-done', cb.checked);
+    save();
+  }
+
   // ---- Sandboxed HTML frame message listener ----
-  let frameReadyEl = null;
   let pendingFrameRender = null;
 
   window.addEventListener('message', (e) => {
@@ -824,12 +935,13 @@ export function createWiki() {
     const iframe = el && el.querySelector('iframe.wiki-frame');
     if (!iframe || e.source !== iframe.contentWindow) return;
     if (d.type === 'ready') {
-      frameReadyEl = iframe;
       if (pendingFrameRender) {
         const msg = pendingFrameRender;
         pendingFrameRender = null;
         try { iframe.contentWindow.postMessage(msg, '*'); } catch (err) {}
       }
+    } else if (d.type === 'storage') {
+      applyWikiStorageMsg(iframe, d);
     } else if (d.type === 'goPage') {
       if (d.newWindow && state.conv) openWikiWindow(state.conv.id, d.slug);
       else selectWikiPage(d.slug);
@@ -1051,6 +1163,7 @@ export function createWiki() {
       </div>
     `;
     el.addEventListener('click', onWikiPaneClick);
+    el.addEventListener('change', onWikiPaneChange);
     const viewEl = el.querySelector('.wk-view');
     if (viewEl) {
       viewEl.addEventListener('scroll', () => { invalidate('wires-soon'); noteWikiSpot(el); }, { passive: true });
@@ -1351,6 +1464,7 @@ export function createWiki() {
       <div class="wk-chat-body"></div>
     `;
     el.addEventListener('click', onWikiPaneClick);
+    el.addEventListener('change', onWikiPaneChange);
     paneEls.set('wiki-chat', el);
     renderWikiChatPane();
     return el;
@@ -1576,9 +1690,8 @@ export function createWiki() {
           const branches = wikiBranches(c, page.id).filter((t) => !t.resolved);
           let wrap = viewEl.querySelector('.wk-html-wrap');
           if (!wrap) {
-            viewEl.innerHTML = `<div class="wk-html-wrap"><div class="wk-hchips"></div><iframe class="wiki-frame" sandbox="allow-scripts" src="wiki-frame.html" aria-label="Wiki interactive page"></iframe></div>`;
+            viewEl.innerHTML = `<div class="wk-html-wrap"><div class="wk-hchips"></div></div>`;
             wrap = viewEl.querySelector('.wk-html-wrap');
-            frameReadyEl = null;
           }
           const chipsEl = wrap.querySelector('.wk-hchips');
           if (chipsEl) {
@@ -1590,13 +1703,32 @@ export function createWiki() {
               chipsEl.hidden = true;
             }
           }
-          const iframe = wrap.querySelector('iframe.wiki-frame');
-          const savedY = Number(c.ui && c.ui.wspot && c.ui.wspot[page.id]) || 0;
-          const msg = { type: 'wiki:render', pageId: page.id, html: page.content || '', scrollTop: savedY, ...currentThemePayload() };
-          if (frameReadyEl === iframe && iframe.contentWindow) {
-            try { iframe.contentWindow.postMessage(msg, '*'); } catch (e) {}
-          } else {
-            pendingFrameRender = msg;
+          const pageState = wikiPageState(c, page.id);
+          const wantKey = `${c.id}\0${page.id}\0${page.content || ''}`;
+          const wantStateSig = wikiStateSig(pageState);
+          let iframe = wrap.querySelector('iframe.wiki-frame');
+          if (!iframe || iframe.__wkKey !== wantKey || iframe.__wkStateSig !== wantStateSig) {
+            // Mount a fresh iframe whenever the page/content/synced state changes so top-level const/let and
+            // listeners start in a clean JS realm, while redundant pane redraws leave live page DOM intact.
+            if (iframe) iframe.remove();
+            iframe = document.createElement('iframe');
+            iframe.className = 'wiki-frame';
+            iframe.setAttribute('sandbox', 'allow-scripts');
+            iframe.setAttribute('src', 'wiki-frame.html');
+            iframe.setAttribute('aria-label', 'Wiki interactive page');
+            iframe.__wkPageId = page.id;
+            iframe.__wkKey = wantKey;
+            iframe.__wkStateSig = wantStateSig;
+            wrap.appendChild(iframe);
+            const savedY = Number(c.ui && c.ui.wspot && c.ui.wspot[page.id]) || 0;
+            pendingFrameRender = {
+              type: 'wiki:render',
+              pageId: page.id,
+              html: page.content || '',
+              state: pageState,
+              scrollTop: savedY,
+              ...currentThemePayload(),
+            };
           }
         } else {
           // Markdown page: full Digress renderRich + doc citations + wiki/ref links + branch highlights!
@@ -1609,6 +1741,7 @@ export function createWiki() {
           md.className = 'body wk-md';
           md.dataset.wikipage = page.id;
           renderRich(md, page.content || '', true);
+          enableWikiCheckboxes(md);
           if (c.doc) linkPages(md);
           linkWikiRefs(md);
           const unmatched = applyWikiAnchors(md, page.id);
@@ -1909,6 +2042,10 @@ export function createWiki() {
       beforeMutate();
       const title = w.pages[id].title;
       delete w.pages[id];
+      if (w.state && Object.prototype.hasOwnProperty.call(w.state, id)) {
+        delete w.state[id];
+        if (!Object.keys(w.state).length) delete w.state;
+      }
       w.order = (w.order || []).filter((x) => x !== id);
       w.updated = Date.now();
       if (c.ui.wikiPage === id) c.ui.wikiPage = w.order[0] || '';
@@ -2450,6 +2587,10 @@ export function createWiki() {
       askConfirm('Delete Wiki page?', `Delete <b>${esc(p.title)}</b> from this Wiki? You can still undo right after.`, () => {
         pushUndo(c);
         delete c.wiki.pages[pid];
+        if (c.wiki.state && Object.prototype.hasOwnProperty.call(c.wiki.state, pid)) {
+          delete c.wiki.state[pid];
+          if (!Object.keys(c.wiki.state).length) delete c.wiki.state;
+        }
         c.wiki.order = (c.wiki.order || []).filter((x) => x !== pid);
         c.wiki.updated = Date.now();
         c.ui.wikiPage = c.wiki.order[0] || '';

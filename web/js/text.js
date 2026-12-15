@@ -524,3 +524,89 @@ export function formatBranchMessage(md, link, opts = {}) {
   }
   return slice;
 }
+
+function mapChildText(raw, rawMap, childText) {
+  const rLines = raw.split('\n');
+  const cLines = childText.split('\n');
+  const rStarts = [];
+  let off = 0;
+  for (const l of rLines) { rStarts.push(off); off += l.length + 1; }
+  const out = [];
+  let ri = 0;
+  for (let ci = 0; ci < cLines.length; ci++) {
+    const cl = cLines[ci];
+    let col = -1;
+    while (ri < rLines.length) {
+      const rl = rLines[ri];
+      if (rl.endsWith(cl)) { col = rl.length - cl.length; break; }
+      const tr = rl.replace(/[ \t]+$/, '');
+      if (tr.endsWith(cl)) { col = tr.length - cl.length; break; }
+      ri++;
+    }
+    if (ri >= rLines.length || col < 0) return null;
+    const base = rStarts[ri] + col;
+    for (let k = 0; k < cl.length; k++) out.push(rawMap ? rawMap[base + k] : base + k);
+    if (ci < cLines.length - 1) {
+      const nlPos = rStarts[ri] + rLines[ri].length;
+      out.push(rawMap ? rawMap[nlPos] : nlPos);
+    }
+    ri++;
+  }
+  return out;
+}
+
+// Toggle the 0-based targetIdx-th GFM task-list checkbox in Markdown source (`- [ ]` <-> `- [x]`),
+// skipping fenced/indented code blocks and preserving all surrounding text, line endings, and anchors.
+export function toggleMarkdownCheckbox(md, targetIdx, checked, lexer) {
+  if (typeof md !== 'string' || !Number.isInteger(targetIdx) || targetIdx < 0) return md;
+  const lex = lexer || (typeof globalThis.marked !== 'undefined' && typeof globalThis.marked.lexer === 'function'
+    ? (s) => globalThis.marked.lexer(s)
+    : null);
+  if (!lex) return md;
+  const norm = md.replace(/\r\n/g, '\n');
+  let normMap = null;
+  if (norm.length !== md.length) {
+    normMap = [];
+    for (let i = 0; i < md.length; i++) {
+      if (md[i] === '\r' && md[i + 1] === '\n') continue;
+      normMap.push(i);
+    }
+  }
+  let seen = 0;
+  let found = -1;
+  const at = (map, i) => (map ? map[i] : i);
+  const subMap = (map, start, len) => (map ? map.slice(start, start + len) : Array.from({ length: len }, (_, k) => start + k));
+  function walk(tokens, src, map) {
+    let cur = 0;
+    for (const tok of tokens || []) {
+      if (found >= 0) return;
+      const raw = tok.raw || '';
+      const start = raw ? src.indexOf(raw, cur) : cur;
+      if (start < 0) continue;
+      cur = start + raw.length;
+      if (tok.type === 'list') {
+        walk(tok.items, raw, subMap(map, start, raw.length));
+      } else if (tok.type === 'list_item') {
+        if (tok.task) {
+          if (seen === targetIdx) {
+            const m = raw.match(/^([ \t]*(?:[-+*]|\d+[.)])[ \t]+\[)([ xX])(\])/);
+            if (m) found = at(map, start + m[1].length);
+            return;
+          }
+          seen++;
+        }
+        if (tok.tokens && tok.tokens.length && typeof tok.text === 'string') {
+          const cm = mapChildText(raw, subMap(map, start, raw.length), tok.text);
+          if (cm) walk(tok.tokens, tok.text, cm);
+        }
+      } else if (tok.type === 'blockquote' && tok.tokens && tok.tokens.length && typeof tok.text === 'string') {
+        const cm = mapChildText(raw, subMap(map, start, raw.length), tok.text);
+        if (cm) walk(tok.tokens, tok.text, cm);
+      }
+    }
+  }
+  walk(lex(norm), norm, normMap);
+  if (found < 0 || !/[ xX]/.test(md[found])) return md;
+  const ch = checked ? 'x' : ' ';
+  return md.slice(0, found) + ch + md.slice(found + 1);
+}

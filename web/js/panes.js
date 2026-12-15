@@ -3,7 +3,7 @@ import { esc, trunc, mathPlain } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
-  state, app, paneEls, gutEls, msgCache, streaming, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
+  state, app, paneEls, gutEls, msgCache, cvMsgCache, streaming, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
   STARTERS, effortLabel, modelLabel, sysPrompt, quickList, resetThreadIdx,
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
@@ -75,7 +75,26 @@ function versionBarHtml(m){
     `<button type="button" class="vsplit" data-vers="${esc(m.id)}" title="Open all ${n} versions side by side">${ic('cols')}</button></div>`;
 }
 function anchorsKey(m){return branchesOn(m.id).map(t=>t.id+t.title+(t.resolved?'r':'')+(hiddenNow(t.id)?'h':'')).join(',')}
-function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
+function checksKey(m){
+  if(!m||!m.checks||typeof m.checks!=='object')return '';
+  const ks=Object.keys(m.checks).sort();
+  return ks.length?ks.map(k=>k+':'+(m.checks[k]?1:0)).join(','):'';
+}
+function enableMsgCheckboxes(body,m){
+  if(!body||!m||m.pending)return;
+  const boxes=body.querySelectorAll('li > input[type="checkbox"][disabled], li > p:first-child > input[type="checkbox"][disabled]');
+  const ov=m.checks&&typeof m.checks==='object'?m.checks:null;
+  boxes.forEach((cb,i)=>{
+    const def=cb.hasAttribute('checked');
+    cb.disabled=false;
+    cb.dataset.msgchk=String(i);
+    cb.dataset.msgdef=def?'1':'0';
+    if(ov&&Object.prototype.hasOwnProperty.call(ov,String(i)))cb.checked=!!ov[String(i)];
+    const li=cb.closest('li');
+    if(li){li.classList.add('md-task');li.classList.toggle('md-done',cb.checked)}
+  });
+}
+function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${checksKey(m)}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
@@ -87,13 +106,13 @@ function msgEl(m){
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
     if(src)el.querySelector('.nl').textContent=src.title;
     const body=el.querySelector('.body');
-    if(m.pending)streamInto(body,m);else{renderRich(body,m.content,true);if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}}
+    if(m.pending)streamInto(body,m);else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}}
   }else{
     el.innerHTML='<div class="body"></div><div class="mfoot"></div>';
     const body=el.firstChild;
     if(m.pending){streamInto(body,m)}
     else{
-      renderRich(body,m.content,true);applyAnchors(body,m);renderMermaid(body);
+      renderRich(body,m.content,true);enableMsgCheckboxes(body,m);applyAnchors(body,m);renderMermaid(body);
       if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
       const ws=webSources(m);if(ws)el.insertBefore(ws,el.lastChild);
       const dr=docReads(m);if(dr)el.insertBefore(dr,el.lastChild);
@@ -1693,7 +1712,47 @@ function wires(){
 }
 
 
+document.addEventListener('change', (e) => {
+  const cb = e.target && e.target.closest && e.target.closest('.msg[data-mid] .body input[type="checkbox"][data-msgchk]');
+  if (!cb || (!cb.closest('#panes') && !cb.closest('#cv'))) return;
+  const msgNode = cb.closest('.msg[data-mid]');
+  const mid = msgNode && msgNode.dataset.mid;
+  const m = mid && state.conv && state.conv.msgs && state.conv.msgs[mid];
+  if (!m || m.pending) return;
+  const k = String(cb.dataset.msgchk);
+  if (!/^\d+$/.test(k)) return;
+  const defChecked = cb.dataset.msgdef === '1';
+  if (cb.checked === defChecked) {
+    if (m.checks && Object.prototype.hasOwnProperty.call(m.checks, k)) {
+      delete m.checks[k];
+      if (!Object.keys(m.checks).length) delete m.checks;
+    }
+  } else {
+    if (!m.checks || typeof m.checks !== 'object') m.checks = {};
+    m.checks[k] = cb.checked;
+  }
+  const li = cb.closest('li');
+  if (li) li.classList.toggle('md-done', cb.checked);
+  const nextKey = msgKey(m);
+  for (const cache of [msgCache, cvMsgCache]) {
+    const hit = cache.get(m.id);
+    if (!hit) continue;
+    if (hit.el === msgNode) {
+      hit.key = nextKey;
+    } else {
+      const other = hit.el.querySelector(`input[type="checkbox"][data-msgchk="${k}"]`);
+      if (other) {
+        other.checked = cb.checked;
+        const oli = other.closest('li');
+        if (oli) oli.classList.toggle('md-done', cb.checked);
+        hit.key = nextKey;
+      }
+    }
+  }
+  save();
+});
+
   return {
-    msgKey, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }
