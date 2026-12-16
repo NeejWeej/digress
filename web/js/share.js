@@ -188,6 +188,7 @@ export function sliceBranch(c, tid) {
   const out = { ...JSON.parse(JSON.stringify(c)), threads, order, msgs };
   const hasWikiBranch = Object.values(threads).some((t) => t && t.anchorMsg === 'WIKI');
   if (!hasWikiBranch) delete out.wiki;
+  delete out.floatWidgets;
   out.title = c.threads[tid].title || c.title || 'Shared branch';
   return out;
 }

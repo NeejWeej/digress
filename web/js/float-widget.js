@@ -7,6 +7,8 @@ import { app, ic, io, rid, settings, state } from './state.js';
 
 const STORE_KEY = 'digress:floatWidgets';
 const DOC_TOOL_NAMES = ['search', 'read_pages', 'view_page'];
+const CONV_TOOL_NAMES = ['list_branches', 'read_branch', 'search_conversation'];
+const WIKI_ONLY_READ_TOOLS = ['wiki_list_pages', 'wiki_read_page'];
 
 const TEMPLATES = [
   {
@@ -209,10 +211,13 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   let mountedId = null;
   let mountedSrc = null;
   let lastConvId = null;
+  let lastConvSig = '';
   const drafts = new Map();
   let nextSession = 1;
 
+  const curConv = () => state.conv || null;
   const curConvId = () => (state.conv && state.conv.id) || null;
+  const convWidgetSig = (c) => (c && c.floatWidgets ? JSON.stringify(c.floatWidgets) : '');
 
   function loadData() {
     try {
@@ -230,6 +235,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
           activeByConv: raw.activeByConv && typeof raw.activeByConv === 'object' ? { ...raw.activeByConv } : {},
           open: !!raw.open,
           hidden: !!raw.hidden,
+          hiddenByUser: !!raw.hiddenByUser,
           pos: raw.pos && typeof raw.pos.x === 'number' && typeof raw.pos.y === 'number' ? raw.pos : null,
           width: typeof raw.width === 'number' ? raw.width : 310,
           height: typeof raw.height === 'number' ? raw.height : null,
@@ -243,6 +249,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       activeByConv: {},
       open: false,
       hidden: true,
+      hiddenByUser: false,
       pos: null,
       width: 310,
       height: null,
@@ -296,18 +303,73 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   const editBtn = root.querySelector('[data-fwa=edit]');
   const resizeEl = root.querySelector('#fwResize');
 
+  function convWidgetList(c = curConv()) {
+    const fw = c && c.floatWidgets;
+    if (!fw || typeof fw !== 'object' || !fw.items || typeof fw.items !== 'object') return [];
+    const ids = Object.keys(fw.items);
+    const ord = (Array.isArray(fw.order) ? fw.order : ids).filter((id) => fw.items[id] && typeof fw.items[id].src === 'string');
+    for (const id of ids) if (!ord.includes(id) && fw.items[id] && typeof fw.items[id].src === 'string') ord.push(id);
+    return ord.map((id) => ({ id, title: fw.items[id].title || 'Widget', src: fw.items[id].src, local: true }));
+  }
+  function globalWidgetList() {
+    return data.items.filter((x) => !x.convId).map((x) => ({ id: x.id, title: x.title || 'Widget', src: x.src, local: false }));
+  }
+  function saveConvWidgets(c) {
+    if (!c) return;
+    if (c.floatWidgets && (!c.floatWidgets.items || !Object.keys(c.floatWidgets.items).length)) delete c.floatWidgets;
+    if (c === state.conv) lastConvSig = convWidgetSig(c);
+    if (app.save) app.save(c);
+  }
+  function putConvWidget(c, item, insertIdx = null) {
+    if (!c) return;
+    if (!c.floatWidgets || typeof c.floatWidgets !== 'object') c.floatWidgets = { items: {}, order: [] };
+    if (!c.floatWidgets.items || typeof c.floatWidgets.items !== 'object') c.floatWidgets.items = {};
+    if (!Array.isArray(c.floatWidgets.order)) c.floatWidgets.order = Object.keys(c.floatWidgets.items);
+    c.floatWidgets.items[item.id] = { id: item.id, title: item.title || 'Widget', src: item.src };
+    const idx = c.floatWidgets.order.indexOf(item.id);
+    if (idx < 0) {
+      if (insertIdx != null && insertIdx >= 0 && insertIdx <= c.floatWidgets.order.length) c.floatWidgets.order.splice(insertIdx, 0, item.id);
+      else c.floatWidgets.order.push(item.id);
+    }
+    saveConvWidgets(c);
+  }
+  function removeConvWidget(c, id) {
+    if (!c || !c.floatWidgets || !c.floatWidgets.items || !c.floatWidgets.items[id]) return -1;
+    const ord = Array.isArray(c.floatWidgets.order) ? c.floatWidgets.order : Object.keys(c.floatWidgets.items);
+    const idx = ord.indexOf(id);
+    delete c.floatWidgets.items[id];
+    c.floatWidgets.order = ord.filter((x) => x !== id && !!c.floatWidgets.items[x]);
+    saveConvWidgets(c);
+    return idx;
+  }
+  function migrateLegacyConvItems(c) {
+    if (!c || !c.id) return false;
+    const legacy = data.items.filter((x) => x.convId === c.id);
+    if (!legacy.length) return false;
+    for (const x of legacy) {
+      if (!c.floatWidgets || !c.floatWidgets.items || !c.floatWidgets.items[x.id]) {
+        putConvWidget(c, { id: x.id, title: x.title || 'Widget', src: x.src });
+      }
+    }
+    data.items = data.items.filter((x) => x.convId !== c.id);
+    saveData();
+    return true;
+  }
+
   function visibleItems() {
-    const cid = curConvId();
-    const local = cid ? data.items.filter((x) => x.convId === cid) : [];
-    const global = data.items.filter((x) => !x.convId);
-    return [...local, ...global];
+    return [...convWidgetList(), ...globalWidgetList()];
   }
   function activeItem() {
     const vis = visibleItems();
     if (!vis.length) return null;
     const cid = curConvId();
-    const pref = (cid && data.activeByConv && data.activeByConv[cid]) || data.activeId;
-    return vis.find((x) => x.id === pref) || vis[0];
+    if (cid && data.activeByConv && data.activeByConv[cid]) {
+      const found = vis.find((x) => x.id === data.activeByConv[cid]);
+      if (found) return found;
+    }
+    const localFirst = vis.find((x) => x.local);
+    if (localFirst) return localFirst;
+    return vis.find((x) => x.id === data.activeId) || vis[0];
   }
   function setActive(id) {
     data.activeId = id || null;
@@ -318,17 +380,29 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       else delete data.activeByConv[cid];
     }
   }
-  function setItemScope(id, nextConvId) {
-    const it = data.items.find((x) => x.id === id);
-    if (!it) return;
-    const target = nextConvId || null;
-    if (it.convId === target) return;
-    it.convId = target;
-    setActive(it.id);
-    saveData();
-    render();
-    if (app.toast) {
-      app.toast(target ? `“${it.title || 'Widget'}” kept in this conversation only` : `“${it.title || 'Widget'}” now shows in all conversations`);
+  function setItemScope(id, makeGlobal) {
+    const c = curConv();
+    if (makeGlobal) {
+      const it = c && c.floatWidgets && c.floatWidgets.items && c.floatWidgets.items[id];
+      if (!it) return;
+      const copy = { id: it.id, title: it.title || 'Widget', src: it.src, convId: null };
+      removeConvWidget(c, id);
+      if (!data.items.some((x) => x.id === id)) data.items.push(copy);
+      setActive(id);
+      saveData();
+      render();
+      if (app.toast) app.toast(`“${copy.title}” moved to this browser (all conversations)`);
+    } else {
+      if (!c) return;
+      const idx = data.items.findIndex((x) => x.id === id && !x.convId);
+      if (idx < 0) return;
+      const it = data.items[idx];
+      data.items.splice(idx, 1);
+      putConvWidget(c, { id: it.id, title: it.title || 'Widget', src: it.src });
+      setActive(id);
+      saveData();
+      render();
+      if (app.toast) app.toast(`“${it.title || 'Widget'}” saved with this conversation (syncs & shares)`);
     }
   }
 
@@ -372,9 +446,12 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   }
 
   function render() {
+    const c = curConv();
+    if (c) migrateLegacyConvItems(c);
     root.hidden = !!data.hidden;
     const cid = curConvId();
     lastConvId = cid;
+    lastConvSig = convWidgetSig(c);
     const vis = visibleItems();
     const cur = activeItem();
     if (cur && data.activeId !== cur.id) setActive(cur.id);
@@ -384,26 +461,26 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     editBtn.title = cur ? `Edit "${cur.title}" in side panel` : 'Build a widget in side panel';
 
     if (cur) {
-      const global = !cur.convId;
+      const global = !cur.local;
       scopeBtn.hidden = false;
       scopeBtn.classList.toggle('on', global);
       scopeBtn.setAttribute('aria-pressed', global ? 'true' : 'false');
       scopeBtn.disabled = global && !cid;
       const tip = global
-        ? 'Shown in all conversations — click to keep in this conversation only'
-        : 'Only in this conversation — click to show in all conversations';
+        ? 'In this browser for all conversations — click to save with this conversation (syncs & shares)'
+        : 'Saved with this conversation (syncs & shares) — click to move to this browser for all conversations';
       scopeBtn.title = tip;
       scopeBtn.setAttribute('aria-label', tip);
     } else {
       scopeBtn.hidden = true;
     }
 
-    const localCount = cid ? vis.filter((x) => x.convId === cid).length : 0;
+    const localCount = vis.filter((x) => x.local).length;
     const hasGlobal = vis.length > localCount;
     const tabHtml = (it) => {
       const on = cur && it.id === cur.id;
-      const global = !it.convId;
-      const tip = `${it.title || 'Widget'} (${global ? 'all conversations' : 'this conversation only'})`;
+      const global = !it.local;
+      const tip = `${it.title || 'Widget'} (${global ? 'this browser · all conversations' : 'saved with this conversation'})`;
       return `<span class="fw-tabw${on ? ' on' : ''}${global ? ' global' : ' local'}"><button type="button" class="fw-tab${on ? ' on' : ''}" data-fwtab="${it.id}" title="${escHtml(tip)}">${global ? `<span class="fw-tab-g" aria-hidden="true">${ic('globe')}</span>` : ''}<span>${escHtml(it.title || 'Widget')}</span></button><button type="button" class="fw-tab-x" data-fwdel="${it.id}" title="Remove ${escHtml(it.title || 'widget')}" aria-label="Remove ${escHtml(it.title || 'widget')}">×</button></span>`;
     };
     const parts = [];
@@ -448,6 +525,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
 
   function open() {
     data.hidden = false;
+    data.hiddenByUser = false;
     data.open = true;
     saveData();
     render();
@@ -456,6 +534,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
 
   function setVisible(on, openNow = false) {
     data.hidden = !on;
+    data.hiddenByUser = !on;
     if (!on) { data.open = false; adding = false; }
     else if (openNow) data.open = true;
     saveData();
@@ -481,7 +560,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     const baseSrc = item ? item.src : '';
     let draft = drafts.get(key);
     if (!draft || draft.base !== baseSrc) {
-      draft = { session: nextSession++, base: baseSrc, title: item ? item.title : '', convId: item ? (item.convId || null) : curConvId(), versions: baseSrc ? [baseSrc] : [], at: baseSrc ? 0 : -1, chat: [], input: '' };
+      draft = { session: nextSession++, base: baseSrc, title: item ? item.title : '', isGlobal: item ? !item.local : !curConvId(), versions: baseSrc ? [baseSrc] : [], at: baseSrc ? 0 : -1, chat: [], input: '' };
       drafts.set(key, draft);
     }
     const panel = document.createElement('section');
@@ -490,7 +569,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       <div class="de-preview"></div>
       <div class="de-codew" hidden><textarea class="de-code" spellcheck="false" aria-label="Widget JavaScript"></textarea><div class="de-actions"><button type="button" class="tb primary" data-do="run">Run code</button></div></div>
       <div class="de-history" role="log"></div>
-      <form><textarea rows="2" aria-label="Describe widget or change" placeholder="Describe a widget or change… (can read your open doc)"></textarea>
+      <form><textarea rows="2" aria-label="Describe widget or change" placeholder="Describe a widget or change… (can read this chat, branches & open doc)"></textarea>
       <div class="de-actions"><button class="mbtn" type="submit">Send</button><button class="tb" type="button" data-do="stop" hidden>Stop</button><button class="tb" type="button" data-do="undo">Undo</button><button class="tb" type="button" data-do="redo">Redo</button></div></form>
       <small class="de-caps"></small>
       <div class="de-actions"><button class="mbtn primary" data-do="use">Use in drawer</button><button class="tb" data-do="discard">Discard</button></div>
@@ -512,17 +591,24 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     } });
 
     function sync() {
+      const hasMsgs = !!(state.conv && state.conv.msgs && Object.keys(state.conv.msgs).length);
       const hasDoc = !!(state.conv && state.conv.doc);
+      const hasWiki = !!(state.conv && state.conv.wiki && state.conv.wiki.pages && Object.keys(state.conv.wiki.pages).length);
       const hasWeb = !!(settings.web && io.llm && io.llm.supportsWeb);
-      caps.textContent = (hasDoc ? 'Document access on' : 'No document open') + ' · ' + (hasWeb ? 'Web search on' : 'Web search off (toggle in top bar)');
-      const global = !draft.convId;
+      caps.textContent = [
+        hasMsgs ? 'Chat access on' : 'No chat messages yet',
+        hasDoc ? 'Document on' : null,
+        hasWiki ? 'Wiki on' : null,
+        hasWeb ? 'Web search on' : 'Web search off',
+      ].filter(Boolean).join(' · ');
+      const global = !!draft.isGlobal;
       const sb = btn('scope');
       sb.innerHTML = (global ? ic('globe') : ic('chat')) + `<span>${global ? 'All chats' : 'This chat'}</span>`;
       sb.classList.toggle('on', global);
       sb.disabled = global && !curConvId();
       sb.title = global
-        ? 'Shown in all conversations — click to keep in this conversation only'
-        : 'Only in this conversation — click to show in all conversations';
+        ? 'In this browser for all conversations — click to save with this conversation (syncs & shares)'
+        : 'Saved with this conversation (syncs & shares) — click to move to this browser for all conversations';
       btn('undo').disabled = busy || draft.at <= 0;
       btn('redo').disabled = busy || draft.at + 1 >= draft.versions.length;
       btn('use').disabled = busy || !curSrc() || !preview.querySelector('.wg-box:not(.wg-wait,.wg-bad)');
@@ -553,7 +639,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     field.oninput = () => { draft.input = field.value; sync(); };
     field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
     btn('scope').onclick = () => {
-      draft.convId = draft.convId ? null : curConvId();
+      draft.isGlobal = !draft.isGlobal;
       sync();
     };
     btn('code').onclick = () => {
@@ -578,18 +664,26 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       drafts.delete(key);
       closeSide();
       const finalTitle = draft.title.trim() || 'Widget';
-      if (item) {
-        item.title = finalTitle;
-        item.src = s;
-        item.convId = draft.convId || null;
-        setActive(item.id);
-      } else {
-        const created = { id: 'fw-' + rid(), title: finalTitle, src: s, convId: draft.convId || null };
-        data.items.push(created);
-        setActive(created.id);
+      const c = curConv();
+      const wantGlobal = !!draft.isGlobal || !c;
+      const wid = item ? item.id : 'fw-' + rid();
+      if (item && item.local && wantGlobal) {
+        removeConvWidget(c, wid);
+      } else if (item && !item.local && !wantGlobal) {
+        const gi = data.items.findIndex((x) => x.id === wid && !x.convId);
+        if (gi >= 0) data.items.splice(gi, 1);
       }
+      if (wantGlobal) {
+        const existing = data.items.find((x) => x.id === wid && !x.convId);
+        if (existing) { existing.title = finalTitle; existing.src = s; }
+        else data.items.push({ id: wid, title: finalTitle, src: s, convId: null });
+      } else {
+        putConvWidget(c, { id: wid, title: finalTitle, src: s });
+      }
+      setActive(wid);
       mountedSrc = null;
       data.hidden = false;
+      data.hiddenByUser = false;
       data.open = true;
       saveData();
       render();
@@ -622,13 +716,36 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
           const pre = docPreamble({ conv: c0, docState: state.docState, docView: app.docView, prompts: PROMPTS }, 'main', question, useDocTools);
           if (pre.text) system += '\n\n' + pre.text;
         }
-        const tools = useDocTools && c0 && c0.doc && state.docState && state.docState.loaded ? {
-          names: DOC_TOOL_NAMES,
-          run: async (name, input) => { await app.docReady(); return await app.runDocTool(name, input, [], c0.id); },
+        const supportsTools = !!(io && io.llm && io.llm.supportsTools);
+        const hasDocTools = !!(useDocTools && c0 && c0.doc && state.docState && state.docState.loaded);
+        const hasConvMsgs = !!(c0 && c0.msgs && Object.keys(c0.msgs).length > 0);
+        const hasWikiPages = !!(c0 && c0.wiki && c0.wiki.pages && Object.keys(c0.wiki.pages).length > 0);
+        const toolNames = [
+          ...(hasDocTools ? DOC_TOOL_NAMES : []),
+          ...(supportsTools && hasConvMsgs ? CONV_TOOL_NAMES : []),
+          ...(supportsTools && hasWikiPages ? WIKI_ONLY_READ_TOOLS : []),
+        ];
+        const tools = toolNames.length ? {
+          names: toolNames,
+          run: async (name, input) => {
+            if (DOC_TOOL_NAMES.includes(name)) {
+              await app.docReady();
+              return await app.runDocTool(name, input, [], c0.id);
+            }
+            return await app.runWikiReadTool(name, input, c0);
+          },
         } : undefined;
         const web = !!(settings.web && io.llm.supportsWeb);
         const onTool = (call) => {
-          status.textContent = call.name === 'search' ? 'Searching document…' : call.name === 'read_pages' ? 'Reading document pages…' : call.name === 'view_page' ? 'Viewing document page…' : 'Using tool…';
+          status.textContent = call.name === 'search' ? 'Searching document…'
+            : call.name === 'read_pages' ? 'Reading document pages…'
+            : call.name === 'view_page' ? 'Viewing document page…'
+            : call.name === 'list_branches' ? 'Scanning conversation threads…'
+            : call.name === 'read_branch' ? 'Reading conversation thread…'
+            : call.name === 'search_conversation' ? 'Searching conversation…'
+            : call.name === 'wiki_list_pages' ? 'Checking Wiki pages…'
+            : call.name === 'wiki_read_page' ? 'Reading Wiki page…'
+            : 'Using tool…';
         };
         const onSearch = (x) => { if (x && x.searches && x.searches.length) status.textContent = `Searching web: “${x.searches[x.searches.length - 1]}”…`; };
         const tid = app.pickerTid ? app.pickerTid() : 'main';
@@ -677,7 +794,8 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   function pinFromReply(src, title) {
     const cleanSrc = String(src || '').trim();
     if (!cleanSrc) return;
-    const cid = curConvId();
+    const c = curConv();
+    if (c) migrateLegacyConvItems(c);
     const existing = visibleItems().find((x) => x.src.trim() === cleanSrc);
     let pinned = existing;
     if (existing) {
@@ -685,20 +803,28 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     } else {
       const firstComment = (cleanSrc.match(/^\s*\/\/\s*(.+)/) || [])[1];
       const guessed = title || (firstComment ? firstComment.slice(0, 18).trim() : 'Widget ' + (visibleItems().length + 1));
-      pinned = { id: 'fw-' + rid(), title: guessed, src: cleanSrc, convId: cid };
-      data.items.push(pinned);
-      setActive(pinned.id);
+      const id = 'fw-' + rid();
+      if (c) {
+        putConvWidget(c, { id, title: guessed, src: cleanSrc });
+        pinned = { id, title: guessed, src: cleanSrc, local: true };
+      } else {
+        const g = { id, title: guessed, src: cleanSrc, convId: null };
+        data.items.push(g);
+        pinned = { ...g, local: false };
+      }
+      setActive(id);
     }
     adding = false;
     data.hidden = false;
+    data.hiddenByUser = false;
     data.open = true;
     saveData();
     render();
     pushEnvNow();
     if (app.toast) {
-      if (pinned && pinned.convId) {
+      if (pinned && pinned.local) {
         const pid = pinned.id;
-        app.toast('Pinned to this conversation', { label: 'Show in all', fn: () => setItemScope(pid, null) });
+        app.toast('Pinned to this conversation', { label: 'Show in all', fn: () => setItemScope(pid, true) });
       } else {
         app.toast('Pinned to floating drawer');
       }
@@ -706,11 +832,20 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   }
 
   function removeItem(id) {
-    const idx = data.items.findIndex((x) => x.id === id);
-    if (idx < 0) return;
-    const removed = data.items[idx];
+    const c = curConv();
+    const localItem = c && c.floatWidgets && c.floatWidgets.items && c.floatWidgets.items[id];
     const wasActive = activeItem()?.id === id;
-    data.items.splice(idx, 1);
+    let removed = null, removedLocal = false, idx = -1;
+    if (localItem) {
+      removed = { id: localItem.id, title: localItem.title, src: localItem.src };
+      removedLocal = true;
+      idx = removeConvWidget(c, id);
+    } else {
+      idx = data.items.findIndex((x) => x.id === id);
+      if (idx < 0) return;
+      removed = data.items[idx];
+      data.items.splice(idx, 1);
+    }
     if (wasActive) {
       const vis = visibleItems();
       setActive(vis[0] ? vis[0].id : null);
@@ -720,10 +855,15 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     saveData();
     render();
     if (app.toast) {
+      const ownerConv = c;
       app.toast(`Removed "${removed.title || 'Widget'}"`, {
         label: 'Undo',
         fn: () => {
-          data.items.splice(Math.min(idx, data.items.length), 0, removed);
+          if (removedLocal) {
+            putConvWidget(ownerConv, removed, idx);
+          } else {
+            data.items.splice(Math.min(idx, data.items.length), 0, removed);
+          }
           setActive(removed.id);
           mountedId = null;
           mountedSrc = null;
@@ -796,10 +936,18 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     if (tpl) {
       const t = TEMPLATES.find((x) => x.id === tpl.dataset.fwtpl);
       if (!t) return;
-      const convId = t.id === 'blank' ? curConvId() : null;
-      const item = { id: 'fw-' + rid(), title: t.title, src: t.src, convId };
-      data.items.push(item);
-      setActive(item.id);
+      const c = curConv();
+      const id = 'fw-' + rid();
+      let item;
+      if (t.id === 'blank' && c) {
+        putConvWidget(c, { id, title: t.title, src: t.src });
+        item = { id, title: t.title, src: t.src, local: true };
+      } else {
+        const g = { id, title: t.title, src: t.src, convId: null };
+        data.items.push(g);
+        item = { ...g, local: false };
+      }
+      setActive(id);
       adding = false;
       saveData();
       render();
@@ -811,7 +959,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     const k = act.dataset.fwa;
     if (k === 'scope') {
       const cur = activeItem();
-      if (cur) setItemScope(cur.id, cur.convId ? null : curConvId());
+      if (cur) setItemScope(cur.id, !!cur.local);
       return;
     }
     if (k === 'tuck') { tuck(); return; }
@@ -922,11 +1070,20 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   }
 
   function syncConv() {
+    const c = curConv();
     const cid = curConvId();
-    if (cid === lastConvId) { pushEnvSoon(); return; }
+    if (c) migrateLegacyConvItems(c);
+    const sig = convWidgetSig(c);
+    if (cid === lastConvId && sig === lastConvSig) { pushEnvSoon(); return; }
+    const switched = cid !== lastConvId;
     lastConvId = cid;
-    adding = false;
-    if (data.open && !data.hidden && visibleItems().length === 0) {
+    lastConvSig = sig;
+    if (switched) adding = false;
+    if (convWidgetList(c).length > 0 && data.hidden && !data.hiddenByUser) {
+      data.hidden = false;
+      data.open = false;
+      saveData();
+    } else if (switched && data.open && !data.hidden && visibleItems().length === 0) {
       data.open = false;
       saveData();
     }
@@ -937,7 +1094,8 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   let envRaf = 0;
   function pushEnvNow() {
     envRaf = 0;
-    if (curConvId() !== lastConvId) { syncConv(); return; }
+    const c = curConv();
+    if (curConvId() !== lastConvId || convWidgetSig(c) !== lastConvSig) { syncConv(); return; }
     setEnv(readEnv());
   }
   function pushEnvSoon() {

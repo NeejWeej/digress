@@ -32,6 +32,7 @@
 // @property {boolean} [archived]
 // @property {number} [trashed]                 // ms timestamp when trashed; 0/absent otherwise
 // @property {Object} [views]                   // saved canvas views {vid:{name,cv,cam,at}}
+// @property {{items:Object<string,{id:string,title:string,src:string}>, order?:string[]}} [floatWidgets]   // per-conversation floating drawer widgets
 // @property {[string, string]} [llm]           // [modelId, effort]
 //
 // @typedef {Object} Thread
@@ -465,6 +466,21 @@ const ThreadOps = (() => {
       if (isObj(out.wiki.state)) {
         for (const k of Object.keys(out.wiki.state)) if (!has(out.wiki.pages, k)) delete out.wiki.state[k];
         if (!Object.keys(out.wiki.state).length) delete out.wiki.state;
+      }
+    }
+
+    // reconcile conversation-scoped floating widgets order after per-item merge3
+    if (out.floatWidgets) {
+      if (isObj(out.floatWidgets.items)) {
+        const ids = Object.keys(out.floatWidgets.items);
+        if (!ids.length) delete out.floatWidgets;
+        else {
+          const ord = Array.isArray(out.floatWidgets.order) ? out.floatWidgets.order.filter((id) => has(out.floatWidgets.items, id)) : [];
+          for (const id of ids) if (!ord.includes(id)) ord.push(id);
+          out.floatWidgets.order = ord;
+        }
+      } else {
+        delete out.floatWidgets;
       }
     }
 

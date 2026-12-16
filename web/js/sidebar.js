@@ -648,7 +648,7 @@ let trashOpen=false;try{trashOpen=localStorage.getItem('digress:trash')==='1'}ca
 /* Deleting moves a conversation to the trash (shared: every device sees it there) for TRASH_DAYS; Restore brings it
    back. An empty conversation, or "Delete for good", is deleted at once (deleteConv). Its flashcards stay either way. */
 // a conversation with nothing in it yet (no question, no document): never saved, so there's nothing to keep
-const isBlank=(c)=>!!c&&!c.doc&&!(c.order.main||[]).length&&Object.keys(c.threads).length===1&&!c.system&&!(c.skills||[]).length;
+const isBlank=(c)=>!!c&&!c.doc&&!(c.order.main||[]).length&&Object.keys(c.threads).length===1&&!c.system&&!(c.skills||[]).length&&!(c.floatWidgets&&c.floatWidgets.items&&Object.keys(c.floatWidgets.items).length);
 // after the open conversation goes: the latest other one, else a fresh one
 async function openNextAfter(id){state.dirty=false;const next=state.convList.find(c=>c.id!==id&&!c.trashed&&!c.archived);if(next)await openConv(next.id);else setConv(newConv())}
 // put away an empty new conversation (✕ on its only pane, or Delete): saved, it's deleted; never saved, just dropped

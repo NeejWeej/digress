@@ -569,7 +569,7 @@ const TOOL_INFO=[
   ['Folder sources',['list_folder','search_folder','read_source'],'Folder sources on in this folder’s settings.','Read-only lookup across sibling chats and documents in the same folder.'],
   ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
-  ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, and in branches started from a Wiki page.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
+  ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, in branches started from a Wiki page, and when building a floating widget.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
   ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages','wiki_resolve_branch'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki and retires branches folded into it.'],
 ];
 async function renderToolList(){
@@ -670,6 +670,7 @@ async function digressFile(id,o={}){
       if(o.wikiChats===false){delete c.wiki.chats;delete c.wiki.activeChat;delete c.wiki.edits}
     }
   }
+  if(c.floatWidgets&&o.floatWidgets===false)delete c.floatWidgets;
   if(withImgs)for(const im of imageRecs(c))if(im.asset)await grab(im.asset,im.type).catch(e=>{console.warn('image left out',e);delete im.asset});
   let cards=[];
   if(o.cards){await loadCards();
@@ -803,8 +804,8 @@ function showHostedLink(url,expires,caption,tracked,manual=false,updated=false){
   $('#hostedUrl').select();
 }
 async function openExport(id,branch){
-  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,wikiPages=0,scope=null,raw=null,title=m.title||'this conversation';
-  try{raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');wikiPages=scope.wiki&&scope.wiki.pages&&typeof scope.wiki.pages==='object'?Object.keys(scope.wiki.pages).length:0;if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
+  const m=state.convList.find(x=>x.id===id)||{};let nCards=0,hasDoc=!!m.doc,docName=m.docName||'',docSource='',hasImgs=false,isPdf=false,wikiPages=0,nFloat=0,scope=null,raw=null,title=m.title||'this conversation';
+  try{raw=await convFull(id);scope=exportScope(raw,branch);hasImgs=imageRecs(scope).length>0;hasDoc=!!scope.doc;docName=(scope.doc&&scope.doc.name)||docName;docSource=(scope.doc&&typeof scope.doc.source==='string'&&/^https?:\/\//i.test(scope.doc.source))?scope.doc.source:'';isPdf=!!(scope.doc&&scope.doc.kind==='pdf');wikiPages=scope.wiki&&scope.wiki.pages&&typeof scope.wiki.pages==='object'?Object.keys(scope.wiki.pages).length:0;nFloat=scope.floatWidgets&&scope.floatWidgets.items&&typeof scope.floatWidgets.items==='object'?Object.keys(scope.floatWidgets.items).length:0;if(scope.title)title=scope.title}catch(e){if(branch){toast(e.message||'That branch could not be found.');return}}
   try{await loadCards();nCards=[...app.CARDS.values()].filter(k=>k.conv===id&&!k.fix&&(!branch||cardInScope(k,scope))).length}catch(e){}
   const kept=[...app.CARDS.values()].filter(k=>k.conv===id&&k.status!=='inbox'&&(!branch||cardInScope(k,scope))).length;
   let trackedShares=[];
@@ -817,8 +818,8 @@ async function openExport(id,branch){
   const defaultDocSrc=isQueryFreeUrl(docSource);
   let docSrcHost='';try{docSrcHost=docSource?new URL(docSource).hostname:''}catch(_){}
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
-  const fileOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nCards?1:0);
-  const linkOptN=(hasDoc?1:0)+(wikiPages?1:0)+(hasImgs?1:0)+(nCards?1:0);
+  const fileOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nFloat?1:0)+(nCards?1:0);
+  const linkOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nFloat?1:0)+(hasImgs?1:0)+(nCards?1:0);
   const hostedSelectHtml=trackedShares.length&&io.sharing.update?`<div class="xhosted-box off" id="xHostedBox">
     <label><span>Hosted link target</span><select id="xHostedMode">
       ${directShare?`<option value="${esc(directShare.id)}" selected>Update existing link — “${esc(trunc(directShare.title,44))}”${directShare.expired?' (expired)':''}</option>`:''}
@@ -833,13 +834,14 @@ async function openExport(id,branch){
   const selectedHostedShare=()=>{const sel=$('#xHostedMode');return sel&&sel.value&&sel.value!=='new'?shareById(sel.value):null};
   askConfirm(`${branch?'Export branch':'Export'} “${trunc(title,60)}”`,`<div class="xopts">
     <label class="xopt"><input type="radio" name="xfmt" value="digress"><span><span><b>Digress file</b> <i class="xext">.digress</i></span><small>${branch?'This branch (its path and any sub-branches). Open it in your Digress, or someone else’s, to read it and carry on.':`Everything: every branch, ${wikiPages?'Wiki, ':''}highlight and takeaway. Open it in your Digress, or someone else’s, to read it and carry on.`}</small></span></label>
-    <div class="xsub off" id="xFileSub">${fileOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xFileAll">Include everything (document, Wiki, flashcards)</button></div>':''}${wikiPages?`<label><input type="checkbox" id="xWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with links back into the chats.</small></span></label>`:''}${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
+    <div class="xsub off" id="xFileSub">${fileOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xFileAll">Include everything (document, Wiki, flashcards)</button></div>':''}${wikiPages?`<label><input type="checkbox" id="xWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with links back into the chats.</small></span></label>`:''}${nFloat?`<label><input type="checkbox" id="xFloat" checked><span>Include floating widgets <small>${nFloat} pinned/custom widget${nFloat===1?'':'s'} saved with this conversation.</small></span></label>`:''}${hasDoc?`<label><input type="checkbox" id="xDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}. Without it, whoever opens the file attaches their own copy.</small></span></label>`:''}${hasDoc&&docSource?`<label id="xDocSrcRow"><input type="checkbox" id="xDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}${nCards?`<label><input type="checkbox" id="xCards"><span>Include ${nCards>1?`the ${nCards} flashcards`:'its flashcard'} <small>They arrive in the inbox, without your review history.</small></span></label>`:''}</div>
     <label class="xopt"><input type="radio" name="xfmt" value="link"><span><span><b>Shareable link</b> <i class="xext">#share=…</i></span><small>Paste in a message to share with one click. The conversation lives in the URL’s <code>#</code> fragment, which browsers never send to any server.</small></span></label>
     ${io.sharing.publish?'<label class="xopt"><input type="radio" name="xfmt" value="hosted"><span><b>Hosted link</b><small>Upload an encrypted snapshot. Anyone with the complete link can open it until it expires — and you can update it later without changing the URL.</small></span></label>':''}
     <div class="xsub off" id="xLinkSub">
       ${hostedSelectHtml}
       ${linkOptN>=2?'<div class="xall-row"><button type="button" class="xall" id="xLinkAll">Include everything</button></div>':''}
       ${wikiPages?`<label><input type="checkbox" id="xLWiki" checked><span>Include the Wiki <small>${wikiPages} page${wikiPages===1?'':'s'} (Markdown & interactive HTML), with working links into the chats.</small></span></label>`:''}
+      ${nFloat?`<label><input type="checkbox" id="xLFloat" checked><span>Include floating widgets <small>${nFloat} pinned/custom widget${nFloat===1?'':'s'} saved with this conversation.</small></span></label>`:''}
       ${hasDoc?`<label><input type="checkbox" id="xLDoc"><span>Include the document <small>${esc(trunc(docName||'the document',50))}${isPdf?' (PDFs are usually too large for a link)':''}. Without it, whoever opens the link attaches their own copy.</small></span></label>`:''}
       ${hasDoc&&docSource?`<label id="xLDocSrcRow"><input type="checkbox" id="xLDocSrc"${defaultDocSrc?' checked':''}><span>Include the original link <small>${srcNote}</small></span></label>`:''}
       ${hasImgs?`<label><input type="checkbox" id="xLImg"><span>Include images <small>Pasted screenshots and snips make links much longer.</small></span></label>`:''}
@@ -859,7 +861,7 @@ async function openExport(id,branch){
       else if(f==='anki'){await exportAnki(id,branch);setStatus('Exported')}
       else if(f==='hosted'){
         if(!sealed)throw new Error('Snapshot is not ready.');
-        const opts={doc:!!($('#xLDoc')||{}).checked,docSource:!!($('#xLDocSrc')||{}).checked,images:!!($('#xLImg')||{}).checked,cards:!!($('#xLCards')||{}).checked,wiki:$('#xLWiki')?$('#xLWiki').checked:true};
+        const opts={doc:!!($('#xLDoc')||{}).checked,docSource:!!($('#xLDocSrc')||{}).checked,images:!!($('#xLImg')||{}).checked,cards:!!($('#xLCards')||{}).checked,wiki:$('#xLWiki')?$('#xLWiki').checked:true,floatWidgets:$('#xLFloat')?$('#xLFloat').checked:true};
         const label=branch && m.title ? m.title+' · '+title : title;
         const meta={convId:id,...(branch?{branchId:branch}:{}),options:opts};
         const target=selectedHostedShare();
@@ -880,8 +882,8 @@ async function openExport(id,branch){
         if(!linkUrl||!linkOk)throw new Error('This conversation is too large for a shareable link. Export it as a .digress file instead.');
         const p=copyText(caption?caption+'\n'+linkUrl:linkUrl);await p;setStatus('Link copied');toast('Share link copied. Nothing was uploaded.');
       }else{
-        const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked,wiki=$('#xWiki')?$('#xWiki').checked:true;
-        await exportDigress(id,{doc,docSource,cards,wiki,branch});setStatus('Exported');
+        const doc=!!($('#xDoc')||{}).checked,docSource=!!($('#xDocSrc')||{}).checked,cards=!!($('#xCards')||{}).checked,wiki=$('#xWiki')?$('#xWiki').checked:true,floatWidgets=$('#xFloat')?$('#xFloat').checked:true;
+        await exportDigress(id,{doc,docSource,cards,wiki,floatWidgets,branch});setStatus('Exported');
       }
     }catch(e){setStatus('Export failed');console.warn(e);toast('Couldn’t export it: '+((e&&e.message)||'error'))}},{ok:'Export',kind:'primary',wide:true});
   const fileSub=$('#xFileSub'),linkSub=$('#xLinkSub'),sizeEl=$('#xLSize'),okBtn=$('#mOk'),hostedBox=$('#xHostedBox'),hostedSel=$('#xHostedMode');
@@ -895,6 +897,7 @@ async function openExport(id,branch){
     if($('#xLImg')&&typeof o.images==='boolean')$('#xLImg').checked=o.images;
     if($('#xLCards')&&typeof o.cards==='boolean')$('#xLCards').checked=o.cards;
     if($('#xLWiki')&&typeof o.wiki==='boolean')$('#xLWiki').checked=o.wiki;
+    if($('#xLFloat')&&typeof o.floatWidgets==='boolean')$('#xLFloat').checked=o.floatWidgets;
   };
   let appliedDirectOpts=false;
   const estimateLink=async(hosted)=>{
@@ -902,15 +905,15 @@ async function openExport(id,branch){
     if(sizeEl){sizeEl.className='xsize';sizeEl.textContent=hosted?'Preparing encrypted snapshot…':'Estimating link size…'}
     if(okBtn)okBtn.disabled=true;
     try{
-      const doc=!!($('#xLDoc')||{}).checked,docSource=!!($('#xLDocSrc')||{}).checked,images=!!($('#xLImg')||{}).checked,cards=!!($('#xLCards')||{}).checked,wiki=$('#xLWiki')?$('#xLWiki').checked:true;
+      const doc=!!($('#xLDoc')||{}).checked,docSource=!!($('#xLDocSrc')||{}).checked,images=!!($('#xLImg')||{}).checked,cards=!!($('#xLCards')||{}).checked,wiki=$('#xLWiki')?$('#xLWiki').checked:true,floatWidgets=$('#xLFloat')?$('#xLFloat').checked:true;
       const pub=!!($('#xLPub')||{}).checked;
-      const {file}=await digressFile(id,{doc,docSource,images,cards,wiki,wikiChats:false,branch,inlineText:true});
+      const {file}=await digressFile(id,{doc,docSource,images,cards,wiki,floatWidgets,wikiChats:false,branch,inlineText:true});
       if(hosted){
         const target=selectedHostedShare();
         const snapshot=await sealSnapshot(file,target?target.key:null);
         if(seq!==linkSeq||!sizeEl.isConnected)return;
         sealed=snapshot;okBtn.disabled=false;
-        const extras=[doc&&'full document',wiki&&wikiPages&&`Wiki (${wikiPages}p)`,images&&'images',cards&&'flashcards'].filter(Boolean);
+        const extras=[doc&&'full document',wiki&&wikiPages&&`Wiki (${wikiPages}p)`,floatWidgets&&nFloat&&`${nFloat} widget${nFloat===1?'':'s'}`,images&&'images',cards&&'flashcards'].filter(Boolean);
         sizeEl.textContent=formatBytes(snapshot.body.size)+' encrypted upload'+(target?' (same URL)':'')+(extras.length?' · includes '+extras.join(', '):'');
         return;
       }
@@ -948,8 +951,8 @@ async function openExport(id,branch){
     boxes.forEach(b=>b.addEventListener('change',syncBtn));
     syncBtn();
   };
-  wireSelectAll($('#xFileAll'),fileSub,['xWiki','xDoc','xDocSrc','xCards']);
-  wireSelectAll($('#xLinkAll'),linkSub,['xLWiki','xLDoc','xLDocSrc','xLImg','xLCards'],syncFmt);
+  wireSelectAll($('#xFileAll'),fileSub,['xWiki','xFloat','xDoc','xDocSrc','xCards']);
+  wireSelectAll($('#xLinkAll'),linkSub,['xLWiki','xLFloat','xLDoc','xLDocSrc','xLImg','xLCards'],syncFmt);
   document.querySelectorAll('#mBody [name=xfmt]').forEach(r=>r.addEventListener('change',syncFmt));
   linkSub.querySelectorAll('input[type=checkbox]:not(#xCopyTitle)').forEach(cb=>cb.addEventListener('change',syncFmt));
   if(hostedSel)hostedSel.addEventListener('change',()=>{const t=selectedHostedShare();if(t)applyShareOpts(t);syncFmt()});
@@ -1188,6 +1191,23 @@ async function prepareImportedConv(src,files,o={}){
         }
         const edits=Array.isArray(c.wiki.edits)?c.wiki.edits.filter(ed=>ed&&typeof ed==='object'&&typeof ed.pageId==='string'&&typeof ed.after==='string').slice(0,25).map(ed=>({id:String(ed.id||'we_'+rid()),ts:+ed.ts||Date.now(),pageId:ed.pageId,pageTitle:typeof ed.pageTitle==='string'?ed.pageTitle:ed.pageId,pageKind:ed.pageKind==='html'?'html':'md',quote:typeof ed.quote==='string'?ed.quote:'',label:typeof ed.label==='string'?ed.label:'Updated page',before:typeof ed.before==='string'?ed.before:'',after:ed.after,chatId:typeof ed.chatId==='string'?ed.chatId:''})):[];
         c.wiki={pages:cleanPages,order:ord,done,updated:+c.wiki.updated||Date.now(),...(typeof c.wiki.title==='string'&&c.wiki.title?{title:c.wiki.title}:{}),...(Object.keys(chats).length?{chats,activeChat:chats[c.wiki.activeChat]?c.wiki.activeChat:''}:{}),...(edits.length?{edits}:{})};
+      }
+    }
+  }
+  if(c.floatWidgets){
+    if(typeof c.floatWidgets!=='object'||!c.floatWidgets.items||typeof c.floatWidgets.items!=='object'){delete c.floatWidgets}
+    else{
+      const cleanItems={};
+      for(const [wid,w] of Object.entries(c.floatWidgets.items)){
+        if(!w||typeof w!=='object'||typeof w.src!=='string'||!w.src.trim())continue;
+        cleanItems[wid]={id:String(w.id||wid),title:typeof w.title==='string'&&w.title.trim()?w.title.trim().slice(0,40):'Widget',src:w.src};
+      }
+      const ids=Object.keys(cleanItems);
+      if(!ids.length){delete c.floatWidgets}
+      else{
+        const ord=(Array.isArray(c.floatWidgets.order)?c.floatWidgets.order:ids).filter(wid=>!!cleanItems[wid]);
+        for(const wid of ids)if(!ord.includes(wid))ord.push(wid);
+        c.floatWidgets={items:cleanItems,order:ord};
       }
     }
   }

@@ -137,7 +137,7 @@ async def main():
                 if u.endswith(k): return await r.fulfill(path=v, content_type='application/javascript', headers=CORS)
             if 'fonts.g' in u: return await r.fulfill(body='', content_type='text/css')
             await r.continue_()
-        await pg.route('**/*', route); await pg.add_init_script(FAKE)
+        await pg.route('**/*', route); await pg.add_init_script('window.fakeTools=true;' + FAKE)
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('mean vs median?'); await answered(pg, ta.press('Enter'))
@@ -395,11 +395,13 @@ async def main():
         await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-mode\"]')?.textContent==='mode A'")
         check('Reset in the floating drawer runs init() cleanly', await fbox.locator('[id$="-at"]').inner_text() == 'at 0')
 
-        # Scope defaults to this conversation; globe button upgrades/downgrades across conversations
+        # Scope defaults to this conversation (stored on conv.floatWidgets); globe moves between conv and localStorage
         scope = fw.locator('[data-fwa=scope]')
         scope_title_local = await scope.get_attribute('title') or ''
-        check('pinned widget defaults to this conversation only, with explanatory hover tooltip',
-              await scope.get_attribute('aria-pressed') == 'false' and 'this conversation' in scope_title_local.lower() and 'all conversations' in scope_title_local.lower(),
+        check('pinned widget defaults to this conversation (saved on conv.floatWidgets), with explanatory hover tooltip',
+              await scope.get_attribute('aria-pressed') == 'false' and 'this conversation' in scope_title_local.lower() and 'all conversations' in scope_title_local.lower()
+              and await pg.evaluate("Object.keys(__digress.conv.floatWidgets?.items||{}).length===1")
+              and await pg.evaluate("JSON.parse(localStorage.getItem('digress:floatWidgets')||'{}').items.length===1"),
               scope_title_local)
         pinned_tab_text = await fw.locator('.fw-tab.on').inner_text()
         # Pin a non-step widget too: it stays bar-free in the floating drawer
@@ -418,12 +420,52 @@ async def main():
         await pg.locator(f'#clist [data-conv="{conv1_id}"]').click()
         await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-at\"]')")
         check('switching back restores the conversation-scoped widget', await fw.locator('.fw-tab.on').inner_text() == pinned_tab_text)
-        # Click globe to upgrade to all conversations
+        # Workshop AI gets read-only conversation tools (list_branches, read_branch, search_conversation) and saves only {id,title,src}
+        await pg.evaluate(r"""()=>{
+          window.__origFakeLLM = window.fakeLLM;
+          window.__fwToolSeen = null;
+          window.fakeLLM = {
+            use: async (n) => n !== 'sample' ? null : async (input, opts) => {
+              if (opts && Array.isArray(opts.tools) && opts.tools.includes('list_branches')) {
+                const br = await opts.callTool('list_branches', {});
+                const rd = await opts.callTool('read_branch', { thread: 'main' });
+                window.__fwToolSeen = { names: opts.tools, hasMain: JSON.stringify(br).includes('main'), hasMean: JSON.stringify(rd).includes('mean') };
+                const src = 'function init(){return{ok:1}} function view(){return "<div id=\\"wdefs\\">defs ok</div>"}';
+                const out = JSON.stringify({ title: 'Defs', explanation: 'Built from chat.', source: src });
+                opts.onText && opts.onText({ text: out });
+                return { text: out, truncated: false };
+              }
+              const fn = await window.__origFakeLLM.use(n);
+              return fn(input, opts);
+            }
+          };
+        }""")
+        await fw.locator('[data-fwa=add]').click()
+        await fw.locator('[data-fwa=ainew]').click()
+        await pg.locator('.dg-side .diagram-editor').wait_for()
+        check('workshop shows Chat access on capability', 'Chat access on' in await pg.locator('.dg-side .de-caps').inner_text())
+        await pg.locator('.dg-side .diagram-editor form textarea').fill('Make a definitions cheat sheet')
+        await pg.locator('.dg-side .diagram-editor form button[type=submit]').click()
+        await soon(pg, "()=>!!document.querySelector('.dg-side .de-preview [id$=\"-wdefs\"]')", timeout=10000)
+        tool_seen = await pg.evaluate('window.__fwToolSeen')
+        check('floating-widget workshop passes and executes conversation read tools',
+              bool(tool_seen and tool_seen.get('hasMain') and tool_seen.get('hasMean') and 'search_conversation' in tool_seen.get('names', [])),
+              tool_seen)
+        await pg.locator('.dg-side [data-do=use]').click()
+        await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-wdefs\"]')")
+        saved_fw = await pg.evaluate("Object.values(__digress.conv.floatWidgets?.items||{}).find(x=>x.title==='Defs')")
+        check('accepted workshop widget saves only {id,title,src} on conv.floatWidgets with no tool/chat leakage',
+              saved_fw is not None and set(saved_fw.keys()) == {'id', 'title', 'src'}, saved_fw)
+        await pg.evaluate("window.fakeLLM = window.__origFakeLLM; delete window.__origFakeLLM;")
+        # Switch back to stepped tab and click globe to move from conv.floatWidgets to localStorage (all conversations)
+        await fw.locator('.fw-tab', has_text=pinned_tab_text).click()
+        await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-at\"]')")
         await scope.click()
         await soon(pg, "()=>document.querySelector('#fwDrawer [data-fwa=scope]')?.getAttribute('aria-pressed')==='true'")
         scope_title_global = await scope.get_attribute('title') or ''
-        check('clicking the globe upgrades the widget to all conversations with updated tooltip',
-              'all conversations' in scope_title_global.lower() and 'this conversation' in scope_title_global.lower(),
+        check('clicking the globe moves the widget from conv.floatWidgets to browser-local all conversations',
+              'all conversations' in scope_title_global.lower() and 'this conversation' in scope_title_global.lower()
+              and await pg.evaluate("JSON.parse(localStorage.getItem('digress:floatWidgets')||'{}').items.length===2"),
               scope_title_global)
         await new_conv(pg)
         await soon(pg, "()=>document.querySelectorAll('#fwTabs .fw-tab[data-fwtab]').length>=2")

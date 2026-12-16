@@ -21,7 +21,10 @@ async def main():
         sender = await browser.new_page()
         await sender.add_init_script(SEED + FAKE + """
           const c=JSON.parse(localStorage.getItem('fakesrv:convs/cx1'));
-          c.doc.kind='pdf';c.doc.name='notes.pdf';localStorage.setItem('fakesrv:convs/cx1',JSON.stringify(c));
+          c.doc.kind='pdf';c.doc.name='notes.pdf';
+          c.floatWidgets={items:{fw1:{id:'fw1',title:'Cheat sheet',src:'function view(){return "<div id=\\"cs\\">Backprop note</div>"}'}},order:['fw1']};
+          localStorage.setItem('fakesrv:convs/cx1',JSON.stringify(c));
+          localStorage.setItem('digress:floatWidgets',JSON.stringify({items:[{id:'fwg',title:'Secret Global',src:'function view(){return "private"}',convId:null}],activeId:'fwg',open:false,hidden:true,hiddenByUser:false,pos:null,width:310,height:null}));
           localStorage.setItem('fakesrv:file/docf',JSON.stringify({type:'application/pdf',data:'%s'}));
           window.fakeSharing={viewerUrl:'%s',publish:true};
           window.copiedText=null;
@@ -45,7 +48,13 @@ async def main():
         await sender.locator('[value=hosted][name=xfmt]').check()
         await sender.locator('#xCopyTitle').check()
         await sender.locator('#xLDoc').check()
-        await soon(sender, "document.querySelector('#xLSize').textContent.includes('full document') && !document.querySelector('#mOk').disabled")
+        assert await sender.locator('#xLFloat').is_checked()
+        await soon(sender, "document.querySelector('#xLSize').textContent.includes('1 widget') && document.querySelector('#xLSize').textContent.includes('full document') && !document.querySelector('#mOk').disabled")
+        # Unchecking Include floating widgets omits them from the snapshot summary
+        await sender.locator('#xLFloat').uncheck()
+        await soon(sender, "!document.querySelector('#xLSize').textContent.includes('1 widget') && !document.querySelector('#mOk').disabled")
+        await sender.locator('#xLFloat').check()
+        await soon(sender, "document.querySelector('#xLSize').textContent.includes('1 widget') && !document.querySelector('#mOk').disabled")
         assert not await sender.evaluate('!!window.published')
         await sender.locator('#mOk').click()
         caption, url = (await sender.locator('#hostedUrl').input_value()).splitlines()
@@ -99,6 +108,11 @@ async def main():
         assert 'with document' in await recipient.locator('#mBody').inner_text()
         await recipient.locator('#mOk').click()
         await soon(recipient, "__digress.conv?.title==='Backprop, explained' && !!__digress.conv.doc.assetId")
+        # Recipient receives conversation-scoped floating widget (never sender's global widget) and tucked pill appears
+        assert await recipient.evaluate("Object.values(__digress.conv.floatWidgets?.items||{}).map(x=>x.title)") == ['Cheat sheet']
+        assert 'Secret Global' not in await recipient.evaluate("JSON.stringify(__digress.conv) + (localStorage.getItem('digress:floatWidgets')||'')")
+        await soon(recipient, "!document.querySelector('#fwRoot')?.hidden && !document.querySelector('#fwPill')?.hidden && !!document.querySelector('#fwDrawer')?.hidden")
+        assert await recipient.locator('#fwPill .fw-pill-label').inner_text() == 'Cheat sheet'
         await recipient.unroute(path)
         await recipient.route(path, lambda r: r.fulfill(status=404))
         await recipient.reload(); await booted(recipient)

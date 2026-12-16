@@ -631,7 +631,7 @@ function refreshAfterSync(){
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)){el.remove();paneEls.delete(tid)}
   keepPaneTops(()=>{layout();for(const id of ui.open)if(id!=='doc'&&id!=='wiki'&&T(id))renderPane(id)});
   if(ui.open.includes('wiki'))renderWikiPane();else syncWikiTopBtn();
-  renderTitle();renderMap();renderConvList();syncCardsUI();syncViewsUI();if(ui.view==='canvas')renderCanvas();
+  renderTitle();renderMap();renderConvList();syncCardsUI();syncViewsUI();syncFloatConv();if(ui.view==='canvas')renderCanvas();
   placeMark();applyConvLlm();resumeRuns();
 }
 // this page's version, as its own conversation (when it couldn't be combined with another device's)
