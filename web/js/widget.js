@@ -30,7 +30,7 @@ const DAGRE = 'https://cdn.jsdelivr.net/npm/@dagrejs/dagre@3.1.4/dist/dagre.min.
 const usesLayout = (src) => /\blayout\s*\(/.test(src);
 
 const LIMIT = { open: 4000, event: 1500, tick: 1000 };   // the page's watchdog: no answer in time ends the worker
-const MAX_OUT = 300000, MAX_NODES = 6000, MAX_STATE = 200000, MAX_SAVED = 100;
+const MAX_OUT = 300000, MAX_NODES = 6000, MAX_STATE = 200000, MAX_SAVED = 100, MAX_HIST = 200, MAX_HIST_BYTES = 2 * 1024 * 1024;
 
 
 // The worker: QuickJS and a runtime per widget. Everything the model wrote runs inside ctx.evalCode, never here. A
@@ -169,7 +169,20 @@ export function createWidgets(host = {}) {
   // the last state (JSON) of each widget, by where it is (conversation, message, which widget in it, and its source),
   // so a reply drawn again keeps its widgets where they were; never shared between two widgets
   const SAVED = new Map();
+  const SAVED_START = new Map();
   const save = (k, v) => { SAVED.delete(k); SAVED.set(k, v); if (SAVED.size > MAX_SAVED) SAVED.delete(SAVED.keys().next().value); };
+  const saveStart = (k, v) => { SAVED_START.delete(k); SAVED_START.set(k, v); if (SAVED_START.size > MAX_SAVED) SAVED_START.delete(SAVED_START.keys().next().value); };
+  const clearSaved = (k) => { SAVED.delete(k); SAVED_START.delete(k); };
+  function pushHist(w, s) {
+    if (typeof s !== 'string' || s.length > MAX_STATE) return;
+    if (!w.hist.length && w.startState == null) { w.startState = s; saveStart(w.key, s); }
+    w.hist.push(s);
+    w.histBytes += s.length;
+    while (w.hist.length > MAX_HIST || (w.hist.length > 1 && w.histBytes > MAX_HIST_BYTES)) {
+      w.histBytes -= w.hist.shift().length;
+    }
+  }
+  function clearHist(w) { w.hist.length = 0; w.histBytes = 0; w.startState = null; SAVED_START.delete(w.key); }
   function keyOfBox(box) {
     const m = box.closest('[data-mid]'), all = m ? [...m.querySelectorAll('.wg-box')] : [box];
     return [(state.conv && state.conv.id) || '', m ? m.dataset.mid : '', all.indexOf(box), srcOf.get(box) || ''].join('\u0001');
@@ -255,6 +268,11 @@ export function createWidgets(host = {}) {
   };
   const usesEnv = (src) => /\benv\b/.test(src);
 
+  const isEndOut = (out) => {
+    if (typeof out !== 'string' || !out) return false;
+    try { return !!JSON.parse(out).end; } catch (_) { return false; }
+  };
+
   async function step(w, op, arg) {
     for (let tries = 0; ; tries++) {
       try {
@@ -269,8 +287,44 @@ export function createWidgets(host = {}) {
           if (op === 'open') return;
         }
         if (op === 'open') return;
+        if (op === 'stepb') {
+          if (!w.hist.length) { syncPlay(w); return; }
+          const target = w.hist[w.hist.length - 1];
+          const out = await req(wk, w, { op: 'restore', id: w.id, arg: target, env: '' });
+          if (w.dead) return;
+          w.histBytes -= w.hist.pop().length;
+          if (!w.hist.length) { w.startState = null; SAVED_START.delete(w.key); }
+          apply(w, out);
+          return;
+        }
+        if (op === 'stepf' || op === 'playstart') {
+          if (w.ended) {
+            const target = w.startState;
+            const out = await req(wk, w, { op: target != null ? 'restore' : 'init', id: w.id, arg: target ?? '', env: '' });
+            if (w.dead) return;
+            clearHist(w);
+            apply(w, out);
+            return;
+          }
+          const prev = w.state;
+          const out = await req(wk, w, { op: 'next', id: w.id, arg: '', env: '' });
+          if (w.dead) return;
+          if (isEndOut(out)) {
+            const target = w.startState;
+            const restartOut = await req(wk, w, { op: target != null ? 'restore' : 'init', id: w.id, arg: target ?? '', env: '' });
+            if (w.dead) return;
+            clearHist(w);
+            apply(w, restartOut);
+            return;
+          }
+          apply(w, out, prev);
+          return;
+        }
+        const prev = op === 'next' ? w.state : null;
         const env = op === 'env' ? readEnvJson() : '';
-        apply(w, await req(wk, w, { op, id: w.id, arg, env }));
+        const out = await req(wk, w, { op, id: w.id, arg, env });
+        if (w.dead) return;
+        apply(w, out, op === 'next' ? prev : null);
         return;
       } catch (e) {
         if (e && e.restart && tries < 2) continue;
@@ -303,11 +357,12 @@ export function createWidgets(host = {}) {
     }).catch((e) => fail(w, e));
   }
 
-  function apply(w, out) {
+  function apply(w, out, pushPrev = null) {
     if (w.dead || !out) return;
     if (typeof out !== 'string' || out.length > MAX_OUT + MAX_STATE + 4096) throw new Error('What it returned is too big.');
     const r = JSON.parse(out);
     if (r.end) { w.ended = true; w.playing = false; syncPlay(w); return; }
+    if (pushPrev != null) pushHist(w, pushPrev);
     w.ended = false;
     w.canStep = !!r.p;
     // a state too big (or impossible) to keep: it starts over if it's redrawn, rather than going back to an older one
@@ -322,14 +377,17 @@ export function createWidgets(host = {}) {
   const SPEEDS = [[1, '1×'], [2, '2×'], [4, '4×'], [0.5, '½×']], STEP_MS = 900;
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function syncPlay(w) {
+    w.box.classList.toggle('wg-step', !!w.canStep);
     const g = w.box.querySelector('.wg-play');
     if (!g) return;
     g.hidden = !(w.canStep || w.wantsTick);
-    g.querySelector('[data-wga=next]').hidden = g.querySelector('[data-wga=speed]').hidden = !w.canStep;
+    const prevBtn = g.querySelector('[data-wga=prev]'), nextBtn = g.querySelector('[data-wga=next]');
+    prevBtn.hidden = nextBtn.hidden = g.querySelector('[data-wga=speed]').hidden = !w.canStep;
+    prevBtn.disabled = !w.hist.length;
+    nextBtn.title = w.ended ? 'Back to the start' : 'Step forward';
     const b = g.querySelector('[data-wga=play]'), on = w.canStep ? w.playing : w.wantsTick && !w.paused;
-    const again = w.canStep && w.ended && !on;
-    b.innerHTML = ic(on ? 'pause' : again ? 'retry' : 'play') + `<span>${on ? 'Pause' : again ? 'Play again' : 'Play'}</span>`;
-    b.title = on ? 'Pause' : again ? 'Start over and play it through' : w.canStep ? 'Play it through, one step at a time' : 'Play the animation';
+    b.innerHTML = ic(on ? 'pause' : 'play') + `<span>${on ? 'Pause' : 'Play'}</span>`;
+    b.title = on ? 'Pause' : w.canStep && w.ended ? 'Play again from the start' : w.canStep ? 'Play it through, one step at a time' : 'Play the animation';
     b.classList.toggle('on', on);
     g.querySelector('[data-wga=speed]').textContent = SPEEDS[w.speedI][1];
   }
@@ -349,8 +407,7 @@ export function createWidgets(host = {}) {
     w.playing = true;
     syncPlay(w);
     loop();
-    if (w.ended) { send(w, 'init'); w.chain.then(() => schedule(w)); return; }   // show the start for a beat
-    send(w, 'next');
+    send(w, 'playstart');
     w.chain.then(() => schedule(w));
   }
 
@@ -493,7 +550,7 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- the boxes ---------- */
-  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="next" title="One step">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="reset" title="Start this diagram over">${ic('retry')}</button><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-floatbtn" data-wga="float" title="Pin to floating drawer">${ic('pin')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="prev" title="Step back" aria-label="Step back" disabled>${ic('stepb')}</button><button type="button" class="ib" data-wga="next" title="Step forward" aria-label="Step forward">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" class="wg-reset" data-wga="reset" title="Reset diagram to initial state">Reset</button><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-floatbtn" data-wga="float" title="Pin to floating drawer">${ic('pin')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
 
   const editDiagram = createDiagramEditor({ ...host, mountPreview, sweep, readState: box => live.get(+box.dataset.wg)?.state });
 
@@ -519,7 +576,7 @@ export function createWidgets(host = {}) {
     sweep();
     const w = startBox(box, key);
     w.wantsEnv = true;
-    return { box, ready: w.chain, reset: () => { SAVED.delete(key); close(w); box.classList.remove('wg-bad'); box.querySelector('.wg-why').hidden = true; const nw = startBox(box, key, true); nw.wantsEnv = true; } };
+    return { box, ready: w.chain, reset: () => { clearSaved(key); close(w); box.classList.remove('wg-bad'); box.querySelector('.wg-why').hidden = true; const nw = startBox(box, key, true); nw.wantsEnv = true; } };
   }
   // Preview state belongs to one working session. Seed the first preview from the live controls.
   function mountPreview(container, src, session, initialState, candidate = false, wantsEnv = false) {
@@ -573,7 +630,7 @@ export function createWidgets(host = {}) {
     }
     const src = srcOf.get(box) || '';
     const id = nextId++;
-    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, startState: SAVED_START.get(key) ?? null, hist: [], histBytes: 0, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src) || box.classList.contains('wg-float'), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
     box.querySelector('[data-wga=adjust]').hidden = !box.dataset.sourceMid;
     box.querySelector('.wg-ask').hidden = !box.dataset.sourceMid;
     box.dataset.wg = id;
@@ -693,14 +750,15 @@ export function createWidgets(host = {}) {
     if (a.dataset.wga === 'zedit') { app.editZoom(a, +box.dataset.z || 1, (z) => setZoom(box, z), 25, 400); return; }
     if (/^z(in|out)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
     if (w && a.dataset.wga === 'play') { play(w); return; }
-    if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); send(w, 'next'); return; }
+    if (w && a.dataset.wga === 'prev') { w.playing = false; clearTimeout(w.timer); syncPlay(w); send(w, 'stepb'); return; }
+    if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); syncPlay(w); send(w, 'stepf'); return; }
     if (w && a.dataset.wga === 'speed') { w.speedI = (w.speedI + 1) % SPEEDS.length; syncPlay(w); if (w.playing) schedule(w); return; }
     if (a.dataset.wga === 'float') { if (host.pinFloat) host.pinFloat(srcOf.get(box)); return; }
     if (a.dataset.wga === 'side') { box.closest('.dg-side') ? host.closeSide() : toSide(box); return; }
     if (a.dataset.wga === 'full') { box.classList.contains('wg-full') ? unfull() : full(box); return; }
     if (a.dataset.wga === 'reset') {
       const key = w ? w.key : keyOfBox(box);
-      SAVED.delete(key);
+      clearSaved(key);
       if (w) close(w);
       box.classList.remove('wg-bad');
       box.querySelector('.wg-why').hidden = true;
@@ -747,7 +805,7 @@ export function createWidgets(host = {}) {
         const me = live.get(+box.dataset.wg), st = me && SAVED.get(me.key);
         box.remove();
         sweep();
-        for (const o of live.values()) if (me && o.key === me.key && st != null) { o.state = st; o.open = false; send(o, 'open'); }
+        for (const o of live.values()) if (me && o.key === me.key && st != null) { o.state = st; o.startState = me.startState; o.hist = [...me.hist]; o.histBytes = me.histBytes; o.open = false; send(o, 'open'); }
       },
     });
     box.classList.add('wg-beside');
