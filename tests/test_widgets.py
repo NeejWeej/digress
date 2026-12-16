@@ -365,6 +365,74 @@ async def main():
         check('nothing reached the attacker site, or this server from a widget’s markup', not evil, evil)
         await pg.screenshot(path=OUT + '/widgets.png')
 
+        # ---- floating drawer: compact bottom step controls for step() widgets, chrome-free for non-step,
+        # and per-conversation scope with globe upgrade/downgrade
+        st = boxes.nth(3)
+        await st.locator('[data-wga=float]').click()
+        fw = pg.locator('#fwDrawer')
+        await soon(pg, "()=>!document.querySelector('#fwDrawer')?.hidden&&!!document.querySelector('#fwStage .wg-box.wg-float.wg-step')")
+        fbox = fw.locator('#fwStage .wg-box.wg-float')
+        check('pinning a step() widget shows compact step controls and Reset in the floating drawer, hiding reply controls',
+              await fbox.locator('.wg-bar').is_visible() and await fbox.locator('[data-wga=play]').is_visible()
+              and await fbox.locator('[data-wga=prev]').is_visible() and await fbox.locator('[data-wga=prev]').is_disabled()
+              and await fbox.locator('[data-wga=next]').is_visible() and await fbox.locator('[data-wga=reset]').is_visible()
+              and not await fbox.locator('[data-wga=code]').is_visible() and not await fbox.locator('[data-wga=side]').is_visible())
+        await fbox.locator('[id$="-mode"]').click()
+        await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-mode\"]')?.textContent==='mode B'")
+        await fbox.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-at\"]')?.textContent==='at 1'")
+        check('stepping forward in the floating drawer advances and enables Step back', not await fbox.locator('[data-wga=prev]').is_disabled())
+        await fbox.locator('[data-wga=prev]').click()
+        await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-at\"]')?.textContent==='at 0'")
+        for n in (1, 2, 3):
+            await fbox.locator('[data-wga=next]').click()
+            await soon(pg, f"()=>document.querySelector('#fwStage [id$=\"-at\"]')?.textContent==='at {n}'")
+        await fbox.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-at\"]')?.textContent==='at 0'")
+        check('wrapping forward in the floating drawer keeps step-0 settings',
+              await fbox.locator('[id$="-mode"]').inner_text() == 'mode B' and await fbox.locator('[data-wga=prev]').is_disabled())
+        await fbox.locator('[data-wga=reset]').click()
+        await soon(pg, "()=>document.querySelector('#fwStage [id$=\"-mode\"]')?.textContent==='mode A'")
+        check('Reset in the floating drawer runs init() cleanly', await fbox.locator('[id$="-at"]').inner_text() == 'at 0')
+
+        # Scope defaults to this conversation; globe button upgrades/downgrades across conversations
+        scope = fw.locator('[data-fwa=scope]')
+        scope_title_local = await scope.get_attribute('title') or ''
+        check('pinned widget defaults to this conversation only, with explanatory hover tooltip',
+              await scope.get_attribute('aria-pressed') == 'false' and 'this conversation' in scope_title_local.lower() and 'all conversations' in scope_title_local.lower(),
+              scope_title_local)
+        pinned_tab_text = await fw.locator('.fw-tab.on').inner_text()
+        # Pin a non-step widget too: it stays bar-free in the floating drawer
+        await good.locator('[data-wga=float]').click()
+        await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-mean\"]')")
+        check('non-step widget pinned to floating drawer keeps .wg-bar hidden', not await fw.locator('#fwStage .wg-bar').is_visible())
+        # Switch back to the stepped tab before testing conversation switch
+        await fw.locator('.fw-tab', has_text=pinned_tab_text).click()
+        await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-at\"]')")
+        conv1_id = await pg.evaluate('__digress.conv.id')
+        await new_conv(pg)
+        await soon(pg, "()=>!document.querySelector('#fwStage [id$=\"-at\"]')")
+        tabs_in_new = await fw.locator('.fw-tab[data-fwtab]').all_inner_texts()
+        check('switching to another conversation hides conversation-scoped floating widgets', pinned_tab_text not in tabs_in_new, tabs_in_new)
+        # Switch back to conversation 1: local widget reappears as active
+        await pg.locator(f'#clist [data-conv="{conv1_id}"]').click()
+        await soon(pg, "()=>!!document.querySelector('#fwStage [id$=\"-at\"]')")
+        check('switching back restores the conversation-scoped widget', await fw.locator('.fw-tab.on').inner_text() == pinned_tab_text)
+        # Click globe to upgrade to all conversations
+        await scope.click()
+        await soon(pg, "()=>document.querySelector('#fwDrawer [data-fwa=scope]')?.getAttribute('aria-pressed')==='true'")
+        scope_title_global = await scope.get_attribute('title') or ''
+        check('clicking the globe upgrades the widget to all conversations with updated tooltip',
+              'all conversations' in scope_title_global.lower() and 'this conversation' in scope_title_global.lower(),
+              scope_title_global)
+        await new_conv(pg)
+        await soon(pg, "()=>document.querySelectorAll('#fwTabs .fw-tab[data-fwtab]').length>=2")
+        tabs_after_upgrade = await fw.locator('.fw-tab[data-fwtab]').all_inner_texts()
+        check('upgraded widget now appears in other conversations too', pinned_tab_text in tabs_after_upgrade, tabs_after_upgrade)
+        # Cleanly hide floating drawer before later tests
+        await fw.locator('[data-fwa=hide]').click()
+        await soon(pg, "()=>!!document.querySelector('#fwRoot')?.hidden")
+
         # ---- the watchdog: a widget is timed from when the worker gets to it, not from when it was queued, so slow
         # starts in a row don't get a healthy one blamed; one that hangs is stopped, and the others go on from their state
         await new_conv(pg)

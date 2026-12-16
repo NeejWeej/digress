@@ -377,6 +377,7 @@ export function createWidgets(host = {}) {
   const SPEEDS = [[1, '1×'], [2, '2×'], [4, '4×'], [0.5, '½×']], STEP_MS = 900;
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function syncPlay(w) {
+    w.box.classList.toggle('wg-step', !!w.canStep);
     const g = w.box.querySelector('.wg-play');
     if (!g) return;
     g.hidden = !(w.canStep || w.wantsTick);
@@ -629,7 +630,7 @@ export function createWidgets(host = {}) {
     }
     const src = srcOf.get(box) || '';
     const id = nextId++;
-    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, startState: SAVED_START.get(key) ?? null, hist: [], histBytes: 0, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, startState: SAVED_START.get(key) ?? null, hist: [], histBytes: 0, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src) || box.classList.contains('wg-float'), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
     box.querySelector('[data-wga=adjust]').hidden = !box.dataset.sourceMid;
     box.querySelector('.wg-ask').hidden = !box.dataset.sourceMid;
     box.dataset.wg = id;

@@ -193,7 +193,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, widgetsIdle,
+  renderRich, renderMathText, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -806,7 +806,7 @@ function setConv(c,o={}){
   msgCache.clear();cvMsgCache.clear();clearImgMemo();CANVAS_MOD.cvNodes.clear();$('#cv').querySelectorAll('.cnode').forEach(n=>n.remove());resetThreadIdx();   /* the old conversation's cards: renderCanvas would carry their scroll and unsent text over by thread id */
   for(const el of paneEls.values())el.remove();paneEls.clear();for(const g of gutEls.values())g.remove();gutEls.clear();
   CANVAS_MOD.camFitted=false;
-  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();syncWikiTopBtn();syncConvMenus();
+  layout();renderTitle();renderMap();renderConvList();hidePop();syncCardsUI();syncWikiTopBtn();syncConvMenus();syncFloatConv();
   $('#stage').classList.toggle('canvas',ui.view==='canvas');if(ui.view==='canvas')renderCanvas();
   syncViewSeg();
   if(!o.keepPending)syncReset(conv);

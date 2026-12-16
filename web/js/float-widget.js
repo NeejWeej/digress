@@ -208,20 +208,26 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   let adding = false;
   let mountedId = null;
   let mountedSrc = null;
+  let lastConvId = null;
   const drafts = new Map();
   let nextSession = 1;
+
+  const curConvId = () => (state.conv && state.conv.id) || null;
 
   function loadData() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
       if (raw && Array.isArray(raw.items)) {
         const pomo = TEMPLATES.find((t) => t.id === 'timer');
-        const items = raw.items.filter((x) => x && typeof x.src === 'string').map((x) => (
-          pomo && x.src.startsWith('// Simple focus timer. Press Play below') ? { ...x, title: pomo.title, src: pomo.src } : x
-        ));
+        const items = raw.items.filter((x) => x && typeof x.src === 'string').map((x) => {
+          const base = pomo && x.src.startsWith('// Simple focus timer. Press Play below') ? { ...x, title: pomo.title, src: pomo.src } : { ...x };
+          base.convId = typeof base.convId === 'string' && base.convId ? base.convId : null;
+          return base;
+        });
         return {
           items,
           activeId: raw.activeId || (items[0] && items[0].id) || null,
+          activeByConv: raw.activeByConv && typeof raw.activeByConv === 'object' ? { ...raw.activeByConv } : {},
           open: !!raw.open,
           hidden: !!raw.hidden,
           pos: raw.pos && typeof raw.pos.x === 'number' && typeof raw.pos.y === 'number' ? raw.pos : null,
@@ -232,8 +238,9 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     } catch (_) {}
     const first = TEMPLATES[0];
     return {
-      items: [{ id: 'fw-' + rid(), title: first.title, src: first.src }],
+      items: [{ id: 'fw-' + rid(), title: first.title, src: first.src, convId: null }],
       activeId: null,
+      activeByConv: {},
       open: false,
       hidden: true,
       pos: null,
@@ -262,6 +269,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       <div class="fw-head" id="fwHead">
         <div class="fw-tabs" id="fwTabs"></div>
         <div class="fw-acts">
+          <button type="button" class="ib" data-fwa="scope" title="Only in this conversation — click to show in all conversations" aria-label="Toggle widget scope" hidden>${ic('globe')}</button>
           <button type="button" class="ib" data-fwa="edit" title="Edit or ask AI in side panel">${ic('tune')}</button>
           <button type="button" class="ib" data-fwa="tuck" title="Tuck into corner pill">${ic('collapse')}</button>
           <button type="button" class="ib" data-fwa="hide" title="Hide floating widgets (bring back in View menu)">${ic('x')}</button>
@@ -284,10 +292,45 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   const tabsEl = root.querySelector('#fwTabs');
   const addEl = root.querySelector('#fwAdd');
   const stageEl = root.querySelector('#fwStage');
+  const scopeBtn = root.querySelector('[data-fwa=scope]');
   const editBtn = root.querySelector('[data-fwa=edit]');
   const resizeEl = root.querySelector('#fwResize');
 
-  const activeItem = () => data.items.find((x) => x.id === data.activeId) || data.items[0] || null;
+  function visibleItems() {
+    const cid = curConvId();
+    const local = cid ? data.items.filter((x) => x.convId === cid) : [];
+    const global = data.items.filter((x) => !x.convId);
+    return [...local, ...global];
+  }
+  function activeItem() {
+    const vis = visibleItems();
+    if (!vis.length) return null;
+    const cid = curConvId();
+    const pref = (cid && data.activeByConv && data.activeByConv[cid]) || data.activeId;
+    return vis.find((x) => x.id === pref) || vis[0];
+  }
+  function setActive(id) {
+    data.activeId = id || null;
+    const cid = curConvId();
+    if (cid) {
+      data.activeByConv = data.activeByConv || {};
+      if (id) data.activeByConv[cid] = id;
+      else delete data.activeByConv[cid];
+    }
+  }
+  function setItemScope(id, nextConvId) {
+    const it = data.items.find((x) => x.id === id);
+    if (!it) return;
+    const target = nextConvId || null;
+    if (it.convId === target) return;
+    it.convId = target;
+    setActive(it.id);
+    saveData();
+    render();
+    if (app.toast) {
+      app.toast(target ? `“${it.title || 'Widget'}” kept in this conversation only` : `“${it.title || 'Widget'}” now shows in all conversations`);
+    }
+  }
 
   function applyPos() {
     const w = Math.max(220, Math.min(window.innerWidth - 24, data.width || 310));
@@ -330,17 +373,45 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
 
   function render() {
     root.hidden = !!data.hidden;
+    const cid = curConvId();
+    lastConvId = cid;
+    const vis = visibleItems();
     const cur = activeItem();
-    if (cur && data.activeId !== cur.id) data.activeId = cur.id;
+    if (cur && data.activeId !== cur.id) setActive(cur.id);
     pillLabel.textContent = cur ? cur.title : 'Widgets';
     pill.hidden = data.open || data.hidden;
     drawer.hidden = !data.open || data.hidden;
     editBtn.title = cur ? `Edit "${cur.title}" in side panel` : 'Build a widget in side panel';
 
-    tabsEl.innerHTML = data.items.map((it) => {
+    if (cur) {
+      const global = !cur.convId;
+      scopeBtn.hidden = false;
+      scopeBtn.classList.toggle('on', global);
+      scopeBtn.setAttribute('aria-pressed', global ? 'true' : 'false');
+      scopeBtn.disabled = global && !cid;
+      const tip = global
+        ? 'Shown in all conversations — click to keep in this conversation only'
+        : 'Only in this conversation — click to show in all conversations';
+      scopeBtn.title = tip;
+      scopeBtn.setAttribute('aria-label', tip);
+    } else {
+      scopeBtn.hidden = true;
+    }
+
+    const localCount = cid ? vis.filter((x) => x.convId === cid).length : 0;
+    const hasGlobal = vis.length > localCount;
+    const tabHtml = (it) => {
       const on = cur && it.id === cur.id;
-      return `<span class="fw-tabw${on ? ' on' : ''}"><button type="button" class="fw-tab${on ? ' on' : ''}" data-fwtab="${it.id}">${escHtml(it.title || 'Widget')}</button><button type="button" class="fw-tab-x" data-fwdel="${it.id}" title="Remove ${escHtml(it.title || 'widget')}" aria-label="Remove ${escHtml(it.title || 'widget')}">×</button></span>`;
-    }).join('') + `<button type="button" class="fw-tab fw-tab-add${adding ? ' on' : ''}" data-fwa="add" title="Add a widget">${ic('plus')}</button>`;
+      const global = !it.convId;
+      const tip = `${it.title || 'Widget'} (${global ? 'all conversations' : 'this conversation only'})`;
+      return `<span class="fw-tabw${on ? ' on' : ''}${global ? ' global' : ' local'}"><button type="button" class="fw-tab${on ? ' on' : ''}" data-fwtab="${it.id}" title="${escHtml(tip)}">${global ? `<span class="fw-tab-g" aria-hidden="true">${ic('globe')}</span>` : ''}<span>${escHtml(it.title || 'Widget')}</span></button><button type="button" class="fw-tab-x" data-fwdel="${it.id}" title="Remove ${escHtml(it.title || 'widget')}" aria-label="Remove ${escHtml(it.title || 'widget')}">×</button></span>`;
+    };
+    const parts = [];
+    vis.forEach((it, idx) => {
+      if (localCount > 0 && hasGlobal && idx === localCount) parts.push('<span class="fw-tab-sep" aria-hidden="true"></span>');
+      parts.push(tabHtml(it));
+    });
+    tabsEl.innerHTML = parts.join('') + `<button type="button" class="fw-tab fw-tab-add${adding ? ' on' : ''}" data-fwa="add" title="Add a widget">${ic('plus')}</button>`;
 
     addEl.hidden = !adding;
     if (adding) {
@@ -349,6 +420,13 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
         + TEMPLATES.map((t) =>
           `<button type="button" class="fw-tpl" data-fwtpl="${t.id}">${escHtml(t.label)}</button>`
         ).join('');
+    }
+
+    if (mountedId && !vis.some((x) => x.id === mountedId)) {
+      mountedId = null;
+      mountedSrc = null;
+      stageEl.replaceChildren();
+      if (sweep) sweep();
     }
 
     if (!data.hidden) applyPos();
@@ -363,7 +441,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       } else {
         mountedId = null;
         mountedSrc = null;
-        stageEl.innerHTML = '<div class="fw-empty">No widgets yet. Click <b>+</b> to add one, or click the pin icon on any interactive diagram in chat.</div>';
+        stageEl.innerHTML = '<div class="fw-empty">No widgets in this conversation yet. Click <b>+</b> to add one, or click the pin icon on any interactive diagram in chat.</div>';
       }
     }
   }
@@ -403,12 +481,12 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     const baseSrc = item ? item.src : '';
     let draft = drafts.get(key);
     if (!draft || draft.base !== baseSrc) {
-      draft = { session: nextSession++, base: baseSrc, title: item ? item.title : '', versions: baseSrc ? [baseSrc] : [], at: baseSrc ? 0 : -1, chat: [], input: '' };
+      draft = { session: nextSession++, base: baseSrc, title: item ? item.title : '', convId: item ? (item.convId || null) : curConvId(), versions: baseSrc ? [baseSrc] : [], at: baseSrc ? 0 : -1, chat: [], input: '' };
       drafts.set(key, draft);
     }
     const panel = document.createElement('section');
     panel.className = 'diagram-editor';
-    panel.innerHTML = `<div class="de-ftop"><input type="text" class="de-title" placeholder="Widget title" aria-label="Widget title"><button type="button" class="tb" data-do="code">Code</button></div>
+    panel.innerHTML = `<div class="de-ftop"><input type="text" class="de-title" placeholder="Widget title" aria-label="Widget title"><button type="button" class="tb de-scope" data-do="scope"></button><button type="button" class="tb" data-do="code">Code</button></div>
       <div class="de-preview"></div>
       <div class="de-codew" hidden><textarea class="de-code" spellcheck="false" aria-label="Widget JavaScript"></textarea><div class="de-actions"><button type="button" class="tb primary" data-do="run">Run code</button></div></div>
       <div class="de-history" role="log"></div>
@@ -437,6 +515,14 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       const hasDoc = !!(state.conv && state.conv.doc);
       const hasWeb = !!(settings.web && io.llm && io.llm.supportsWeb);
       caps.textContent = (hasDoc ? 'Document access on' : 'No document open') + ' · ' + (hasWeb ? 'Web search on' : 'Web search off (toggle in top bar)');
+      const global = !draft.convId;
+      const sb = btn('scope');
+      sb.innerHTML = (global ? ic('globe') : ic('chat')) + `<span>${global ? 'All chats' : 'This chat'}</span>`;
+      sb.classList.toggle('on', global);
+      sb.disabled = global && !curConvId();
+      sb.title = global
+        ? 'Shown in all conversations — click to keep in this conversation only'
+        : 'Only in this conversation — click to show in all conversations';
       btn('undo').disabled = busy || draft.at <= 0;
       btn('redo').disabled = busy || draft.at + 1 >= draft.versions.length;
       btn('use').disabled = busy || !curSrc() || !preview.querySelector('.wg-box:not(.wg-wait,.wg-bad)');
@@ -466,6 +552,10 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     field.value = draft.input;
     field.oninput = () => { draft.input = field.value; sync(); };
     field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+    btn('scope').onclick = () => {
+      draft.convId = draft.convId ? null : curConvId();
+      sync();
+    };
     btn('code').onclick = () => {
       codeWrap.hidden = !codeWrap.hidden;
       btn('code').classList.toggle('on', !codeWrap.hidden);
@@ -491,11 +581,12 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       if (item) {
         item.title = finalTitle;
         item.src = s;
-        data.activeId = item.id;
+        item.convId = draft.convId || null;
+        setActive(item.id);
       } else {
-        const created = { id: 'fw-' + rid(), title: finalTitle, src: s };
+        const created = { id: 'fw-' + rid(), title: finalTitle, src: s, convId: draft.convId || null };
         data.items.push(created);
-        data.activeId = created.id;
+        setActive(created.id);
       }
       mountedSrc = null;
       data.hidden = false;
@@ -586,15 +677,17 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   function pinFromReply(src, title) {
     const cleanSrc = String(src || '').trim();
     if (!cleanSrc) return;
-    const existing = data.items.find((x) => x.src.trim() === cleanSrc);
+    const cid = curConvId();
+    const existing = visibleItems().find((x) => x.src.trim() === cleanSrc);
+    let pinned = existing;
     if (existing) {
-      data.activeId = existing.id;
+      setActive(existing.id);
     } else {
       const firstComment = (cleanSrc.match(/^\s*\/\/\s*(.+)/) || [])[1];
-      const guessed = title || (firstComment ? firstComment.slice(0, 18).trim() : 'Widget ' + (data.items.length + 1));
-      const item = { id: 'fw-' + rid(), title: guessed, src: cleanSrc };
-      data.items.push(item);
-      data.activeId = item.id;
+      const guessed = title || (firstComment ? firstComment.slice(0, 18).trim() : 'Widget ' + (visibleItems().length + 1));
+      pinned = { id: 'fw-' + rid(), title: guessed, src: cleanSrc, convId: cid };
+      data.items.push(pinned);
+      setActive(pinned.id);
     }
     adding = false;
     data.hidden = false;
@@ -602,17 +695,25 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     saveData();
     render();
     pushEnvNow();
-    if (app.toast) app.toast('Pinned to floating drawer');
+    if (app.toast) {
+      if (pinned && pinned.convId) {
+        const pid = pinned.id;
+        app.toast('Pinned to this conversation', { label: 'Show in all', fn: () => setItemScope(pid, null) });
+      } else {
+        app.toast('Pinned to floating drawer');
+      }
+    }
   }
 
   function removeItem(id) {
     const idx = data.items.findIndex((x) => x.id === id);
     if (idx < 0) return;
     const removed = data.items[idx];
+    const wasActive = activeItem()?.id === id;
     data.items.splice(idx, 1);
-    if (data.activeId === id) {
-      const next = data.items[idx] || data.items[idx - 1] || null;
-      data.activeId = next ? next.id : null;
+    if (wasActive) {
+      const vis = visibleItems();
+      setActive(vis[0] ? vis[0].id : null);
       mountedId = null;
       mountedSrc = null;
     }
@@ -623,7 +724,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
         label: 'Undo',
         fn: () => {
           data.items.splice(Math.min(idx, data.items.length), 0, removed);
-          data.activeId = removed.id;
+          setActive(removed.id);
           mountedId = null;
           mountedSrc = null;
           saveData();
@@ -685,7 +786,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     }
     const tab = e.target.closest('[data-fwtab]');
     if (tab) {
-      data.activeId = tab.dataset.fwtab;
+      setActive(tab.dataset.fwtab);
       adding = false;
       saveData();
       render();
@@ -695,9 +796,10 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     if (tpl) {
       const t = TEMPLATES.find((x) => x.id === tpl.dataset.fwtpl);
       if (!t) return;
-      const item = { id: 'fw-' + rid(), title: t.title, src: t.src };
+      const convId = t.id === 'blank' ? curConvId() : null;
+      const item = { id: 'fw-' + rid(), title: t.title, src: t.src, convId };
       data.items.push(item);
-      data.activeId = item.id;
+      setActive(item.id);
       adding = false;
       saveData();
       render();
@@ -707,6 +809,11 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     const act = e.target.closest('[data-fwa]');
     if (!act) return;
     const k = act.dataset.fwa;
+    if (k === 'scope') {
+      const cur = activeItem();
+      if (cur) setItemScope(cur.id, cur.convId ? null : curConvId());
+      return;
+    }
     if (k === 'tuck') { tuck(); return; }
     if (k === 'hide') {
       setVisible(false);
@@ -814,9 +921,23 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
     };
   }
 
+  function syncConv() {
+    const cid = curConvId();
+    if (cid === lastConvId) { pushEnvSoon(); return; }
+    lastConvId = cid;
+    adding = false;
+    if (data.open && !data.hidden && visibleItems().length === 0) {
+      data.open = false;
+      saveData();
+    }
+    render();
+    pushEnvSoon();
+  }
+
   let envRaf = 0;
   function pushEnvNow() {
     envRaf = 0;
+    if (curConvId() !== lastConvId) { syncConv(); return; }
     setEnv(readEnv());
   }
   function pushEnvSoon() {
@@ -837,6 +958,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
   return {
     readEnv,
     pushEnv: pushEnvSoon,
+    syncConv,
     pinFromReply,
     isVisible: () => !data.hidden,
     setVisible,
