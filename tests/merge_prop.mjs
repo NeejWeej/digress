@@ -153,6 +153,25 @@ for (const k of ['auto', 'suggest']) {
     if (out.cards.auto !== false || out.cards.suggest !== false) fail(`auto and suggest changed on two devices did not both survive: ${JSON.stringify(out.cards)}`);
   }
 }
+{  // conv.floatWidgets: concurrent additions merge cleanly, deletions remove from items & order, empty deletes field
+  const base = { id: 'c', title: 'T', updated: 1, nextColor: 1, rev: 3, threads: { main: { id: 'main', title: 'Main' } }, msgs: {}, order: { main: [] } };
+  device(base, 'b').send();
+  const a = clone(base); a.floatWidgets = { items: { w1: { id: 'w1', title: 'One', src: 'function view(){return "1"}' } }, order: ['w1'] };
+  const b = clone(base); b.floatWidgets = { items: { w2: { id: 'w2', title: 'Two', src: 'function view(){return "2"}' } }, order: ['w2'] };
+  const merged = O.merge(base, a, b, { newId: (p) => p + 'N' }).conv;
+  if (!merged.floatWidgets || !merged.floatWidgets.items.w1 || !merged.floatWidgets.items.w2 || merged.floatWidgets.order.length !== 2) {
+    fail(`concurrent floatWidgets additions did not both survive: ${JSON.stringify(merged.floatWidgets)}`);
+  }
+  const del1 = clone(merged); delete del1.floatWidgets.items.w1; del1.floatWidgets.order = ['w2'];
+  const edit2 = clone(merged); edit2.floatWidgets.items.w2.title = 'Two edited';
+  const merged2 = O.merge(merged, del1, edit2, { newId: (p) => p + 'N' }).conv;
+  if (!merged2.floatWidgets || merged2.floatWidgets.items.w1 || merged2.floatWidgets.items.w2?.title !== 'Two edited' || JSON.stringify(merged2.floatWidgets.order) !== '["w2"]') {
+    fail(`floatWidgets delete + edit did not reconcile: ${JSON.stringify(merged2.floatWidgets)}`);
+  }
+  const del2 = clone(merged2); delete del2.floatWidgets;
+  const merged3 = O.merge(merged2, del2, merged2, { newId: (p) => p + 'N' }).conv;
+  if (merged3.floatWidgets !== undefined) fail(`deleting last floatWidget left stale field: ${JSON.stringify(merged3.floatWidgets)}`);
+}
 for (let s = 1; s <= 3000; s++) one(s);
 console.log(JSON.stringify(stats));
 const rate = stats.conflicts / stats.cases;
