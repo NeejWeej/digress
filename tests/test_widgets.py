@@ -68,7 +68,7 @@ function view(s){
 }
 """
 
-STEPS = "function init(){ return {i:0}; }\nfunction step(s){ if (s.i >= 3) return false; s.i++; }\nfunction view(s){ return '<p id=\"at\">at '+s.i+'</p>'; }\n"
+STEPS = "function init(){ return {i:0, mode:'A'}; }\nfunction step(s){ if (s.i >= 3) return false; s.i++; }\nfunction update(s,e){ if (e.id==='mode') s.mode = s.mode==='A' ? 'B' : 'A'; }\nfunction view(s){ return '<p id=\"at\">at '+s.i+'</p><button id=\"mode\" data-click=\"mode\">mode '+s.mode+'</button>'; }\n"
 
 LOOP = "function init(){ return {n:0}; }\nfunction view(s){ return '<button data-click=\"go\">go</button>'; }\nfunction update(s,e){ while(true){} }\n"
 
@@ -279,20 +279,56 @@ async def main():
         # ---- Play: the page's controls for a widget with step()
         st = boxes.nth(3)
         at = lambda: st.locator('[id$="-at"]').inner_text()
-        check('a widget with step() gets Play, Step and speed; one without gets none', await st.locator('.wg-play').is_visible() and await st.locator('[data-wga=next]').is_visible() and not await good.locator('.wg-play').is_visible())
-        check('…and starts paused, at the start', await at() == 'at 0')
+        mode = lambda: st.locator('[id$="-mode"]').inner_text()
+        check('a widget with step() gets Play, Step back/forward, speed and Reset; one without gets no play group',
+              await st.locator('.wg-play').is_visible() and await st.locator('[data-wga=prev]').is_visible()
+              and await st.locator('[data-wga=next]').is_visible() and await st.locator('[data-wga=reset]').inner_text() == 'Reset'
+              and not await good.locator('.wg-play').is_visible() and await good.locator('[data-wga=reset]').inner_text() == 'Reset')
+        check('…and starts paused, at the start, with Step back disabled', await at() == 'at 0' and await st.locator('[data-wga=prev]').is_disabled())
         await st.locator('[data-wga=next]').click()
         await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 1'")
-        check('Step makes one step', True)
+        check('Step forward makes one step and enables Step back', not await st.locator('[data-wga=prev]').is_disabled())
+        await st.locator('[data-wga=prev]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 0'")
+        check('Step back restores the previous step and disables at the start', await st.locator('[data-wga=prev]').is_disabled())
+        # Changing a setting at step 0 is preserved when wrapping at the end
+        await st.locator('[id$="-mode"]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-mode\"]').textContent==='mode B'")
+        for n in (1, 2, 3):
+            await st.locator('[data-wga=next]').click()
+            await soon(pg, f"()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at {n}'")
+        check('manual stepping still shows the final step', await at() == 'at 3' and await mode() == 'mode B')
+        await st.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 0'")
+        check('Step forward from the final step wraps to the start and keeps step-0 settings',
+              await mode() == 'mode B' and await st.locator('[data-wga=prev]').is_disabled())
+        # Mid-run control changes keep step history so Step back still reaches the start
+        await st.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 1'")
+        await st.locator('[id$="-mode"]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-mode\"]').textContent==='mode A'")
+        await st.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 2'")
+        await st.locator('[data-wga=prev]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 1'")
+        await st.locator('[data-wga=prev]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 0'")
+        check('mid-run setting change keeps step history all the way back to start', await mode() == 'mode B' and await st.locator('[data-wga=prev]').is_disabled())
         await st.locator('[data-wga=speed]').click(); await st.locator('[data-wga=speed]').click()
         check('speed cycles', await st.locator('[data-wga=speed]').inner_text() == '4×')
         await st.locator('[data-wga=play]').click()
-        await soon(pg, "()=>/Play again/.test(document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[data-wga=play]').textContent)", timeout=15000)
-        check('Play runs it to the end, then offers Play again', await at() == 'at 3')
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 3'&&document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[data-wga=play]').textContent==='Play'", timeout=15000)
+        check('Play runs it to the end and stops with Play label', await at() == 'at 3' and await mode() == 'mode B')
         await st.locator('[data-wga=play]').click()
         await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 0'", timeout=5000)
-        await soon(pg, "()=>/Play again/.test(document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[data-wga=play]').textContent)", timeout=15000)
-        check('…which starts over from the beginning and plays through again', await at() == 'at 3')
+        check('Play at the end restarts from the run start keeping step-0 settings', await mode() == 'mode B')
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 3'&&document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[data-wga=play]').textContent==='Play'", timeout=15000)
+        await st.locator('[data-wga=next]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-at\"]').textContent==='at 0'")
+        check('Step forward after Play finishes wraps straight to the start keeping settings', await mode() == 'mode B' and await st.locator('[data-wga=prev]').is_disabled())
+        await st.locator('[data-wga=reset]').click()
+        await soon(pg, "()=>document.querySelectorAll('.pane[data-tid=main] .wg-box')[3].querySelector('[id$=\"-mode\"]').textContent==='mode A'")
+        check('Reset runs a fresh init() and clears settings', await at() == 'at 0' and await st.locator('[data-wga=prev]').is_disabled())
 
         # ---- a saved conversation opened again: a widget in an earlier reply starts too. Each reply's widgets were
         # once started before the pane was attached, and a later reply's render swept them away as gone.

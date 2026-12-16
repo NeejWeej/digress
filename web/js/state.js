@@ -39,6 +39,7 @@ export const I = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
   pause: '<path d="M9 5.5v13M15 5.5v13"/>',
+  stepb: '<path d="M6 5.5v13M17 5.5v13L8.5 12z"/>',
   stepf: '<path d="M7 5.5v13l8.5-6.5zM18 5.5v13"/>',
   shield: '<path d="M12 3l7 3v5.5c0 4.2-2.9 7.8-7 9.5-4.1-1.7-7-5.3-7-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
   code: '<path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/>',
