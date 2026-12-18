@@ -283,13 +283,77 @@
       if (method === 'PATCH') { const v = localStorage.getItem(k + id); if (!v) return json({ error: 'Not found' }, 404); localStorage.setItem(k + id, JSON.stringify({ ...JSON.parse(v), ...JSON.parse(init.body) })); return json({ ok: true }); }
       if (method === 'DELETE') { localStorage.removeItem(k + id); if (coll === 'convs') { localStorage.removeItem(KEY + 'layout/' + id); localStorage.removeItem(KEY + 'share_sync/' + id); } return json({ ok: true }); }
     }
+    if (p[1] === 'storage' && p.length === 2) {
+      if (method !== 'GET') return json({ error: 'Method not allowed' }, 405);
+      const enc = new TextEncoder();
+      const fileMap = new Map();
+      for (const fk of keys(KEY + 'file/')) {
+        const id = fk.slice((KEY + 'file/').length);
+        try {
+          const f = JSON.parse(localStorage.getItem(fk) || '{}');
+          fileMap.set(id, { id, type: String(f.type || ''), bytes: f.data ? unb64(f.data).byteLength : 0, at: Number(f.at || 0) });
+        } catch (_) {}
+      }
+      const rawConvs = keys(KEY + 'store/convs/').map((ck) => {
+        const id = ck.slice((KEY + 'store/convs/').length);
+        const raw = localStorage.getItem(ck) || '{}';
+        const c = JSON.parse(raw);
+        const assets = new Set();
+        if (c.doc && c.doc.assetId && /^[a-f0-9]{32}$/.test(c.doc.assetId)) assets.add(c.doc.assetId);
+        for (const m of raw.matchAll(/"asset(?:Id)?":"([a-f0-9]{32})"/g)) assets.add(m[1]);
+        return {
+          id, title: c.title || '', updated: Number(c.updated || 0), trashed: Number(c.trashed || 0),
+          archived: !!c.archived, folder: c.folder || '', docName: c.doc ? c.doc.name || '' : '',
+          docAsset: (c.doc && c.doc.assetId) || '', chatBytes: enc.encode(raw).byteLength, assets: [...assets],
+        };
+      });
+      const assetConvs = new Map(), assetDocName = new Map();
+      for (const c of rawConvs) {
+        if (c.docAsset && c.docName && !assetDocName.has(c.docAsset)) assetDocName.set(c.docAsset, c.docName);
+        for (const a of c.assets) {
+          if (!assetConvs.has(a)) assetConvs.set(a, []);
+          assetConvs.get(a).push({ id: c.id, title: c.title, trashed: c.trashed, updated: c.updated });
+        }
+      }
+      let convBytes = 0;
+      const convs = rawConvs.map((c) => {
+        convBytes += c.chatBytes;
+        let exclusiveFileBytes = 0, sharedFileBytes = 0, fileCount = 0;
+        for (const a of c.assets) {
+          const f = fileMap.get(a);
+          if (!f) continue;
+          fileCount++;
+          if ((assetConvs.get(a) || []).length > 1) sharedFileBytes += f.bytes;
+          else exclusiveFileBytes += f.bytes;
+        }
+        return {
+          id: c.id, title: c.title, updated: c.updated, trashed: c.trashed, archived: c.archived,
+          folder: c.folder, docName: c.docName, docAsset: c.docAsset, chatBytes: c.chatBytes,
+          exclusiveFileBytes, sharedFileBytes, totalBytes: c.chatBytes + exclusiveFileBytes + sharedFileBytes, fileCount,
+        };
+      }).sort((a, b) => (b.totalBytes - a.totalBytes) || (b.updated - a.updated));
+      let fileBytes = 0, unreferencedFileBytes = 0;
+      const files = [];
+      for (const f of fileMap.values()) {
+        fileBytes += f.bytes;
+        const refs = assetConvs.get(f.id) || [];
+        if (!refs.length) { unreferencedFileBytes += f.bytes; continue; }
+        const name = assetDocName.get(f.id) || '';
+        const kind = name || f.type === 'application/pdf' || f.type.startsWith('text/') ? 'doc'
+          : f.type.startsWith('image/') ? 'image' : 'file';
+        const updated = refs.reduce((m, r) => Math.max(m, r.updated || 0), f.at || 0);
+        files.push({ id: f.id, type: f.type, bytes: f.bytes, updated, name, kind, convs: refs.map(({ id, title, trashed }) => ({ id, title, trashed })) });
+      }
+      files.sort((a, b) => b.bytes - a.bytes);
+      return json({ totalBytes: convBytes + fileBytes, convBytes, fileBytes, unreferencedFileBytes, convs, files });
+    }
     if (p[1] === 'files') {
       if (method === 'POST') {
         const bytes = await readBody(init.body);
         if (bytes.byteLength > maxUpload()) return json({ error: 'That is too large.' }, 413);
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
         const type = url.searchParams.get('type') || 'application/octet-stream';
-        localStorage.setItem(KEY + 'file/' + id, JSON.stringify({ type, data: b64(bytes) }));
+        localStorage.setItem(KEY + 'file/' + id, JSON.stringify({ type, data: b64(bytes), at: Date.now() }));
         (window.__uploads = window.__uploads || []).push(type);
         return json({ id });
       }

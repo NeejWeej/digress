@@ -58,9 +58,11 @@
 
   // ---- small metadata projections (updated in the same transaction as convs/ and file/) ----
   // Keeps sidebar ?meta, startup trash expiry, and file cleanup from loading full conversations or file bytes.
-  const META_V = 3;
+  const META_V = 4;
   const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
+  const byteEnc = new TextEncoder();
   const assetRefs = (d) => [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
+  const fileBytesOf = (f) => (f && f.buf && f.buf.byteLength) || (f && f.blob && f.blob.size) || 0;
   const cleanSnip = (s) => {
     const t = String(s || '').replace(/```[\s\S]*?```/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#>*_`~]+/g, ' ').replace(/\s+/g, ' ').trim();
     return t.length > 180 ? t.slice(0, 179) + '…' : t;
@@ -118,9 +120,10 @@
       model: st.model,
       snippet: st.snippet,
       _refs: assetRefs(c),
+      _bytes: byteEnc.encode(JSON.stringify(c)).byteLength,
     };
   }
-  const publicMeta = ({ _refs, ...m }) => m;
+  const publicMeta = ({ _refs, _bytes, ...m }) => m;
   const putConv = (id, c) => kv.batch((s) => { s.put(c, 'convs/' + id); s.put(convSummary(id, c), 'meta/convs/' + id); });
   const txConvWrite = async (id, fn) => {
     const d = await db();
@@ -155,7 +158,7 @@
     });
   };
   const delConv = (id) => kv.batch((s) => { s.delete('convs/' + id); s.delete('meta/convs/' + id); s.delete('layout/' + id); s.delete('index/' + id); s.delete('share_sync/' + id); });
-  const putFile = (id, rec) => kv.batch((s) => { s.put(rec, 'file/' + id); s.put({ type: rec.type, at: rec.at || 0 }, 'meta/file/' + id); });
+  const putFile = (id, rec) => kv.batch((s) => { s.put(rec, 'file/' + id); s.put({ type: rec.type, size: fileBytesOf(rec), at: rec.at || 0 }, 'meta/file/' + id); });
   const delFile = (id) => kv.batch((s) => { s.delete('file/' + id); s.delete('meta/file/' + id); });
 
   let metaReadyP = null;
@@ -175,7 +178,7 @@
         };
       };
       walk('convs/', (id, c) => { if (c) s.put(convSummary(id, c), 'meta/convs/' + id); }, () => {
-        walk('file/', (id, f) => { if (f) s.put({ type: f.type, at: f.at || 0 }, 'meta/file/' + id); }, () => {
+        walk('file/', (id, f) => { if (f) s.put({ type: f.type, size: fileBytesOf(f), at: f.at || 0 }, 'meta/file/' + id); }, () => {
           s.put(META_V, 'metaV');
         });
       });
@@ -592,6 +595,54 @@
         if (coll === 'convs') { await delConv(id); await sweepFiles(); } else await kv.del(k);
         return json({ ok: true });
       }
+    }
+    if (p[0] === 'storage' && p.length === 1) {
+      if (method !== 'GET') return json({ error: 'Method not allowed' }, 405);
+      const convRows = await kv.list('meta/convs/');
+      const fileRows = await kv.list('meta/file/');
+      const fileMap = new Map();
+      for (const [id, m] of fileRows) if (m) fileMap.set(id, { id, type: String(m.type || ''), bytes: Number(m.size || 0), at: Number(m.at || 0) });
+      const assetConvs = new Map(), assetDocName = new Map();
+      for (const [id, m] of convRows) {
+        if (!m) continue;
+        if (m.asset && m.docName && !assetDocName.has(m.asset)) assetDocName.set(m.asset, m.docName);
+        for (const a of (m._refs || [])) {
+          if (!assetConvs.has(a)) assetConvs.set(a, []);
+          assetConvs.get(a).push({ id: m.id || id, title: m.title || '', trashed: Number(m.trashed || 0), updated: Number(m.updated || 0) });
+        }
+      }
+      let convBytes = 0;
+      const convs = convRows.filter(([, m]) => m).map(([id, m]) => {
+        const chatBytes = Number(m._bytes || 0);
+        convBytes += chatBytes;
+        let exclusiveFileBytes = 0, sharedFileBytes = 0, fileCount = 0;
+        for (const a of (m._refs || [])) {
+          const f = fileMap.get(a);
+          if (!f) continue;
+          fileCount++;
+          if ((assetConvs.get(a) || []).length > 1) sharedFileBytes += f.bytes;
+          else exclusiveFileBytes += f.bytes;
+        }
+        return {
+          id: m.id || id, title: m.title || '', updated: Number(m.updated || 0), trashed: Number(m.trashed || 0),
+          archived: !!m.archived, folder: m.folder || '', docName: m.docName || '', docAsset: m.asset || '',
+          chatBytes, exclusiveFileBytes, sharedFileBytes, totalBytes: chatBytes + exclusiveFileBytes + sharedFileBytes, fileCount,
+        };
+      }).sort((a, b) => (b.totalBytes - a.totalBytes) || (b.updated - a.updated));
+      let fileBytes = 0, unreferencedFileBytes = 0;
+      const files = [];
+      for (const f of fileMap.values()) {
+        fileBytes += f.bytes;
+        const refs = assetConvs.get(f.id) || [];
+        if (!refs.length) { unreferencedFileBytes += f.bytes; continue; }
+        const name = assetDocName.get(f.id) || '';
+        const kind = name || f.type === 'application/pdf' || f.type.startsWith('text/') ? 'doc'
+          : f.type.startsWith('image/') ? 'image' : 'file';
+        const updated = refs.reduce((m, r) => Math.max(m, r.updated || 0), f.at || 0);
+        files.push({ id: f.id, type: f.type, bytes: f.bytes, updated, name, kind, convs: refs.map(({ id, title, trashed }) => ({ id, title, trashed })) });
+      }
+      files.sort((a, b) => b.bytes - a.bytes);
+      return json({ totalBytes: convBytes + fileBytes, convBytes, fileBytes, unreferencedFileBytes, convs, files });
     }
     if (p[0] === 'files') {
       if (method === 'POST') {

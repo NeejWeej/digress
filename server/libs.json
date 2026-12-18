@@ -46,7 +46,7 @@
  "mathjax@3.2.2/es5/output/svg.js",
  "mathjax@3.2.2/es5/output/svg/fonts/tex.js",
  "mathjax@3.2.2/es5/startup.js",
- "mermaid@11.17.2/dist/mermaid.min.js",
+ "mermaid@12.4.1/dist/mermaid.min.js",
  "minisearch@7.1.0/dist/umd/index.js",
  "pdfjs-dist@4.10.38/build/pdf.min.mjs",
  "pdfjs-dist@4.10.38/build/pdf.worker.min.mjs",

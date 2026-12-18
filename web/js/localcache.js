@@ -19,6 +19,16 @@ export const FILE_CAP_PRESETS_MB = [50, 100, 150, 300, 500];
 
 const DB_VERSION = 1;
 const enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
+
+function convAssetIds(d) {
+  if (!d || typeof d !== 'object') return [];
+  try {
+    return [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
+  } catch (e) {
+    return [];
+  }
+}
 
 export function jsonBytes(val) {
   try {
@@ -245,6 +255,41 @@ export function openLocalCache(opts = {}) {
           tx.objectStore('layouts').delete(id);
         });
       } catch (e) {}
+    },
+    async evictConv(id, optsEvict = {}) {
+      if (!id) return false;
+      const withFiles = !!optsEvict.withFiles;
+      try {
+        return !!(await runTx(withFiles ? ['convs', 'layouts', 'files', 'dirty'] : ['convs', 'layouts', 'dirty'], 'readwrite', async (tx) => {
+          const isDirty = (await reqP(tx.objectStore('dirty').getKey(id))) !== undefined;
+          if (isDirty) return false;
+          const cs = tx.objectStore('convs');
+          const cur = withFiles ? await reqP(cs.get(id)) : null;
+          const myAssets = cur ? convAssetIds(cur.data) : [];
+          cs.delete(id);
+          tx.objectStore('layouts').delete(id);
+          if (withFiles && myAssets.length) {
+            const stillUsed = new Set();
+            await new Promise((ok, no) => {
+              const req = cs.openCursor();
+              req.onsuccess = () => {
+                const c = req.result;
+                if (!c) return ok();
+                for (const a of convAssetIds(c.value && c.value.data)) stillUsed.add(a);
+                c.continue();
+              };
+              req.onerror = () => no(req.error);
+            });
+            const fs = tx.objectStore('files');
+            for (const a of myAssets) {
+              if (stillUsed.has(a)) continue;
+              const f = await reqP(fs.get(a));
+              if (f && !f.pinned) fs.delete(a);
+            }
+          }
+          return true;
+        }));
+      } catch (e) { return false; }
     },
     async pruneConvsNotIn(validIds) {
       try {
@@ -512,6 +557,75 @@ export function openLocalCache(opts = {}) {
           dirtyCount: 0,
           tombstoneCount: 0,
         };
+      }
+    },
+    async listUsage() {
+      try {
+        const res = await runTx(['convs', 'files', 'dirty'], 'readonly', async (tx) => {
+          const dirtyKeys = new Set((await reqP(tx.objectStore('dirty').getAllKeys())) || []);
+          const convs = [];
+          await new Promise((ok, no) => {
+            const req = tx.objectStore('convs').openCursor();
+            req.onsuccess = () => {
+              const c = req.result;
+              if (!c) return ok();
+              const v = c.value || {};
+              const d = v.data || {};
+              convs.push({
+                id: v.id,
+                title: String(d.title || ''),
+                docName: d.doc ? String(d.doc.name || '') : '',
+                docAsset: (d.doc && d.doc.assetId) ? String(d.doc.assetId) : '',
+                trashed: Number(d.trashed || 0),
+                updated: Number(d.updated || 0),
+                bytes: Number(v.bytes) || 0,
+                lastUsed: Number(v.lastUsed) || 0,
+                dirty: dirtyKeys.has(v.id),
+                assets: convAssetIds(d),
+              });
+              c.continue();
+            };
+            req.onerror = () => no(req.error);
+          });
+          const files = [];
+          const fileSizes = new Map();
+          await new Promise((ok, no) => {
+            const req = tx.objectStore('files').openCursor();
+            req.onsuccess = () => {
+              const c = req.result;
+              if (!c) return ok();
+              const v = c.value || {};
+              const b = Number(v.bytes) || 0;
+              fileSizes.set(v.id, b);
+              files.push({
+                id: v.id,
+                type: String(v.type || ''),
+                bytes: b,
+                lastUsed: Number(v.lastUsed) || 0,
+                pinned: !!v.pinned,
+              });
+              c.continue();
+            };
+            req.onerror = () => no(req.error);
+          });
+          for (const c of convs) {
+            let cachedFileBytes = 0, cachedFileCount = 0;
+            for (const a of c.assets) {
+              if (!fileSizes.has(a)) continue;
+              cachedFileCount++;
+              cachedFileBytes += fileSizes.get(a);
+            }
+            c.cachedFileBytes = cachedFileBytes;
+            c.cachedFileCount = cachedFileCount;
+            c.totalBytes = c.bytes + cachedFileBytes;
+          }
+          convs.sort((a, b) => (b.totalBytes - a.totalBytes) || (b.lastUsed - a.lastUsed));
+          files.sort((a, b) => (b.bytes - a.bytes) || (b.lastUsed - a.lastUsed));
+          return { convs, files };
+        });
+        return res || { convs: [], files: [] };
+      } catch (e) {
+        return { convs: [], files: [] };
       }
     },
   };

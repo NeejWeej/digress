@@ -47,7 +47,7 @@ self.onmessage = (e) => {
   }, (err) => PORT.postMessage({ failed: String(err && err.message || err) }));
 };
 `;
-const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js', MERMAID_V = '11.17.2';
+const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js', MERMAID_V = '12.4.1';
 
 export function protectMath(md, maths, onReplace) {
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
@@ -760,9 +760,11 @@ export function createRenderer() {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
-      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'themeCSS', 'fontFamily', 'altFontFamily'],
+      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'themeCSS', 'fontFamily', 'altFontFamily', 'htmlLabels'],
+      htmlLabels: false,
+      flowchart: { wrappingWidth: 220 },
       theme: 'base',
-      fontFamily: 'Inter, system-ui, sans-serif',
+      fontFamily: "'Inter Variable', system-ui, sans-serif",
       themeVariables: {
         darkMode: dark,
         background: v('--panel'),

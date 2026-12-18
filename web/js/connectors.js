@@ -227,6 +227,12 @@ export function offlineCards(base) {
   return st;
 }
 
+export function serverStorage() {
+  return {
+    usage: async () => (await okOrThrow(await fetch('api/storage', { cache: 'no-store' }))).json(),
+  };
+}
+
 export function serverStore(coll, label, o = {}) {
   const base = 'api/store/' + coll;
   const u = (id) => base + '/' + encodeURIComponent(id);
@@ -656,6 +662,18 @@ export function cachedStore(base, cache, opts = {}) {
     label: base.label || '',
     cache,
     isCached: (id) => cachedIds.has(id),
+    async evictCached(id, optsEvict) {
+      const ok = await cache.evictConv(id, optsEvict);
+      if (ok) {
+        await refreshCachedIds();
+        await notify();
+      }
+      return ok;
+    },
+    async refreshCached() {
+      await refreshCachedIds();
+      await notify();
+    },
     pending: () => pending,
 
     async listMeta() {
@@ -698,8 +716,7 @@ export function cachedStore(base, cache, opts = {}) {
         const data = await (cached ? raceTimeout(req, getTimeout) : req);
         if (data) {
           if (!dirty) {
-            cachedIds.add(id);
-            cache.putConv(id, data, data.rev).catch(() => {});
+            cache.putConv(id, data, data.rev).then(refreshCachedIds).catch(() => {});
           }
           return dirty && dirty.local ? dirty.local : data;
         }
@@ -728,8 +745,8 @@ export function cachedStore(base, cache, opts = {}) {
       try {
         const r = await base.save(id, data, baseRev);
         if (r && r.rev) {
-          cachedIds.add(id);
           await cache.clearDirty(id, r.rev, { ...data, rev: r.rev });
+          await refreshCachedIds();
           await notify();
         }
         return r;
@@ -751,8 +768,8 @@ export function cachedStore(base, cache, opts = {}) {
         return;
       }
       await base.put(id, data);
-      cachedIds.add(id);
       await cache.clearDirty(id, data.rev || 1, data);
+      await refreshCachedIds();
       await notify();
     },
 
@@ -762,13 +779,13 @@ export function cachedStore(base, cache, opts = {}) {
         if (!cur) throw new Error('This conversation isn’t cached offline.');
         const next = { ...cur, ...patch, updated: Date.now() };
         await cache.markDirty(id, next, cur, cur.rev || 0);
-        cachedIds.add(id);
+        await refreshCachedIds();
         await notify();
         return;
       }
       await base.update(id, patch);
       cache.getConv(id).then((cur) => {
-        if (cur) return cache.putConv(id, { ...cur, ...patch }, cur.rev);
+        if (cur) return cache.putConv(id, { ...cur, ...patch }, cur.rev).then(refreshCachedIds);
       }).catch(() => {});
     },
 
@@ -798,6 +815,7 @@ export function cachedStore(base, cache, opts = {}) {
       } else {
         await cache.clearDirty(id);
       }
+      await refreshCachedIds();
       await notify();
     },
 

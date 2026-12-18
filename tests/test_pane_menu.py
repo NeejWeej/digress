@@ -263,7 +263,7 @@ async def main():
         await pg.wait_for_selector('.pane[data-tid=doc]')
         await pg.wait_for_selector('.pane[data-tid=wiki]')
         await soon(pg, "!document.querySelector('#convMenu [data-act=checkupdate]').classList.contains('off')")
-        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin'}
+        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin', 'delconv'}
         # pane menus on main, doc, and wiki hold only their own pane-specific actions
         for tid, expected in (('main', ['restart', 'swap']), ('doc', ['newfromdoc']), ('wiki', ['askwiki', 'catchup', 'newwin', 'delpage', 'delwiki'])):
             await pane_menu(pg, tid)
@@ -275,7 +275,7 @@ async def main():
         await conv_menu(pg)
         top_rows = await pg.evaluate(ROWS, 'top')
         top_acts = [r['act'] for r in top_rows if r['tag'] == 'BUTTON']
-        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin'], top_acts)
+        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin', 'delconv'], top_acts)
         check('…every row has a title, description and tooltip', all(r['b'] and r['small'] and r['title'] for r in top_rows if r['tag'] == 'BUTTON'), top_rows)
         await pg.keyboard.press('Escape')
         check('Esc closes #convMenu and returns focus to #convMore', await soon(pg, "!document.querySelector('#convMenu.open')") and await pg.evaluate("document.activeElement && document.activeElement.id") == 'convMore')
@@ -298,6 +298,25 @@ async def main():
         }""")
         check('short pane: tall .pmenu caps max-height within pane and scrolls', fit['mrB'] <= fit['prB'] + 1 and fit['mrB'] <= fit['ih'] + 1 and fit['sh'] > fit['ch'] and fit['oy'] in ('auto', 'scroll'), fit)
         await pg.keyboard.press('Escape')
+        # Move to trash from #convMenu trashes the open conversation; when reopened from Trash, the row becomes Delete for good
+        await pg.set_viewport_size({'width': 1280, 'height': 800}); await frames(pg, 2)
+        await conv_menu(pg)
+        await pg.locator('#convMenu [data-act=delconv]').click()
+        check('Move to trash from #convMenu trashes the conversation and switches away',
+              await soon(pg, "() => __digress.conv && __digress.conv.id !== 'cshare-pm' && !!__digress.convList.find(c => c.id === 'cshare-pm' && c.trashed)"))
+        await pg.locator('#trashToggle').click()
+        await pg.locator('#xlist .citem[data-conv="cshare-pm"]').click()
+        await soon(pg, "() => __digress.conv && __digress.conv.id === 'cshare-pm' && !!__digress.conv.trashed")
+        await conv_menu(pg)
+        check('in a trashed conversation, #convMenu offers Delete for good',
+              await pg.evaluate("document.querySelector('#convMenu [data-act=delconv] b')?.textContent") == 'Delete for good')
+        await pg.locator('#convMenu [data-act=delconv]').click()
+        await pg.locator('#modal.show').wait_for()
+        check('…and clicking Delete for good opens the confirmation modal',
+              'Delete for good' in await pg.locator('#mTitle').text_content())
+        await pg.locator('#mOk').click()
+        check('…confirming deletes the conversation permanently',
+              await soon(pg, "() => !__digress.convList.some(c => c.id === 'cshare-pm')"))
         check('no page errors (conversation menu)', not pg.errs, pg.errs[:3]); allerrs += pg.errs
         await pg.close()
 
