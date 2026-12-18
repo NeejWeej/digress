@@ -221,6 +221,10 @@ function streamInto(body,m){
     renderRich(body,m.content,false);
     body.__streamMd=m.content;body.__liveKey='';
     changed=true;
+    if(m.role==='assistant'&&body.querySelector('.mermaid-box:not([data-done]):not([data-open]),.wg-box:not([data-done])')){
+      const p=renderMermaid(body);
+      if(state.conv&&state.conv.ui&&state.conv.ui.view==='canvas')p.then(()=>invalidate('edges-soon'));
+    }
   }
   const liveEl=body.lastElementChild&&body.lastElementChild.classList.contains('live')?body.lastElementChild:null;
   if(!head){
