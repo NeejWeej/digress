@@ -19,7 +19,9 @@ export function convMenuItems() {
     + pmi('data-act="cards"', 'cards', 'Flashcards', 'Review, draft or turn them on', 'Flashcards for this conversation', 'kicon')
     + pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)')
     + pmi('data-act="checkupdate"', 'versions', 'Check for updates', 'Pull updates from the shared link', 'Check whether the shared link for this conversation has newer updates', 'off')
-    + '<button type="button" class="pmi" role="menuitem" data-act="pin"></button>';
+    + '<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
+    + pmSep
+    + '<button type="button" class="pmi dz" role="menuitem" data-act="delconv"></button>';
 }
 
 // Keep dynamic conversation-wide menu rows (flashcards count, update sync status, pin state) in sync inside #convMenu.
@@ -52,6 +54,16 @@ export function syncConvMenu(root, { conv, shareSync, cardCount = 0 } = {}) {
       pinned ? 'Take it off the top of the sidebar' : 'Keep it at the top of the sidebar');
     pb.classList.toggle('pinned', pinned);
     pb.title = pinned ? 'Unpin this conversation' : 'Pin this conversation to the top of the sidebar';
+  }
+  const db = menu.querySelector('[data-act="delconv"]');
+  if (db) {
+    const trashed = !!conv.trashed;
+    db.innerHTML = pmiBody('trash',
+      trashed ? 'Delete for good' : 'Move to trash',
+      trashed ? 'Permanently remove this conversation' : 'Kept in Trash for 7 days');
+    db.title = trashed
+      ? 'Permanently delete this conversation and its branches'
+      : 'Move this conversation to the trash';
   }
 }
 

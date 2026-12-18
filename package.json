@@ -44,7 +44,7 @@
     "katex": "0.19.1",
     "marked": "12.0.2",
     "mathjax": "3.2.2",
-    "mermaid": "11.17.2",
+    "mermaid": "12.4.1",
     "minisearch": "7.1.0",
     "pdfjs-dist": "4.10.38",
     "quickjs-emscripten-core": "0.32.0",

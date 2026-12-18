@@ -195,6 +195,38 @@ async def main():
         check('on a phone there is no zoom button (pinch-zoom the page instead)', not await ph.locator(SEL + ' [data-mmz=tog]').is_visible())
         check('…but there is a full-screen button', await ph.locator(SEL + ' [data-mmz=full]').is_visible())
         check('…and the tall diagram still fits in 60% of the height', (await ph.locator(SEL + ' .mm-view').bounding_box())['height'] <= 0.6 * 800 + 2)
+        await ph.close()
+
+        # long flowchart labels wrap cleanly as SVG text even under non-100% page zoom (mermaid#7794)
+        zp = await b.new_page(viewport={'width': 1280, 'height': 850})
+        LONG_GRAPH = 'flowchart TD\n  A[More powerful AI models] --> B[AI writes better Ascend software]\n  B --> C[Huawei hardware is utilized more efficiently]\n'
+        LONG_REPLY = '```mermaid\n' + LONG_GRAPH + '```\n'
+        LONG_FAKE = "window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{const out=%s;opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};" % json.dumps(LONG_REPLY)
+        await zp.route('**/*', route); await zp.add_init_script(LONG_FAKE); await goto_app(zp); await booted(zp)
+        await zp.add_style_tag(content='html { zoom: 1.1; }')
+        zta = zp.locator('.pane[data-tid=main] textarea'); await zta.fill('Draw zoomed'); await answered(zp, zta.press('Enter'))
+        await zp.wait_for_function(f"!!document.querySelector('{SEL} .mm-view svg')", timeout=20000)
+        wrap_info = await zp.evaluate(f"""() => {{
+          const svg = document.querySelector('{SEL} .mm-view svg');
+          const fos = svg.querySelectorAll('foreignObject').length;
+          const nodes = [...svg.querySelectorAll('.node')].map(n => {{
+            const rect = n.querySelector('rect');
+            const text = n.querySelector('text');
+            const lines = [...n.querySelectorAll('tspan.text-outer-tspan')].map(t => t.textContent.trim()).filter(Boolean);
+            return {{
+              text: lines.join(' '),
+              lineCount: lines.length,
+              rectW: rect ? +rect.getAttribute('width') : 0,
+              textW: text ? text.getBBox().width : 0,
+            }};
+          }});
+          return {{ fos, nodes }};
+        }}""")
+        long_node = next((n for n in wrap_info['nodes'] if 'utilized' in n['text']), None)
+        check('long flowchart labels wrap cleanly under 110% zoom without foreignObject clipping',
+              wrap_info['fos'] == 0 and long_node is not None and long_node['lineCount'] >= 2 and long_node['textW'] < long_node['rectW'],
+              wrap_info)
+        await zp.close()
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

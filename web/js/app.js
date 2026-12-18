@@ -7,7 +7,7 @@ import { parseShareHash } from './share.js';
 import {
   shareConnector, memoryStore, noLlm, noFiles, findServer, okOrThrow, offlineCards, serverStore,
   otherScreen, DEVICE, layoutKey, serverLayout, WINDOWS, toldWindows,
-  serverFiles, runId, serverLlm,
+  serverFiles, serverStorage, runId, serverLlm,
   cachedStore, cachedFiles, cachedLayout, cachedSimpleStore,
 } from './connectors.js';
 import { openLocalCache, FILE_CAP_PRESETS_MB } from './localcache.js';
@@ -101,6 +101,7 @@ async function initConnectors(){
     io.skills=cache?cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline}):serverStore('skills');
     io.prompts=cache?cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline}):serverStore('prompts');
     io.shareSync=serverStore('share_sync');
+    io.storage=serverStorage();
     if(cache&&io.store.flushDirty){
       const drain=()=>io.store.flushDirty(mergeOfflineConv).then((ok)=>{if(ok)loadList()}).catch(()=>{});
       drain();
@@ -129,6 +130,7 @@ async function offlineMode(){
   io.skills=cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline});
   io.prompts=cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline});
   io.shareSync=memoryStore();
+  io.storage=null;
   showBanner(true,hasCached?OFFLINE_CACHED:OFFLINE);
   const tryBack=async()=>{
     if(!await findServer())return;
@@ -145,7 +147,7 @@ async function offlineMode(){
   const t=setInterval(tryBack,15000);addEventListener('online',tryBack);
 }
 // opened without its server (e.g. the HTML file on its own): nothing is saved and there's no model
-function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.files=noFiles;showBanner(true,NO_SERVER)}
+function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.storage=null;io.files=noFiles;showBanner(true,NO_SERVER)}
 const NO_SERVER='Digress needs its server: run `npm start` in the digress folder and open the address it prints.';
 
 /* ---------- images (web/js/media.js) ---------- */
@@ -1826,6 +1828,7 @@ function runConvAct(actName){
     case 'export':openExport(conv.id,undefined);return true;
     case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
     case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
+    case 'delconv':conv.trashed?confirmDeleteConvNow(conv.id):trashConv(conv.id);return true;
     default:return false;
   }
 }
@@ -2060,18 +2063,325 @@ async function maybeOpenLatest(prefetched){
 }
 function showBanner(on,msg){const b=$('#banner');b.textContent=msg||NO_SERVER;b.style.display=on?'block':'none'}
 
-/* ---------- Settings page (App & data: offline storage, sync, connections, shared links) ---------- */
+/* ---------- Settings page (App & data: offline storage, sync, server storage, connections, shared links) ---------- */
 const fmtMB=(b)=>b<1024*1024?`${Math.max(0,Math.round(b/1024))} KB`:`${(b/(1024*1024)).toFixed(1)} MB`;
+const fmtSize=(b)=>b>=1024*1024?`${(b/(1024*1024)).toFixed(1)} MB`:b>0&&b<1024?`${b} B`:`${Math.max(0,Math.round(b/1024))} KB`;
+const fmtShortDate=(ts)=>{if(!ts)return '';const d=new Date(ts),now=new Date(),sameYr=d.getFullYear()===now.getFullYear();return d.toLocaleDateString(undefined,sameYr?{month:'short',day:'numeric'}:{month:'short',day:'numeric',year:'numeric'})};
+const stUI={cacheOpen:false,cacheTab:'convs',cacheSort:'size',cacheDir:'desc',cacheAll:false,cacheFilt:'',cacheData:{convs:[],files:[]},srvOpen:false,srvTab:'convs',srvSort:'size',srvDir:'desc',srvAll:false,srvFilt:'',srvData:null,srvErr:'',srvLoading:false};
+const ST_LIMIT=15;
+function matchStorageQuery(q,fields){
+  const s=String(q||'').trim().toLowerCase();
+  if(!s)return true;
+  const hay=fields.filter(Boolean).join(' ').toLowerCase();
+  return s.split(/\s+/).every(tok=>hay.includes(tok));
+}
+function sortStorageList(list,mode,dir,sizeOf,timeOf){
+  const mul=dir==='asc'?1:-1;
+  return [...list].sort((a,b)=>{
+    const va=mode==='time'?timeOf(a):sizeOf(a),vb=mode==='time'?timeOf(b):sizeOf(b);
+    if(va!==vb)return (va-vb)*mul;
+    const ta=mode==='time'?sizeOf(a):timeOf(a),tb=mode==='time'?sizeOf(b):timeOf(b);
+    return (tb-ta);
+  });
+}
+function renderStorageSort(scope,mode,dir){
+  const isTime=mode==='time',desc=dir!=='asc';
+  const modeLbl=isTime?'By time':'By size';
+  const modeTip=isTime?'Sorted by time. Click to sort by size.':'Sorted by size. Click to sort by time.';
+  const [hi,lo]=isTime?['Newest first','Oldest first']:['Largest first','Smallest first'];
+  const dirLbl=(desc?'↓ ':'↑ ')+(desc?hi:lo);
+  const dirTip=(desc?hi:lo)+'. Switch to '+(desc?lo:hi).toLowerCase()+'.';
+  return `<div class="st-sort" role="group" aria-label="Sort order">
+    <button type="button" class="st-sbtn" data-st-sort="${scope}" title="${modeTip}">${modeLbl}</button>
+    <button type="button" class="st-sbtn" data-st-dir="${scope}" title="${dirTip}">${dirLbl}</button>
+  </div>`;
+}
 function closeSettingsPage(){$('#settingsPage').classList.remove('show')}
+async function refreshServerStorage(){
+  if(!io.storage||io.offline){stUI.srvData=null;stUI.srvErr='';stUI.srvLoading=false;return}
+  stUI.srvLoading=true;stUI.srvErr='';
+  try{
+    stUI.srvData=await io.storage.usage();
+  }catch(e){
+    stUI.srvData=null;
+    stUI.srvErr=(e&&e.message)||'Couldn’t load storage breakdown.';
+  }finally{
+    stUI.srvLoading=false;
+  }
+}
 async function openSettingsPage(section){
+  stUI.cacheAll=false;stUI.srvAll=false;stUI.cacheFilt='';stUI.srvFilt='';
+  await Promise.all([refreshServerStorage(),renderSettingsPage()]);
   await renderSettingsPage();
   $('#settingsPage').classList.add('show');
   if(section){const el=$('#settingsPage .st-'+section);el&&el.scrollIntoView({block:'start'})}
 }
+function fileLabel(f){
+  if(f.name)return f.name;
+  const t=String(f.type||'');
+  if(t==='application/pdf')return 'PDF document';
+  if(t.startsWith('image/'))return 'Image';
+  if(t.startsWith('text/'))return 'Text document';
+  return 'Uploaded file';
+}
+function resolveCachedFileMeta(f,cachedConvs,srvData){
+  const srvFile=srvData&&Array.isArray(srvData.files)?srvData.files.find(x=>x.id===f.id):null;
+  if(srvFile)return {name:srvFile.name||'',kind:srvFile.kind,convs:srvFile.convs||[]};
+  const convs=[];
+  const seen=new Set();
+  let name='';
+  for(const c of convList){
+    if(c&&c.asset===f.id&&!seen.has(c.id)){
+      seen.add(c.id);
+      if(!name&&c.docName)name=c.docName;
+      convs.push({id:c.id,title:c.title||'',trashed:c.trashed||0});
+    }
+  }
+  for(const c of cachedConvs){
+    if(c&&(c.docAsset===f.id||(Array.isArray(c.assets)&&c.assets.includes(f.id)))&&!seen.has(c.id)){
+      seen.add(c.id);
+      if(!name&&c.docAsset===f.id&&c.docName)name=c.docName;
+      convs.push({id:c.id,title:c.title||'',trashed:c.trashed||0});
+    }
+  }
+  const t=String(f.type||'');
+  const kind=name||t==='application/pdf'||t.startsWith('text/')?'doc':t.startsWith('image/')?'image':'file';
+  return {name,kind,convs};
+}
+function renderRefLinks(convs){
+  if(!convs||!convs.length)return '<span class="st-muted">Not linked to a conversation</span>';
+  const prefix=convs.length>1?`Shared by ${convs.length} chats: `:'Used in ';
+  const links=convs.map(c=>`<span class="st-ref"><button type="button" class="st-link" data-st-open="${esc(c.id)}">${esc(c.title||'Untitled')}</button>${c.trashed?'<span class="st-tag warn">Trashed</span>':''}<button type="button" class="ib st-mini" data-st-tab="${esc(c.id)}" title="Open in a new tab">${ic('ext')}</button></span>`).join('<span class="st-sep">·</span>');
+  return `<span class="st-refs">${prefix}${links}</span>`;
+}
+function renderCacheBody(u,srvData){
+  const convs=u.convs||[],files=u.files||[];
+  const rawList=stUI.cacheTab==='files'?files:convs;
+  const filt=stUI.cacheFilt.trim();
+  const filtered=filt
+    ? (stUI.cacheTab==='files'
+      ? rawList.filter(f=>{
+        const info=resolveCachedFileMeta(f,convs,srvData);
+        return matchStorageQuery(filt,[info.name,fileLabel({name:info.name,type:f.type}),f.type,...info.convs.map(c=>c.title)]);
+      })
+      : rawList.filter(c=>matchStorageQuery(filt,[c.title,c.docName])))
+    : rawList;
+  const list=sortStorageList(filtered,stUI.cacheSort,stUI.cacheDir,(x)=>stUI.cacheTab==='files'?(x.bytes||0):(x.totalBytes??x.bytes??0),(x)=>x.lastUsed||x.updated||0);
+  const shown=stUI.cacheAll?list:list.slice(0,ST_LIMIT);
+  const showDate=stUI.cacheSort==='time';
+  const rows=stUI.cacheTab==='files'
+    ? shown.map(f=>{
+      const info=resolveCachedFileMeta(f,convs,srvData);
+      const primary=info.convs[0];
+      const lbl=fileLabel({name:info.name,type:f.type});
+      const dt=showDate?fmtShortDate(f.lastUsed):'';
+      return `<div class="st-item" data-cache-file="${esc(f.id)}">
+        <span class="st-ico">${ic(info.kind==='image'?'img':'doc')}</span>
+        <div class="st-main">
+          <div class="st-line">
+            ${primary?`<button type="button" class="st-title" data-st-open="${esc(primary.id)}" title="Open conversation">${esc(lbl)}</button>`:`<span class="st-title st-plain">${esc(lbl)}</span>`}
+            ${f.pinned?'<span class="st-tag">Pinned</span>':''}
+          </div>
+          <div class="st-meta">${renderRefLinks(info.convs)}${dt?` <span class="st-sep">·</span> <span>${esc(dt)}</span>`:''}</div>
+        </div>
+        <span class="st-size">${fmtSize(f.bytes)}</span>
+        <div class="st-btns">
+          ${primary?`<button type="button" class="ib" data-st-tab="${esc(primary.id)}" title="Open in a new tab">${ic('ext')}</button>`:''}
+          <button type="button" class="ib" data-st-evict-file="${esc(f.id)}" title="Remove from this device’s cache">${ic('x')}</button>
+        </div>
+      </div>`;
+    }).join('')
+    : shown.map(c=>{
+      const parts=[];
+      if(c.docName)parts.push(c.docName);
+      if(c.cachedFileBytes)parts.push(`${fmtSize(c.cachedFileBytes)} cached file${c.cachedFileCount>1?'s':''}`);
+      parts.push(`${fmtSize(c.bytes)} chat`);
+      const uncachedFiles=(c.assets?c.assets.length:0)-(c.cachedFileCount||0);
+      if(uncachedFiles>0)parts.push(`${uncachedFiles} file${uncachedFiles===1?'':'s'} not cached`);
+      if(showDate&&(c.lastUsed||c.updated))parts.push(fmtShortDate(c.lastUsed||c.updated));
+      return `<div class="st-item" data-cache-conv="${esc(c.id)}">
+        <span class="st-ico">${ic(c.docName?'doc':'chat')}</span>
+        <div class="st-main">
+          <div class="st-line">
+            <button type="button" class="st-title" data-st-open="${esc(c.id)}" title="Open conversation">${esc(c.title||'Untitled')}</button>
+            ${c.trashed?'<span class="st-tag warn">Trashed</span>':''}
+            ${c.dirty?'<span class="st-tag warn">Unsynced</span>':''}
+          </div>
+          <div class="st-meta">${esc(parts.join(' · '))}</div>
+        </div>
+        <span class="st-size">${fmtSize(c.totalBytes??c.bytes)}</span>
+        <div class="st-btns">
+          <button type="button" class="ib" data-st-tab="${esc(c.id)}" title="Open in a new tab">${ic('ext')}</button>
+          <button type="button" class="ib" data-st-evict-conv="${esc(c.id)}" ${c.dirty?'disabled title="Sync pending edits before removing from cache"':'title="Remove conversation and its unpinned cached files from this device"'}>${ic('x')}</button>
+        </div>
+      </div>`;
+    }).join('');
+  const empty=filt
+    ? `<p class="st-empty">No cached ${stUI.cacheTab==='files'?'documents or files':'conversations'} matching “${esc(filt)}”.</p>`
+    : `<p class="st-empty">No cached ${stUI.cacheTab==='files'?'documents or files':'conversations'} on this device.</p>`;
+  return `${list.length?`<div class="st-list">${rows}</div>`:empty}${list.length>ST_LIMIT?`<button type="button" class="mbtn st-more" data-st="cacheAll">${stUI.cacheAll?'Show fewer':`Show all ${list.length}`}</button>`:''}`;
+}
+function renderCacheBreakdown(u,srvData){
+  const convs=u.convs||[],files=u.files||[];
+  const totalCount=convs.length+files.length;
+  if(!totalCount)return '';
+  const rawList=stUI.cacheTab==='files'?files:convs;
+  const showFilt=rawList.length>1||!!stUI.cacheFilt;
+  return `<details class="st-details" data-stdet="cache"${stUI.cacheOpen?' open':''}>
+    <summary>What’s cached on this device (${totalCount} item${totalCount===1?'':'s'})</summary>
+    <p class="cm-note" style="margin:8px 0 8px">Removing an item here only clears this browser’s local copy; it stays on the server.</p>
+    <div class="st-bar">
+      <div class="st-tabs" role="tablist">
+        <button type="button" class="cm-cap${stUI.cacheTab==='convs'?' on':''}" data-st-ctab="convs">Conversations (${convs.length})</button>
+        <button type="button" class="cm-cap${stUI.cacheTab==='files'?' on':''}" data-st-ctab="files">Documents &amp; files (${files.length})</button>
+      </div>
+      ${rawList.length>1?renderStorageSort('cache',stUI.cacheSort,stUI.cacheDir):''}
+    </div>
+    ${showFilt?`<div class="st-fwrap"><input type="search" class="st-filt" data-st-filt="cache" value="${esc(stUI.cacheFilt)}" placeholder="Filter cached ${stUI.cacheTab==='files'?'documents & files':'conversations'}…" aria-label="Filter cached items"></div>`:''}
+    <div class="st-body" data-st-body="cache">${renderCacheBody(u,srvData)}</div>
+  </details>`;
+}
+function renderSrvBody(d,cachedConvMap,cachedFileMap){
+  const convs=d.convs||[],files=d.files||[];
+  const rawList=stUI.srvTab==='files'?files:convs;
+  const filt=stUI.srvFilt.trim();
+  const filtered=filt
+    ? (stUI.srvTab==='files'
+      ? rawList.filter(f=>matchStorageQuery(filt,[f.name,fileLabel(f),f.type,...(f.convs||[]).map(c=>c.title)]))
+      : rawList.filter(c=>matchStorageQuery(filt,[c.title,c.docName,c.folder])))
+    : rawList;
+  const list=sortStorageList(filtered,stUI.srvSort,stUI.srvDir,(x)=>stUI.srvTab==='files'?(x.bytes||0):(x.totalBytes||0),(x)=>x.updated||0);
+  const shown=stUI.srvAll?list:list.slice(0,ST_LIMIT);
+  const showDate=stUI.srvSort==='time';
+  const rows=stUI.srvTab==='files'
+    ? shown.map(f=>{
+      const primary=(f.convs||[])[0];
+      const lbl=fileLabel(f);
+      const cf=cachedFileMap.get(f.id);
+      const dt=showDate?fmtShortDate(f.updated):'';
+      return `<div class="st-item" data-srv-file="${esc(f.id)}">
+        <span class="st-ico">${ic(f.kind==='image'?'img':'doc')}</span>
+        <div class="st-main">
+          <div class="st-line">
+            ${primary?`<button type="button" class="st-title" data-st-open="${esc(primary.id)}" title="Open conversation">${esc(lbl)}</button>`:`<span class="st-title st-plain">${esc(lbl)}</span>`}
+            ${cf?`<button type="button" class="st-tag st-tag-btn" data-st-jump-cache="files" data-st-jump-q="${esc(lbl)}" title="${esc(fmtSize(cf.bytes))} cached on this device. Click to view in local cache.">Cached · ${esc(fmtSize(cf.bytes))}</button>`:''}
+          </div>
+          <div class="st-meta">${renderRefLinks(f.convs||[])}${dt?` <span class="st-sep">·</span> <span>${esc(dt)}</span>`:''}</div>
+        </div>
+        <span class="st-size">${fmtSize(f.bytes)}</span>
+        <div class="st-btns">
+          ${primary?`<button type="button" class="ib" data-st-tab="${esc(primary.id)}" title="Open in a new tab">${ic('ext')}</button>`:''}
+        </div>
+      </div>`;
+    }).join('')
+    : shown.map(c=>{
+      const parts=[];
+      if(c.docName)parts.push(c.docName);
+      if(c.exclusiveFileBytes)parts.push(`${fmtSize(c.exclusiveFileBytes)} file${c.fileCount>1?'s':''}`);
+      if(c.sharedFileBytes)parts.push(`${fmtSize(c.sharedFileBytes)} shared`);
+      parts.push(`${fmtSize(c.chatBytes)} chat`);
+      if(showDate&&c.updated)parts.push(fmtShortDate(c.updated));
+      const cc=cachedConvMap.get(c.id);
+      const cf=c.docAsset?cachedFileMap.get(c.docAsset):null;
+      let cacheTag='';
+      if(cc){
+        const localSz=fmtSize(cc.totalBytes??cc.bytes);
+        if(!c.fileCount||(cc.cachedFileCount||0)>=c.fileCount){
+          cacheTag=`<button type="button" class="st-tag st-tag-btn" data-st-jump-cache="convs" data-st-jump-q="${esc(c.title||'')}" title="${esc(localSz)} cached on this device. Click to view in local cache.">Cached · ${esc(localSz)}</button>`;
+        }else if(cc.cachedFileCount>0){
+          cacheTag=`<button type="button" class="st-tag st-tag-btn" data-st-jump-cache="convs" data-st-jump-q="${esc(c.title||'')}" title="Chat + ${esc(fmtSize(cc.cachedFileBytes))} of ${esc(fmtSize(c.exclusiveFileBytes+c.sharedFileBytes))} files cached on this device. Click to view in local cache.">Partially cached · ${esc(localSz)}</button>`;
+        }else{
+          cacheTag=`<button type="button" class="st-tag st-tag-btn" data-st-jump-cache="convs" data-st-jump-q="${esc(c.title||'')}" title="Only the ${esc(fmtSize(cc.bytes))} chat is cached on this device; its files aren’t cached. Click to view in local cache.">Chat cached · ${esc(fmtSize(cc.bytes))}</button>`;
+        }
+      }else if(cf){
+        cacheTag=`<button type="button" class="st-tag st-tag-btn" data-st-jump-cache="files" data-st-jump-q="${esc(c.docName||c.title||'')}" title="Document file (${esc(fmtSize(cf.bytes))}) is cached on this device, not the chat. Click to view in local cache.">File cached · ${esc(fmtSize(cf.bytes))}</button>`;
+      }
+      return `<div class="st-item" data-srv-conv="${esc(c.id)}">
+        <span class="st-ico">${ic(c.docName?'doc':'chat')}</span>
+        <div class="st-main">
+          <div class="st-line">
+            <button type="button" class="st-title" data-st-open="${esc(c.id)}" title="Open conversation">${esc(c.title||'Untitled')}</button>
+            ${c.trashed?'<span class="st-tag warn">Trashed</span>':''}
+            ${c.archived?'<span class="st-tag">Archived</span>':''}
+            ${cacheTag}
+          </div>
+          <div class="st-meta">${esc(parts.join(' · '))}</div>
+        </div>
+        <span class="st-size">${fmtSize(c.totalBytes)}</span>
+        <div class="st-btns">
+          <button type="button" class="ib" data-st-tab="${esc(c.id)}" title="Open in a new tab">${ic('ext')}</button>
+        </div>
+      </div>`;
+    }).join('');
+  const empty=filt
+    ? `<p class="st-empty">No ${stUI.srvTab==='files'?'documents or files':'conversations'} matching “${esc(filt)}”.</p>`
+    : `<p class="st-empty">No ${stUI.srvTab==='files'?'uploaded documents or files':'conversations'} stored yet.</p>`;
+  return `${list.length?`<div class="st-list">${rows}</div>`:empty}${list.length>ST_LIMIT?`<button type="button" class="mbtn st-more" data-st="srvAll">${stUI.srvAll?'Show fewer':`Show all ${list.length}`}</button>`:''}`;
+}
+function renderServerStorageSection(cachedConvMap,cachedFileMap){
+  if(!io.storage&&!io.offline)return '';
+  const isDemo=!io.cache&&!!io.storage;
+  const heading=isDemo?'Storage breakdown':'Server storage (synced)';
+  if(io.offline){
+    return `<section class="acsec st-server-storage">
+      <h2>${heading}</h2>
+      <p class="cm-note">You’re offline. Reconnect to the server to inspect synced storage usage across all conversations and documents.</p>
+    </section>`;
+  }
+  if(stUI.srvLoading&&!stUI.srvData){
+    return `<section class="acsec st-server-storage">
+      <h2>${heading}</h2>
+      <p class="cm-note">Measuring storage…</p>
+    </section>`;
+  }
+  if(stUI.srvErr&&!stUI.srvData){
+    return `<section class="acsec st-server-storage">
+      <h2>${heading}</h2>
+      <p class="cm-note">${esc(stUI.srvErr)}</p>
+      <div class="st-acts"><button type="button" class="mbtn" data-st="refreshStorage">Try again</button></div>
+    </section>`;
+  }
+  const d=stUI.srvData;
+  if(!d)return '';
+  const convs=d.convs||[],files=d.files||[];
+  const rawList=stUI.srvTab==='files'?files:convs;
+  const showFilt=rawList.length>1||!!stUI.srvFilt;
+  const totalItems=convs.length+files.length;
+  const breakdown=totalItems?`<details class="st-details" data-stdet="srv"${stUI.srvOpen?' open':''}>
+    <summary>Browse conversations &amp; files (${convs.length} conversation${convs.length===1?'':'s'} · ${files.length} file${files.length===1?'':'s'})</summary>
+    <div class="st-bar">
+      <div class="st-tabs" role="tablist">
+        <button type="button" class="cm-cap${stUI.srvTab==='convs'?' on':''}" data-st-stab="convs">Conversations (${convs.length})</button>
+        <button type="button" class="cm-cap${stUI.srvTab==='files'?' on':''}" data-st-stab="files">Documents &amp; files (${files.length})</button>
+      </div>
+      ${rawList.length>1?renderStorageSort('srv',stUI.srvSort,stUI.srvDir):''}
+    </div>
+    ${showFilt?`<div class="st-fwrap"><input type="search" class="st-filt" data-st-filt="srv" value="${esc(stUI.srvFilt)}" placeholder="Filter ${stUI.srvTab==='files'?'documents & files':'conversations'}…" aria-label="Filter synced storage items"></div>`:''}
+    <div class="st-body" data-st-body="srv">${renderSrvBody(d,cachedConvMap,cachedFileMap)}</div>
+  </details>`:'';
+  return `<section class="acsec st-server-storage">
+    <h2>${heading}</h2>
+    <p class="cm-note">${isDemo
+      ?'Space used by conversations and documents in this browser’s IndexedDB. Expand below to browse and open items.'
+      :'Space used by all synced conversations and uploaded documents on the server. Shared files are counted once in the total.'}</p>
+    <div class="cm-grid">
+      <span class="cm-k">Total used</span>
+      <span class="cm-v">${fmtSize(d.totalBytes)}</span>
+      <span class="cm-k">Conversations</span>
+      <span class="cm-v">${convs.length} · ${fmtSize(d.convBytes)}</span>
+      <span class="cm-k">Documents &amp; files</span>
+      <span class="cm-v">${files.length} · ${fmtSize(d.fileBytes)}${d.unreferencedFileBytes?` (incl. ${fmtSize(d.unreferencedFileBytes)} pending cleanup)`:''}</span>
+    </div>
+    ${breakdown}
+  </section>`;
+}
 async function renderSettingsPage(){
   const w=$('#settingsPage .acwrap');
   if(!w)return;
-  const s=io.cache?await io.cache.stats():null;
+  const [s,u]=io.cache?await Promise.all([io.cache.stats(),io.cache.listUsage()]):[null,{convs:[],files:[]}];
+  stUI.cacheData=u;
+  const cachedConvMap=new Map((u.convs||[]).map(c=>[c.id,c]));
+  const cachedFileMap=new Map((u.files||[]).map(f=>[f.id,f]));
   const curCapMB=s?Math.round(s.files.cap/(1024*1024)):0;
   const pending=s?(s.dirtyCount+s.tombstoneCount):0;
   const hasShares=!!(io.sharing&&io.sharing.list);
@@ -2080,7 +2390,7 @@ async function renderSettingsPage(){
     <div class="achead"><h1>Settings</h1><span class="sp"></span><button class="ib" data-st="close" title="Close (Esc)">${ic('x')}</button></div>
     <p class="st-sub">App &amp; data — offline storage, sync, connections, and shared links. For AI &amp; model behavior, open <b>Prompts</b>.</p>
     <section class="acsec st-storage">
-      <h2>Offline storage &amp; sync</h2>
+      <h2>Offline storage &amp; sync (this device)</h2>
       ${s?`
         <p class="cm-note">Digress keeps a bounded copy of recent conversations and opened documents in this browser’s disk storage (IndexedDB) so reading and edits keep working on flaky connections.</p>
         <div class="cm-grid">
@@ -2098,8 +2408,10 @@ async function renderSettingsPage(){
           <button type="button" class="mbtn" data-st="clearFiles">Clear cached files</button>
           <button type="button" class="mbtn danger" data-st="clearAll">Clear cache</button>
         </div>
+        ${renderCacheBreakdown(u,stUI.srvData)}
       `:`<p class="cm-note">This browser demo already stores all your data locally in IndexedDB.</p>`}
     </section>
+    ${renderServerStorageSection(cachedConvMap,cachedFileMap)}
     ${canConns?`
     <section class="acsec st-conns">
       <h2>Model connections</h2>
@@ -2117,7 +2429,103 @@ async function renderSettingsPage(){
       </div>
     </section>`:''}`;
 }
+$('#settingsPage').addEventListener('toggle',(e)=>{
+  const d=e.target;
+  if(!d||!d.matches)return;
+  if(d.matches('[data-stdet="cache"]'))stUI.cacheOpen=!!d.open;
+  else if(d.matches('[data-stdet="srv"]'))stUI.srvOpen=!!d.open;
+},true);
+$('#settingsPage').addEventListener('auxclick',(e)=>{
+  if(e.button!==1)return;
+  const openBtn=e.target.closest('[data-st-open]');
+  if(openBtn){e.preventDefault();openWindow(openBtn.dataset.stOpen)}
+});
+$('#settingsPage').addEventListener('input',(e)=>{
+  const inp=e.target.closest&&e.target.closest('[data-st-filt]');
+  if(!inp)return;
+  const scope=inp.dataset.stFilt;
+  if(scope==='cache'){
+    stUI.cacheFilt=inp.value;stUI.cacheAll=false;
+    const b=$('#settingsPage [data-st-body="cache"]');
+    if(b)b.innerHTML=renderCacheBody(stUI.cacheData,stUI.srvData);
+  }else if(scope==='srv'&&stUI.srvData){
+    stUI.srvFilt=inp.value;stUI.srvAll=false;
+    const u=stUI.cacheData||{convs:[],files:[]};
+    const b=$('#settingsPage [data-st-body="srv"]');
+    if(b)b.innerHTML=renderSrvBody(stUI.srvData,new Map((u.convs||[]).map(c=>[c.id,c])),new Map((u.files||[]).map(f=>[f.id,f])));
+  }
+});
+$('#settingsPage').addEventListener('keydown',(e)=>{
+  if(e.key!=='Escape')return;
+  const inp=e.target.closest&&e.target.closest('[data-st-filt]');
+  if(inp&&inp.value){
+    e.preventDefault();e.stopPropagation();
+    inp.value='';
+    inp.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+},true);
 $('#settingsPage').addEventListener('click',async(e)=>{
+  const jumpBtn=e.target.closest('[data-st-jump-cache]');
+  if(jumpBtn&&io.cache){
+    stUI.cacheOpen=true;
+    stUI.cacheTab=jumpBtn.dataset.stJumpCache==='files'?'files':'convs';
+    stUI.cacheFilt=jumpBtn.dataset.stJumpQ||'';
+    stUI.cacheAll=false;
+    await renderSettingsPage();
+    const det=$('#settingsPage [data-stdet="cache"]');
+    if(det)det.scrollIntoView({behavior:'smooth',block:'start'});
+    return;
+  }
+  const tabBtn=e.target.closest('[data-st-tab]');
+  if(tabBtn){openWindow(tabBtn.dataset.stTab);return}
+  const openBtn=e.target.closest('[data-st-open]');
+  if(openBtn){
+    const id=openBtn.dataset.stOpen;
+    if(e.metaKey||e.ctrlKey||e.shiftKey){openWindow(id);return}
+    if(!leaveOk())return;
+    closeSettingsPage();
+    BACK.length=0;renderBack();
+    if(innerWidth<760)$('#app').classList.remove('sideopen');
+    $('#app').classList.remove('zenside');
+    openConv(id);
+    return;
+  }
+  const ctab=e.target.closest('[data-st-ctab]');
+  if(ctab){stUI.cacheTab=ctab.dataset.stCtab;stUI.cacheOpen=true;stUI.cacheAll=false;await renderSettingsPage();return}
+  const stab=e.target.closest('[data-st-stab]');
+  if(stab){stUI.srvTab=stab.dataset.stStab;stUI.srvOpen=true;stUI.srvAll=false;await renderSettingsPage();return}
+  const sortBtn=e.target.closest('[data-st-sort]');
+  if(sortBtn){
+    if(sortBtn.dataset.stSort==='cache'){stUI.cacheSort=stUI.cacheSort==='size'?'time':'size';stUI.cacheDir='desc';stUI.cacheOpen=true}
+    else{stUI.srvSort=stUI.srvSort==='size'?'time':'size';stUI.srvDir='desc';stUI.srvOpen=true}
+    await renderSettingsPage();
+    return;
+  }
+  const dirBtn=e.target.closest('[data-st-dir]');
+  if(dirBtn){
+    if(dirBtn.dataset.stDir==='cache'){stUI.cacheDir=stUI.cacheDir==='desc'?'asc':'desc';stUI.cacheOpen=true}
+    else{stUI.srvDir=stUI.srvDir==='desc'?'asc':'desc';stUI.srvOpen=true}
+    await renderSettingsPage();
+    return;
+  }
+  const evConv=e.target.closest('[data-st-evict-conv]');
+  if(evConv&&io.cache){
+    const id=evConv.dataset.stEvictConv;
+    const ok=io.store&&io.store.evictCached?await io.store.evictCached(id,{withFiles:true}):await io.cache.evictConv(id,{withFiles:true});
+    toast(ok?'Removed from this device’s cache.':'Sync pending edits before removing this conversation from cache.');
+    if(ok)renderConvList();
+    stUI.cacheOpen=true;
+    await renderSettingsPage();
+    return;
+  }
+  const evFile=e.target.closest('[data-st-evict-file]');
+  if(evFile&&io.cache){
+    await io.cache.deleteFile(evFile.dataset.stEvictFile);
+    toast('Removed file from this device’s cache.');
+    stUI.cacheOpen=true;
+    await renderSettingsPage();
+    return;
+  }
   const capBtn=e.target.closest('[data-cap]');
   if(capBtn&&io.cache){
     await io.cache.setFileCapBytes(Number(capBtn.dataset.cap)*1024*1024);
@@ -2130,12 +2538,15 @@ $('#settingsPage').addEventListener('click',async(e)=>{
   if(k==='close')closeSettingsPage();
   else if(k==='conns'){openConnections()}
   else if(k==='shares'){openSharedLinks()}
+  else if(k==='cacheAll'){stUI.cacheAll=!stUI.cacheAll;stUI.cacheOpen=true;await renderSettingsPage()}
+  else if(k==='srvAll'){stUI.srvAll=!stUI.srvAll;stUI.srvOpen=true;await renderSettingsPage()}
+  else if(k==='refreshStorage'){await refreshServerStorage();await renderSettingsPage()}
   else if(k==='clearFiles'&&io.cache){await io.cache.clearFiles({keepPinned:false});toast('Cleared cached documents.');await renderSettingsPage()}
-  else if(k==='clearAll'&&io.cache){await io.cache.clearAll({includeDirty:false});toast('Cleared offline cache (pending edits kept).');await renderSettingsPage()}
+  else if(k==='clearAll'&&io.cache){await io.cache.clearAll({includeDirty:false});if(io.store&&io.store.refreshCached)await io.store.refreshCached();renderConvList();toast('Cleared offline cache (pending edits kept).');await renderSettingsPage()}
   else if(k==='sync'&&io.store&&io.store.flushDirty){
     const ok=await io.store.flushDirty(mergeOfflineConv);
     toast(ok?'All offline changes synced.':'Couldn’t reach the server yet.');
-    if(ok)loadList();
+    if(ok){loadList();await refreshServerStorage()}
     await renderSettingsPage();
   }
 });

@@ -324,6 +324,82 @@ async function sweepFiles(minAgeMs = 24 * 3600e3) {
   return gone;
 }
 
+async function storageUsage() {
+  const dir = path.join(DATA, 'files');
+  const fileMap = new Map();
+  let names = [];
+  try { names = await fs.readdir(dir); } catch { /* no files dir yet */ }
+  for (const n of names) {
+    if (!/^[a-f0-9]{32}$/.test(n)) continue;
+    let type = '', bytes = 0, created = 0;
+    try {
+      const meta = JSON.parse(await fs.readFile(path.join(dir, n + '.meta.json'), 'utf8'));
+      type = String(meta.type || '');
+      bytes = Number(meta.size || 0);
+      created = Number(meta.created || 0);
+    } catch { /* fall back to stat */ }
+    if (!bytes || !created) {
+      try {
+        const st = await fs.stat(path.join(dir, n));
+        if (!bytes) bytes = st.size || 0;
+        if (!created) created = Math.round(st.mtimeMs || 0);
+      } catch { continue; }
+    }
+    fileMap.set(n, { id: n, type, bytes, created });
+  }
+  const rows = db.listConvStorage();
+  const assetConvs = new Map();
+  const assetDocName = new Map();
+  for (const c of rows) {
+    if (c.docAsset && c.docName && !assetDocName.has(c.docAsset)) assetDocName.set(c.docAsset, c.docName);
+    for (const a of c.assets) {
+      if (!assetConvs.has(a)) assetConvs.set(a, []);
+      assetConvs.get(a).push({ id: c.id, title: c.title, trashed: c.trashed, updated: c.updated });
+    }
+  }
+  let convBytes = 0;
+  const convs = rows.map((c) => {
+    convBytes += c.chatBytes;
+    let exclusiveFileBytes = 0, sharedFileBytes = 0, fileCount = 0;
+    for (const a of c.assets) {
+      const f = fileMap.get(a);
+      if (!f) continue;
+      fileCount++;
+      if ((assetConvs.get(a) || []).length > 1) sharedFileBytes += f.bytes;
+      else exclusiveFileBytes += f.bytes;
+    }
+    return {
+      id: c.id,
+      title: c.title,
+      updated: c.updated,
+      trashed: c.trashed,
+      archived: c.archived,
+      folder: c.folder,
+      docName: c.docName,
+      docAsset: c.docAsset,
+      chatBytes: c.chatBytes,
+      exclusiveFileBytes,
+      sharedFileBytes,
+      totalBytes: c.chatBytes + exclusiveFileBytes + sharedFileBytes,
+      fileCount,
+    };
+  }).sort((a, b) => (b.totalBytes - a.totalBytes) || (b.updated - a.updated));
+  let fileBytes = 0, unreferencedFileBytes = 0;
+  const files = [];
+  for (const f of fileMap.values()) {
+    fileBytes += f.bytes;
+    const refs = assetConvs.get(f.id) || [];
+    if (!refs.length) { unreferencedFileBytes += f.bytes; continue; }
+    const name = assetDocName.get(f.id) || '';
+    const kind = name || f.type === 'application/pdf' || f.type.startsWith('text/') ? 'doc'
+      : f.type.startsWith('image/') ? 'image' : 'file';
+    const updated = refs.reduce((m, r) => Math.max(m, r.updated || 0), f.created || 0);
+    files.push({ id: f.id, type: f.type, bytes: f.bytes, updated, name, kind, convs: refs.map(({ id, title, trashed }) => ({ id, title, trashed })) });
+  }
+  files.sort((a, b) => b.bytes - a.bytes);
+  return { totalBytes: convBytes + fileBytes, convBytes, fileBytes, unreferencedFileBytes, convs, files };
+}
+
 // The trash: a deleted conversation is kept, marked `trashed` (when, ms), for TRASH_DAYS, so it can be restored;
 // then it goes for good, with its layouts, its search index and any file nothing else uses. Checked at startup
 // and every hour.
@@ -1386,6 +1462,11 @@ async function fetchClaudeLimits() {
       return send(res, 200, { ok });
     }
     return fail(res, 405, 'Method not allowed');
+  }
+
+  if (parts[1] === 'storage' && parts.length === 2) {
+    if (req.method !== 'GET') return fail(res, 405, 'Method not allowed');
+    return sendJson(req, res, 200, await storageUsage());
   }
 
   if (parts[1] === 'files') {

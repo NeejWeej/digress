@@ -121,6 +121,7 @@ Open **Prompts, skills & tools** (the sliders button beside Activity in the side
   - **Shareable link (`#share=…`):** packs the conversation into the URL's `#` fragment (never sent to any server), with separate checkboxes for document, images, and flashcards, a live size estimate, and an option to point the link at `digress.neejweej.workers.dev` when sharing from a local or Tailnet server (configurable with `DIGRESS_PUBLIC_URL`).
   - **Markdown (`.md`):** readable export with branches nested under their source passages and takeaways quoted.
   - **Anki (`.csv`):** kept flashcards with source quotes and conversation tags.
+- **Settings (storage & data):** open **Settings** in the sidebar (or click the sync status pill) to adjust this device's offline document cache limit, inspect and remove individual cached conversations or files locally (unsynced offline edits are protected), and view a largest-first breakdown of synced server storage across conversations and documents (click to open in the current tab or open in a new tab).
 - **Ask about Digress:** click **?** beside *How it works* in the sidebar for an unsaved chat backed by Digress's own documentation.
 
 ### Hosted snapshots

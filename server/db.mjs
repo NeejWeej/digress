@@ -319,6 +319,11 @@ export function openDb(dataDir, opts = {}) {
 
   const stAllAssetsConvs = db.prepare('SELECT data FROM convs');
   const stAllAssetsCards = db.prepare("SELECT data FROM docs WHERE coll = 'cards'");
+  const stListConvStorage = db.prepare(`
+    SELECT id, title, updated, trashed, archived, folder, doc_name, asset,
+           length(CAST(data AS BLOB)) AS bytes, data
+    FROM convs
+  `);
 
   function tx(fn) {
     db.exec('BEGIN IMMEDIATE');
@@ -569,6 +574,28 @@ export function openDb(dataDir, opts = {}) {
     return used;
   }
 
+  function listConvStorage() {
+    return stListConvStorage.all().map((r) => {
+      const assets = new Set();
+      if (r.asset && /^[a-f0-9]{32}$/.test(r.asset)) assets.add(r.asset);
+      if (typeof r.data === 'string') {
+        for (const m of r.data.matchAll(/"asset(?:Id)?":"([a-f0-9]{32})"/g)) assets.add(m[1]);
+      }
+      return {
+        id: r.id,
+        title: r.title || '',
+        updated: Number(r.updated || 0),
+        trashed: Number(r.trashed || 0),
+        archived: !!r.archived,
+        folder: r.folder || '',
+        docName: r.doc_name || '',
+        docAsset: r.asset || '',
+        chatBytes: Number(r.bytes || 0),
+        assets: [...assets],
+      };
+    });
+  }
+
   function purgeTrash(trashDays) {
     const cutoff = Date.now() - trashDays * 864e5;
     return tx(() => {
@@ -814,6 +841,7 @@ export function openDb(dataDir, opts = {}) {
     getLayout,
     putLayout,
     allUsedAssets,
+    listConvStorage,
     purgeTrash,
     searchPassages,
     getDocPages,
