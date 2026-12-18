@@ -533,6 +533,24 @@ export function createRenderer() {
     if (needLoad) loadMath().then(() => { if (onReady) onReady(); });
   }
 
+  function keepStreamBottom(box, fn) {
+    const msg = box && box.closest && box.closest('.msg[data-mid]');
+    const m = msg && state.conv && state.conv.msgs && state.conv.msgs[msg.dataset.mid];
+    if (!m || !m.pending) return fn();
+    const cv = box.closest('#cv');
+    if (cv) {
+      const f = box.closest('.cfull');
+      const stick = f && f.scrollHeight - f.scrollTop - f.clientHeight < 80;
+      fn();
+      if (stick) f.scrollTop = f.scrollHeight;
+      return;
+    }
+    const pb = box.closest('.pb');
+    const stick = pb && !pb.__touching && !pb.__userUp && pb.scrollHeight - pb.scrollTop - pb.clientHeight < 40;
+    fn();
+    if (stick) { pb.__autoScroll = true; pb.scrollTop = pb.scrollHeight; pb.__lastTop = pb.scrollTop; pb.__autoScroll = false; }
+  }
+
   let floatDrawer = null;
   const widgets = createWidgets({
     openSide: (o) => openSide(o),
@@ -540,6 +558,7 @@ export function createRenderer() {
     readEnv: () => (floatDrawer ? floatDrawer.readEnv() : {}),
     pinFloat: (src) => { if (floatDrawer) floatDrawer.pinFromReply(src); },
     typesetWidget,
+    keepStreamBottom,
   });
   floatDrawer = createFloatDrawer({
     mountFloating: widgets.mountFloating,
@@ -619,6 +638,24 @@ export function createRenderer() {
 
   const STREAM_CONTAINERS = new Set(['UL', 'OL', 'BLOCKQUOTE']);
   const onlyElems = (p, skip) => [...p.childNodes].every((n) => n === skip || n.nodeType === 1 || !n.nodeValue.trim());
+  function lastStreamingToken(tokens) {
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const t = tokens[i];
+      if (t.type === 'space') continue;
+      if (t.type === 'blockquote' && t.tokens && t.tokens.length) return lastStreamingToken(t.tokens);
+      if (t.type === 'list' && t.items && t.items.length) return lastStreamingToken(t.items[t.items.length - 1].tokens || []);
+      return t;
+    }
+    return null;
+  }
+  function isOpenFenceToken(tok) {
+    if (!tok || tok.type !== 'code') return false;
+    const m = tok.raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/);
+    if (!m) return false;
+    const rest = tok.raw.slice(m[0].length);
+    const closeRe = new RegExp(`(?:^|\\n) {0,3}${m[1][0]}{${m[1].length},}[ \\t]*\\n*$`);
+    return !closeRe.test(rest);
+  }
   const streamBlockKey = (node, maths, openCode) => {
     let k = node.outerHTML;
     if (k.includes('data-i="')) {
@@ -649,13 +686,16 @@ export function createRenderer() {
     const codes = [...root.querySelectorAll('pre code')];
     codes.forEach((code) => {
       const lang = ((code.className || '').match(/language-(\S+)/) || [])[1];
+      const topBlock = !STREAM_CONTAINERS.has(root.tagName) && code.parentElement.parentElement === root;
+      const ready = final || (code !== openCode && topBlock);
       if (lang === 'widget' && !o.doc) {
-        code.parentElement.replaceWith(widgets.makeBox(code.textContent, final));
+        code.parentElement.replaceWith(widgets.makeBox(code.textContent, ready));
       } else if (lang === 'mermaid') {
         const box = document.createElement('div');
         box.className = 'mermaid-box';
         mermaidSrc.set(box, code.textContent);
-        box.textContent = final ? 'Rendering diagram…' : 'Drawing diagram…';
+        if (!ready) box.dataset.open = '1';
+        box.textContent = ready ? 'Rendering diagram…' : 'Drawing diagram…';
         code.parentElement.replaceWith(box);
       } else {
         highlightCode(code, lang);
@@ -686,7 +726,19 @@ export function createRenderer() {
     let src = md || '';
     if (!final && !o.doc) src = stubTrailingCite(src);
     const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
-    let html = marker ? markedParts(src, maths, o.partStarts, marker) : (o.doc ? marked : replyMarkdown).parse(protectMath(src, maths), { citationMaths: maths });
+    let html, hasOpenFence = false;
+    if (marker) {
+      html = markedParts(src, maths, o.partStarts, marker);
+    } else if (o.doc) {
+      html = marked.parse(protectMath(src, maths), { citationMaths: maths });
+    } else if (!final) {
+      const opt = { ...replyMarkdown.defaults, citationMaths: maths };
+      const tokens = replyMarkdown.lexer(protectMath(src, maths), opt);
+      hasOpenFence = isOpenFenceToken(lastStreamingToken(tokens));
+      html = replyMarkdown.parser(tokens, opt);
+    } else {
+      html = replyMarkdown.parse(protectMath(src, maths), { citationMaths: maths });
+    }
     html = o.doc ? DOMPurify.sanitize(html) : purifyNoRemote(html);
     html = html.replace(/@@M(\d+)@@/g, (_, i) => `<span class="math${maths[+i] && maths[+i].d ? ' display' : ''}" data-i="${i}"></span>`);
     // Incremental streaming patch: keep already-finished top-level blocks (and finished list/blockquote items)
@@ -695,7 +747,7 @@ export function createRenderer() {
       const tmp = document.createElement('div');
       tmp.innerHTML = html;
       const tmpCodes = [...tmp.querySelectorAll('pre code')];
-      const openCode = ((md || '').match(/^\s*(```|~~~)/gm) || []).length % 2 === 1 ? tmpCodes[tmpCodes.length - 1] : null;
+      const openCode = hasOpenFence ? tmpCodes[tmpCodes.length - 1] : null;
       const liveEl = el.lastElementChild && el.lastElementChild.classList.contains('live') ? el.lastElementChild : null;
       const oldKids = [...el.children].filter((n) => n !== liveEl);
       if (oldKids.length && oldKids[0].__streamKey != null && onlyElems(el, liveEl) && onlyElems(tmp)) {
@@ -804,76 +856,90 @@ export function createRenderer() {
   }
 
   const MMC = new Map();
+  const mmBusy = new WeakSet();
+  let mmRenderQ = Promise.resolve();
   const mmThemeKey = () => `${document.documentElement.dataset.theme || ''}|${document.documentElement.dataset.mode || ''}`;
 
   function showMermaidSvg(box, svg) {
-    box.classList.remove('mm-bad', 'mmz-on');
-    delete box.dataset.k;
-    const v = document.createElement('div');
-    v.className = 'mm-view';
-    v.append(purifyNoRemote(svg, {
-      USE_PROFILES: { svg: true, svgFilters: true, html: true },
-      ADD_TAGS: ['foreignObject', 'style'],
-      HTML_INTEGRATION_POINTS: { foreignobject: true },
-      RETURN_DOM_FRAGMENT: true,
-    }));
-    box.replaceChildren(v);
-    box.insertAdjacentHTML('beforeend', MM_BAR);
+    keepStreamBottom(box, () => {
+      box.classList.remove('mm-bad', 'mmz-on');
+      delete box.dataset.k;
+      const v = document.createElement('div');
+      v.className = 'mm-view';
+      v.append(purifyNoRemote(svg, {
+        USE_PROFILES: { svg: true, svgFilters: true, html: true },
+        ADD_TAGS: ['foreignObject', 'style'],
+        HTML_INTEGRATION_POINTS: { foreignobject: true },
+        RETURN_DOM_FRAGMENT: true,
+      }));
+      box.replaceChildren(v);
+      box.insertAdjacentHTML('beforeend', MM_BAR);
+    });
   }
 
   async function renderMermaid(root) {
     widgets.renderWidgets(root);
-    const boxes = [...root.querySelectorAll('.mermaid-box:not([data-done])')];
+    const boxes = [...root.querySelectorAll('.mermaid-box:not([data-done]):not([data-open])')].filter((b) => !mmBusy.has(b));
     if (!boxes.length) return;
     const theme = mmThemeKey();
-    const miss = [];
-    for (const box of boxes) {
-      if (box.dataset.done) continue;
-      const src = mermaidSrc.get(box) || '';
-      const k = `${theme}|${src}`;
-      let hit = MMC.get(k);
-      if (!hit) {
-        const stored = await cacheGet(`mm|${MERMAID_V}|${k}`);
-        if (mmThemeKey() !== theme) return;
-        if (stored && typeof stored.id === 'string' && typeof stored.svg === 'string') {
-          hit = stored;
-          memoSet(MMC, k, hit, 200);
+    boxes.forEach((b) => mmBusy.add(b));
+    let themeChanged = false;
+    try {
+      const miss = [];
+      for (const box of boxes) {
+        if (box.dataset.done) continue;
+        const src = mermaidSrc.get(box) || '';
+        const k = `${theme}|${src}`;
+        let hit = MMC.get(k);
+        if (!hit) {
+          const stored = await cacheGet(`mm|${MERMAID_V}|${k}`);
+          if (mmThemeKey() !== theme) { themeChanged = true; return; }
+          if (stored && typeof stored.id === 'string' && typeof stored.svg === 'string') {
+            hit = stored;
+            memoSet(MMC, k, hit, 200);
+          }
+        }
+        if (hit) {
+          if (box.dataset.done) continue;
+          box.dataset.done = '1';
+          const newId = 'mm' + rid();
+          showMermaidSvg(box, hit.svg.split(hit.id).join(newId));
+        } else {
+          miss.push({ box, src, k });
         }
       }
-      if (hit) {
-        if (box.dataset.done) continue;
-        box.dataset.done = '1';
-        const newId = 'mm' + rid();
-        showMermaidSvg(box, hit.svg.split(hit.id).join(newId));
-      } else {
-        miss.push({ box, src, k });
-      }
-    }
-    if (miss.length) {
-      await loadMermaid();
-      if (mmThemeKey() !== theme) return;
-      for (const { box, src, k } of miss) {
-        if (box.dataset.done) continue;
-        box.dataset.done = '1';
-        if (!mermaidOk) { showMermaidSrc(box, 'The diagram library couldn’t load, so this is its source.'); continue; }
-        const id = 'mm' + rid();
-        try {
-          const { svg } = await mermaid.render(id, src);
-          if (mmThemeKey() !== theme) { delete box.dataset.done; return; }
-          showMermaidSvg(box, svg);
-          const entry = { id, svg };
-          memoSet(MMC, k, entry, 200);
-          cacheSet(`mm|${MERMAID_V}|${k}`, entry);
-        } catch (e) {
-          showMermaidSrc(box, 'This diagram has a syntax error, so it can’t be drawn. Its source is below.', ((e && e.message) || String(e)).split('\n').slice(0, 3).join('\n'));
-          for (const x of [id, 'd' + id, 'i' + id]) {
-            const n = document.getElementById(x);
-            if (n && n.parentElement === document.body) n.remove();
+      if (miss.length) {
+        await loadMermaid();
+        if (mmThemeKey() !== theme) { themeChanged = true; return; }
+        for (const { box, src, k } of miss) {
+          if (box.dataset.done) continue;
+          box.dataset.done = '1';
+          if (!mermaidOk) { keepStreamBottom(box, () => showMermaidSrc(box, 'The diagram library couldn’t load, so this is its source.')); continue; }
+          const id = 'mm' + rid();
+          try {
+            const run = () => mermaid.render(id, src);
+            const p = mmRenderQ.then(run, run);
+            mmRenderQ = p.then(() => {}, () => {});
+            const { svg } = await p;
+            if (mmThemeKey() !== theme) { delete box.dataset.done; themeChanged = true; return; }
+            showMermaidSvg(box, svg);
+            const entry = { id, svg };
+            memoSet(MMC, k, entry, 200);
+            cacheSet(`mm|${MERMAID_V}|${k}`, entry);
+          } catch (e) {
+            keepStreamBottom(box, () => showMermaidSrc(box, 'This diagram has a syntax error, so it can’t be drawn. Its source is below.', ((e && e.message) || String(e)).split('\n').slice(0, 3).join('\n')));
+            for (const x of [id, 'd' + id, 'i' + id]) {
+              const n = document.getElementById(x);
+              if (n && n.parentElement === document.body) n.remove();
+            }
           }
         }
       }
+      invalidate('wires-soon');
+    } finally {
+      boxes.forEach((b) => mmBusy.delete(b));
+      if (themeChanged) renderMermaid(root);
     }
-    invalidate('wires-soon');
   }
 
   const MMZ_MAX = 6, MMZ_STEP = 1.5;

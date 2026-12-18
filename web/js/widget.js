@@ -184,7 +184,7 @@ export function createWidgets(host = {}) {
   }
   function clearHist(w) { w.hist.length = 0; w.histBytes = 0; w.startState = null; SAVED_START.delete(w.key); }
   function keyOfBox(box) {
-    const m = box.closest('[data-mid]'), all = m ? [...m.querySelectorAll('.wg-box')] : [box];
+    const m = box.closest('[data-mid]'), all = m ? [...m.querySelectorAll('.wg-box,.wg-away')] : [box];
     return [(state.conv && state.conv.id) || '', m ? m.dataset.mid : '', all.indexOf(box), srcOf.get(box) || ''].join('\u0001');
   }
   const srcOf = new WeakMap();     // .wg-box → its source
@@ -520,14 +520,18 @@ export function createWidgets(host = {}) {
         if (!w.dead && w.lastHtml != null && w.box.isConnected) draw(w, w.lastHtml);
       });
     }
-    // Keep the last drawing in place during reset. Swap in fresh controls only when init's view is ready.
-    if (w.fresh) {
-      w.stage.replaceChildren(frag);
-      w.fresh = false;
-    } else {
-      morphKids(w.stage, frag);
-    }
-    w.box.classList.remove('wg-wait');
+    const paint = () => {
+      // Keep the last drawing in place during reset. Swap in fresh controls only when init's view is ready.
+      if (w.fresh) {
+        w.stage.replaceChildren(frag);
+        w.fresh = false;
+      } else {
+        morphKids(w.stage, frag);
+      }
+      w.box.classList.remove('wg-wait');
+    };
+    if (w.box.classList.contains('wg-wait') && host.keepStreamBottom) host.keepStreamBottom(w.box, paint);
+    else paint();
   }
 
   function fail(w, e) {
@@ -537,16 +541,20 @@ export function createWidgets(host = {}) {
     clearTimeout(w.timer);
     syncPlay(w);
     const box = w.box, reply = box.closest('.msg.assistant') && box.closest('.pane[data-tid]');
-    box.classList.add('wg-bad');
-    box.classList.remove('wg-wait');
-    box.dataset.err = String(e && e.message || e);
-    const why = box.querySelector('.wg-why');
-    why.hidden = false;
-    // the engine not starting isn't the widget's fault: no point asking the model for a fix
-    const engine = !!(e && e.engine);
-    why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
-    why.querySelector('span').textContent = engine ? 'This interactive diagram couldn’t start.' : 'This interactive diagram stopped with an error.';
-    why.querySelector('pre').textContent = box.dataset.err;
+    const showErr = () => {
+      box.classList.add('wg-bad');
+      box.classList.remove('wg-wait');
+      box.dataset.err = String(e && e.message || e);
+      const why = box.querySelector('.wg-why');
+      why.hidden = false;
+      // the engine not starting isn't the widget's fault: no point asking the model for a fix
+      const engine = !!(e && e.engine);
+      why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
+      why.querySelector('span').textContent = engine ? 'This interactive diagram couldn’t start.' : 'This interactive diagram stopped with an error.';
+      why.querySelector('pre').textContent = box.dataset.err;
+    };
+    if (box.classList.contains('wg-wait') && host.keepStreamBottom) host.keepStreamBottom(box, showErr);
+    else showErr();
   }
 
   /* ---------- the boxes ---------- */
@@ -791,6 +799,7 @@ export function createWidgets(host = {}) {
     // what's left in the reply: a line saying where it went (its words are CSS, so anchors don't change)
     const ph = document.createElement('div');
     ph.className = 'wg-away';
+    if (box.__streamKey != null) ph.__streamKey = box.__streamKey;
     ph.innerHTML = `<button type="button" class="tb" data-wga="back" title="Put it back here">${ic('side')}</button>`;
     box.before(ph);
     const b = box.querySelector('[data-wga="side"]');
@@ -816,7 +825,10 @@ export function createWidgets(host = {}) {
   let big = null;
   function full(box) {
     unfull();
-    const ph = document.createComment('widget'), ov = document.createElement('div');
+    const ph = document.createElement('div'), ov = document.createElement('div');
+    ph.className = 'wg-away';
+    ph.hidden = true;
+    if (box.__streamKey != null) ph.__streamKey = box.__streamKey;
     ov.className = 'wg-over';
     box.before(ph);
     document.body.appendChild(ov);

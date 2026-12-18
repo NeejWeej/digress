@@ -926,6 +926,7 @@ mjx-assistive-mml{position:absolute!important;top:0;left:0;clip:rect(1px,1px,1px
 .wg-box.wg-beside [data-wga=side]{background:var(--user-bg);color:var(--ink);opacity:1}
 @media (max-width:760px){.mm-side,.wg-sidebtn{display:none!important}}
 .wg-away{display:flex;align-items:center;gap:10px;margin:1em 0;padding:10px 14px;border:1px dashed var(--line2);border-radius:12px;color:var(--muted);font:12.5px var(--sans)}
+.wg-away[hidden]{display:none}
 .wg-away::before{content:"Interactive diagram · shown beside the conversation";flex:1}
 .wg-away .tb{display:inline-flex;align-items:center;gap:6px}
 .wg-away .tb::after{content:"Put it back"}

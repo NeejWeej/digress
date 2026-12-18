@@ -1794,7 +1794,7 @@ function setTheme(id,keep){
   const was=document.documentElement.dataset.theme;id=applyTheme(id);
   if(keep){settings.theme=id;saveSettings();themeMenu.querySelectorAll('button[data-theme]').forEach(b=>b.setAttribute('aria-checked',b.dataset.theme===settings.theme?'true':'false'));themeHeads()}
   if(document.documentElement.dataset.theme!==was&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
-  if(document.documentElement.dataset.theme!==was){if(isMermaidOk())mermaidTheme();const ms=document.querySelectorAll('.mermaid-box[data-done]');if(ms.length){ms.forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}}
+  if(document.documentElement.dataset.theme!==was){if(isMermaidOk())mermaidTheme();const ms=document.querySelectorAll('.mermaid-box[data-done="1"]');if(ms.length){ms.forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}}
   syncWikiTheme();
 }
 setTheme(settings.theme,true);
