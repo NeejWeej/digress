@@ -27,6 +27,7 @@
 //   GET|PUT /api/layout/:conv[?device=]  per-device layout
 //   POST /api/files?type=...           raw body -> {id}
 //   GET|DELETE /api/files/:id
+//   GET  /api/storage                  {totalBytes, convBytes, fileBytes, unreferencedFileBytes, convs, files}
 
 import { boundedBytes, HOSTED_LIMIT, shareId, shareKey } from '../web/js/hosted-share.js';
 import http from 'node:http';
