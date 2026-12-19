@@ -2011,11 +2011,53 @@ window.__mathReady=()=>{
   typesetPendingMath();
   for(const [pb,top] of restoring)if(pb.scrollTop!==top)pb.scrollTop=top;
 };
+// Keep #app sized to the real visual viewport when unzoomed (catches stale 100dvh after Android Chrome PWA
+// reloads or resuming from background, as well as soft keyboards on browsers without interactive-widget).
+// While pinch-zoomed (scale > 1), leave 100dvh untouched so pinch-zooming never squishes or reflows the layout.
+let vvhT=0;
+function syncViewportHeight(){
+  const vv=window.visualViewport,root=document.documentElement;
+  if(!vv||!vv.height||vv.scale>1.01){
+    if(root.style.getPropertyValue('--vvh'))root.style.removeProperty('--vvh');
+    return;
+  }
+  const vh=Math.floor(vv.height);
+  if(vh<=0)return;
+  const appEl=$('#app'),prevH=appEl?appEl.getBoundingClientRect().height:0;
+  const want=vh+'px',cur=root.style.getPropertyValue('--vvh');
+  const atEnd=vh<prevH-1?[...paneEls.values()].filter(el=>{
+    if(el.classList.contains('rail'))return false;
+    const pb=el.querySelector(':scope>.pb');
+    return pb&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<8;
+  }):[];
+  if(cur!==want)root.style.setProperty('--vvh',want);
+  if(vv.offsetTop>0&&window.scrollY>0)window.scrollTo(0,0);
+  if(atEnd.length){
+    for(const el of atEnd){
+      const pb=el.querySelector(':scope>.pb');
+      if(pb){pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
+    }
+  }
+}
+function syncViewportSoon(){
+  syncViewportHeight();
+  requestAnimationFrame(syncViewportHeight);
+  clearTimeout(vvhT);vvhT=setTimeout(syncViewportHeight,250);
+}
+syncViewportSoon();
+window.visualViewport&&window.visualViewport.addEventListener('resize',syncViewportHeight);
+window.addEventListener('resize',syncViewportHeight);
+window.addEventListener('pageshow',syncViewportSoon);
+window.addEventListener('load',syncViewportSoon);
+window.addEventListener('focus',syncViewportSoon);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncViewportSoon()});
+
 try{if(sessionStorage.getItem('digress:zen')==='1')setZen(true)}catch(e){}
 setConv(newConv());
 if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathReady();
-// On a zoomed reload, scrolling to the initial composer can push the top bar or Zen tab offscreen.
-paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
+// On a zoomed reload, scrolling to the initial composer can push the top bar or Zen tab offscreen;
+// on touch screens, skip the initial auto-focus altogether (the soft keyboard won't open without a tap).
+if(!matchMedia('(hover:none)').matches)paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
   const hadController=!!navigator.serviceWorker.controller;

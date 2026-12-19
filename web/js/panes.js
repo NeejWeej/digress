@@ -1582,11 +1582,16 @@ function startDrag(e,g){
   const tg=gutTarget(g);if(!tg)return;const {tid,el,sign}=tg;
   const cols=state.conv.ui.layout==='cols';const r=el.getBoundingClientRect();
   const initSize=cols?r.width:r.height;
-  drag={tid,el,cols,sign,start:cols?e.clientX:e.clientY,size:initSize,cur:initSize,g,at:cols?e.clientX:e.clientY,raf:0,t:0};g.classList.add('drag');(()=>{try{g.setPointerCapture(e.pointerId)}catch(_){}})();
-  drag.el.classList.add('sized');$('#panes').classList.add('resizing');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
+  const hadSize=Object.prototype.hasOwnProperty.call(state.conv.ui.sizes,tid),prevSize=hadSize?state.conv.ui.sizes[tid]:null;
+  const prevFlex=el.style.flex,prevSized=el.classList.contains('sized');
+  const touch=e.pointerType==='touch';
+  drag={tid,el,cols,sign,start:cols?e.clientX:e.clientY,size:initSize,cur:initSize,g,at:cols?e.clientX:e.clientY,raf:0,t:0,moved:false};g.classList.add('drag');(()=>{try{g.setPointerCapture(e.pointerId)}catch(_){}})();
+  $('#panes').classList.add('resizing');const min=drag.cols?(innerWidth<=760?220:360):200;   // phones: narrow enough for two side by side
   const d0=drag,box=$('#panes');
   const raw=()=>Math.max(min,d0.size+(d0.at-d0.start)*d0.sign);   // where the pointer puts the handle
-  const set=s=>{d0.cur=s;d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);syncAllPaneWidthLbls();wiresSoon();return s};
+  // Only mark the pane .sized once an explicit flex-basis is set: adding .sized (min-width:0) on pointerdown
+  // without a flex-basis collapses an unsized pane to its borders when a touch ends or cancels without moving.
+  const set=s=>{d0.moved=true;d0.el.classList.add('sized');d0.cur=s;d0.el.style.flex=`0 0 ${s}px`;state.conv.ui.sizes[d0.tid]=Math.round(s);syncAllPaneWidthLbls();wiresSoon();return s};
   const edgeDist=()=>{const b=box.getBoundingClientRect();return (d0.cols?Math.min(b.right,innerWidth):Math.min(b.bottom,innerHeight))-d0.at};
   // the size at which the pane fills the panes area (less its padding and this handle)
   const fit=()=>{const cs=getComputedStyle(box);return d0.cols?box.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-g.offsetWidth:box.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)-g.offsetHeight};
@@ -1630,12 +1635,25 @@ function startDrag(e,g){
   d0.y=d0.cols?e.clientY:e.clientX;
   g.onpointermove=ev=>{
     const nextAt=d0.cols?ev.clientX:ev.clientY,prevAt=d0.at;
+    if(touch&&!d0.moved&&Math.abs(nextAt-d0.start)<4)return;
     d0.at=nextAt;d0.y=d0.cols?ev.clientY:ev.clientX;
     set(size());
     if(nextAt<prevAt-1)stopEdge();
     else edge();
   };
-  g.onpointerup=g.onpointercancel=()=>{stopEdge();mark(false);g.classList.remove('drag');$('#panes').classList.remove('resizing');g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;save()};
+  const finish=(cancelled)=>{
+    stopEdge();mark(false);g.classList.remove('drag');$('#panes').classList.remove('resizing');
+    g.onpointermove=g.onpointerup=g.onpointercancel=null;drag=null;
+    if(cancelled&&d0.moved){
+      if(hadSize)state.conv.ui.sizes[tid]=prevSize;else delete state.conv.ui.sizes[tid];
+      el.style.flex=prevFlex;el.classList.toggle('sized',prevSized);
+      syncAllPaneWidthLbls();wiresSoon();
+      return;
+    }
+    if(d0.moved)save();
+  };
+  g.onpointerup=()=>finish(false);
+  g.onpointercancel=()=>finish(true);
 }
 
 /* ---------- connector wires (pane view) ---------- */
