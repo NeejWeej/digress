@@ -118,6 +118,15 @@ async def main():
         # installed, on a phone-sized screen
         pg, errs = await open_app(b, True, 400, 820, is_mobile=True, has_touch=True)
         check('other installed apps have no iPad status edge', not await pg.locator('.ipad-status-edge').count())
+        check('viewport meta requests resizes-content for mobile keyboards', 'interactive-widget=resizes-content' in (await pg.locator('meta[name=viewport]').get_attribute('content') or ''))
+        check('touch composer uses at least 16px font to prevent Safari auto-zoom', await pg.locator('.pane[data-tid=main] textarea').evaluate('e => parseFloat(getComputedStyle(e).fontSize) >= 16'))
+        check('unzoomed #app height tracks visualViewport height so the composer stays in view', await pg.evaluate("""() => {
+          const vv = visualViewport, appH = document.getElementById('app').getBoundingClientRect().height;
+          const comp = document.querySelector('.pane[data-tid=main] .composer').getBoundingClientRect();
+          return document.documentElement.style.getPropertyValue('--vvh') === Math.floor(vv.height) + 'px'
+            && Math.abs(appH - Math.floor(vv.height)) <= 1
+            && comp.bottom <= vv.height + 1;
+        }"""))
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await frames(pg)
         check('installed: an extra history entry keeps back inside the app', await pg.evaluate('!!(history.state&&history.state.digressBack)'))
@@ -152,9 +161,10 @@ async def main():
             await cdp.send('Emulation.setPageScaleFactor', {'pageScaleFactor': 1.12})
             await quiet(pg)
             await pg.reload(); await booted(pg); await quiet(pg)
-            scale, top = await pg.locator('#zenX').evaluate("""el => [
-                visualViewport.scale, el.getBoundingClientRect().top - visualViewport.offsetTop]""")
-            check('a zoomed reload keeps the whole Zen tab on screen', abs(scale - 1.12) < 0.01 and top >= 0, [scale, top])
+            scale, top, vvh = await pg.locator('#zenX').evaluate("""el => [
+                visualViewport.scale, el.getBoundingClientRect().top - visualViewport.offsetTop,
+                document.documentElement.style.getPropertyValue('--vvh')]""")
+            check('a zoomed reload keeps the whole Zen tab on screen without squishing #app', abs(scale - 1.12) < 0.01 and top >= 0 and vvh == '', [scale, top, vvh])
             await pg.locator('#zenX').tap()
             check('the tab still leaves Zen', await pg.locator('.top').is_visible())
         check('no page errors', not errs, errs[:3])

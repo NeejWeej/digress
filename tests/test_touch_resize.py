@@ -41,7 +41,25 @@ async def main():
         cdp = await ctx.new_cdp_session(pg)
         x, y = g['x'] + g['width'] / 2, g['y'] + g['height'] / 2
         async def touch(t, px):
-            await cdp.send('Input.dispatchTouchEvent', {'type': t, 'touchPoints': [] if t == 'touchEnd' else [{'x': px, 'y': y}]})
+            await cdp.send('Input.dispatchTouchEvent', {'type': t, 'touchPoints': [] if t in ('touchEnd', 'touchCancel') else [{'x': px, 'y': y}]})
+        # Regression: touching the gutter (or its 10px overlap) without dragging, with tiny jitter,
+        # or getting cancelled by an OS gesture must never leave the pane collapsed to ~0 width.
+        await pg.evaluate("document.querySelector('#panes').scrollLeft = 0"); await frames(pg)
+        g = await pg.locator('.gut').first.bounding_box()
+        x, y = g['x'] + g['width'] / 2, g['y'] + g['height'] / 2
+        edge_x = g['x'] - 5
+        await touch('touchStart', edge_x); await frames(pg)
+        w_down = await main.evaluate('e=>e.getBoundingClientRect().width')
+        await touch('touchEnd', edge_x); await frames(pg)
+        w_tap = await main.evaluate('e=>e.getBoundingClientRect().width')
+        check('tapping the gutter overlap does not collapse the pane', abs(w_down - w0) < 2 and abs(w_tap - w0) < 2 and not await main.evaluate("e=>e.classList.contains('sized')"), f'{w0:.0f} -> down {w_down:.0f} -> up {w_tap:.0f}')
+        await touch('touchStart', edge_x); await touch('touchMove', edge_x - 2); await touch('touchEnd', edge_x - 2); await frames(pg)
+        w_jit = await main.evaluate('e=>e.getBoundingClientRect().width')
+        check('a tiny 2px touch jitter on the gutter leaves the pane unsized', abs(w_jit - w0) < 2 and not await main.evaluate("e=>e.classList.contains('sized')"), f'{w0:.0f} -> {w_jit:.0f}')
+        await touch('touchStart', edge_x); await touch('touchMove', edge_x - 40); await touch('touchCancel', edge_x - 40); await frames(pg)
+        w_can = await main.evaluate('e=>e.getBoundingClientRect().width')
+        check('a cancelled touch drag on the gutter reverts the pane cleanly', abs(w_can - w0) < 2 and not await main.evaluate("e=>e.classList.contains('sized')") and not await pg.evaluate("!!__digress.conv.ui.sizes.main"), f'{w0:.0f} -> {w_can:.0f}')
+
         await touch('touchStart', x)
         for i in range(1, 13): await touch('touchMove', x - 130 * i / 12); await pg.wait_for_timeout(20)
         await touch('touchEnd', x - 130); await frames(pg)
