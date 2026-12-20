@@ -619,11 +619,14 @@ function keepPaneTops(f){
 // that renders a frame later, math, would otherwise leave it short: the first try is clamped to a shorter pane).
 // Stops at once if the reader scrolls, touches, clicks or types.
 function holdScroll(pb,top,ms=1000){
-  pb.scrollTop=top;const end=performance.now()+ms;let stop=false;
+  pb.scrollTop=top;let last=pb.scrollTop;const end=performance.now()+ms;let stop=false;
   const quit=()=>{stop=true};const evs=['wheel','touchstart','pointerdown','keydown'];
   for(const t of evs)pb.addEventListener(t,quit,{passive:true,once:true});
   const tick=()=>{if(stop||performance.now()>end||!pb.isConnected){for(const t of evs)pb.removeEventListener(t,quit);return}
-    if(Math.abs(pb.scrollTop-top)>1&&pb.scrollHeight-pb.clientHeight>=top-1)pb.scrollTop=top;requestAnimationFrame(tick)};
+    const max=pb.scrollHeight-pb.clientHeight;
+    if(pb.scrollTop>0&&Math.abs(pb.scrollTop-last)>24&&!(pb.scrollTop>=max-1&&pb.scrollTop<last)){for(const t of evs)pb.removeEventListener(t,quit);return}
+    if(Math.abs(pb.scrollTop-top)>1&&max>=top-1){pb.scrollTop=top;last=pb.scrollTop}
+    requestAnimationFrame(tick)};
   requestAnimationFrame(tick);
 }
 // redraw the open conversation after it changed underneath (layout stays as it is on this device)
