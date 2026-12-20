@@ -7,7 +7,7 @@ import {
   resetThreadIdx, noteBranch,
 } from './state.js';
 import { getPending, takePending, renderPending, userMsgBody } from './media.js';
-import { setupReplySections, syncSectionBarsSoon } from './sections.js';
+import { setupReplySections, isMarked, syncSectionBarsSoon, toggleMark, syncMarksButton, openMarksPop } from './sections.js';
 import { copyText } from './render.js';
 import { invalidate, onRedraw } from './redraw.js';
 
@@ -89,7 +89,7 @@ function canvasMsgEl(m){
   if(!m.pending&&hit&&hit.key===key)return hit.el;
   const openDet=hit&&hit.el?[...hit.el.querySelectorAll('.body details')].map(d=>d.open):null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
-  if(m.role==='user'){userMsgBody(el,m);const vbar=versionBarHtml(m);if(vbar)el.insertAdjacentHTML('beforeend',`<div class="uact has-v">${vbar}</div>`);if(!m.pending)cvMsgCache.set(m.id,{key,el});return el}
+  if(m.role==='user'){userMsgBody(el,m);const vbar=versionBarHtml(m),mkOn=isMarked(m,'q');if(mkOn)el.classList.add('msg-marked');el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}<button type="button" class="ib mkbtn${mkOn?' on':''}" data-act="markmsg" aria-pressed="${mkOn}" title="${mkOn?'Remove mark':'Mark this question'}">${ic('mark')}</button></div>`);if(!m.pending)cvMsgCache.set(m.id,{key,el});return el}
   if(m.role==='note'){
     const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Go to the last reply this takeaway saw, in its branch"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error&&!m.pending?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}</div><div class="body"></div>`;
@@ -113,6 +113,7 @@ function replyAct(a,mid,btn){
   if(!state.conv.msgs[mid])return;
   switch(a){
     case 'wbranch':app.setBranchTarget(state.conv.msgs[mid].thread,mid);break;
+    case 'markmsg':toggleMark(mid,'q');break;
     case 'rmore':openReplyMenu(btn,mid);break;
     case 'ctxinfo':openUsage(btn,mid);break;
     case 'copy':copyText(state.conv.msgs[mid].content).then(()=>toast('Copied'),()=>toast('Copy isn\'t allowed here'));break;
@@ -159,7 +160,7 @@ function renderCanvas(){
     const targetParent=docked?dock:world;
     const prev=prevNodes.get(t.id);
     if(prev&&prev.__csig===csig&&prev.parentElement===targetParent){
-      prev.classList.remove('flash');prevNodes.delete(t.id);nodes[t.id]=prev;continue;
+      prev.classList.remove('flash');prevNodes.delete(t.id);nodes[t.id]=prev;if(exp)syncMarksButton(t.id);continue;
     }
     const lead=isMainAlt?'<span class="mdot alt-main" title="Alternative main chat from this document"></span>'
       :kind==='retry'?`<span class="alt-ico" title="Same question answered again">${ic('retry')}</span>`
@@ -172,6 +173,7 @@ function renderCanvas(){
     n.innerHTML=`<div class="ch" title="Drag to move. Shift-drag moves its sub-branches too. Double-click to open in panes.">${lead}<span class="ct"></span>`+
       (showMod?`<span class="cmod"></span>`:'')+
       (kids.length?`<button class="fold${folded?' on':''}" data-cact="fold" title="${folded?'Show':'Hide'} the ${nd} branch${nd===1?'':'es'} below this card">${folded?'+'+nd:ic('minus').replace('class="i"','class="i" style="width:12px;height:12px"')+kids.length}</button>`:'')+
+      (exp?`<button type="button" class="ib pmk" data-cact="mkmenu" aria-haspopup="menu" aria-expanded="false" title="Marks in this thread"></button>`:'')+
       `<span class="czoom"><button class="ib" data-cact="zout" title="Make just this card smaller (or Alt+scroll over it)">−</button><span class="zl" data-cact="zedit" title="This card's own zoom. Click to type a zoom level.">100%</span><button class="ib" data-cact="zin" title="Make just this card bigger (or Alt+scroll over it)">+</button></span>`+
       `<button class="ib${docked?' stuck':''}" data-cact="stick" title="${docked?'Stuck to the screen: it stays put while you pan and zoom. Click to drop it onto the canvas where it is.':'Stick to the screen: keep this card in view at reading size while you pan and zoom around it.'}">${ic('pin')}</button>`+
       (docked?`<button class="ib" data-cact="restore" title="Put it back where it was on the canvas (↓ or Esc)">${ic('unfocus')}</button>`:`<button class="ib" data-cact="exp" title="${exp?'Shrink back to a summary':'Expand to read the full thread here'} (⌘\\ / Ctrl+\\ for the selected card)">${ic(exp?'unfocus':'expand')}</button>`)+
@@ -197,7 +199,7 @@ function renderCanvas(){
       n.appendChild(cj);
       const ask=document.createElement('div');ask.className='cask';
       ask.innerHTML=`<textarea rows="1" placeholder="${t.parent?'Ask a follow-up in this branch…':'Ask anything…'}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
-      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));
+      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>syncMarksButton(t.id));
       const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}
       const upd=(fromScroll)=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
@@ -610,6 +612,7 @@ function canvasAction(act,tid,btn){
     const ms=f.querySelectorAll(':scope>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];
     if(m)f.scrollTo({top:f.scrollTop+(m.getBoundingClientRect().top-f.getBoundingClientRect().top)/contentScale(btn.closest('.cnode'))-10,behavior:'smooth'});
   }
+  else if(act==='mkmenu')openMarksPop(btn.closest('.cnode'),btn);
   else if(act==='stick'){if(cvState().dock&&cvState().dock[tid])unstickCard(tid);else stickCard(tid)}
   else if(act==='restore'){restoreCard(tid)}
   else if(act==='docdock'){dockCard('doc',REGIONS.fill)}

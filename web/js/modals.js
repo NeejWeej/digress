@@ -650,7 +650,7 @@ async function digressFile(id,o={}){
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
   for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
   for(const t of Object.values(c.threads))delete t.pinned;
-  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;if(!withImgs)delete m.images}
+  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;if(!withImgs)delete m.images}
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
     delete c.doc.mark;delete c.doc.unsaved;

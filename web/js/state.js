@@ -87,6 +87,7 @@ export const I = {
   jtop: '<path d="M12 20V7M6 13l6-6 6 6M5 4h14"/>',
   jlast: '<path d="M12 6v12M6 12l6 6 6-6M5 4h14"/>',
   jprev: '<path d="M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  jump: '<path d="M8 19V5M4.8 8.2L8 5l3.2 3.2M16 5v14M12.8 15.8L16 19l3.2-3.2"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   link: '<path d="M10 14l4-4m-6 3-2 2a3 3 0 0 0 4 4l4-4a3 3 0 0 0 0-4m2 0 2-2a3 3 0 0 0-4-4l-4 4a3 3 0 0 0 0 4"/>',

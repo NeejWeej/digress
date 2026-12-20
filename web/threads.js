@@ -65,6 +65,7 @@
 // @property {string} [fromThread]              // for role === 'note'
 // @property {string} [upTo]                    // last msg id seen when takeaway was made
 // @property {Object<string, boolean>} [checks] // personal task-list checkbox overrides (keyed by 0-based index; stripped on export)
+// @property {Object<string, boolean>} [marks]  // personal question/section marks ('q' on user msgs or 0-based heading index on assistant msgs; stripped on export)
 // @property {string} [model]
 // @property {string} [effort]
 // @property {Object} [usage]

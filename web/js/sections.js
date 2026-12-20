@@ -2,8 +2,8 @@
 // for long multi-heading assistant replies.
 // Folding uses pure CSS classes (.sec-closed on headings, .sec-folded on hidden sibling blocks)
 // with zero extra DOM text inside .body, so textWalker anchor offsets stay completely invariant.
-import { esc, mathPlain } from './text.js';
-import { state, app, ic, T, color } from './state.js';
+import { esc, mathPlain, plain, trunc } from './text.js';
+import { state, app, ic, T, color, paneEls, msgCache, cvMsgCache } from './state.js';
 import { invalidate } from './redraw.js';
 
 const MIN_HEADINGS = 3;
@@ -422,6 +422,33 @@ export function syncSectionBarsSoon(scroller) {
   syncRAFs.set(scroller, id);
 }
 
+export function marksKey(m) {
+  if (!m || !m.marks || typeof m.marks !== 'object') return '';
+  const ks = Object.keys(m.marks).filter((k) => m.marks[k]).sort();
+  return ks.length ? ks.join(',') : '';
+}
+
+export function isMarked(m, key) {
+  return !!(m && m.marks && typeof m.marks === 'object' && m.marks[String(key)]);
+}
+
+function syncHeadingMarkBtn(h, i, on) {
+  h.classList.toggle('sec-marked', on);
+  let mk = h.querySelector(':scope > .sec-mk');
+  if (!mk) {
+    mk = document.createElement('button');
+    mk.type = 'button';
+    mk.className = 'sec-mk';
+    mk.innerHTML = ic('mark');
+    h.appendChild(mk);
+  }
+  mk.dataset.secmk = String(i);
+  mk.classList.toggle('on', on);
+  mk.setAttribute('aria-label', on ? 'Remove section mark' : 'Mark this section');
+  mk.setAttribute('aria-pressed', String(on));
+  mk.title = on ? 'Remove mark' : 'Mark this section';
+}
+
 export function setupReplySections(msgEl, m) {
   if (!msgEl || !m || m.role !== 'assistant' || m.pending) return;
   const body = msgEl.querySelector(':scope > .body');
@@ -436,6 +463,7 @@ export function setupReplySections(msgEl, m) {
     h.dataset.seci = String(i);
     h.dataset.secl = String(Number(h.tagName[1]));
     if (closed && closed.has(i)) h.classList.add('sec-closed');
+    syncHeadingMarkBtn(h, i, isMarked(m, i));
   });
   applySectionFolds(body);
 
@@ -629,14 +657,16 @@ function renderOutlineList(container, msgEl, filter = '', { isSide = false } = {
   const tb = container.querySelector('[data-secp="tree"]');
   if (tb) {
     const chOnly = allOutlineSubtreesCollapsed(msgEl);
-    tb.textContent = chOnly ? 'All levels' : 'Top level';
-    tb.title = chOnly ? 'Show all subsections in the outline' : 'Collapse subsections in the outline';
+    tb.textContent = chOnly ? 'Top level' : 'All levels';
+    tb.title = chOnly ? 'Showing top level only · Click for all levels' : 'Showing all levels · Click for top level only';
     tb.classList.toggle('on', chOnly);
+    tb.setAttribute('aria-pressed', String(chOnly));
     tb.hidden = !anyNested;
   }
 
   const list = container.querySelector('.sec-pop-list');
   if (!list) return;
+  const m = state.conv && state.conv.msgs ? state.conv.msgs[msgEl.dataset.mid] : null;
   const rows = [];
   let skipBelow = Infinity;
   for (let i = 0; i < hs.length; i++) {
@@ -653,13 +683,16 @@ function renderOutlineList(container, msgEl, filter = '', { isSide = false } = {
     const depth = Math.max(0, Math.min(3, lvl - minLvl));
     const isClosed = hs[i].classList.contains('sec-closed');
     const isCur = i === active;
+    const mkOn = isMarked(m, i);
+    let subMarked = false;
 
-    // Aggregate branch dots from hidden descendants when this outline node is collapsed.
+    // Aggregate branch dots (and marked state) from hidden descendants when this outline node is collapsed.
     let tids = brs[i];
     if (isCollapsed) {
       const seen = new Set(tids);
       const agg = [...tids];
       for (let j = i + 1; j < hs.length && lvls[j] > lvl; j++) {
+        if (isMarked(m, j)) subMarked = true;
         for (const tid of brs[j]) {
           if (!seen.has(tid)) { seen.add(tid); agg.push(tid); }
         }
@@ -673,13 +706,14 @@ function renderOutlineList(container, msgEl, filter = '', { isSide = false } = {
     const tog = !q && hasKids[i]
       ? `<button type="button" class="sec-otog${isCollapsed ? ' shut' : ''}" data-otog="${i}" aria-label="${isCollapsed ? 'Show subsections' : 'Hide subsections'}" aria-expanded="${!isCollapsed}"></button>`
       : (!q && anyNested ? '<span class="sec-ogap"></span>' : '');
-    rows.push(`<div class="sec-item d${depth}${isCur ? ' cur' : ''}${isClosed ? ' folded' : ''}">${tog}<button type="button" class="sec-pop-row" data-secp-i="${i}"><span class="sec-pop-l">${esc(lbl)}</span>${subCnt}${dots}</button></div>`);
+    const omk = `<button type="button" class="sec-omk${mkOn ? ' on' : ''}${!mkOn && subMarked ? ' sub' : ''}" data-omk="${i}" aria-label="${mkOn ? 'Remove mark' : 'Mark section'}" aria-pressed="${mkOn}" title="${mkOn ? 'Remove mark' : subMarked ? 'Contains marked subsection · Click to mark this section' : 'Mark this section'}">${ic('mark')}</button>`;
+    rows.push(`<div class="sec-item d${depth}${isCur ? ' cur' : ''}${isClosed ? ' folded' : ''}${mkOn ? ' marked' : ''}">${tog}<button type="button" class="sec-pop-row" data-secp-i="${i}"><span class="sec-pop-l">${esc(lbl)}</span>${subCnt}${dots}</button>${omk}</div>`);
   }
   list.innerHTML = rows.length ? rows.join('') : '<div class="sec-pop-none">No matching sections.</div>';
   container.dataset.activeH = String(active);
 }
 
-function railItemsFor(body, hs) {
+function railItemsFor(body, hs, m) {
   const minLvl = Math.min(...hs.map((h) => Number(h.tagName[1])));
   const { lvls } = headingMeta(hs);
   const brs = sectionBranches(body, hs);
@@ -691,6 +725,7 @@ function railItemsFor(body, hs) {
         h,
         depth: Math.max(0, Math.min(3, lvls[i] - minLvl)),
         tids: brs[i],
+        marked: isMarked(m, i),
       })),
     };
   }
@@ -700,12 +735,14 @@ function railItemsFor(body, hs) {
     const end = pos + 1 < chapIdxs.length ? chapIdxs[pos + 1] : hs.length;
     const seen = new Set();
     const tids = [];
+    let marked = false;
     for (let j = idx; j < end; j++) {
+      if (isMarked(m, j)) marked = true;
       for (const tid of brs[j]) {
         if (!seen.has(tid)) { seen.add(tid); tids.push(tid); }
       }
     }
-    return { i: idx, h: hs[idx], depth: 0, tids };
+    return { i: idx, h: hs[idx], depth: 0, tids, marked };
   });
   return { chapsOnly: true, chaps, items };
 }
@@ -727,7 +764,8 @@ function renderRailTicks(side, msgEl) {
   if (!hs.length) return;
   const ticksEl = side.querySelector('.sec-ticks');
   if (!ticksEl) return;
-  const { items } = railItemsFor(body, hs);
+  const m = state.conv && state.conv.msgs ? state.conv.msgs[msgEl.dataset.mid] : null;
+  const { items } = railItemsFor(body, hs, m);
   const active = activeRailIdx(msgEl, body, hs);
   const total = items.length;
   ticksEl.innerHTML = items.map((it, pos) => {
@@ -735,7 +773,8 @@ function renderRailTicks(side, msgEl) {
     const isCur = it.i === active;
     const isClosed = it.h.classList.contains('sec-closed');
     const dot = it.tids.length ? `<span class="sec-tdot" style="background:${color(T(it.tids[0]))}"></span>` : '';
-    return `<button type="button" class="sec-tick d${it.depth}${isCur ? ' cur' : ''}${isClosed ? ' folded' : ''}" data-secp-i="${it.i}" data-lbl="${esc(lbl)}" data-pos="${pos + 1} / ${total}" aria-label="${esc(lbl)}">${dot}<span class="sec-tbar"></span></button>`;
+    const mk = it.marked ? `<span class="sec-tmk" aria-hidden="true">${ic('mark')}</span>` : '';
+    return `<button type="button" class="sec-tick d${it.depth}${isCur ? ' cur' : ''}${isClosed ? ' folded' : ''}${it.marked ? ' marked' : ''}" data-secp-i="${it.i}" data-lbl="${esc(lbl)}" data-pos="${pos + 1} / ${total}"${it.marked ? ' data-mk="1"' : ''} aria-label="${esc(lbl)}">${mk}${dot}<span class="sec-tbar"></span></button>`;
   }).join('');
   side.dataset.activeH = String(active);
 }
@@ -756,7 +795,8 @@ function showRailTip(tick, side) {
   if (!lbl) return;
   const tip = ensureRailTip();
   const pos = tick.dataset.pos || '';
-  tip.innerHTML = `<span class="sec-rtip-l">${esc(lbl)}</span>${pos ? `<span class="sec-rtip-p">${esc(pos)}</span>` : ''}`;
+  const mkIco = tick.dataset.mk ? `<span class="sec-rtip-mk">${ic('mark')}</span>` : '';
+  tip.innerHTML = `${mkIco}<span class="sec-rtip-l">${esc(lbl)}</span>${pos ? `<span class="sec-rtip-p">${esc(pos)}</span>` : ''}`;
   tip.classList.add('open');
   const pe = side.closest('.pane');
   const isLeft = !!(pe && pe.classList.contains('sec-dock-left'));
@@ -827,6 +867,12 @@ function wireOutlineContainer(container, getMsg, { isSide = false } = {}) {
     if (otog) {
       e.stopPropagation();
       toggleOutlineNode(msg, Number(otog.dataset.otog));
+      return;
+    }
+    const omk = e.target.closest('[data-omk]');
+    if (omk) {
+      e.stopPropagation();
+      toggleMark(msg.dataset.mid, omk.dataset.omk);
       return;
     }
     const act = e.target.closest('[data-secp]');
@@ -996,7 +1042,7 @@ export function syncPaneSideOutline(pe, scrollOnly = false) {
   if (needBuild) {
     side.innerHTML = `<div class="sec-sgrip" title="Drag to resize outline (double-click to reset)"></div>`
       + `<div class="sec-side-hd"><span class="sec-pop-t">Outline <small>${hs.length}</small></span><span class="sec-side-acts"><button type="button" class="ib sec-sb" data-secp="mini" title="Collapse to side strip">${colIco}</button><button type="button" class="ib sec-sb" data-secp="flip" title="${flipTip}">${ic('swap')}</button><button type="button" class="ib sec-sb" data-secp="hide" title="Hide outline">${ic('x')}</button></span></div>`
-      + `<div class="sec-side-ctl"><button type="button" class="sec-fold" data-secp="fold">Fold all</button><button type="button" class="sec-fold" data-secp="tree"${anyNested ? '' : ' hidden'}>Top level</button></div>`
+      + `<div class="sec-side-ctl"><button type="button" class="sec-fold" data-secp="fold">Fold all</button><button type="button" class="sec-fold" data-secp="tree"${anyNested ? '' : ' hidden'}>All levels</button></div>`
       + (hs.length >= FILTER_AT ? `<div class="sec-pop-f"><input class="sec-pop-q" type="search" placeholder="Filter sections…" autocomplete="off" aria-label="Filter sections"></div>` : '')
       + `<div class="sec-pop-list"></div>`;
     const sw = savedSideWidth();
@@ -1051,7 +1097,7 @@ export function openSectionPop(msgEl, anchorBtn) {
   const body = msgEl.querySelector(':scope > .body');
   const hs = directHeadings(body);
   const { anyNested } = headingMeta(hs);
-  pop.innerHTML = `<div class="sec-pop-hd"><span class="sec-pop-t">Outline <small>${hs.length}</small></span><span class="sec-pop-acts"><button type="button" class="sec-fold" data-secp="fold">Fold all</button><button type="button" class="sec-fold" data-secp="tree"${anyNested ? '' : ' hidden'}>Top level</button></span></div>`
+  pop.innerHTML = `<div class="sec-pop-hd"><span class="sec-pop-t">Outline <small>${hs.length}</small></span><span class="sec-pop-acts"><button type="button" class="sec-fold" data-secp="tree"${anyNested ? '' : ' hidden'}>All levels</button></span></div>`
     + (hs.length >= FILTER_AT ? `<div class="sec-pop-f"><input class="sec-pop-q" type="search" placeholder="Filter sections…" autocomplete="off" aria-label="Filter sections"></div>` : '')
     + `<div class="sec-pop-list"></div>`;
   attachFilterInput(pop, () => secPopMsg, false);
@@ -1078,7 +1124,7 @@ export function openSectionPop(msgEl, anchorBtn) {
   const curEl = pop.querySelector('.sec-item.cur');
   if (curEl) requestAnimationFrame(() => curEl.scrollIntoView({ block: 'nearest' }));
   const inp = pop.querySelector('.sec-pop-q');
-  if (inp) inp.focus({ preventScroll: true });
+  if (inp && !matchMedia('(hover: none), (pointer: coarse)').matches) inp.focus({ preventScroll: true });
 }
 
 export function closeSectionPop() {
@@ -1106,5 +1152,587 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     closeSectionPop();
+  }
+}, true);
+
+// ---------- Persistent question & section marks (m.marks, synced; header .pmk button + #marksPop) ----------
+function syncMsgElMarks(el, m) {
+  if (!el || !m) return;
+  if (m.role === 'user') {
+    const on = isMarked(m, 'q');
+    el.classList.toggle('msg-marked', on);
+    const btn = el.querySelector(':scope > .uact [data-act="markmsg"]');
+    if (btn) {
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.title = on ? 'Remove mark' : 'Mark this question';
+    }
+    return;
+  }
+  if (el.classList.contains('has-sec')) {
+    const body = el.querySelector(':scope > .body');
+    if (body) {
+      directHeadings(body).forEach((h, i) => syncHeadingMarkBtn(h, i, isMarked(m, i)));
+    }
+    refreshOutlinesForMsg(el);
+  }
+}
+
+export function syncMsgMarks(m) {
+  if (!m) return;
+  const nextKey = app.msgKey ? app.msgKey(m) : null;
+  const seen = new Set();
+  for (const cache of [msgCache, cvMsgCache]) {
+    const hit = cache.get(m.id);
+    if (!hit || !hit.el) continue;
+    syncMsgElMarks(hit.el, m);
+    if (nextKey != null) hit.key = nextKey;
+    seen.add(hit.el);
+  }
+  document.querySelectorAll(`.msg[data-mid="${CSS.escape(m.id)}"]`).forEach((el) => {
+    if (seen.has(el)) return;
+    syncMsgElMarks(el, m);
+  });
+}
+
+export function toggleMark(mid, key) {
+  const m = state.conv && state.conv.msgs ? state.conv.msgs[mid] : null;
+  if (!m || m.pending) return false;
+  const k = String(key);
+  const exists = !!(m.marks && typeof m.marks === 'object' && m.marks[k]);
+  if (!exists) {
+    if (m.role === 'user') {
+      if (k !== 'q') return false;
+    } else if (m.role === 'assistant') {
+      if (!/^\d+$/.test(k)) return false;
+    } else {
+      return false;
+    }
+  }
+  let on;
+  if (exists) {
+    delete m.marks[k];
+    if (!Object.keys(m.marks).length) delete m.marks;
+    on = false;
+  } else {
+    if (!m.marks || typeof m.marks !== 'object') m.marks = {};
+    m.marks[k] = true;
+    on = true;
+  }
+  syncMsgMarks(m);
+  syncMarksButton(m.thread);
+  app.save();
+  return on;
+}
+
+function collectThreadMarks(tid, host) {
+  const c = state.conv;
+  const order = c && c.order && c.order[tid];
+  if (!order || !order.length) return [];
+  const items = [];
+  let turnNum = 0;
+  let lastQ = '';
+  let curTurnId = '';
+  for (const mid of order) {
+    const m = c.msgs && c.msgs[mid];
+    if (!m) continue;
+    if (m.role === 'user') {
+      turnNum++;
+      curTurnId = m.id;
+      lastQ = trunc(m.content || '', 72);
+      if (m.marks && typeof m.marks === 'object' && m.marks.q) {
+        items.push({
+          mid, key: 'q', turnId: curTurnId, turnNum, isQ: true,
+          label: trunc(m.content || '', 140) || 'Question', qSnip: '',
+        });
+      }
+      continue;
+    }
+    if (m.role === 'note') {
+      turnNum++;
+      curTurnId = '';
+      lastQ = '';
+      continue;
+    }
+    if (m.role !== 'assistant' || m.pending) continue;
+    if (!curTurnId) {
+      turnNum++;
+      curTurnId = m.id;
+    }
+    const turnId = curTurnId;
+    const prevQ = lastQ;
+    curTurnId = '';
+    lastQ = '';
+    if (!m.marks || typeof m.marks !== 'object') continue;
+    const keys = Object.keys(m.marks).filter((k) => m.marks[k]);
+    if (!keys.length) continue;
+    keys.sort((a, b) => {
+      if (a === 'reply') return -1;
+      if (b === 'reply') return 1;
+      return Number(a) - Number(b);
+    });
+    const el = (host && host.querySelector(`.msg[data-mid="${CSS.escape(mid)}"]`))
+      || (msgCache.get(mid) && msgCache.get(mid).el)
+      || (cvMsgCache.get(mid) && cvMsgCache.get(mid).el)
+      || null;
+    const body = el && el.querySelector(':scope > .body');
+    const hs = body ? directHeadings(body) : [];
+    for (const k of keys) {
+      if (k === 'reply') {
+        const label = trunc(plain(m.content || ''), 140) || prevQ || 'Marked reply';
+        items.push({ mid, key: 'reply', turnId, turnNum, isQ: false, label, qSnip: prevQ });
+      } else if (/^\d+$/.test(k)) {
+        const idx = Number(k);
+        if (hs.length && idx >= hs.length) continue;
+        const label = (hs[idx] && headingLabel(hs[idx])) || `Section ${idx + 1}`;
+        items.push({ mid, key: k, turnId, turnNum, isQ: false, label, qSnip: prevQ });
+      }
+    }
+  }
+  return items;
+}
+
+// Vertical #marksPop popover for thread marks
+let marksPop = null, marksPopHost = null, marksPopAnchor = null;
+
+function fillMarksBtn(host, tid) {
+  const btn = host && host.querySelector('.pmk');
+  if (!btn) return;
+  const n = collectThreadMarks(tid, host).length;
+  if (!n) {
+    btn.classList.remove('show', 'open');
+    btn.innerHTML = '';
+    btn.setAttribute('aria-expanded', 'false');
+    if (marksPop && marksPop.classList.contains('open') && marksPopHost === host) closeMarksPop();
+    return;
+  }
+  btn.innerHTML = `<span class="pmk-ico">${ic('mark')}</span><span class="pmk-n">${n}</span>`;
+  btn.title = `${n} mark${n === 1 ? '' : 's'} in this thread`;
+  btn.setAttribute('aria-label', `${n} mark${n === 1 ? '' : 's'} in this thread`);
+  btn.classList.add('show');
+  if (marksPop && marksPop.classList.contains('open') && marksPopHost === host) {
+    renderMarksPopContent();
+  }
+}
+
+export function syncMarksButton(tid) {
+  if (!tid || tid === 'doc' || tid === 'wiki' || tid === 'wiki-chat' || tid === 'slot') return;
+  const pe = paneEls.get(tid);
+  if (pe) fillMarksBtn(pe, tid);
+  const card = document.querySelector(`#cv .cnode.exp[data-ctid="${CSS.escape(tid)}"]`);
+  if (card) fillMarksBtn(card, tid);
+}
+
+function renderMarksPopContent() {
+  if (!marksPop || !marksPopHost) return;
+  const tid = marksPopHost.dataset.tid || marksPopHost.dataset.ctid;
+  const items = collectThreadMarks(tid, marksPopHost);
+  if (!items.length) {
+    closeMarksPop();
+    return;
+  }
+  const multiTurn = new Set(items.map((it) => it.turnId)).size > 1;
+  const headHtml = `<div class="mkp-head"><span class="mkp-title">${ic('mark')}<span>Marks</span><small>${items.length}</small></span></div>`;
+  const hasMixed = items.some((it) => it.isQ) && items.some((it) => !it.isQ);
+  const parts = [];
+  let prevTurn = null;
+  for (const it of items) {
+    if (multiTurn && prevTurn && prevTurn !== it.turnId) {
+      parts.push('<div class="mkp-sep" aria-hidden="true"></div>');
+    }
+    prevTurn = it.turnId;
+    let sub = '';
+    if (multiTurn) {
+      sub = it.isQ
+        ? `Turn ${it.turnNum} · Question`
+        : (it.qSnip ? `Turn ${it.turnNum} · ${it.qSnip}` : `Turn ${it.turnNum}`);
+    } else if (hasMixed && it.isQ) {
+      sub = 'Question';
+    }
+    parts.push(
+      `<div class="mkp-row${it.isQ ? ' q' : ''}" data-mkmid="${esc(it.mid)}" data-mkkey="${esc(it.key)}">`
+      + `<button type="button" class="mkp-go" role="menuitem" data-mkact="go"><span class="mkp-ico">${ic('mark')}</span><span class="mkp-txt"><span class="mkp-lbl">${esc(it.label)}</span>${sub ? `<span class="mkp-sub">${esc(sub)}</span>` : ''}</span></button>`
+      + `<button type="button" class="mkp-x" data-mkact="rm" aria-label="Remove mark" title="Remove mark">${ic('x')}</button>`
+      + `</div>`
+    );
+  }
+  marksPop.innerHTML = headHtml + `<div class="mkp-list">${parts.join('')}</div>`;
+}
+
+function ensureMarksPop() {
+  if (marksPop) return marksPop;
+  marksPop = document.createElement('div');
+  marksPop.id = 'marksPop';
+  marksPop.className = 'marks-pop';
+  marksPop.setAttribute('role', 'menu');
+  marksPop.setAttribute('aria-label', 'Marks in this thread');
+  document.body.appendChild(marksPop);
+  marksPop.addEventListener('click', (e) => {
+    if (!marksPopHost) return;
+    const btn = e.target.closest('[data-mkact]');
+    if (!btn) return;
+    e.stopPropagation();
+    const a = btn.dataset.mkact;
+    const host = marksPopHost;
+    const row = btn.closest('.mkp-row[data-mkmid]');
+    if (!row) return;
+    if (a === 'rm') {
+      toggleMark(row.dataset.mkmid, row.dataset.mkkey);
+    } else if (a === 'go') {
+      const mid = row.dataset.mkmid;
+      const key = row.dataset.mkkey;
+      closeMarksPop();
+      jumpToMark(host, mid, key);
+    }
+  });
+  return marksPop;
+}
+
+export function openMarksPop(host, anchorBtn) {
+  if (!host || !anchorBtn) return;
+  if (marksPop && marksPop.classList.contains('open') && marksPopHost === host) {
+    closeMarksPop();
+    return;
+  }
+  closeJumpPop();
+  closeMarksPop();
+  const tid = host.dataset.tid || host.dataset.ctid;
+  if (!tid || !collectThreadMarks(tid, host).length) return;
+  const pop = ensureMarksPop();
+  marksPopHost = host;
+  marksPopAnchor = anchorBtn;
+  anchorBtn.setAttribute('aria-expanded', 'true');
+  anchorBtn.classList.add('open');
+  renderMarksPopContent();
+  pop.classList.add('open');
+
+  const r = anchorBtn.getBoundingClientRect();
+  const w = Math.min(320, Math.max(250, innerWidth - 16));
+  pop.style.width = w + 'px';
+  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left));
+  const below = innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const openBelow = below >= 200 || below >= above;
+  const maxH = Math.max(140, Math.min(440, (openBelow ? below : above) - 4));
+  pop.style.left = left + 'px';
+  pop.style.maxHeight = maxH + 'px';
+  if (openBelow) {
+    pop.style.top = (r.bottom + 4) + 'px';
+    pop.style.bottom = '';
+  } else {
+    pop.style.top = '';
+    pop.style.bottom = (innerHeight - r.top + 4) + 'px';
+  }
+}
+
+export function closeMarksPop() {
+  if (!marksPop || !marksPop.classList.contains('open')) return false;
+  marksPop.classList.remove('open');
+  if (marksPopAnchor) {
+    marksPopAnchor.setAttribute('aria-expanded', 'false');
+    marksPopAnchor.classList.remove('open');
+  }
+  marksPopHost = null;
+  marksPopAnchor = null;
+  return true;
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!marksPop || !marksPop.classList.contains('open')) return;
+  if (marksPop.contains(e.target) || (marksPopAnchor && marksPopAnchor.contains(e.target))) return;
+  closeMarksPop();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && marksPop && marksPop.classList.contains('open')) {
+    e.stopPropagation();
+    e.preventDefault();
+    closeMarksPop();
+  }
+}, true);
+
+export function jumpToMark(host, mid, key) {
+  if (!host || !mid) return;
+  const msgEl = host.querySelector(`.msg[data-mid="${CSS.escape(mid)}"]`);
+  if (!msgEl) return;
+  if (/^\d+$/.test(String(key))) {
+    const body = msgEl.querySelector(':scope > .body');
+    const hs = directHeadings(body);
+    const h = hs[Number(key)];
+    if (h) {
+      jumpToHeading(msgEl, h);
+      return;
+    }
+  }
+  const scroller = scrollerOf(msgEl);
+  if (!scroller) return;
+  const pane = msgEl.closest('.pane');
+  if (pane) app.rememberSpot(pane, true);
+  const card = msgEl.closest('.cnode');
+  const scale = card ? app.contentScale(card) : 1;
+  const mr = msgEl.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+  const delta = (mr.top - sr.top - 12) / scale;
+  scroller.scrollBy({ top: delta, behavior: 'smooth' });
+  msgEl.classList.remove('mk-flash');
+  void msgEl.offsetWidth;
+  msgEl.classList.add('mk-flash');
+}
+
+// ---------- Thread Jump Popover (#jumpPop): quick jumps + flat per-turn list with ribbon counts ----------
+let jumpPop = null, jumpPopPane = null, jumpPopAnchor = null, jumpTurnsCollapsed = false;
+const jumpExpandedTurns = new Set();
+
+function countMsgMarks(m) {
+  if (!m || !m.marks || typeof m.marks !== 'object') return 0;
+  return Object.values(m.marks).filter(Boolean).length;
+}
+
+function collectThreadTurns(tid) {
+  const c = state.conv;
+  const order = c && c.order && c.order[tid];
+  if (!order || !order.length) return [];
+  const turns = [];
+  for (let i = 0; i < order.length; i++) {
+    const m = c.msgs && c.msgs[order[i]];
+    if (!m) continue;
+    if (m.role === 'user') {
+      const next = i + 1 < order.length ? c.msgs && c.msgs[order[i + 1]] : null;
+      const reply = next && next.role === 'assistant' ? next : null;
+      if (reply) i++;
+      const qTxt = trunc(m.content || '', 360);
+      const rTxt = reply ? trunc(plain(reply.content || ''), 360) : '';
+      turns.push({
+        targetMid: m.id,
+        replyMid: reply ? reply.id : null,
+        label: qTxt || rTxt || 'Question',
+        isNote: false,
+        markCount: countMsgMarks(m) + (reply ? countMsgMarks(reply) : 0),
+      });
+    } else if (m.role === 'assistant') {
+      turns.push({
+        targetMid: m.id,
+        replyMid: m.id,
+        label: trunc(plain(m.content || ''), 360) || 'Reply',
+        isNote: false,
+        markCount: countMsgMarks(m),
+      });
+    } else if (m.role === 'note') {
+      turns.push({
+        targetMid: m.id,
+        replyMid: null,
+        label: 'Takeaway: ' + (trunc(plain(m.content || ''), 320) || 'Note'),
+        isNote: true,
+        markCount: 0,
+      });
+    }
+  }
+  return turns;
+}
+
+function activeTurnIdx(pane, turns) {
+  const pb = pane && pane.querySelector(':scope > .pb');
+  if (!pb || !turns.length) return -1;
+  const sr = pb.getBoundingClientRect();
+  const cut = sr.top + sr.height * 0.35;
+  let active = 0;
+  for (let i = 0; i < turns.length; i++) {
+    const el = pb.querySelector(`.msg[data-mid="${CSS.escape(turns[i].targetMid)}"]`);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top <= cut) active = i;
+    else break;
+  }
+  return active;
+}
+
+function syncJumpTurnOverflow() {
+  if (!jumpPop || !jumpPop.classList.contains('open')) return;
+  jumpPop.querySelectorAll('.jp-trow').forEach((row) => {
+    if (row.classList.contains('exp')) {
+      row.classList.add('can-exp');
+      return;
+    }
+    const lbl = row.querySelector('.jp-lbl');
+    if (!lbl) return;
+    row.classList.toggle('can-exp', lbl.scrollHeight > lbl.clientHeight + 1);
+  });
+}
+
+function renderJumpPopContent() {
+  if (!jumpPop || !jumpPopPane) return;
+  const tid = jumpPopPane.dataset.tid;
+  const pb = jumpPopPane.querySelector(':scope > .pb');
+  const scrolled = jumpPopPane.classList.contains('scrolled') || (pb && pb.scrollTop > 100);
+  const away = jumpPopPane.classList.contains('away') || (pb && pb.scrollHeight - pb.scrollTop - pb.clientHeight > 100);
+  const hasMsgs = !!(pb && pb.querySelector('.msgs > .msg'));
+  const turns = collectThreadTurns(tid);
+  const activeIdx = activeTurnIdx(jumpPopPane, turns);
+  const totalMarks = turns.reduce((acc, t) => acc + t.markCount, 0);
+
+  const quickHtml = `<div class="jp-quick">`
+    + `<button type="button" class="jpi" role="menuitem" data-jact="jtop"${scrolled ? '' : ' disabled'}>${ic('jtop')}<span class="jpt"><b>Top</b><span>Beginning of this thread</span></span></button>`
+    + `<button type="button" class="jpi" role="menuitem" data-jact="jlast"${hasMsgs && away ? '' : ' disabled'}>${ic('jlast')}<span class="jpt"><b>Latest reply</b><span>Start of the newest answer</span></span></button>`
+    + `<button type="button" class="jpi" role="menuitem" data-jact="jend"${away ? '' : ' disabled'}>${ic('jend')}<span class="jpt"><b>Bottom</b><span>End of this thread</span></span></button>`
+    + `</div>`;
+
+  let turnsHtml = '';
+  if (turns.length) {
+    const smk = totalMarks ? `<span class="jp-smk" title="${totalMarks} mark${totalMarks === 1 ? '' : 's'} in this thread">${ic('mark')}${totalMarks}</span>` : '';
+    const rows = turns.map((t, idx) => {
+      const mk = t.markCount
+        ? `<span class="jp-mk" title="${t.markCount} mark${t.markCount === 1 ? '' : 's'}">${ic('mark')}${t.markCount > 1 ? `<em>${t.markCount}</em>` : ''}</span>`
+        : '';
+      const isExp = jumpExpandedTurns.has(t.targetMid);
+      return `<div class="jp-trow${idx === activeIdx ? ' cur' : ''}${t.markCount ? ' marked' : ''}${t.isNote ? ' note' : ''}${isExp ? ' exp can-exp' : ''}">`
+        + `<button type="button" class="jp-turn" role="menuitem" data-jmid="${esc(t.targetMid)}"><span class="jp-num">${idx + 1}</span><span class="jp-lbl">${esc(t.label)}</span>${mk}</button>`
+        + `<button type="button" class="jp-texp" data-jexp="${esc(t.targetMid)}" aria-expanded="${isExp}" aria-label="${isExp ? 'Show less' : 'Show more'}" title="${isExp ? 'Show less' : 'Show more'}">${ic('chev')}</button>`
+        + `</div>`;
+    }).join('');
+    turnsHtml = `<div class="jp-sec${jumpTurnsCollapsed ? ' folded' : ''}">`
+      + `<button type="button" class="jp-stog" data-jp-fold aria-expanded="${!jumpTurnsCollapsed}"><span class="jp-chev">${ic('chev')}</span><span class="jp-st">Turns <small>${turns.length}</small></span>${smk}</button>`
+      + `<div class="jp-list">${rows}</div>`
+      + `</div>`;
+  }
+  jumpPop.innerHTML = quickHtml + turnsHtml;
+  syncJumpTurnOverflow();
+}
+
+function ensureJumpPop() {
+  if (jumpPop) return jumpPop;
+  jumpPop = document.createElement('div');
+  jumpPop.id = 'jumpPop';
+  jumpPop.className = 'jump-pop';
+  jumpPop.setAttribute('role', 'menu');
+  jumpPop.setAttribute('aria-label', 'Jump within thread');
+  document.body.appendChild(jumpPop);
+  jumpPop.addEventListener('click', (e) => {
+    if (!jumpPopPane) return;
+    const expBtn = e.target.closest('[data-jexp]');
+    if (expBtn) {
+      e.stopPropagation();
+      const mid = expBtn.dataset.jexp;
+      const row = expBtn.closest('.jp-trow');
+      if (jumpExpandedTurns.has(mid)) jumpExpandedTurns.delete(mid);
+      else jumpExpandedTurns.add(mid);
+      const isExp = jumpExpandedTurns.has(mid);
+      if (row) {
+        row.classList.toggle('exp', isExp);
+        row.classList.add('can-exp');
+      }
+      expBtn.setAttribute('aria-expanded', String(isExp));
+      expBtn.setAttribute('aria-label', isExp ? 'Show less' : 'Show more');
+      expBtn.title = isExp ? 'Show less' : 'Show more';
+      return;
+    }
+    const fold = e.target.closest('[data-jp-fold]');
+    if (fold) {
+      e.stopPropagation();
+      jumpTurnsCollapsed = !jumpTurnsCollapsed;
+      renderJumpPopContent();
+      return;
+    }
+    const jact = e.target.closest('[data-jact]');
+    if (jact && !jact.disabled) {
+      const pane = jumpPopPane;
+      const pb = pane.querySelector(':scope > .pb');
+      const a = jact.dataset.jact;
+      closeJumpPop();
+      if (!pb) return;
+      if (a === 'jtop') {
+        app.rememberSpot(pane, true);
+        pb.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (a === 'jend') {
+        app.rememberSpot(pane, true);
+        pb.scrollTo({ top: pb.scrollHeight, behavior: 'smooth' });
+      } else if (a === 'jlast') {
+        const ms = pane.querySelectorAll('.msgs > .msg');
+        let m = ms[ms.length - 1];
+        if (m && m.classList.contains('assistant') && ms.length > 1 && ms[ms.length - 2].classList.contains('user')) m = ms[ms.length - 2];
+        if (m) {
+          app.rememberSpot(pane, true);
+          pb.scrollTo({ top: pb.scrollTop + m.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
+        }
+      }
+      return;
+    }
+    const turn = e.target.closest('[data-jmid]');
+    if (turn) {
+      const pane = jumpPopPane;
+      const mid = turn.dataset.jmid;
+      closeJumpPop();
+      const pb = pane.querySelector(':scope > .pb');
+      const el = pb && pb.querySelector(`.msg[data-mid="${CSS.escape(mid)}"]`);
+      if (el && pb) {
+        app.rememberSpot(pane, true);
+        pb.scrollTo({ top: pb.scrollTop + el.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
+        el.classList.remove('mk-flash');
+        void el.offsetWidth;
+        el.classList.add('mk-flash');
+      }
+    }
+  });
+  return jumpPop;
+}
+
+export function openJumpPop(pane, anchorBtn) {
+  if (!pane || !anchorBtn) return;
+  if (jumpPop && jumpPop.classList.contains('open') && jumpPopPane === pane) {
+    closeJumpPop();
+    return;
+  }
+  closeMarksPop();
+  closeJumpPop();
+  const pop = ensureJumpPop();
+  jumpPopPane = pane;
+  jumpPopAnchor = anchorBtn;
+  anchorBtn.setAttribute('aria-expanded', 'true');
+  anchorBtn.classList.add('open');
+  renderJumpPopContent();
+  pop.classList.add('open');
+
+  const r = anchorBtn.getBoundingClientRect();
+  const w = Math.min(310, Math.max(250, innerWidth - 16));
+  pop.style.width = w + 'px';
+  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left));
+  const below = innerHeight - r.bottom - 12;
+  const above = r.top - 12;
+  const openBelow = below >= 220 || below >= above;
+  const maxH = Math.max(160, Math.min(460, (openBelow ? below : above) - 4));
+  pop.style.left = left + 'px';
+  pop.style.maxHeight = maxH + 'px';
+  if (openBelow) {
+    pop.style.top = (r.bottom + 4) + 'px';
+    pop.style.bottom = '';
+  } else {
+    pop.style.top = '';
+    pop.style.bottom = (innerHeight - r.top + 4) + 'px';
+  }
+  syncJumpTurnOverflow();
+  const curEl = pop.querySelector('.jp-trow.cur');
+  if (curEl) requestAnimationFrame(() => curEl.scrollIntoView({ block: 'nearest' }));
+}
+
+export function closeJumpPop() {
+  if (!jumpPop || !jumpPop.classList.contains('open')) return false;
+  jumpPop.classList.remove('open');
+  jumpExpandedTurns.clear();
+  if (jumpPopAnchor) {
+    jumpPopAnchor.setAttribute('aria-expanded', 'false');
+    jumpPopAnchor.classList.remove('open');
+  }
+  jumpPopPane = null;
+  jumpPopAnchor = null;
+  return true;
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!jumpPop || !jumpPop.classList.contains('open')) return;
+  if (jumpPop.contains(e.target) || (jumpPopAnchor && jumpPopAnchor.contains(e.target))) return;
+  closeJumpPop();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && jumpPop && jumpPop.classList.contains('open')) {
+    e.stopPropagation();
+    e.preventDefault();
+    closeJumpPop();
   }
 }, true);

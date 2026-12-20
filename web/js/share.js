@@ -644,6 +644,7 @@ export function canonicalConvForSync(c) {
     if (!m) continue;
     for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
     delete m.checks;
+    delete m.marks;
   }
   if (out.wiki && typeof out.wiki === 'object') delete out.wiki.state;
   return out;
@@ -680,6 +681,11 @@ export function applyPersonalFields(mine, target) {
     if (mine[k] !== undefined) target[k] = cloneJson(mine[k]);
   }
   if (mine.doc && mine.doc.mark && target.doc) target.doc.mark = cloneJson(mine.doc.mark);
+  if (mine.msgs && target.msgs) {
+    for (const [id, m] of Object.entries(mine.msgs)) {
+      if (m && m.marks && target.msgs[id] && !target.msgs[id].marks) target.msgs[id].marks = cloneJson(m.marks);
+    }
+  }
   return target;
 }
 
