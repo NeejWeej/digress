@@ -1871,7 +1871,7 @@ async function ingestClip(p){
     const block=parts.filter(Boolean).join('\n\n');
     if(block){const cur=draftOf(targetTid);setDraft(targetTid,cur.trim()?cur.trimEnd()+'\n\n'+block:block)}
     const box=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(targetTid)}"] .cask textarea`):paneEls.get(targetTid)&&paneEls.get(targetTid).querySelector('.composer textarea');
-    if(box)box.focus();
+    if(box)box.focus({preventScroll:true});
     // its images go with the draft, as if pasted (they used to be dropped here)
     const blobs=await clipBlobs();if(blobs.length)await addPending(targetTid,blobs);
     const bt=targetTid==='main'?'Main':(state.conv.threads[targetTid].title||targetTid);
@@ -1894,7 +1894,7 @@ async function ingestClip(p){
   invalidate('map');state.dirty=true;await flushNow();
   const pe=paneEls.get(tid),ta=pe&&pe.querySelector('textarea');
   if(p.question)setDraft(tid,String(p.question));
-  if(ta)ta.focus();
+  if(ta)ta.focus({preventScroll:true});
   toast(`Clipped to “${trunc(state.conv.title,32)}”`);
   return {convId:state.conv.id,convTitle:state.conv.title,threadId:tid,branchTitle:bTitle};
 }

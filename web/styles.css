@@ -255,7 +255,7 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .app.zen.zenside .side{display:block !important;position:fixed;top:0;bottom:0;left:0;width:min(var(--sidew,272px),86vw);z-index:46;box-shadow:var(--shadow)}
 .side{grid-column:1;grid-row:2}
 .stage{grid-column:2;grid-row:2}
-.top{grid-column:1/3;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:var(--top-edge,1px solid var(--line));background:var(--panel);min-width:0;overflow:hidden}
+.top{grid-column:1/3;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:var(--top-edge,1px solid var(--line));background:var(--panel);min-width:0;overflow:clip}
 /* what doesn't fit in the top bar goes in the "more" menu (fitTop) */
 .tmore{position:fixed;z-index:60;display:none;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);min-width:230px;max-width:calc(100vw - 16px)}
 .tmore.open{display:flex}
@@ -608,7 +608,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 #wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;overflow:visible}
 .stage.canvas .panes,.stage.canvas #wires{display:none}
 
-.pane{--c:var(--faint);display:flex;flex-direction:column;flex:1 1 0;min-width:360px;min-height:0;background:var(--panel);background-image:var(--pane-wash,none);border:1px solid var(--pane-edge,var(--line));border-radius:14px;overflow:hidden;position:relative;box-shadow:var(--pane-glow,none);transition:box-shadow .2s,border-color .2s}
+.pane{--c:var(--faint);display:flex;flex-direction:column;flex:1 1 0;min-width:360px;min-height:0;background:var(--panel);background-image:var(--pane-wash,none);border:1px solid var(--pane-edge,var(--line));border-radius:14px;overflow:clip;position:relative;box-shadow:var(--pane-glow,none);transition:box-shadow .2s,border-color .2s}
 .panes.rows .pane{min-width:0;min-height:340px}
 .pane::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--c);opacity:.9}
 .pane.main::before{opacity:0}
@@ -620,7 +620,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 #panes > .pane > .pb:focus{outline:none}
 @media (forced-colors:active){#panes > .pane:has(> .pb:focus-visible){outline:2px solid Highlight;outline-offset:-2px}}
 .pane.hl{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
-.ph{display:flex;align-items:center;gap:5px;padding:12px 6px 10px 12px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
+.ph{display:flex;flex-shrink:0;align-items:center;gap:5px;padding:12px 6px 10px 12px;border-bottom:1px solid var(--line);min-height:52px;background:var(--pane-head,transparent)}   /* --pane-head, --pane-wash: a theme's optional header tint and texture */
 .ph .dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
 .pane.main .ph .dot{background:none;border:2px solid var(--faint)}
 .ph-main{flex:1;min-width:0}

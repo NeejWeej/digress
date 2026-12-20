@@ -569,7 +569,7 @@ async function newChatIn(f){if(!await leaveOk())return;app.BACK.length=0;renderB
   if(folderFolded.has(f)){folderFolded.delete(f);try{localStorage.setItem('digress:ffold',JSON.stringify([...folderFolded]))}catch(e){}}
   setConv(c);if(!isBlank(c))save();   // with a prompt of its own it's kept from the start, like one given a prompt by hand
   if(innerWidth<760)$('#app').classList.remove('sideopen');
-  setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus()},30)}
+  setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus({preventScroll:true})},30)}
 async function refileFolder(from,to){const ids=allConvMeta().filter(c=>c.folder===from).map(c=>c.id);
   const fp=folderPrompt(from),fm=folderMetaFor(from),hasMeta=!!(fm.preamble.trim()||fm.sources);
   if(fp||hasMeta||to)try{
