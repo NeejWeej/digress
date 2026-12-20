@@ -62,6 +62,7 @@ export function createPanes() {
   const takeawayCuts = (...a) => app.takeawayCuts(...a);
   const tkcutEl = (...a) => app.tkcutEl(...a);
   const toast = (...a) => app.toast(...a);
+  const typesetPendingMath = (...a) => app.typesetPendingMath(...a);
   const updateDocHeader = (...a) => app.updateDocHeader(...a);
   const versionAfter = (...a) => app.versionAfter(...a);
   const versionPills = (...a) => app.versionPills(...a);
@@ -1412,6 +1413,12 @@ function layout(){
   if(restoreDoc&&dEl.parentNode===wrap&&!isCollapsed('doc'))putDocSpot(docSpotNow()||ui.dspot);
   if(wikiWasFolded&&wEl&&wEl.parentNode===wrap&&!isCollapsed('wiki'))app.restoreWikiSpot();
   fresh.forEach(tid=>renderPane(tid,true));
+  if(state.mathReady&&expanded.length){
+    for(const tid of expanded){
+      const el=paneEls.get(tid);
+      if(el)typesetPendingMath(el);
+    }
+  }
   for(const tid of expanded){
     const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');
     if(!pb||pb.clientWidth<=100)continue;

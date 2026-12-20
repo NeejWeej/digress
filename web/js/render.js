@@ -192,15 +192,22 @@ export function createRenderer() {
       add(l ? new URL(l[0], document.baseURI).href : cdn);
     });
   }
-  let mathLoadP = null;
+  let mathLoadP = null, mathCssReady = false;
+  function hasLoadedKatexCss() {
+    if (mathCssReady) return true;
+    const link = document.querySelector('link[href*="katex"]');
+    return !!(link && link.sheet);
+  }
   function loadMath() {
     if (state.mathReady) return Promise.resolve();
-    if (window.katex && window.__mathReady && document.querySelector('link[href*="katex"]')) { window.__mathReady(); return Promise.resolve(); }
-    if (!mathLoadP) {
-      mathLoadP = Promise.all([loadCss(KATEX_CSS), window.katex ? null : app.loadScript(KATEX_CDN)])
-        .then(() => { if (window.katex && window.__mathReady) window.__mathReady(); })
-        .catch(() => { mathLoadP = null; });
-    }
+    if (mathLoadP) return mathLoadP;
+    if (window.katex && window.__mathReady && hasLoadedKatexCss()) { window.__mathReady(); return Promise.resolve(); }
+    mathLoadP = Promise.all([
+      hasLoadedKatexCss() ? null : loadCss(KATEX_CSS).then(() => { mathCssReady = true; }),
+      window.katex ? null : app.loadScript(KATEX_CDN),
+    ])
+      .then(() => { mathLoadP = null; if (window.katex && window.__mathReady) window.__mathReady(); })
+      .catch(() => { mathLoadP = null; });
     return mathLoadP;
   }
 
@@ -606,19 +613,29 @@ export function createRenderer() {
     // KaTeX can't: shown as written until MathJax (in the sandbox) has drawn it
     s.classList.add('raw');
     s.textContent = m.raw;
-    mjSvg(tex, m.d, !!preamble).then((svg) => { if (s.isConnected && s.classList.contains('raw')) { s.classList.remove('raw'); s.innerHTML = svg; invalidate('wires-soon'); } }, () => {});
+    mjSvg(tex, m.d, !!preamble).then((svg) => {
+      if (s.classList.contains('raw')) {
+        s.classList.remove('raw');
+        s.innerHTML = svg;
+        if (s.isConnected) invalidate('wires-soon');
+      }
+    }, () => {});
   }
 
-  function typesetPendingMath() {
-    for (const s of document.querySelectorAll('span.math.raw')) {
+  function typesetPendingMath(root = document) {
+    let any = false;
+    for (const s of root.querySelectorAll('span.math.raw')) {
       const pending = pendingMath.get(s);
       if (!pending) continue;
       pendingMath.delete(s);
       s.classList.remove('raw');
       typesetFormula(s, pending.m, pending.mathDefs);
+      any = true;
     }
-    invalidate('wires-soon');
-    if (state.conv?.ui.view === 'canvas') invalidate('edges-soon');
+    if (any || root === document) {
+      invalidate('wires-soon');
+      if (state.conv?.ui.view === 'canvas') invalidate('edges-soon');
+    }
   }
 
   function typesetMathSpans(el, maths, o = {}) {
