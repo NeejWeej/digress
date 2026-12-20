@@ -27,7 +27,7 @@ export function createWiki() {
   const modelFor = (...a) => app.modelFor(...a);
   const openConv = (...a) => app.openConv(...a);
   const openThread = (...a) => app.openThread(...a);
-  const renderMermaid = (...a) => app.renderMermaid(...a);
+  const hydrateRich = (...a) => app.hydrateRich(...a);
   const renderRich = (...a) => app.renderRich(...a);
   const resolvedModel = (...a) => app.resolvedModel(...a);
   const revealMsg = (...a) => app.revealMsg(...a);
@@ -1350,9 +1350,9 @@ export function createWiki() {
       if (m.role !== 'assistant') continue;
       const target = aEls[ai++];
       if (target && !m.error && m.content) {
-        renderRich(target, m.content, !m.pending);
+        renderRich(target, m.content, !m.pending, m.pending ? undefined : { defer: true });
         linkWikiRefs(target);
-        if (!m.pending) renderMermaid(target);
+        if (!m.pending) hydrateRich(target);
       }
     }
 
@@ -1740,7 +1740,7 @@ export function createWiki() {
           const md = document.createElement('div');
           md.className = 'body wk-md';
           md.dataset.wikipage = page.id;
-          renderRich(md, page.content || '', true);
+          renderRich(md, page.content || '', true, { defer: true });
           enableWikiCheckboxes(md);
           if (c.doc) linkPages(md);
           linkWikiRefs(md);
@@ -1759,7 +1759,7 @@ export function createWiki() {
             const gen = (el.__wkRestGen = (el.__wkRestGen || 0) + 1);
             el.__wkRestoring = true;
             viewEl.replaceChildren(pb);
-            renderMermaid(md);
+            hydrateRich(md);
             viewEl.scrollTop = keepTop;
             el.__wkSpot = app.captureScrollSpot(viewEl, pb);
             el.__wkSpotTop = viewEl.scrollTop;
@@ -1771,7 +1771,7 @@ export function createWiki() {
           } else {
             el.__wkSpot = null;
             viewEl.replaceChildren(pb);
-            renderMermaid(md);
+            hydrateRich(md);
             restoreWikiSpot(page.id);
           }
         }

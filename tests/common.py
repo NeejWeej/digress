@@ -299,9 +299,17 @@ async def changed(pg, expr, action, timeout=10000):
     await pg.wait_for_function(f"b => {snapshot} !== b", arg=before, timeout=timeout)
 
 
-# Math has loaded and rendered (KaTeX + any MathJax fallback) and every diagram is drawn
-DRAWN_JS = ("(!document.querySelector('span.math') || (!!window.katex && !document.querySelector('span.math.raw'))) && "
-            "[...document.querySelectorAll('.mermaid-box')].every(b => b.dataset.done && b.querySelector('svg, pre'))")
+# Visible math has loaded and rendered (KaTeX + any MathJax fallback) and every visible diagram is drawn
+DRAWN_JS = (
+    "(() => {"
+    " const cv = document.getElementById('stage')?.classList.contains('canvas');"
+    " const vis = el => !el.closest('.pane.rail') && !(cv ? el.closest('#panes') : el.closest('#cv'));"
+    " const ms = [...document.querySelectorAll('span.math')].filter(vis);"
+    " const mms = [...document.querySelectorAll('.mermaid-box')].filter(vis);"
+    " return (!ms.length || (!!window.katex && ms.every(s => !s.classList.contains('raw')))) &&"
+    "   mms.every(b => b.dataset.done && b.querySelector('svg, pre'));"
+    "})()"
+)
 
 
 async def drawn(pg, timeout=30000):

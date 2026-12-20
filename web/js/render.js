@@ -561,6 +561,21 @@ export function createRenderer() {
       }
     }
     if (needLoad) loadMath().then(() => { if (onReady) onReady(); });
+    return needLoad;
+  }
+
+  // Deferred rich content (math, Mermaid diagrams, interactive widgets) only hydrates inside visible mounted
+  // containers: detached stacked panes, collapsed .pane.rail strips, and whichever view (#panes vs #cv) is hidden
+  // stay cheap until actually shown.
+  function isVisibleTarget(el) {
+    if (!el) return false;
+    if (el === document) return true;
+    if (!el.isConnected) return false;
+    if (el.closest('.pane.rail')) return false;
+    const onCanvas = state.conv?.ui?.view === 'canvas';
+    if (onCanvas && el.closest('#panes')) return false;
+    if (!onCanvas && el.closest('#cv')) return false;
+    return true;
   }
 
   function keepStreamBottom(box, fn) {
@@ -588,6 +603,7 @@ export function createRenderer() {
     readEnv: () => (floatDrawer ? floatDrawer.readEnv() : {}),
     pinFloat: (src) => { if (floatDrawer) floatDrawer.pinFromReply(src); },
     typesetWidget,
+    isVisible: isVisibleTarget,
     keepStreamBottom,
   });
   floatDrawer = createFloatDrawer({
@@ -623,28 +639,29 @@ export function createRenderer() {
   }
 
   function typesetPendingMath(root = document) {
-    let any = false;
+    if (root !== document && !isVisibleTarget(root)) return false;
+    let any = false, needLoad = false;
     for (const s of root.querySelectorAll('span.math.raw')) {
       const pending = pendingMath.get(s);
-      if (!pending) continue;
+      if (!pending || !isVisibleTarget(s)) continue;
+      if (!state.mathReady) { needLoad = true; continue; }
       pendingMath.delete(s);
       s.classList.remove('raw');
       typesetFormula(s, pending.m, pending.mathDefs);
       any = true;
     }
-    if (any || root === document) {
-      invalidate('wires-soon');
-      if (state.conv?.ui.view === 'canvas') invalidate('edges-soon');
-    }
+    if (needLoad) loadMath();
+    return any;
   }
 
   function typesetMathSpans(el, maths, o = {}) {
-    if (maths.length && !state.mathReady) loadMath();
+    const eager = !o.defer;
+    if (maths.length && !state.mathReady && eager) loadMath();
     el.querySelectorAll('span.math').forEach((s) => {
       const m = maths[+s.dataset.i];
       if (!m) return;
       mathSource.set(s, m.raw);
-      if (state.mathReady) typesetFormula(s, m, o.mathDefs);
+      if (state.mathReady && eager) typesetFormula(s, m, o.mathDefs);
       else {
         pendingMath.set(s, { m, mathDefs: o.mathDefs });
         s.classList.add('raw');
@@ -918,17 +935,23 @@ export function createRenderer() {
     });
   }
 
+  function needsMermaid(box, theme) {
+    if (mmBusy.has(box) || !isVisibleTarget(box)) return false;
+    if (!box.dataset.done) return true;
+    return box.dataset.done === '1' && !box.classList.contains('mm-bad') && box.dataset.mmTheme !== theme;
+  }
+
   async function renderMermaid(root) {
-    widgets.renderWidgets(root);
-    const boxes = [...root.querySelectorAll('.mermaid-box:not([data-done]):not([data-open])')].filter((b) => !mmBusy.has(b));
-    if (!boxes.length) return;
+    if (root !== document && !isVisibleTarget(root)) return;
     const theme = mmThemeKey();
+    const boxes = [...root.querySelectorAll('.mermaid-box:not([data-open])')].filter((b) => needsMermaid(b, theme));
+    if (!boxes.length) return;
     boxes.forEach((b) => mmBusy.add(b));
     let themeChanged = false;
     try {
       const miss = [];
       for (const box of boxes) {
-        if (box.dataset.done) continue;
+        if (box.dataset.done === '1' && box.dataset.mmTheme === theme) continue;
         const src = mermaidSrc.get(box) || '';
         const k = `${theme}|${src}`;
         let hit = MMC.get(k);
@@ -941,8 +964,9 @@ export function createRenderer() {
           }
         }
         if (hit) {
-          if (box.dataset.done) continue;
+          if (box.dataset.done === '1' && box.dataset.mmTheme === theme) continue;
           box.dataset.done = '1';
+          box.dataset.mmTheme = theme;
           const newId = 'mm' + rid();
           showMermaidSvg(box, hit.svg.split(hit.id).join(newId));
         } else {
@@ -953,8 +977,9 @@ export function createRenderer() {
         await loadMermaid();
         if (mmThemeKey() !== theme) { themeChanged = true; return; }
         for (const { box, src, k } of miss) {
-          if (box.dataset.done) continue;
+          if (box.dataset.done === '1' && box.dataset.mmTheme === theme) continue;
           box.dataset.done = '1';
+          box.dataset.mmTheme = theme;
           if (!mermaidOk) { keepStreamBottom(box, () => showMermaidSrc(box, 'The diagram library couldn’t load, so this is its source.')); continue; }
           const id = 'mm' + rid();
           try {
@@ -962,7 +987,7 @@ export function createRenderer() {
             const p = mmRenderQ.then(run, run);
             mmRenderQ = p.then(() => {}, () => {});
             const { svg } = await p;
-            if (mmThemeKey() !== theme) { delete box.dataset.done; themeChanged = true; return; }
+            if (mmThemeKey() !== theme) { delete box.dataset.done; delete box.dataset.mmTheme; themeChanged = true; return; }
             showMermaidSvg(box, svg);
             const entry = { id, svg };
             memoSet(MMC, k, entry, 200);
@@ -981,6 +1006,17 @@ export function createRenderer() {
       boxes.forEach((b) => mmBusy.delete(b));
       if (themeChanged) renderMermaid(root);
     }
+  }
+
+  // Hydrate all deferred rich content (pending math, interactive widgets, and Mermaid diagrams) inside a visible root.
+  function hydrateRich(root = document) {
+    const anyMath = typesetPendingMath(root);
+    const anyWg = widgets.hydrateWidgets(root, isVisibleTarget);
+    if (anyMath || anyWg) {
+      invalidate('wires-soon');
+      if (state.conv?.ui?.view === 'canvas') invalidate('edges-soon');
+    }
+    return renderMermaid(root);
   }
 
   const MMZ_MAX = 6, MMZ_STEP = 1.5;
@@ -1324,8 +1360,7 @@ export function createRenderer() {
     renderRich,
     renderMathText,
     openDetailsFor,
-    typesetPendingMath,
-    renderMermaid,
+    hydrateRich,
     loadMath,
     loadMermaid,
     mermaidTheme,

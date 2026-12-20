@@ -45,7 +45,7 @@ export function createCanvas() {
   const openUsage = (...a) => app.openUsage(...a);
   const placeDocPane = (...a) => app.placeDocPane(...a);
   const redo = (...a) => app.redo(...a);
-  const renderMermaid = (...a) => app.renderMermaid(...a);
+  const hydrateRich = (...a) => app.hydrateRich(...a);
   const renderPane = (...a) => app.renderPane(...a);
   const renderRich = (...a) => app.renderRich(...a);
   const retry = (...a) => app.retry(...a);
@@ -97,7 +97,7 @@ function canvasMsgEl(m){
   }else el.innerHTML='<div class="body"></div>';
   const body=el.querySelector('.body');
   if(m.pending)streamInto(body,m);
-  else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.role==='assistant'){applyAnchors(body,m);setupReplySections(el,m)}renderMermaid(body).then(drawEdgesSoon);
+  else{renderRich(body,m.content,true,{defer:true});enableMsgCheckboxes(body,m);if(m.role==='assistant'){applyAnchors(body,m);setupReplySections(el,m)}
     if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
     if(m.role==='assistant'){   // the same line under it as in a pane: Side question, Copy, ⋯, Redo / Retry / Continue, model, context, branch chips
       const ws=webSources(m);if(ws)el.appendChild(ws);
@@ -275,6 +275,7 @@ function renderCanvas(){
     }
   }
   for(const stale of prevNodes.values())stale.remove();
+  hydrateRich($('#cv')).then(drawEdgesSoon);
   cvNodes=new Map(Object.entries(nodes));
   // positions: saved positions win; unsaved cards sit where the automatic layout puts them, relative to their parent
   const auto={},colW=[],depthOf={};

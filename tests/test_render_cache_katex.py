@@ -313,10 +313,10 @@ async def main():
                   and await pg.locator('#panes .math.raw').count() == 0)
 
             # 7. KaTeX already warm, switch to another conv whose stacked pane has a MathJax-only formula:
-            #    MathJax finishes while the pane is detached in .rail-stack; expanding it shows the SVG.
+            #    while stacked it stays lazy (doesn't eagerly run MathJax); expanding it renders the SVG.
             await pg.locator('.citem[data-conv="cStackMjx"]').click()
             await pg.locator('#panes > .rail-stack').wait_for()
-            await pg.wait_for_function("""() => new Promise(ok => {
+            has_w9_before = await pg.evaluate("""() => new Promise(ok => {
               const q = indexedDB.open('digress-render', 1);
               q.onsuccess = () => {
                 const req = q.result.transaction('r').objectStore('r').getAllKeys();
@@ -324,10 +324,12 @@ async def main():
                 req.onerror = () => ok(false);
               };
               q.onerror = () => ok(false);
-            })""", timeout=20000)
+            })""")
+            check('stacked pane MathJax formula does not run eagerly while collapsed', not has_w9_before)
             await pg.locator('.pane[data-tid=main] .anchor[data-tid=b1]').first.click()
             await pg.locator('.pane[data-tid=b1]').wait_for()
-            check('MathJax render finishing while pane is detached in a stack is not dropped',
+            await drawn(pg)
+            check('expanding stacked pane renders its MathJax fallback formula cleanly',
                   await pg.locator('.pane[data-tid=b1] .math mjx-container svg').count() == 1
                   and await pg.locator('.pane[data-tid=b1] .math.raw').count() == 0)
             await ctx_stack.close()

@@ -55,7 +55,7 @@ export function createDoc() {
   const openThread = (...a) => app.openThread(...a);
   const paneZoom = (...a) => app.paneZoom(...a);
   const rememberSpot = (...a) => app.rememberSpot(...a);
-  const renderMermaid = (...a) => app.renderMermaid(...a);
+  const hydrateRich = (...a) => app.hydrateRich(...a);
   const renderRich = (...a) => app.renderRich(...a);
   const revealMsg = (...a) => app.revealMsg(...a);
   const revealPane = (...a) => app.revealPane(...a);
@@ -347,7 +347,7 @@ function renderDocPane(force){
   if(!docState)startDoc();
   const wrap=el.querySelector('.docwrap');
   const ready=!!(docState.loaded||docState.pdfReady);
-  if(!force&&wrap.dataset.key===docState.key+(ready?'L':'')+(docState.error?'E':'')){updateDocHeader();return}
+  if(!force&&wrap.dataset.key===docState.key+(ready?'L':'')+(docState.error?'E':'')){updateDocHeader();hydrateRich(wrap);return}
   wrap.__clearSnips?.();delete wrap.__clearSnips;
   wrap.dataset.key=docState.key+(ready?'L':'')+(docState.error?'E':'');
   if(docState.error){
@@ -370,13 +370,13 @@ function renderDocPane(force){
     const gen=keepSpot?(docView.restGen=(docView.restGen||0)+1):0;
     if(keepSpot){clearTimeout(docSpotT);docSpotT=0;docView.restoring=true}
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
-    const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs});
+    const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs,defer:true});
     docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
     b.__parts=parts;
     const sections=collectDocSections(b);
     docState.sections=sections;b.__sections=sections;
     for(const link of document.querySelectorAll('a.pref[data-part],a.pref[data-doccite]'))labelPartLink(link);
-    articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);renderMermaid(b);
+    articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);hydrateRich(b);
     articleBar(wrap,b);
     pb.scrollTop=st;
     if(keepSpot){docView.spot={conv:state.conv&&state.conv.id,m:keepSpot};keepDocSpot(keepSpot);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}))}
