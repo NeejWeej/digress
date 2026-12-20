@@ -41,9 +41,9 @@ async def main():
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('Main q about marsupials'); await answered(pg, ta.press('Enter'))
         cid = await pg.evaluate('__digress.conv.id')
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ta.fill('Branch q on habitat'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function("Object.keys(__digress.conv.threads).length>1")
         tid = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
-        bt = pg.locator(f'.pane[data-tid="{tid}"] textarea'); await bt.fill('Branch q on habitat'); await answered(pg, bt.press('Enter'))
 
         rows = lambda: pg.evaluate("[...document.querySelectorAll('#palRes .pr .ps')].map(e=>e.textContent)")   # result rows only (not group headers)
         async def results(q):

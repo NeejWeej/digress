@@ -42,9 +42,11 @@ async def main():
         await ask('main', 'Explain gradients')
         tids = []
         for q in ('First side question', 'Second side question'):
-            await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click(); await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(tids) + 1)
+            await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+            await ask('main', q)
+            await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(tids) + 1)
             tid = await pg.evaluate(f"Object.keys(__digress.conv.threads).find(t=>t!=='main'&&!{json.dumps(tids)}.includes(t))")
-            tids.append(tid); await ask(tid, q)
+            tids.append(tid)
         b1, b2 = tids
         view = lambda v: pg.evaluate(f"document.querySelector('#viewSeg button[data-v={v}]').click()")
         state = lambda: pg.evaluate("JSON.stringify((({view,...u})=>u)(__digress.conv.ui))")

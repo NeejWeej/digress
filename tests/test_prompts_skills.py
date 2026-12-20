@@ -98,9 +98,8 @@ async def main():
         check('the skill is added after your prompt and how Digress works', s2.startswith('You are a terse tutor.\n\n' + HOW + '\n\n' + intro) and '<skill name="test-tutor">\n# Test tutor' in s2, s2[:400])
         # a branch: the same system prompt (one cache for the whole conversation)
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ask('A side question.')
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1'); await frames(pg, 3)
-        bt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
-        await ask('A side question.', pg.locator(f'.pane[data-tid="{bt}"] textarea'))
         check('a branch gets the same system prompt, skill and all', sys_of((await pg.evaluate('window.__calls'))[-1]) == s2)
 
         # --- another conversation: off there ---
@@ -188,10 +187,10 @@ async def main():
         await pg.locator('#newConv').click(); await frames(pg, 3)
         await ask('Main question.')
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').last.click()
+        await ask('Branch question.')
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1'); await frames(pg, 3)
         mt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         bta = pg.locator(f'.pane[data-tid="{mt}"] textarea')
-        await ask('Branch question.', bta)
         await pg.evaluate("""tid => {
           const c = __digress.conv;
           c.msgs[c.order[tid].at(-1)].sources = [{url:'https://example.org/source'}];

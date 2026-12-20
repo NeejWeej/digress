@@ -60,9 +60,9 @@ async def main():
         b2 = await branch_from(b1, 'Why not a sigmoid?')
         before = await pg.evaluate('Object.keys(__digress.conv.threads)')   # and one about a whole reply (no passage): main's second reply
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').nth(1).click()
+        await ask('main', 'Say more about all of that?')
         await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(before))
         bw = await pg.evaluate(f"Object.keys(__digress.conv.threads).find(t=>!{json.dumps(before)}.includes(t))")
-        await ask(bw, 'Say more about all of that?')
         for i in range(2): await ask(b1, f'More on that, part {i + 1}?')
 
         await pg.evaluate("document.querySelector('#viewSeg button[data-v=canvas]').click()"); await pg.locator(card('main')).wait_for(); await calm(pg)

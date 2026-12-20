@@ -6,7 +6,7 @@ export const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<
 export const trunc = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 // inline LaTeX as readable text: \sqrt{d_k} → √d_k, q \cdot k → q · k, \mathrm{Var} → Var
-export const TEXW = { cdot: '·', times: '×', sqrt: '√', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', to: '→', rightarrow: '→', infty: '∞', pm: '±', sum: 'Σ', int: '∫', in: '∈', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', theta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω', Delta: 'Δ', Sigma: 'Σ', partial: '∂', nabla: '∇' };
+export const TEXW = { cdot: '·', times: '×', sqrt: '√', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', to: '→', rightarrow: '→', infty: '∞', pm: '±', sum: 'Σ', int: '∫', in: '∈', iddots: '⋰', adots: '⋰', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', theta: 'θ', vartheta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', varpi: 'ϖ', rho: 'ρ', varrho: 'ρ', sigma: 'σ', varsigma: 'ς', tau: 'τ', phi: 'φ', varphi: 'φ', omega: 'ω', Delta: 'Δ', Sigma: 'Σ', Omega: 'Ω', partial: '∂', nabla: '∇' };
 export const texText = (t) => t.replace(/\\(?:mathrm|text|mathbf|mathit|operatorname|left|right|big|Big)\b/g, '').replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\([a-zA-Z]+)/g, (m, w) => TEXW[w] ?? w).replace(/[{}]/g, '').replace(/\\[,;! ]/g, ' ');
 export const mathPlain = (s) => String(s || '')
   .replace(TEX_DELIMITERS, (_, a, b, c, d) => texText((a ?? b ?? c ?? d).trim()))
@@ -226,6 +226,7 @@ export function stubTrailingCite(src) {
 }
 
 export const plain = (md) => stripCiteQuotes(md)
+  .replace(/<\/?(?:details|summary)(?:\s[^>]*)?>/gi, ' ')
   .replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, '')                     // --- rules
   .replace(/^[ \t]*\|?[ \t]*:?-{2,}[-:| \t]*$/gm, '')                        // table separator rows
   .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*?)[ \t]*$/gm, (m, x) => /[.?!:;,]$/.test(x) ? x : x + ';')   // list markers go; items stay apart

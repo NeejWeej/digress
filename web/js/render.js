@@ -7,6 +7,7 @@ import { sandboxWorker, libText } from './sandbox.js';
 import { cacheGet, cacheSet } from './rcache.js';
 import { createWidgets } from './widget.js';
 import { createFloatDrawer } from './float-widget.js';
+import { unfoldSectionsFor } from './sections.js';
 
 // Math: KaTeX draws it, synchronously, as it streams. A formula KaTeX can't parse (\begin{align} in $$…$$, \label,
 // MathJax-only commands) is drawn by MathJax instead, in a worker in the sandbox (sandbox.js), and kept (rcache.js).
@@ -23,7 +24,7 @@ self.MathJax = {
   loader: { load: ['adaptors/liteDOM', 'input/tex-full', 'output/svg'], paths: { mathjax: 'MJ' },
     require: (f) => { const u = __urls[String(f).replace(/^MJ\\//, '')]; if (!u) throw new Error('MathJax asked for ' + f); importScripts(u); return {}; } },
   startup: { typeset: false, adaptor: 'liteAdaptor', document: '', pageReady: () => Promise.resolve() },
-  tex: { packages: { '[-]': ['html', 'require'] }, autoload: { html: [], require: [] } },
+  tex: { packages: { '[-]': ['html', 'require'] }, autoload: { html: [], require: [] }, macros: { iddots: '\\\\mathinner{\\\\mkern1mu\\\\raise0.1em\\\\hbox{.}\\\\mkern2mu\\\\raise0.4em\\\\hbox{.}\\\\mkern2mu\\\\raise0.7em\\\\hbox{.}\\\\mkern1mu}', adots: '\\\\iddots' } },
   svg: { fontCache: 'local' },
 };
 self.onmessage = (e) => {
@@ -48,6 +49,27 @@ self.onmessage = (e) => {
 };
 `;
 const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js', MERMAID_V = '12.4.1';
+
+export function normalizeDetails(md) {
+  if (!md || !/<\/?(?:details|summary)\b/i.test(md)) return md;
+  const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
+  return parts.map((p, i) => {
+    if (i % 2) return p;
+    return p
+      .replace(/(<\/summary>)[ \t]*(?:\n(?!\n)|(?=\S))/gi, '$1\n\n')
+      .replace(/([^\n])\n?([ \t]*<\/details>)/gi, '$1\n\n$2');
+  }).join('');
+}
+
+export function openDetailsFor(node) {
+  let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+  let opened = unfoldSectionsFor(node);
+  while (el) {
+    if (el.tagName === 'DETAILS' && !el.open) { el.open = true; opened = true; }
+    el = el.parentElement;
+  }
+  return opened;
+}
 
 export function protectMath(md, maths, onReplace) {
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g);
@@ -200,7 +222,8 @@ export function createRenderer() {
     return root;
   }
   // KaTeX: trust off (no \href, \url, \htmlClass…), so its output is its own markup; a parse error → null (MathJax's turn)
-  const KOPTS = (d) => ({ displayMode: d, throwOnError: true, trust: false, strict: 'ignore', output: 'html', maxSize: 50, maxExpand: 1000 });
+  const KATEX_MACROS = { '\\iddots': '\\mathinner{\\mkern1mu\\raisebox{0.1em}{.}\\mkern2mu\\raisebox{0.4em}{.}\\mkern2mu\\raisebox{0.7em}{.}\\mkern1mu}', '\\adots': '\\iddots' };
+  const KOPTS = (d) => ({ displayMode: d, throwOnError: true, trust: false, strict: 'ignore', output: 'html', maxSize: 50, maxExpand: 1000, macros: { ...KATEX_MACROS } });
   const TEXC = new Map();
   function texHtml(t, d) {
     const k = (d ? 'D' : 'I') + t;
@@ -724,6 +747,7 @@ export function createRenderer() {
     if (final) { delete el.__streamMd; delete el.__liveKey; }
     const maths = [];
     let src = md || '';
+    if (!o.doc) src = normalizeDetails(src);
     if (!final && !o.doc) src = stubTrailingCite(src);
     const marker = o.partStarts ? 'part-' + Math.random().toString(36).slice(2) : '';
     let html, hasOpenFence = false;
@@ -1282,6 +1306,7 @@ export function createRenderer() {
     purifyNoRemote,
     renderRich,
     renderMathText,
+    openDetailsFor,
     typesetPendingMath,
     renderMermaid,
     loadMath,

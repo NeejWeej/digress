@@ -24,6 +24,7 @@ import { createDoc } from './doc.js';
 import { createShareTarget, parseSharedQuery, stripSharedQuery } from './share-target.js';
 import { createPanes } from './panes.js';
 import { togglePaneMenu, closePaneMenu, convMenuItems } from './panemenu.js';
+import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSectionPop, setSecHidden, toggleSecHidden } from './sections.js';
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
@@ -195,7 +196,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
+  renderRich, renderMathText, openDetailsFor, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -297,7 +298,7 @@ const PANES_MOD = createPanes();
 const {
   msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
-  updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
@@ -371,6 +372,7 @@ const KEYS=[
   ['Asking',[
     [['Enter'],'Send',['Enter']],
     [['Shift+Enter'],'A new line',['Shift+Enter']],
+    [['Mod+Shift+Enter'],'Send as a side question (or toggle the side-question bar)',['Mod+Shift+Enter']],
     [['Esc'],'Close the question box; put back the panes “Collapse others” folded, as they were',['Escape']],
   ]],
   ['In search',[
@@ -1111,10 +1113,12 @@ function paneReadingKey(e){
     const cur=e.target.closest(paneSelector)||paneEls.get(curPane());
     if(cur&&!cur.classList.contains('rail'))reply=cur.querySelector('.composer textarea:enabled');
   }else if(e.key==='Escape'&&e.target.matches('.composer textarea')){
-    pane=e.target.closest(paneSelector);
+    const cur=e.target.closest(paneSelector);
+    if(cur&&clearBranchTarget(cur.dataset.tid,{focus:true})){e.preventDefault();return true}
+    pane=cur;
   }
   if(!pane&&!reply)return false;
-  if(document.querySelector('.modal.show,.pal.show,[role="dialog"].show,[role="dialog"].open,[role="menu"].open,.brpop,.rspop,.lightbox,#pop.show'))return false;
+  if(document.querySelector('.modal.show,.pal.show,[role="dialog"].show,[role="dialog"].open,[role="menu"].open,.brpop,.rspop,.sec-pop.open,.lightbox,#pop.show'))return false;
   e.preventDefault();
   if(reply)reply.focus({preventScroll:true});
   else{
@@ -1185,6 +1189,34 @@ document.addEventListener('click',e=>{
       focusCard(fn.dataset.tid);return}
     cnode=null;
   }
+  const secBtn=e.target.closest('.sec-bar [data-sec]');
+  if(secBtn){
+    const msg=secBtn.closest('.msg[data-mid]');
+    if(msg){
+      const a=secBtn.dataset.sec;
+      if(a==='toc')openSectionPop(msg,secBtn);
+      else if(a==='fold')toggleFoldAll(msg);
+      else if(a==='prev')stepSection(msg,-1);
+      else if(a==='next')stepSection(msg,1);
+      else if(a==='hide')setSecHidden(true);
+    }
+    return;
+  }
+  const secH=e.target.closest('.msg .body > .sec-h');
+  if(secH&&window.getSelection().isCollapsed&&!e.target.closest('a,button,sup.fn,.anchor')){
+    toggleHeadingFold(secH);
+    return;
+  }
+  const csqAct=e.target.closest('.csq [data-act]');
+  if(csqAct){
+    const host=csqAct.closest('.pane[data-tid], .cnode[data-ctid]');
+    const tid=host&&(host.dataset.tid||host.dataset.ctid);
+    if(tid){
+      if(csqAct.dataset.act==='csq-clear')clearBranchTarget(tid,{focus:true});
+      else if(csqAct.dataset.act==='csq-jump')jumpToBranchTarget(tid);
+    }
+    return;
+  }
   if(cnode){
     const tid=cnode.dataset.ctid;
     const ca=e.target.closest('[data-cact]');if(ca){canvasAction(ca.dataset.cact,tid,ca);return}
@@ -1226,6 +1258,7 @@ document.addEventListener('click',e=>{
       case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
+      case 'sec-toggle':toggleSecHidden();break;
       case 'jsearch':openPalette('','thread',tid);break;
       case 'jmark':markButton(act);break;
       case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m){rememberSpot(pane,true);pb.scrollTo({top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'})}break}
@@ -1566,7 +1599,9 @@ function closeTopmost(){
   if(closePaneMenu())return true;
   if(closeReplyMenu())return true;
   if(closeUsage())return true;
+  if(closeSectionPop())return true;
   if(closeFolderMenu())return true;
+  if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
   if($('#cardsModal').classList.contains('show')){closeCards();return true}
@@ -1949,14 +1984,14 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText,
+  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, openDetailsFor,
   imageBlob, imageURL, storeImages, openActivity, openLimits, closeLimits,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,
   trashLeft, openConv, restoreConv, dockCard, openDocPane, goToPage, focusCard,
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
-  updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,

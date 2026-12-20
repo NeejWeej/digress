@@ -44,6 +44,7 @@ async def main():
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         # a branch, so there are two panes and the second is at the end
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ta.fill('Side branch'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1')
         br = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         await frames(pg)

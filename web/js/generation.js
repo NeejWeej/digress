@@ -716,7 +716,7 @@ function crossPageText(rng,tl1,p1,p2){
 }
 
 /* ---------- branching ---------- */
-function createBranch(mid,anchorText,question,title,range,page,img){
+function createBranch(mid,anchorText,question,title,range,page,img,imgs){
   const isDoc=mid==='DOC',isWiki=mid==='WIKI';const m=(isDoc||isWiki)?null:state.conv.msgs[mid];const parent=(isDoc||isWiki)?'main':m.thread;
   const t={id:'t'+rid(),parent,anchorMsg:mid,anchorText:anchorText||'',created:Date.now(),colorIdx:state.conv.nextColor++};
   if(anchorText&&range)t.anchorRange=range;
@@ -736,7 +736,7 @@ function createBranch(mid,anchorText,question,title,range,page,img){
   if(isDoc)refreshDocAnchors(t.anchorPage);else if(isWiki)app.renderWikiPane();else{m.ver++;renderPane(parent)}
   openThread(t.id,srcTid);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
-  if(question)send(t.id,question);
+  if(question||(imgs&&imgs.length))send(t.id,question||'',imgs);
   else setTimeout(()=>{const ta=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${t.id}"] .cask textarea`):paneEls.get(t.id)&&paneEls.get(t.id).querySelector('textarea');ta&&ta.focus({preventScroll:state.conv.ui.view==='canvas'})},30);
 }
 function deleteBranch(tid){
@@ -945,6 +945,7 @@ function revealAnchor(tid,quiet){
     const diagram=t.anchorDiagram&&pe.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`)?.querySelectorAll('.wg-box,.wg-away')[t.anchorDiagram-1];
     const a=diagram||(alt?pe.querySelector(`.msg[data-mid="${qid(alt)}"]`):pe.querySelector(`.anchor[data-tid="${qid(tid)}"]`)||pe.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`));
     if(!a)return;
+    app.openDetailsFor(a);
     const pb=pe.querySelector('.pb');const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
     if(!quiet&&wasOpen)rememberSpot(pe);
     if(wasOpen){pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
@@ -980,6 +981,7 @@ function syncVisibleSource(tid){
     const diagram=t.anchorDiagram&&se.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`)?.querySelectorAll('.wg-box,.wg-away')[t.anchorDiagram-1];
     const a=diagram||(alt?se.querySelector(`.msg[data-mid="${qid(alt)}"]`):se.querySelector(`.anchor[data-tid="${qid(tid)}"]`)||se.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`));
     if(!a)return;
+    app.openDetailsFor(a);
     const pb=se.querySelector('.pb'),ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
     const inView=ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom;
     if(!inView){rememberSpot(se);pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}

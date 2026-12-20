@@ -39,6 +39,7 @@ async def main():
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ta.fill('Say more about this'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1')
         br = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         await frames(pg)

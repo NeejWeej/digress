@@ -60,6 +60,8 @@ async def run(p, layout, w, h, how, noanchor):
     check(tag + 'set up: scrolled well into the reply', here is not None and here.startswith('A '), here)
     if how == 'button':
         await pg.locator(btn).click()
+        ta = pg.locator('.pane[data-tid=main] textarea')
+        await ta.fill('Why quick?'); await ta.press('Enter')
     else:
         await pg.evaluate(SELECT)
         await pg.locator('#popIn').fill('Why quick?'); await pg.locator('#popIn').press('Enter')

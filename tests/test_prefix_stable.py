@@ -59,10 +59,12 @@ async def main():
         # --- a side branch: marked only where it forks ---
         BR = '(Asked in a side branch.)'
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').last.click()
+        mta = pg.locator('.pane[data-tid="main"] textarea')
+        await mta.fill('Branch, first.'); await answered(pg, mta.press('Enter')); await frames(pg)
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1'); await frames(pg, 3)
         bt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         bta = pg.locator(f'.pane[data-tid="{bt}"] textarea')
-        for t in ('Branch, first.', 'Branch, second.', 'Branch, third.'):
+        for t in ('Branch, second.', 'Branch, third.'):
             await bta.fill(t); await answered(pg, bta.press('Enter')); await frames(pg)
         calls = await pg.evaluate('window.__calls')
         b1, b2, b3 = [c['msgs'] for c in calls[-3:]]

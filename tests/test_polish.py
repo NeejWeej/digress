@@ -51,9 +51,11 @@ async def main():
         await ask('main', 'Explain attention')
         tids = []
         for q in ('Why does the gradient vanish there when softmax saturates?', 'Why several heads instead of one big one?'):
-            await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click(); await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(tids) + 1)
+            await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+            await ask('main', q)
+            await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(tids) + 1)
             tid = await pg.evaluate(f"Object.keys(__digress.conv.threads).find(t=>t!=='main'&&!{json.dumps(tids)}.includes(t))")
-            tids.append(tid); await ask(tid, q)
+            tids.append(tid)
         b1, b2 = tids
         await calm(pg)
 

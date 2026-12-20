@@ -1,5 +1,5 @@
 // Pane view: message elements, composer, pane headers, per-pane zoom, resize/reorder, and connector wires.
-import { esc, trunc, mathPlain } from './text.js';
+import { esc, trunc, mathPlain, plain } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
@@ -10,6 +10,7 @@ import { imageURL, getPending, takePending, userMsgBody, regionRef } from './med
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
 import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep, syncConvMenu } from './panemenu.js';
+import { setupReplySections, closedHeadingFor, syncSectionBarsSoon, syncPaneSideOutline } from './sections.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -17,9 +18,13 @@ export function createPanes() {
   onRedraw('wires', wires);
   onRedraw('wires-soon', wiresSoon);
   const applyAnchors = (...a) => app.applyAnchors(...a);
+  const autosizeCask = (...a) => app.autosizeCask(...a);
   const brCount = (...a) => app.brCount(...a);
   const bringBack = (...a) => app.bringBack(...a);
   const buildPdfPages = (...a) => app.buildPdfPages(...a);
+  const createBranch = (...a) => app.createBranch(...a);
+  const curPane = (...a) => app.curPane(...a);
+  const cvState = (...a) => app.cvState(...a);
   const descendants = (...a) => app.descendants(...a);
   const docImgRef = (...a) => app.docImgRef(...a);
   const docPagesLabel = (...a) => app.docPagesLabel(...a);
@@ -47,6 +52,7 @@ export function createPanes() {
   const renderRich = (...a) => app.renderRich(...a);
   const replyMenuItems = (...a) => app.replyMenuItems(...a);
   const retryBlock = (...a) => app.retryBlock(...a);
+  const revealMsg = (...a) => app.revealMsg(...a);
   const save = (...a) => app.save(...a);
   const send = (...a) => app.send(...a);
   const setConvSystem = (...a) => app.setConvSystem(...a);
@@ -98,6 +104,7 @@ function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${ch
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
+  const openDet=c&&c.el?[...c.el.querySelectorAll('.body details')].map(d=>d.open):null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m);
     if(eb!=='busy'||vbar)el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
@@ -112,13 +119,14 @@ function msgEl(m){
     const body=el.firstChild;
     if(m.pending){streamInto(body,m)}
     else{
-      renderRich(body,m.content,true);enableMsgCheckboxes(body,m);applyAnchors(body,m);renderMermaid(body);
+      renderRich(body,m.content,true);enableMsgCheckboxes(body,m);applyAnchors(body,m);renderMermaid(body);setupReplySections(el,m);
       if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
       const ws=webSources(m);if(ws)el.insertBefore(ws,el.lastChild);
       const dr=docReads(m);if(dr)el.insertBefore(dr,el.lastChild);
       buildFoot(el.lastChild,m);
     }
   }
+  if(openDet&&openDet.length)el.querySelectorAll('.body details').forEach((d,i)=>{if(openDet[i])d.open=true});
   msgCache.set(m.id,{key,el});return el;
 }
 // Under a reply: how full the context was when it ended ("52k / 1M context · 75% cached"), from the provider's own count.
@@ -172,7 +180,8 @@ function openUsage(btn,mid){
 }
 const closeUsage=()=>{const m=$('#usagePop');if(m&&m.classList.contains('open')){m.classList.remove('open');return true}return false};
 function buildFoot(f,m){
-  f.innerHTML=`<button class="tb" data-act="wbranch" title="Open a side branch about this whole reply (no specific passage)">${ic('branch')}Side question</button><button class="ib" data-act="copy" title="Copy Markdown">${ic('copy')}</button>`+(replyMenuItems(m).length?`<button class="ib" data-act="rmore" title="More">${ic('dots')}</button>`:'')+(m.cut&&!retryBlock(m.id)?`<button class="tb" data-act="continue" title="Ask the model to carry on from where it stopped">${ic('send')}Continue</button>`:'')+(m.error?`<button class="tb" data-act="retry" title="${m.role==='assistant'&&retryBlock(m.id)?'Ask again as another version, next to this one ('+app.REDO_WHY[retryBlock(m.id)]+'). Nothing here changes.':m.cut?'Ask again from the start':'Retry'}">${ic('retry')}Retry</button>`:m.role==='assistant'&&redoBlock(m.id)!=='busy'&&questionOf(m.id)?`<button class="ib" data-act="redo" title="${redoKeep(m.id)?'Redo in a new branch beside this one, with the model and effort selected now. This answer stays as it is.':'Redo: ask again with the model and effort selected now'}">${ic('retry')}</button>`:'')+(m.model?`<span class="model">${esc(modelLabel(m.model))}${m.effort?` · ${esc(effortLabel(m.effort))}`:''}</span>`:'')+ctxLabel(m.usage,m.ts);
+  const sqOn=getBranchTarget(m.thread)===m.id;
+  f.innerHTML=`<button class="tb${sqOn?' on':''}" data-act="wbranch" title="Ask a side question about this whole reply (no specific passage)">${ic('branch')}Side question</button><button class="ib" data-act="copy" title="Copy Markdown">${ic('copy')}</button>`+(replyMenuItems(m).length?`<button class="ib" data-act="rmore" title="More">${ic('dots')}</button>`:'')+(m.cut&&!retryBlock(m.id)?`<button class="tb" data-act="continue" title="Ask the model to carry on from where it stopped">${ic('send')}Continue</button>`:'')+(m.error?`<button class="tb" data-act="retry" title="${m.role==='assistant'&&retryBlock(m.id)?'Ask again as another version, next to this one ('+app.REDO_WHY[retryBlock(m.id)]+'). Nothing here changes.':m.cut?'Ask again from the start':'Retry'}">${ic('retry')}Retry</button>`:m.role==='assistant'&&redoBlock(m.id)!=='busy'&&questionOf(m.id)?`<button class="ib" data-act="redo" title="${redoKeep(m.id)?'Redo in a new branch beside this one, with the model and effort selected now. This answer stays as it is.':'Redo: ask again with the model and effort selected now'}">${ic('retry')}</button>`:'')+(m.model?`<span class="model">${esc(modelLabel(m.model))}${m.effort?` · ${esc(effortLabel(m.effort))}`:''}</span>`:'')+ctxLabel(m.usage,m.ts);
   const w=branchChips(m.id);if(w)f.appendChild(w);
 }
 // a chip under a reply for each branch off it (the only way into a branch about the whole reply, which has no
@@ -296,7 +305,7 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
+    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button type="button" class="ib psec" data-act="sec-toggle" title="Hide outline">${ic('list')}</button><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
       ?pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
@@ -317,8 +326,19 @@ function paneEl(tid){
   ta.placeholder=isMain?'Ask anything…':'Ask a follow-up in this branch…';
   const dv=draftOf(tid);if(dv){ta.value=dv;requestAnimationFrame(()=>{autosize(ta);updateComposer(tid)})}
   ta.addEventListener('input',()=>{autosize(ta);updateComposer(tid);setDraft(tid,ta.value,ta)});
-  ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit(tid)}});
-  el.querySelector('form').addEventListener('submit',e=>{e.preventDefault();const s=streaming.get(tid);if(s){stopReply(s);return}submit(tid)});
+  ta.addEventListener('keydown',e=>{
+    if(e.isComposing)return;
+    if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key==='Enter'){e.preventDefault();branchKeyAction(tid,ta,false);return}
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit(tid)}
+  });
+  el.querySelector('form').addEventListener('submit',e=>{
+    e.preventDefault();
+    const target=getBranchTarget(tid);
+    if(target&&(ta.value.trim()||getPending(tid).length)){submit(tid);return}
+    const s=streaming.get(tid);if(s){stopReply(s);return}
+    submit(tid);
+  });
+  if(getBranchTarget(tid))queueMicrotask(()=>renderBranchTarget(tid));
   const tk=el.querySelector('.tk');
   // the takeaway bar goes away with its ✕, Esc, or a swipe (sideways or down; not from inside the text field)
   if(tk){let sw=null;tk.addEventListener('touchstart',e=>{sw=e.target.closest('input,button')?null:{x:e.touches[0].clientX,y:e.touches[0].clientY}},{passive:true});
@@ -346,7 +366,7 @@ function paneEl(tid){
       else if(pb.scrollHeight-top-pb.clientHeight<8)pb.__userUp=false;
     }
     pb.__lastTop=top;
-    wiresSoon();updateJump(el,true);notePaneSpot(el);
+    wiresSoon();updateJump(el,true);notePaneSpot(el);syncSectionBarsSoon(pb);
   },{passive:true});
   paneRO.observe(pb);
   paneEls.set(tid,el);originRO.observe(el);return el;
@@ -616,10 +636,142 @@ function rememberSpot(pe,pill){
   // A quick return can finish scrolling while the initial jump is still guarded.
   clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},900);
 }
+/* Side-question target bar: clicking "Side question" on any reply (or pressing Mod+Shift+Enter) aims this pane's
+   composer at that reply without creating an empty branch until the question is actually sent. In-memory only. */
+const branchTargets=new Map();
+const branchTargetKey=(tid,cid=state.conv&&state.conv.id)=>cid?cid+'\0'+tid:'';
+function lastAssistantMid(tid){
+  const o=state.conv&&state.conv.order&&state.conv.order[tid];
+  if(!o)return null;
+  for(let i=o.length-1;i>=0;i--){
+    const m=state.conv.msgs[o[i]];
+    if(m&&m.role==='assistant'&&!m.pending)return m.id;
+  }
+  return null;
+}
+function getBranchTarget(tid){
+  const k=branchTargetKey(tid);
+  if(!k)return null;
+  const mid=branchTargets.get(k);
+  if(!mid)return null;
+  const m=state.conv&&state.conv.msgs&&state.conv.msgs[mid];
+  if(!m||m.thread!==tid){branchTargets.delete(k);return null}
+  return mid;
+}
+function renderBranchTarget(tid){
+  const mid=getBranchTarget(tid);
+  const m=mid&&state.conv&&state.conv.msgs?state.conv.msgs[mid]:null;
+  const snip=m?trunc(plain(m.content||''),64):'';
+  const defPh=tid==='main'?'Ask anything…':'Ask a follow-up in this branch…';
+  const hosts=[];
+  const pe=paneEls.get(tid);
+  if(pe){const form=pe.querySelector('.composer');if(form)hosts.push({root:pe,barHost:form,before:form.firstElementChild,ta:form.querySelector('textarea'),box:form,sendb:form.querySelector('.sendb'),canvas:false})}
+  const card=document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"]`);
+  if(card){const ask=card.querySelector('.cask');if(ask)hosts.push({root:card,barHost:card,before:card.querySelector(':scope > .cimgs')||ask,ta:ask.querySelector('textarea'),box:card,sendb:ask.querySelector('.sendb'),canvas:true})}
+  for(const h of hosts){
+    let bar=h.barHost.querySelector(':scope > .csq');
+    if(!m){
+      if(bar)bar.remove();
+      h.box.classList.remove('branching');
+      if(h.ta)h.ta.placeholder=defPh;
+      if(h.canvas&&h.sendb){h.sendb.innerHTML=ic('send');h.sendb.title='Send (Enter). Shift+Enter adds a new line.'}
+    }else{
+      if(!bar){
+        bar=document.createElement('div');bar.className='csq';
+        bar.innerHTML=`<button type="button" class="csq-go" data-act="csq-jump" title="Show the reply this side question is about"><span class="csq-ico">${ic('branch')}</span><span class="csq-lbl"></span></button><button type="button" class="ib csq-x" data-act="csq-clear" title="Cancel side question (Esc)">${ic('x')}</button>`;
+        h.barHost.insertBefore(bar,h.before);
+      }
+      bar.dataset.tmid=mid;
+      const lbl=bar.querySelector('.csq-lbl');
+      lbl.innerHTML=`<b>Side question</b>${snip?`<span class="csq-snip"> · ${esc(snip)}</span>`:''}`;
+      h.box.classList.add('branching');
+      if(h.ta)h.ta.placeholder='Ask a side question…';
+      if(h.canvas&&h.sendb){h.sendb.innerHTML=ic('branch');h.sendb.title='Ask side question (Enter)'}
+    }
+    h.root.querySelectorAll('.msg [data-act="wbranch"]').forEach(b=>{
+      const bm=b.closest('.msg');
+      b.classList.toggle('on',!!(m&&bm&&bm.dataset.mid===mid));
+    });
+  }
+  updateComposer(tid);
+}
+function setBranchTarget(tid,mid,{focus=true}={}){
+  const m=state.conv&&state.conv.msgs&&state.conv.msgs[mid];
+  if(!m||m.thread!==tid)return false;
+  branchTargets.set(branchTargetKey(tid),mid);
+  renderBranchTarget(tid);
+  if(focus){
+    const ta=state.conv.ui.view==='canvas'
+      ?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`)
+      :paneEls.get(tid)&&paneEls.get(tid).querySelector('.composer textarea');
+    if(ta)ta.focus({preventScroll:true});
+  }
+  return true;
+}
+function clearBranchTarget(tid,{focus=false}={}){
+  const k=branchTargetKey(tid);
+  if(!k||!branchTargets.has(k))return false;
+  branchTargets.delete(k);
+  renderBranchTarget(tid);
+  if(focus){
+    const ta=state.conv&&state.conv.ui.view==='canvas'
+      ?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`)
+      :paneEls.get(tid)&&paneEls.get(tid).querySelector('.composer textarea');
+    if(ta)ta.focus({preventScroll:true});
+  }
+  return true;
+}
+function clearActiveBranchTarget(){
+  if(!state.conv)return false;
+  const ae=document.activeElement;
+  const host=ae&&ae.closest&&ae.closest('.pane[data-tid], .cnode[data-ctid]');
+  const tid=(host&&(host.dataset.tid||host.dataset.ctid))||(state.conv.ui.view==='canvas'?cvState().sel:curPane());
+  return tid?clearBranchTarget(tid):false;
+}
+function jumpToBranchTarget(tid){
+  const mid=getBranchTarget(tid);if(!mid)return;
+  if(state.conv&&state.conv.ui.view==='canvas'){
+    const n=document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"]`);
+    const f=n&&n.querySelector('.cfull'),el=f&&f.querySelector(`.msg[data-mid="${qid(mid)}"]`);
+    if(el&&f){f.scrollBy({top:(el.getBoundingClientRect().top-f.getBoundingClientRect().top)/app.contentScale(n)-16,behavior:'smooth'});el.style.setProperty('--c',color(T(tid)));el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}
+    return;
+  }
+  revealMsg(tid,mid);
+}
+function submitAsBranch(tid,mid,ta,fromCanvas){
+  const text=ta.value.trim();
+  const imgs=takePending(tid);
+  if(!text&&!imgs.length)return false;
+  ta.value='';
+  if(fromCanvas)autosizeCask(ta);else autosize(ta);
+  setDraft(tid,'');
+  clearBranchTarget(tid);
+  createBranch(mid,'',text,null,null,null,null,imgs);
+  return true;
+}
+function branchKeyAction(tid,ta,fromCanvas){
+  const existing=getBranchTarget(tid);
+  const hasContent=!!(ta.value.trim()||getPending(tid).length);
+  if(hasContent){
+    const mid=existing||(!streaming.has(tid)?lastAssistantMid(tid):null);
+    if(mid){submitAsBranch(tid,mid,ta,fromCanvas);return true}
+    if(streaming.has(tid))toast('Wait for this reply to finish, or click Side question on an earlier reply');
+    else toast('Ask a question first before starting a side question');
+    return false;
+  }
+  if(existing){clearBranchTarget(tid,{focus:true});return true}
+  const mid=!streaming.has(tid)?lastAssistantMid(tid):null;
+  if(mid){setBranchTarget(tid,mid,{focus:true});return true}
+  if(streaming.has(tid))toast('Wait for this reply to finish, or click Side question on an earlier reply');
+  else toast('Ask a question first before starting a side question');
+  return false;
+}
 function autosize(ta){ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,200)+'px'}
 function submit(tid){
-  if(streaming.has(tid))return;
   const el=paneEls.get(tid),form=el.querySelector('.composer'),ta=form.querySelector('textarea');
+  const target=getBranchTarget(tid);
+  if(target){submitAsBranch(tid,target,ta,false);return}
+  if(streaming.has(tid))return;
   const text=ta.value.trim();
   if(!text&&!getPending(tid).length)return;
   const imgs=takePending(tid);
@@ -674,7 +826,10 @@ function setDraft(tid,v,from){
 }
 function updateComposer(tid){
   const el=paneEls.get(tid);if(!el)return;const b=el.querySelector('.sendb');const s=streaming.has(tid);
-  b.innerHTML=s?ic('stop'):ic('send');b.title=s?'Stop':'Send';b.disabled=!s&&!el.querySelector('textarea').value.trim()&&!getPending(tid).length;
+  const target=getBranchTarget(tid);
+  const hasContent=!!(el.querySelector('textarea').value.trim()||getPending(tid).length);
+  if(target&&(hasContent||!s)){b.innerHTML=ic('branch');b.title='Ask side question (Enter)';b.disabled=!hasContent;return}
+  b.innerHTML=s?ic('stop'):ic('send');b.title=s?'Stop':'Send';b.disabled=!s&&!hasContent;
 }
 function fitOrigin(pe){   // show the ⌄ when the origin line is cut off
   const ph=pe&&pe.querySelector(':scope>.ph'),o=ph&&ph.querySelector('.ph-origin');if(!o)return;
@@ -978,7 +1133,7 @@ function renderPane(tid,toBottom){
   // the noted spot's character may be in a message just rebuilt: note it again in the new one, so a width change
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
   const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&pb0.clientWidth>100&&pb0.clientHeight){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
-  updateHeader(tid);updateComposer(tid);
+  updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);
   if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();
@@ -1697,7 +1852,11 @@ function wires(){
     const c=color(t),hdr=pe.querySelector('.ph').getBoundingClientRect(),body=bodyEl.getBoundingClientRect(),paneBox=pid==='wiki'?ppe.getBoundingClientRect():body;
     let a=ppe.querySelector(`sup.fn[data-tid="${qid(tid)}"]`)||ppe.querySelector(`.bchip[data-tid="${qid(tid)}"]`)||ppe.querySelector(`.msg[data-mid="${qid(t.anchorMsg)}"]`);
     if(!a)continue;
-    const ar=a.getClientRects()[0]||a.getBoundingClientRect();
+    let det=a.closest('details:not([open])');
+    while(det&&det.parentElement&&det.parentElement.closest('details:not([open])'))det=det.parentElement.closest('details:not([open])');
+    const sum=det&&det.querySelector(':scope>summary');
+    const ch=closedHeadingFor(a);
+    const ar=ch?ch.getBoundingClientRect():(det&&!(sum&&sum.contains(a))?(sum||det).getBoundingClientRect():(a.getClientRects()[0]||a.getBoundingClientRect()));
     let ay=ar.top+ar.height/2,off=false;
     if(ay<body.top+4){ay=body.top+4;off=true}if(ay>body.bottom-4){ay=body.bottom-4;off=true}
     const gap=state.conv.ui.open.indexOf(tid)-state.conv.ui.open.indexOf(pid);
@@ -1774,7 +1933,9 @@ document.addEventListener('change', (e) => {
   save();
 });
 
+$('#panes').addEventListener('toggle',e=>{if(e.target&&e.target.tagName==='DETAILS')wiresSoon()},true);
+
   return {
-    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

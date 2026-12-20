@@ -280,10 +280,10 @@ async def main():
         await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant').length === 1 && !document.querySelector('.pane[data-tid=\"main\"] .msg.assistant.streaming')")
         # Open a branch off the reply using the reply's Side question button
         await pg.locator('.pane[data-tid="main"] .msg.assistant [data-act="wbranch"]').click()
+        await pg.locator('.pane[data-tid="main"] textarea').fill('CITE_EARLIER')
+        await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
         await soon(pg, "() => document.querySelectorAll('.pane:not(.docpane)').length === 2")
         branch_pane = pg.locator('.pane:not(.docpane):not([data-tid="main"])')
-        await branch_pane.locator('textarea').fill('CITE_EARLIER')
-        await branch_pane.locator('textarea').press('Enter')
         await soon(pg, "() => document.querySelectorAll('.pane:not([data-tid=\"main\"]) .msg.assistant a.pref[data-earlier]').length === 1")
         await branch_pane.locator('.msg.assistant a.pref[data-earlier]').hover()
         await soon(pg, "() => document.querySelector('#citepop.show')")

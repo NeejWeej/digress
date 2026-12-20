@@ -98,7 +98,9 @@ async def main():
         await pg.locator('#mOk').click(); await pg.wait_for_function("!document.querySelector('#modal.show')"); await frames(pg)
         assert await pg.locator('.pane').count() == 1 and await pg.evaluate("document.querySelectorAll('#tree .mnode').length") == 1
         # sidebar delete: make a new branch then delete from tree
-        await changed(pg, "document.querySelectorAll('#tree .mnode').length", pg.locator('.pane[data-tid=main] [data-act=wbranch]').click())
+        await pg.locator('.pane[data-tid=main] [data-act=wbranch]').click()
+        mta = pg.locator('.pane[data-tid=main] textarea'); await mta.fill('Another side question')
+        await changed(pg, "document.querySelectorAll('#tree .mnode').length", mta.press('Enter'))
         node = pg.locator('#tree .mnode').nth(1); await node.hover(); await node.locator('[data-delb]').click(); await pg.wait_for_function("!!document.querySelector('#modal.show')&&document.activeElement.id==='mOk'")   # open, and focused (20 ms later)
         assert 'Delete' in (await pg.locator('#mTitle').text_content() or '')
         await pg.keyboard.press('Escape'); await pg.wait_for_function("!document.querySelector('#modal.show')")

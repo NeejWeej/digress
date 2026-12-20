@@ -153,6 +153,8 @@ async def main():
         await pg.evaluate("document.querySelector('.pane[data-tid=main] .msg[data-mid=a1] [data-act=wbranch]').scrollIntoView({block:'center'})")
         before = await pg.evaluate(AT_LINE, ['.pane[data-tid=main] .pb', '.msg.assistant .body p'])
         await pg.locator('.pane[data-tid=main] .msg[data-mid=a1] [data-act=wbranch]').click()
+        mta = pg.locator('.pane[data-tid=main] textarea')
+        await mta.fill('Side question?'); await mta.press('Enter')
         await soon(pg, "document.querySelectorAll('.pane').length >= 2")
         await settle(pg)
         after = await pg.evaluate(AT_LINE, ['.pane[data-tid=main] .pb', '.msg.assistant .body p'])
