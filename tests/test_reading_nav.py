@@ -1,7 +1,8 @@
 """Reading navigation ergonomics:
-  - Thread pane header holds search (jsearch) and jump controls (pjump: jprev, jtop, jlast, jend); no floating .jump pill.
-  - Jumping to top or bottom in a thread shows the "Back to where you were" pill, which auto-dismisses after ~3s while
-    leaving the header's return button (jprev) available.
+  - Thread pane header holds search (jsearch) and compact jump controls (pjump: 1-click jprev + jmenu opening #jumpPop); no floating .jump pill.
+  - #jumpPop lists Top / Latest reply / Bottom with descriptions and a collapsible Turns list.
+  - Jumping to top, bottom, or a turn in a thread shows the "Back to where you were" pill, which auto-dismisses after ~3s while
+    leaving the header's 1-click return button (jprev) available.
   - Document pane keeps its lower-right vertical .jump pill with both jtop and jend (and jsearch in its header).
   - Imported / shared conversations open scrolled to the top (not the bottom).
   - On mobile (<=760px): tapping a pane header's title area tucks it to a slim strip (.hfold) and tapping again unfolds it;
@@ -56,26 +57,41 @@ async def main():
         await soon(pg, "() => !!document.querySelector('.docpane .docbody') && !!document.querySelector('.pane[data-tid=main] .msg[data-mid=a12]')")
         await settle(pg)
 
-        check('thread pane has search and jump controls in header, no floating .jump pill',
+        check('thread pane has search and compact jump menu button in header, no floating .jump pill',
               await pg.locator('.pane[data-tid=main] .ph-act [data-act=jsearch]').count() == 1
-              and await pg.locator('.pane[data-tid=main] .ph-act .pjump [data-act=jtop]').count() == 1
+              and await pg.locator('.pane[data-tid=main] .ph-act .pjump [data-act=jmenu]').count() == 1
               and await pg.locator('.pane[data-tid=main] .jump').count() == 0)
         check('document pane has search in header and vertical .jump pill with jtop & jend',
               await pg.locator('.docpane .ph-act [data-act=jsearch]').count() == 1
               and await pg.locator('.docpane .jump [data-act=jtop]').count() == 1
               and await pg.locator('.docpane .jump [data-act=jend]').count() == 1)
 
-        # Jump to top from bottom in main -> scrolls to 0, shows backpill, auto-dismisses after ~3s leaving header jprev
+        # Jump to top from bottom via #jumpPop -> scrolls to 0, shows backpill
         mpb = pg.locator('.pane[data-tid=main] .pb')
         await mpb.evaluate('e => e.scrollTop = e.scrollHeight')
         await soon(pg, "() => document.querySelector('.pane[data-tid=main]').classList.contains('scrolled')")
-        await pg.locator('.pane[data-tid=main] .pjump [data-act=jtop]').click()
+        await pg.locator('.pane[data-tid=main] .pjump [data-act=jmenu]').click()
+        await soon(pg, "() => !!document.querySelector('#jumpPop.open [data-jact=jtop]')")
+        check('#jumpPop shows described quick jumps and expanded Turns list (12 turns)',
+              await pg.locator('#jumpPop .jpi').count() == 3
+              and await pg.locator('#jumpPop .jp-turn').count() == 12
+              and await pg.locator('#jumpPop .jp-turn').first.is_visible())
+        await pg.locator('#jumpPop [data-jact=jtop]').click()
         await soon(pg, "() => document.querySelector('.pane[data-tid=main] .pb').scrollTop < 5 && document.querySelector('.pane[data-tid=main]').classList.contains('backpill')")
         check('jtop scrolls to top and shows Back to where you were pill', True)
 
-        # Jump to bottom from top -> scrolls to end and shows backpill
+        # Jump to a specific turn (Turn 6) via #jumpPop -> scrolls right to u6 and shows backpill
+        await pg.locator('.pane[data-tid=main] .pjump [data-act=jmenu]').click()
+        await soon(pg, "() => !!document.querySelector('#jumpPop.open .jp-turn[data-jmid=u6]')")
+        await pg.locator('#jumpPop .jp-turn[data-jmid=u6]').click()
+        await soon(pg, "() => { const pb = document.querySelector('.pane[data-tid=main] .pb'), u = pb.querySelector('.msg[data-mid=u6]'); return Math.abs((u.getBoundingClientRect().top - pb.getBoundingClientRect().top) - 12) <= 32 }")
+        check('clicking Turn 6 in #jumpPop scrolls straight to Question 6', True)
+
+        # Jump to bottom via #jumpPop -> scrolls to end and shows backpill
         await soon(pg, "() => document.querySelector('.pane[data-tid=main]').classList.contains('away')")
-        await pg.locator('.pane[data-tid=main] .pjump [data-act=jend]').click()
+        await pg.locator('.pane[data-tid=main] .pjump [data-act=jmenu]').click()
+        await soon(pg, "() => !!document.querySelector('#jumpPop.open [data-jact=jend]')")
+        await pg.locator('#jumpPop [data-jact=jend]').click()
         await soon(pg, "() => { const e=document.querySelector('.pane[data-tid=main] .pb'); return e.scrollHeight - e.scrollTop - e.clientHeight < 8 && document.querySelector('.pane[data-tid=main]').classList.contains('backpill') }")
         check('jend scrolls to bottom and shows Back to where you were pill', True)
 

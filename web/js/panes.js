@@ -10,7 +10,7 @@ import { imageURL, getPending, takePending, userMsgBody, regionRef } from './med
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
 import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep, syncConvMenu } from './panemenu.js';
-import { setupReplySections, closedHeadingFor, syncSectionBarsSoon, syncPaneSideOutline } from './sections.js';
+import { setupReplySections, marksKey, isMarked, closedHeadingFor, syncSectionBarsSoon, syncPaneSideOutline, syncMarksButton } from './sections.js';
 
 export function createPanes() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -100,14 +100,15 @@ function enableMsgCheckboxes(body,m){
     if(li){li.classList.add('md-task');li.classList.toggle('md-done',cb.checked)}
   });
 }
-function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${checksKey(m)}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
+function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${checksKey(m)}|${marksKey(m)}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
   const openDet=c&&c.el?[...c.el.querySelectorAll('.body details')].map(d=>d.open):null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
-  if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m);
-    if(eb!=='busy'||vbar)el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
+  if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m),mkOn=isMarked(m,'q');
+    if(mkOn)el.classList.add('msg-marked');
+    el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}<button type="button" class="ib mkbtn${mkOn?' on':''}" data-act="markmsg" aria-pressed="${mkOn}" title="${mkOn?'Remove mark':'Mark this question'}">${ic('mark')}</button>${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
   else if(m.role==='note'){
     const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
@@ -305,7 +306,7 @@ function paneEl(tid){
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib jl" data-act="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div><button type="button" class="ib psec" data-act="sec-toggle" title="Hide outline">${ic('list')}</button><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
+    <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button type="button" class="ib jmbtn" data-act="jmenu" aria-haspopup="menu" aria-expanded="false" title="Jump within this thread (top, latest reply, bottom, or any turn)">${ic('jump')}</button><button type="button" class="ib pmk" data-act="mkmenu" aria-haspopup="menu" aria-expanded="false" title="Marks in this thread"></button></div><button type="button" class="ib psec" data-act="sec-toggle" title="Hide outline">${ic('list')}</button><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
       ?pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
       :pmi('data-act="take"','take','Takeaway','Stash the key points in the parent thread','Add a short takeaway from this branch to its parent')
@@ -1134,7 +1135,7 @@ function renderPane(tid,toBottom){
   // the noted spot's character may be in a message just rebuilt: note it again in the new one, so a width change
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
   const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&pb0.clientWidth>100&&pb0.clientHeight){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
-  updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);
+  updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);syncMarksButton(tid);
   if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();

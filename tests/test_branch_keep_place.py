@@ -148,7 +148,8 @@ async def main():
         # Chat thread: jtop (sets __jumping) followed by Side question on a1 keeps a1 in place
         pg, errs = await open_seeded(b, SEED_CHAT, {'width': 1400, 'height': 900})
         await pg.wait_for_selector('.pane[data-tid=main] .msg[data-mid=a1] [data-act=wbranch]')
-        await pg.locator('.pane[data-tid=main] [data-act=jtop]').click()
+        await pg.locator('.pane[data-tid=main] [data-act=jmenu]').click()
+        await pg.locator('#jumpPop.open [data-jact=jtop]').click()
         await frames(pg, 3)
         await pg.evaluate("document.querySelector('.pane[data-tid=main] .msg[data-mid=a1] [data-act=wbranch]').scrollIntoView({block:'center'})")
         before = await pg.evaluate(AT_LINE, ['.pane[data-tid=main] .pb', '.msg.assistant .body p'])

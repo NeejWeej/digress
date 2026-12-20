@@ -177,10 +177,13 @@ async def main():
         check('clicking outline chevron collapses Chapter 1 subsections (12 -> 10 rows with badge "2")',
               tree1['rows'] == 10 and tree1['badge'] == '2', tree1)
 
+        check('outline starts in All levels state before toggling',
+              await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').inner_text() == 'All levels')
         await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').click(); await frames(pg, 2)
-        check('Top level collapses all outline subsections down to 5 chapter rows',
+        check('toggling level collapses all outline subsections down to 5 chapter rows and labels button Top level',
               await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 5
-              and await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').inner_text() == 'All levels')
+              and await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').inner_text() == 'Top level'
+              and await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').get_attribute('aria-pressed') == 'true')
 
         # Filter still finds collapsed subsections
         await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-q').fill('Axioms'); await frames(pg, 2)
@@ -190,8 +193,9 @@ async def main():
         check('Esc clears side filter and restores collapsed 5-chapter outline',
               await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 5)
         await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').click(); await frames(pg, 2)
-        check('All levels expands all 12 outline rows back',
-              await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 12)
+        check('toggling back expands all 12 outline rows and labels button All levels',
+              await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 12
+              and await pg.locator('.pane[data-tid=main] .sec-side [data-secp="tree"]').inner_text() == 'All levels')
 
         # 4b. Jumping from bottom to top while .sec-pop-list overflows completes the full jump (no scrollIntoView abort)
         await pg.evaluate("""() => {
@@ -360,10 +364,16 @@ async def main():
         pop_state = await pg.evaluate("""() => {
           const p = document.getElementById('secPop');
           const dotRow = [...p.querySelectorAll('.sec-item')].find(r => r.querySelector('.sec-dots i'));
-          return { rows: p.querySelectorAll('.sec-pop-row').length, dotLabel: dotRow ? dotRow.querySelector('.sec-pop-l').textContent : '' };
+          return {
+            rows: p.querySelectorAll('.sec-pop-row').length,
+            dotLabel: dotRow ? dotRow.querySelector('.sec-pop-l').textContent : '',
+            hasDupFold: !!p.querySelector('[data-secp="fold"]'),
+            treeLbl: p.querySelector('[data-secp="tree"]')?.textContent || '',
+          };
         }""")
-        check('Outline popover marks branched section with colored dot',
-              pop_state['rows'] == 12 and 'Ordinal Exponentiation' in pop_state['dotLabel'], pop_state)
+        check('Outline popover marks branched section with colored dot, omits duplicate Fold all, and shows All levels state',
+              pop_state['rows'] == 12 and 'Ordinal Exponentiation' in pop_state['dotLabel']
+              and not pop_state['hasDupFold'] and pop_state['treeLbl'] == 'All levels', pop_state)
         await pg.screenshot(path=OUT + '/reply_sections_outline.png')
         await pg.locator('#secPop .sec-pop-q').fill('Sequent'); await frames(pg, 2)
         await pg.keyboard.press('Escape'); await frames(pg, 2)

@@ -12,7 +12,7 @@ import {
   parseInlineImageDataUrl, normalizePageIndex,
   clipBranchMarkdown, promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
   deterministicRemapConvIds, canonicalConvForSync, convSyncHash,
-  preserveLocalDocOnUpdate, mergeSharedUpdate, isCardDuplicate,
+  preserveLocalDocOnUpdate, applyPersonalFields, mergeSharedUpdate, isCardDuplicate,
 } from '../web/js/share.js';
 import { offlineCards } from '../web/js/connectors.js';
 import fs from 'node:fs';
@@ -822,6 +822,31 @@ await test('ThreadOps.merge merges m.checks per key without changing signature, 
   const canon = canonicalConvForSync(conv);
   assert.equal(canon.msgs.m2.checks, undefined);
   assert.equal(canon.wiki.state, undefined);
+});
+
+await test('ThreadOps.merge merges m.marks per key without changing signature, canonicalConvForSync strips marks, and applyPersonalFields preserves them', () => {
+  const base = {
+    id: 'c1', title: 'T', created: 1, updated: 1, rev: 1, nextColor: 1,
+    threads: { main: { id: 'main', title: 'Main', colorIdx: 0 } },
+    msgs: {
+      m1: { id: 'm1', thread: 'main', role: 'user', content: 'explain?' },
+      m2: { id: 'm2', thread: 'main', role: 'assistant', content: '# A\n\nx\n\n# B\n\ny\n\n# C\n\nz' },
+    },
+    order: { main: ['m1', 'm2'] },
+  };
+  const mine = JSON.parse(JSON.stringify(base));
+  mine.msgs.m2.marks = { '0': true };
+  const theirs = JSON.parse(JSON.stringify(base));
+  theirs.msgs.m2.marks = { '2': true };
+  const { conv } = ThreadOps.merge(base, mine, theirs);
+  assert.deepEqual(JSON.parse(JSON.stringify(conv.msgs.m2.marks)), { '0': true, '2': true });
+  assert.equal(conv.msgs.m2.content, base.msgs.m2.content);
+  assert.equal(ThreadOps.signature(conv, 'm2'), ThreadOps.signature(base, 'm2'));
+  const canon = canonicalConvForSync(conv);
+  assert.equal(canon.msgs.m2.marks, undefined);
+  const target = JSON.parse(JSON.stringify(base));
+  applyPersonalFields(conv, target);
+  assert.deepEqual(JSON.parse(JSON.stringify(target.msgs.m2.marks)), { '0': true, '2': true });
 });
 
 console.log(`\nall passed (${passed} tests)`);

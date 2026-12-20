@@ -24,7 +24,7 @@ import { createDoc } from './doc.js';
 import { createShareTarget, parseSharedQuery, stripSharedQuery } from './share-target.js';
 import { createPanes } from './panes.js';
 import { togglePaneMenu, closePaneMenu, convMenuItems } from './panemenu.js';
-import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSectionPop, setSecHidden, toggleSecHidden } from './sections.js';
+import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSectionPop, setSecHidden, toggleSecHidden, toggleMark, openMarksPop, closeMarksPop, openJumpPop, closeJumpPop } from './sections.js';
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
@@ -1205,6 +1205,12 @@ document.addEventListener('click',e=>{
     }
     return;
   }
+  const secMk=e.target.closest('.msg .body > .sec-h > .sec-mk');
+  if(secMk){
+    const msg=secMk.closest('.msg[data-mid]');
+    if(msg)toggleMark(msg.dataset.mid,secMk.dataset.secmk);
+    return;
+  }
   const secH=e.target.closest('.msg .body > .sec-h');
   if(secH&&window.getSelection().isCollapsed&&!e.target.closest('a,button,sup.fn,.anchor')){
     toggleHeadingFold(secH);
@@ -1259,6 +1265,8 @@ document.addEventListener('click',e=>{
       case 'back':revealAnchor(tid);break;
       case 'export':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openExport(conv.id,tid);break;
       case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
+      case 'jmenu':openJumpPop(pane,act);break;
+      case 'mkmenu':openMarksPop(pane,act);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
       case 'sec-toggle':toggleSecHidden();break;
@@ -1278,7 +1286,7 @@ document.addEventListener('click',e=>{
       case 'foldwiki':if(tid&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')foldBranchIntoWiki(tid);break;
       case 'mkcards':makeCardsFor(tid);break;
       case 'take':{const tk=pane.querySelector('.tk');tk.classList.toggle('show');if(tk.classList.contains('show'))tk.querySelector('input').focus();break}
-      case 'wbranch':case 'rmore':case 'ctxinfo':case 'copy':case 'retry':case 'continue':case 'redo':replyAct(act.dataset.act,mid,act);break;
+      case 'wbranch':case 'markmsg':case 'rmore':case 'ctxinfo':case 'copy':case 'retry':case 'continue':case 'redo':replyAct(act.dataset.act,mid,act);break;
       case 'edit':startEdit(act.closest('.msg'),mid);break;
       case 'delnote':{const m=conv.msgs[mid];if(!m)break;const s=streaming.get(m.thread);if(s&&s.mid===mid)stopReply(s);try{ThreadOps.removeNote(conv,mid)}catch(e){toast('This takeaway can’t be deleted: '+e.message+'.');break}msgCache.delete(mid);renderPane(m.thread);renderMap();save();break}
     }
@@ -1603,6 +1611,8 @@ function closeTopmost(){
   if(closeReplyMenu())return true;
   if(closeUsage())return true;
   if(closeSectionPop())return true;
+  if(closeMarksPop())return true;
+  if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
   if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
