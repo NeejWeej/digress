@@ -48,7 +48,7 @@ export function createPanes() {
   const renderWikiPane = (...a) => app.renderWikiPane(...a);
   const renderWikiChatPane = (...a) => app.renderWikiChatPane(...a);
   const renderMathText = (...a) => app.renderMathText(...a);
-  const renderMermaid = (...a) => app.renderMermaid(...a);
+  const hydrateRich = (...a) => app.hydrateRich(...a);
   const renderRich = (...a) => app.renderRich(...a);
   const replyMenuItems = (...a) => app.replyMenuItems(...a);
   const retryBlock = (...a) => app.retryBlock(...a);
@@ -62,7 +62,6 @@ export function createPanes() {
   const takeawayCuts = (...a) => app.takeawayCuts(...a);
   const tkcutEl = (...a) => app.tkcutEl(...a);
   const toast = (...a) => app.toast(...a);
-  const typesetPendingMath = (...a) => app.typesetPendingMath(...a);
   const updateDocHeader = (...a) => app.updateDocHeader(...a);
   const versionAfter = (...a) => app.versionAfter(...a);
   const versionPills = (...a) => app.versionPills(...a);
@@ -114,13 +113,13 @@ function msgEl(m){
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
     if(src)el.querySelector('.nl').textContent=src.title;
     const body=el.querySelector('.body');
-    if(m.pending)streamInto(body,m);else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}}
+    if(m.pending)streamInto(body,m);else{renderRich(body,m.content,true,{defer:true});enableMsgCheckboxes(body,m);if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}}
   }else{
     el.innerHTML='<div class="body"></div><div class="mfoot"></div>';
     const body=el.firstChild;
     if(m.pending){streamInto(body,m)}
     else{
-      renderRich(body,m.content,true);enableMsgCheckboxes(body,m);applyAnchors(body,m);renderMermaid(body);setupReplySections(el,m);
+      renderRich(body,m.content,true,{defer:true});enableMsgCheckboxes(body,m);applyAnchors(body,m);setupReplySections(el,m);
       if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
       const ws=webSources(m);if(ws)el.insertBefore(ws,el.lastChild);
       const dr=docReads(m);if(dr)el.insertBefore(dr,el.lastChild);
@@ -232,7 +231,7 @@ function streamInto(body,m){
     body.__streamMd=m.content;body.__liveKey='';
     changed=true;
     if(m.role==='assistant'&&body.querySelector('.mermaid-box:not([data-done]):not([data-open]),.wg-box:not([data-done])')){
-      const p=renderMermaid(body);
+      const p=hydrateRich(body);
       if(state.conv&&state.conv.ui&&state.conv.ui.view==='canvas')p.then(()=>invalidate('edges-soon'));
     }
   }
@@ -974,16 +973,16 @@ function originCard(t){
     const pageTitle=t.anchorWikiTitle||(state.conv.wiki&&state.conv.wiki.pages&&state.conv.wiki.pages[t.anchorWikiPage]&&state.conv.wiki.pages[t.anchorWikiPage].title)||t.anchorWikiPage||'';
     d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="${hasPage?'Open this page in the Wiki':'Open the Wiki'}">Show in Wiki</button><button class="usev" data-act="foldwiki" title="Have the Wiki agent fold what you learned in this branch back into the Wiki">Fold into Wiki</button></div>${t.anchorText?'<div class="oq"></div>':''}`;
     d.querySelector('.ol span').textContent=hasPage?`Branched from Wiki · “${pageTitle}”`:'Branched from Wiki';
-    if(t.anchorText){const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{});oq0.dataset.back='1';oq0.title='Jump to this page in the Wiki';wireOriginExpand(d,t)}
+    if(t.anchorText){const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{defer:true});oq0.dataset.back='1';oq0.title='Jump to this page in the Wiki';wireOriginExpand(d,t)}
     return d;
   }
-  if(isDocBranch(t)){const pl=state.conv.doc&&state.conv.doc.kind==='pdf'?docPagesLabel(t,true):'';d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Scroll the document to the exact passage this branch came from">Show in source</button></div><div class="oq"></div>`;d.querySelector('.ol span').textContent='Branched from the document'+(pl?`, ${pl}`:'');const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{mathDefs:state.conv.doc?.mathDefinitions});oq0.dataset.back='1';oq0.title='Jump to this passage in the document';wireOriginExpand(d,t);return d}
+  if(isDocBranch(t)){const pl=state.conv.doc&&state.conv.doc.kind==='pdf'?docPagesLabel(t,true):'';d.innerHTML=`<div class="ol"><span></span><button data-back="1" title="Scroll the document to the exact passage this branch came from">Show in source</button></div><div class="oq"></div>`;d.querySelector('.ol span').textContent='Branched from the document'+(pl?`, ${pl}`:'');const oq0=d.querySelector('.oq');renderMathText(oq0,t.anchorText,{mathDefs:state.conv.doc?.mathDefinitions,defer:true});oq0.dataset.back='1';oq0.title='Jump to this passage in the document';wireOriginExpand(d,t);return d}
   if(isClipBranch(t)){
     const safeUrl=t.anchorUrl&&/^https?:\/\//i.test(t.anchorUrl)?t.anchorUrl:'';
     const host=safeUrl?(()=>{try{return new URL(safeUrl).hostname.replace(/^www\./,'')}catch(_){return ''}})():'';
     const label=t.anchorTitle||host||'the web';
     d.innerHTML=`<div class="ol"><span>Clipped from ${esc(label)}</span>${safeUrl?`<a class="clink" href="${esc(safeUrl)}" target="_blank" rel="noopener">Open source ↗</a>`:''}</div>${t.anchorText?'<div class="oq"></div>':''}`;
-    if(t.anchorText){renderMathText(d.querySelector('.oq'),t.anchorText);wireOriginExpand(d,t)}
+    if(t.anchorText){renderMathText(d.querySelector('.oq'),t.anchorText,{defer:true});wireOriginExpand(d,t)}
     for(const ref of (t.anchorImages||[])){
       const btn=document.createElement('button');btn.className='oimg';btn.dataset.zoomref='1';btn.title='Show larger';btn.__ref=ref;
       const im=document.createElement('img');im.alt=t.anchorTitle||'Clipped image';btn.appendChild(im);d.appendChild(btn);
@@ -994,7 +993,7 @@ function originCard(t){
   const p=T(t.parent);
   if(t.alt){d.innerHTML=altLine(t,60,'Show');return d}
   d.innerHTML=`<div class="ol"><span>Branched from ${esc(p.parent?p.title:'the main thread')}${t.anchorText?'':' (the whole reply)'}</span><button data-back="1" title="Scroll the parent to the exact passage this branch came from">Show in source</button></div>${t.anchorText?'<div class="oq"></div>':''}`;
-  if(t.anchorText){const oq=d.querySelector('.oq');renderMathText(oq,t.anchorText);oq.dataset.back='1';oq.title='Jump to this passage in the reply it came from';wireOriginExpand(d,t)}
+  if(t.anchorText){const oq=d.querySelector('.oq');renderMathText(oq,t.anchorText,{defer:true});oq.dataset.back='1';oq.title='Jump to this passage in the reply it came from';wireOriginExpand(d,t)}
   return d;
 }
 function emptyState(t){
@@ -1130,6 +1129,7 @@ function renderPane(tid,toBottom){
   const cuts=takeawayCuts(tid);
   for(const mid of mids)if(state.conv.msgs[mid]){nodes.push(msgEl(state.conv.msgs[mid]));for(const n of cuts.get(mid)||[])nodes.push(tkcutEl(n))}
   list.replaceChildren(...nodes);
+  hydrateRich(el);
   if(!toBottom&&pb0.scrollTop!==top0)pb0.scrollTop=top0;
   // the noted spot's character may be in a message just rebuilt: note it again in the new one, so a width change
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
@@ -1408,17 +1408,14 @@ function layout(){
   // and clamps scrollLeft/scrollTop to 0 (jarring on mobile/overflowing rows). Restore it before paint.
   if(scrollL&&wrap.scrollLeft!==scrollL)wrap.scrollLeft=scrollL;
   if(scrollT&&wrap.scrollTop!==scrollT)wrap.scrollTop=scrollT;
+  // Hydrate newly rendered/expanded visible panes (and sweep any widgets whose panes just collapsed/closed)
+  // before restoring reading spots so synchronous KaTeX heights are settled first.
+  fresh.forEach(tid=>renderPane(tid,true));
+  hydrateRich(wrap);
   // Unfolding at the same width produces no resize to restore the reading line. A document
   // coming back from a stack or the canvas dock may have lost its scroll when it was detached.
   if(restoreDoc&&dEl.parentNode===wrap&&!isCollapsed('doc'))putDocSpot(docSpotNow()||ui.dspot);
   if(wikiWasFolded&&wEl&&wEl.parentNode===wrap&&!isCollapsed('wiki'))app.restoreWikiSpot();
-  fresh.forEach(tid=>renderPane(tid,true));
-  if(state.mathReady&&expanded.length){
-    for(const tid of expanded){
-      const el=paneEls.get(tid);
-      if(el)typesetPendingMath(el);
-    }
-  }
   for(const tid of expanded){
     const el=paneEls.get(tid),pb=el&&el.querySelector(':scope>.pb');
     if(!pb||pb.clientWidth<=100)continue;

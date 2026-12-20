@@ -516,8 +516,8 @@ export function createWidgets(host = {}) {
     const frag = clean(w, html);
     if (frag.querySelectorAll('*').length > MAX_NODES) throw new Error(`Its drawing has too many parts (at most ${MAX_NODES}).`);
     if (host.typesetWidget) {
-      host.typesetWidget(frag, () => {
-        if (!w.dead && w.lastHtml != null && w.box.isConnected) draw(w, w.lastHtml);
+      w.needsMath = !!host.typesetWidget(frag, () => {
+        if (!w.dead && w.lastHtml != null && (!host.isVisible || host.isVisible(w.box))) draw(w, w.lastHtml);
       });
     }
     const paint = () => {
@@ -609,22 +609,32 @@ export function createWidgets(host = {}) {
     live.delete(w.id);
     if (worker) worker.postMessage({ op: 'close', id: w.id });
     if (io) io.unobserve(w.box);
+    if (!w.box.classList.contains('wg-bad')) {
+      delete w.box.dataset.done;
+      delete w.box.dataset.wg;
+    }
   }
 
-  // Only a box that's in the page starts: a reply is often drawn before its pane is attached, and a widget started
-  // there would be swept away by the next reply's render (its box not in the page yet). So a root that isn't in the
-  // page waits a frame and the boxes are looked for again from the document.
-  let later = 0;
-  function renderWidgets(root) {
+  // Hydrate visible widgets in root (sweeping disconnected runtimes first so collapsed/closed panes release
+  // their workers and clear data-done to revive from SAVED when shown again).
+  function hydrateWidgets(root, isVisible = (el) => el.isConnected) {
     sweep();
-    if (!root.isConnected && root !== document) {
-      if (!later) later = requestAnimationFrame(() => { later = 0; renderWidgets(document); });
-      return;
+    if (root !== document && !isVisible(root)) return false;
+    let any = false;
+    if (state.mathReady) {
+      for (const w of live.values()) {
+        if (!w.dead && w.needsMath && w.lastHtml != null && (root === document || root.contains(w.box)) && isVisible(w.box)) {
+          draw(w, w.lastHtml);
+          any = true;
+        }
+      }
     }
     for (const box of root.querySelectorAll('.wg-box:not([data-done])')) {
-      if (!box.isConnected) continue;
+      if (!isVisible(box)) continue;
       startBox(box, keyOfBox(box));
+      any = true;
     }
+    return any;
   }
 
   function startBox(box, key, fresh = false) {
@@ -638,7 +648,7 @@ export function createWidgets(host = {}) {
     }
     const src = srcOf.get(box) || '';
     const id = nextId++;
-    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, startState: SAVED_START.get(key) ?? null, hist: [], histBytes: 0, open: false, chain: Promise.resolve(), q: null, dead: false, wantsTick: false, wantsEnv: usesEnv(src) || box.classList.contains('wg-float'), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
+    const w = { id, key, fresh, box, src, stage: box.querySelector('.wg-stage'), ns: `w${id}-`, state: SAVED.get(key) ?? null, startState: SAVED_START.get(key) ?? null, hist: [], histBytes: 0, open: false, chain: Promise.resolve(), q: null, dead: false, needsMath: false, wantsTick: false, wantsEnv: usesEnv(src) || box.classList.contains('wg-float'), visible: true, busyTick: false, canStep: false, playing: false, ended: false, paused: box.classList.contains('wg-float') ? false : calm(), speedI: 0, timer: 0 };
     box.querySelector('[data-wga=adjust]').hidden = !box.dataset.sourceMid;
     box.querySelector('.wg-ask').hidden = !box.dataset.sourceMid;
     box.dataset.wg = id;
@@ -886,14 +896,13 @@ export function createWidgets(host = {}) {
 
   async function idle() {
     for (;;) {
-      if (later) { await new Promise((r) => requestAnimationFrame(r)); continue; }
       const snap = [...live.values()].map((w) => [w, w.chain]);
       const inflight = [...pending.values()].map((x) => x.p);
       await Promise.all([...snap.map(([, c]) => c), ...inflight]);
       const same = snap.length === live.size && snap.every(([w, c]) => live.get(w.id) === w && w.chain === c);
-      if (same && pending.size === 0 && !later) return;
+      if (same && pending.size === 0) return;
     }
   }
 
-  return { makeBox, renderWidgets, mountFloating, mountPreview, sweep, setEnv, idle, widgetSrc: (box) => srcOf.get(box) };
+  return { makeBox, hydrateWidgets, mountFloating, mountPreview, sweep, setEnv, idle, widgetSrc: (box) => srcOf.get(box) };
 }

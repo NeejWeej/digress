@@ -196,7 +196,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, openDetailsFor, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
+  renderRich, renderMathText, openDetailsFor, hydrateRich, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -1829,10 +1829,11 @@ setPdfLook(settings.pdf||'original',true);
 function setFont(id,keep){applyFont(id);if(keep){settings.font=document.documentElement.dataset.font;saveSettings();themeMenu.querySelectorAll('button[data-font]').forEach(b=>b.setAttribute('aria-checked',b.dataset.font===settings.font?'true':'false'));themeHeads()}syncWikiTheme()}
 setFont(settings.font||'default',true);
 function setTheme(id,keep){
-  const was=document.documentElement.dataset.theme;id=applyTheme(id);
+  const was=document.documentElement.dataset.theme+'|'+document.documentElement.dataset.mode;id=applyTheme(id);
   if(keep){settings.theme=id;saveSettings();themeMenu.querySelectorAll('button[data-theme]').forEach(b=>b.setAttribute('aria-checked',b.dataset.theme===settings.theme?'true':'false'));themeHeads()}
-  if(document.documentElement.dataset.theme!==was&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
-  if(document.documentElement.dataset.theme!==was){if(isMermaidOk())mermaidTheme();const ms=document.querySelectorAll('.mermaid-box[data-done="1"]');if(ms.length){ms.forEach(b=>b.removeAttribute('data-done'));renderMermaid(document)}}
+  const changed=(document.documentElement.dataset.theme+'|'+document.documentElement.dataset.mode)!==was;
+  if(changed&&document.querySelector('.dg-side .dg-node'))closeSide();   // a copy of a diagram can't follow the new colors
+  if(changed){if(isMermaidOk())mermaidTheme();hydrateRich(document)}
   syncWikiTheme();
 }
 setTheme(settings.theme,true);
@@ -1987,7 +1988,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, typesetPendingMath, openDetailsFor,
+  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, hydrateRich, openDetailsFor,
   imageBlob, imageURL, storeImages, openActivity, openLimits, closeLimits,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,
@@ -1998,7 +1999,7 @@ Object.assign(app, {
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
-  originRO, paneZoom, rememberSpot, renderMermaid,
+  originRO, paneZoom, rememberSpot,
   setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
@@ -2046,7 +2047,7 @@ window.__mathReady=()=>{
     const pb=el.querySelector(':scope>.pb');
     if(pb)restoring.push([pb,pb.scrollTop]);
   }
-  typesetPendingMath();
+  hydrateRich();
   for(const [pb,top] of restoring)if(pb.scrollTop!==top)pb.scrollTop=top;
 };
 // Keep #app sized to the real visual viewport when unzoomed (catches stale 100dvh after Android Chrome PWA
