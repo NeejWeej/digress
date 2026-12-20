@@ -119,6 +119,15 @@ async def main():
         pg, errs = await open_app(b, True, 400, 820, is_mobile=True, has_touch=True)
         check('other installed apps have no iPad status edge', not await pg.locator('.ipad-status-edge').count())
         check('viewport meta requests resizes-content for mobile keyboards', 'interactive-widget=resizes-content' in (await pg.locator('meta[name=viewport]').get_attribute('content') or ''))
+        check('scrollRestoration is manual so reloads never restore a stuck root scroll', await pg.evaluate("history.scrollRestoration === 'manual'"))
+        check('.pane and .top use overflow: clip and .ph does not flex-shrink', await pg.evaluate("""() => {
+          const top = getComputedStyle(document.querySelector('.top'));
+          const pane = getComputedStyle(document.querySelector('.pane[data-tid=main]'));
+          const ph = getComputedStyle(document.querySelector('.pane[data-tid=main] > .ph'));
+          return top.overflowX === 'clip' && top.overflowY === 'clip'
+            && pane.overflowX === 'clip' && pane.overflowY === 'clip'
+            && parseFloat(ph.flexShrink) === 0;
+        }"""))
         check('touch composer uses at least 16px font to prevent Safari auto-zoom', await pg.locator('.pane[data-tid=main] textarea').evaluate('e => parseFloat(getComputedStyle(e).fontSize) >= 16'))
         check('unzoomed #app height tracks visualViewport height so the composer stays in view', await pg.evaluate("""() => {
           const vv = visualViewport, appH = document.getElementById('app').getBoundingClientRect().height;
@@ -126,6 +135,21 @@ async def main():
           return document.documentElement.style.getPropertyValue('--vvh') === Math.floor(vv.height) + 'px'
             && Math.abs(appH - Math.floor(vv.height)) <= 1
             && comp.bottom <= vv.height + 1;
+        }"""))
+        check('unzoomed visualViewport scroll/resize resets a stuck document scroll offset', await pg.evaluate("""() => {
+          const root = document.documentElement, body = document.body;
+          const spacer = document.createElement('div');
+          spacer.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:2000px;pointer-events:none';
+          body.appendChild(spacer);
+          root.scrollTop = 64;
+          const nudged = root.scrollTop > 0 || window.scrollY > 0;
+          visualViewport.dispatchEvent(new Event('scroll'));
+          const afterScroll = window.scrollY === 0 && root.scrollTop === 0 && body.scrollTop === 0;
+          root.scrollTop = 64;
+          window.dispatchEvent(new Event('resize'));
+          const afterResize = window.scrollY === 0 && root.scrollTop === 0 && body.scrollTop === 0;
+          spacer.remove();
+          return nudged && afterScroll && afterResize;
         }"""))
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await frames(pg)

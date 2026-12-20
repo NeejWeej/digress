@@ -340,7 +340,7 @@ export function createLibrary() {
         setConv(newConv());
         if (innerWidth < 760) $('#app').classList.remove('sideopen');
         const mainPane = document.querySelector('.pane[data-tid="main"] textarea');
-        if (mainPane) setTimeout(() => mainPane.focus(), 30);
+        if (mainPane) setTimeout(() => mainPane.focus({ preventScroll: true }), 30);
         return;
       }
       if (act === 'newdoc') {

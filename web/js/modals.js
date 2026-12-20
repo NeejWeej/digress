@@ -1716,7 +1716,7 @@ try{if(localStorage.getItem('sq:noside'))$('#app').classList.add('noside')}catch
   g.addEventListener('dblclick',()=>{const m=phone()?K.m:K.d;setW(m,0);try{localStorage.removeItem(m.k)}catch(e){}after()});
 })();
 $('#viewSeg').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b)setView(b.dataset.v)});
-$('#newConv').addEventListener('click',async()=>{if(!await leaveOk())return;app.BACK.length=0;renderBack();setConv(newConv());setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus()},30)});   // not if search opened meanwhile
+$('#newConv').addEventListener('click',async()=>{if(!await leaveOk())return;app.BACK.length=0;renderBack();setConv(newConv());setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus({preventScroll:true})},30)});   // not if search opened meanwhile
 const ct=$('#cTitle');
 ct.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ct.blur()}});
 ct.addEventListener('blur',()=>{const v=ct.textContent.trim();if(v&&v!==state.conv.title){state.conv.title=v;state.conv.titleKept=true;delete state.conv.autoTitle;updateHeader('main');tabName();save()}else invalidate('title')});

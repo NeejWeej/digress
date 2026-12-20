@@ -2062,8 +2062,27 @@ window.__mathReady=()=>{
 };
 // Keep #app sized to the real visual viewport when unzoomed (catches stale 100dvh after Android Chrome PWA
 // reloads or resuming from background, as well as soft keyboards on browsers without interactive-widget).
-// While pinch-zoomed (scale > 1), leave 100dvh untouched so pinch-zooming never squishes or reflows the layout.
-let vvhT=0;
+// While pinch-zoomed (scale > 1), leave 100dvh and scroll offsets untouched so pinch-zooming never squishes
+// or fights panning.
+try{if('scrollRestoration' in history)history.scrollRestoration='manual'}catch(e){}
+let vvhT=0,vvhScrollReset=false;
+function resetViewportScroll(){
+  const vv=window.visualViewport;
+  if(vv&&vv.scale>1.01)return;
+  if(vvhScrollReset)return;
+  const root=document.documentElement,body=document.body;
+  const offY=(vv&&vv.offsetTop>0.5)||window.scrollY>0||root.scrollTop>0||(body&&body.scrollTop>0);
+  const offX=(vv&&vv.offsetLeft>0.5)||window.scrollX>0||root.scrollLeft>0||(body&&body.scrollLeft>0);
+  if(!offY&&!offX)return;
+  vvhScrollReset=true;
+  try{
+    window.scrollTo(0,0);
+    if(root.scrollTop)root.scrollTop=0;
+    if(root.scrollLeft)root.scrollLeft=0;
+    if(body&&body.scrollTop)body.scrollTop=0;
+    if(body&&body.scrollLeft)body.scrollLeft=0;
+  }finally{vvhScrollReset=false}
+}
 function syncViewportHeight(){
   const vv=window.visualViewport,root=document.documentElement;
   if(!vv||!vv.height||vv.scale>1.01){
@@ -2080,7 +2099,7 @@ function syncViewportHeight(){
     return pb&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<8;
   }):[];
   if(cur!==want)root.style.setProperty('--vvh',want);
-  if(vv.offsetTop>0&&window.scrollY>0)window.scrollTo(0,0);
+  resetViewportScroll();
   if(atEnd.length){
     for(const el of atEnd){
       const pb=el.querySelector(':scope>.pb');
@@ -2095,6 +2114,7 @@ function syncViewportSoon(){
 }
 syncViewportSoon();
 window.visualViewport&&window.visualViewport.addEventListener('resize',syncViewportHeight);
+window.visualViewport&&window.visualViewport.addEventListener('scroll',resetViewportScroll);
 window.addEventListener('resize',syncViewportHeight);
 window.addEventListener('pageshow',syncViewportSoon);
 window.addEventListener('load',syncViewportSoon);
