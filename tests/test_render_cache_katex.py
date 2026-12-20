@@ -4,6 +4,9 @@
     and on reload renders from IndexedDB without fetching any MathJax file.
   - Mermaid diagrams are cached per theme in IndexedDB: on reload they draw without fetching mermaid.min.js,
     duplicate diagrams on the same page get distinct SVG ids, and switching to an uncached theme re-renders them.
+  - Detached stacked collapsed panes (.rail-stack) render KaTeX lazily when expanded (single or multi-pane
+    Expand all / unfocus / Canvas -> Panes), don't drop MathJax fallback renders that finish while stacked,
+    and loadMath() waits for katex.min.css instead of firing __mathReady() early when a pane opens mid-load.
 Uses the real server so widget-frame.html and lib/ are served as in production. Asserts and exits non-zero."""
 import asyncio, os, shutil, sys, tempfile
 from playwright.async_api import async_playwright
@@ -60,6 +63,82 @@ CONV_M = {
     'ui': {'open': ['main'], 'collapsed': [], 'layout': 'cols', 'view': 'panes', 'sizes': {}},
 }
 
+CONV_STACKED = {
+    'id': 'cStack', 'title': 'Stacked Math', 'created': 1, 'updated': 4, 'nextColor': 3,
+    'threads': {
+        'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1},
+        'b1': {'id': 'b1', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': r'formula $\lambda$', 'anchorRange': {'s': 8, 'e': 15}, 'anchorMath': [1, 1], 'title': 'Branch 1', 'colorIdx': 0, 'created': 2},
+        'b2': {'id': 'b2', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'second note', 'title': 'Branch 2', 'colorIdx': 1, 'created': 3},
+        'b3': {'id': 'b3', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'third note', 'title': 'Branch 3', 'colorIdx': 2, 'created': 4},
+    },
+    'order': {'main': ['u1', 'a1'], 'b1': ['ub1', 'ab1'], 'b2': ['ub2', 'ab2'], 'b3': ['ub3', 'ab3']},
+    'msgs': {
+        'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},
+        'a1': {'id': 'a1', 'thread': 'main', 'role': 'assistant', 'content': r'Main $E = mc^2$ with formula $\lambda$, second note, and third note.', 'ver': 0},
+        'ub1': {'id': 'ub1', 'thread': 'b1', 'role': 'user', 'content': 'q1', 'ver': 0},
+        'ab1': {'id': 'ab1', 'thread': 'b1', 'role': 'assistant', 'content': r'Inline $\alpha + \beta$ and display: $$\int_0^1 x^2\,dx = \frac{1}{3}$$', 'ver': 0},
+        'ub2': {'id': 'ub2', 'thread': 'b2', 'role': 'user', 'content': 'q2', 'ver': 0},
+        'ab2': {'id': 'ab2', 'thread': 'b2', 'role': 'assistant', 'content': r'Euler: $e^{i\pi} + 1 = 0$ and fallback: $$\bbox[4px]{u + 7}$$', 'ver': 0},
+        'ub3': {'id': 'ub3', 'thread': 'b3', 'role': 'user', 'content': 'q3', 'ver': 0},
+        'ab3': {'id': 'ab3', 'thread': 'b3', 'role': 'assistant', 'content': r'Series: $\sum_{n=1}^\infty \frac{1}{n^2} = \frac{\pi^2}{6}$.', 'ver': 0},
+    },
+    'ui': {'open': ['main', 'b1', 'b2', 'b3'], 'collapsed': ['b1', 'b2', 'b3'], 'layout': 'cols', 'view': 'panes', 'sizes': {}},
+}
+
+CONV_STACKED_MJX = {
+    'id': 'cStackMjx', 'title': 'Stacked MathJax', 'created': 1, 'updated': 5, 'nextColor': 2,
+    'threads': {
+        'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1},
+        'b1': {'id': 'b1', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'jump here', 'title': 'Branch 1', 'colorIdx': 0, 'created': 2},
+        'b2': {'id': 'b2', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'other note', 'title': 'Branch 2', 'colorIdx': 1, 'created': 3},
+    },
+    'order': {'main': ['u1', 'a1'], 'b1': ['ub1', 'ab1'], 'b2': ['ub2', 'ab2']},
+    'msgs': {
+        'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},
+        'a1': {'id': 'a1', 'thread': 'main', 'role': 'assistant', 'content': 'Plain text: jump here and other note.', 'ver': 0},
+        'ub1': {'id': 'ub1', 'thread': 'b1', 'role': 'user', 'content': 'q1', 'ver': 0},
+        'ab1': {'id': 'ab1', 'thread': 'b1', 'role': 'assistant', 'content': r'Detached MathJax: $$\bbox[4px]{w + 9}$$', 'ver': 0},
+        'ub2': {'id': 'ub2', 'thread': 'b2', 'role': 'user', 'content': 'q2', 'ver': 0},
+        'ab2': {'id': 'ab2', 'thread': 'b2', 'role': 'assistant', 'content': r'Simple $x^2$.', 'ver': 0},
+    },
+    'ui': {'open': ['main', 'b1', 'b2'], 'collapsed': ['b1', 'b2'], 'layout': 'cols', 'view': 'panes', 'sizes': {}},
+}
+
+CONV_CANVAS_STACK = {
+    'id': 'cCanvasStack', 'title': 'Canvas Stacked', 'created': 1, 'updated': 7, 'nextColor': 2,
+    'threads': {
+        'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1},
+        'b1': {'id': 'b1', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'part one', 'title': 'Branch 1', 'colorIdx': 0, 'created': 2},
+        'b2': {'id': 'b2', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'part two', 'title': 'Branch 2', 'colorIdx': 1, 'created': 3},
+    },
+    'order': {'main': ['u1', 'a1'], 'b1': ['ub1', 'ab1'], 'b2': ['ub2', 'ab2']},
+    'msgs': {
+        'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},
+        'a1': {'id': 'a1', 'thread': 'main', 'role': 'assistant', 'content': r'Main $x + y$ with part one and part two.', 'ver': 0},
+        'ub1': {'id': 'ub1', 'thread': 'b1', 'role': 'user', 'content': 'q1', 'ver': 0},
+        'ab1': {'id': 'ab1', 'thread': 'b1', 'role': 'assistant', 'content': r'Pane one: $\sin^2\theta + \cos^2\theta = 1$.', 'ver': 0},
+        'ub2': {'id': 'ub2', 'thread': 'b2', 'role': 'user', 'content': 'q2', 'ver': 0},
+        'ab2': {'id': 'ab2', 'thread': 'b2', 'role': 'assistant', 'content': r'Pane two: $\det(A) = \prod_i \lambda_i$.', 'ver': 0},
+    },
+    'ui': {'open': ['main', 'b1', 'b2'], 'collapsed': ['b1', 'b2'], 'focusPrev': {'tid': 'main', 'collapsed': []}, 'layout': 'cols', 'view': 'canvas', 'sizes': {}, 'cv': {'open': ['main']}},
+}
+
+CONV_CSS_RACE = {
+    'id': 'cCssRace', 'title': 'CSS Race', 'created': 1, 'updated': 6, 'nextColor': 1,
+    'threads': {
+        'main': {'id': 'main', 'parent': None, 'title': 'Main thread', 'colorIdx': -1},
+        'b1': {'id': 'b1', 'parent': 'main', 'anchorMsg': 'a1', 'anchorText': 'open quickly', 'title': 'Branch 1', 'colorIdx': 0, 'created': 2},
+    },
+    'order': {'main': ['u1', 'a1'], 'b1': ['ub1', 'ab1']},
+    'msgs': {
+        'u1': {'id': 'u1', 'thread': 'main', 'role': 'user', 'content': 'q', 'ver': 0},
+        'a1': {'id': 'a1', 'thread': 'main', 'role': 'assistant', 'content': r'Main $a^2 + b^2 = c^2$ — open quickly.', 'ver': 0},
+        'ub1': {'id': 'ub1', 'thread': 'b1', 'role': 'user', 'content': 'q1', 'ver': 0},
+        'ab1': {'id': 'ab1', 'thread': 'b1', 'role': 'assistant', 'content': r'Opened fast: $\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$.', 'ver': 0},
+    },
+    'ui': {'open': ['main'], 'collapsed': [], 'layout': 'cols', 'view': 'panes', 'sizes': {}},
+}
+
 
 async def main():
     tmp = tempfile.mkdtemp()
@@ -67,10 +146,55 @@ async def main():
     try:
         assert req(base, 'PUT', '/api/store/convs/cK', CONV_K)[0] == 200
         assert req(base, 'PUT', '/api/store/convs/cM', CONV_M)[0] == 200
+        assert req(base, 'PUT', '/api/store/convs/cStack', CONV_STACKED)[0] == 200
+        assert req(base, 'PUT', '/api/store/convs/cStackMjx', CONV_STACKED_MJX)[0] == 200
+        assert req(base, 'PUT', '/api/store/convs/cCanvasStack', CONV_CANVAS_STACK)[0] == 200
+        assert req(base, 'PUT', '/api/store/convs/cCssRace', CONV_CSS_RACE)[0] == 200
         async with async_playwright() as p:
             b = await p.chromium.launch(**launch_args())
-            ctx = await b.new_context(viewport={'width': 1300, 'height': 850})
             errs = []
+
+            # 0. Opening a pane quickly after katex.min.js loads but before katex.min.css finishes:
+            #    run before anything else in this browser caches katex.min.css (WebKit shares immutable CSS cache
+            #    across contexts on the same origin). loadMath() must wait for the stylesheet instead of firing
+            #    __mathReady() early.
+            ctx_css = await b.new_context(viewport={'width': 1300, 'height': 850}, service_workers='block')
+            pg = await ctx_css.new_page()
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            css_gate = asyncio.Event()
+            css_seen = []
+            async def hold_css(route):
+                css_seen.append(route.request.url)
+                await css_gate.wait()
+                await route.continue_()
+            await pg.route('**/katex.min.css*', hold_css)
+            await pg.add_init_script(BOOT_WATCH)
+            await pg.goto(base + '/#c=cCssRace')
+            await booted(pg)
+            await pg.wait_for_function("() => !!window.katex", timeout=15000)
+            await pg.locator('.pane[data-tid=main] .anchor[data-tid=b1]').first.click()
+            await pg.locator('.pane[data-tid=b1]').wait_for()
+            css_state = await pg.evaluate("""() => {
+              const l = document.querySelector('link[href*="katex"]');
+              return {
+                b1Raw: document.querySelectorAll('.pane[data-tid=b1] .math.raw').length,
+                b1Katex: document.querySelectorAll('.pane[data-tid=b1] .math .katex').length,
+                mainRaw: document.querySelectorAll('.pane[data-tid=main] .math.raw').length,
+                hasLink: !!l, hasSheet: !!(l && l.sheet),
+              };
+            }""")
+            check('opening a pane while katex.min.css is still loading waits for the stylesheet',
+                  bool(css_seen) and css_state['b1Raw'] == 1 and css_state['b1Katex'] == 0,
+                  {'state': css_state, 'css_seen': css_seen})
+            css_gate.set()
+            await drawn(pg)
+            check('releasing katex.min.css renders both main and the quickly opened branch',
+                  await pg.locator('.pane[data-tid=main] .math .katex').count() == 1
+                  and await pg.locator('.pane[data-tid=b1] .math .katex').count() == 1
+                  and await pg.locator('#panes .math.raw').count() == 0)
+            await ctx_css.close()
+
+            ctx = await b.new_context(viewport={'width': 1300, 'height': 850})
 
             # 1. KaTeX-only conversation: renders with KaTeX and never touches MathJax
             pg = await ctx.new_page()
@@ -156,6 +280,78 @@ async def main():
                   and not any('mermaid' in u for u in reqs5) and not await pg.evaluate('!!window.mermaid'),
                   [u for u in reqs5 if 'mermaid' in u])
             await pg.close()
+
+            # 6. Stacked collapsed panes (.rail-stack): expanding one pane and expanding multiple panes at once
+            #    both render KaTeX (including origin-card quotes) and MathJax fallback without leaving raw spans.
+            ctx_stack = await b.new_context(viewport={'width': 1300, 'height': 850})
+            pg = await ctx_stack.new_page()
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            await pg.add_init_script(BOOT_WATCH)
+            await pg.goto(base + '/#c=cStack')
+            await booted(pg)
+            await drawn(pg)
+            check('stacked panes start collapsed behind one .rail-stack after main renders',
+                  await pg.locator('#panes > .rail-stack').count() == 1
+                  and await pg.locator('.pane[data-tid=main] .math .katex').count() == 2)
+            # Expand a single stacked pane via its anchor highlight in main
+            await pg.locator('.pane[data-tid=main] .anchor[data-tid=b1]').first.click()
+            await pg.locator('.pane[data-tid=b1]').wait_for()
+            await drawn(pg)
+            check('expanding a single stacked pane renders its body and origin-quote LaTeX',
+                  await pg.locator('.pane[data-tid=b1] .math .katex').count() == 3
+                  and await pg.locator('.pane[data-tid=b1] .math.raw').count() == 0)
+            # Expand the remaining two stacked panes at once via .rail-stack -> Expand all
+            await pg.locator('#panes > .rail-stack').click()
+            await pg.locator('.rspop [data-unstack-all]').click()
+            await pg.locator('.pane[data-tid=b2]').wait_for()
+            await pg.locator('.pane[data-tid=b3]').wait_for()
+            await drawn(pg)
+            check('expanding multiple stacked panes at once renders KaTeX and MathJax in all of them',
+                  await pg.locator('.pane[data-tid=b2] .math .katex').count() == 1
+                  and await pg.locator('.pane[data-tid=b2] .math mjx-container svg').count() == 1
+                  and await pg.locator('.pane[data-tid=b3] .math .katex').count() == 1
+                  and await pg.locator('#panes .math.raw').count() == 0)
+
+            # 7. KaTeX already warm, switch to another conv whose stacked pane has a MathJax-only formula:
+            #    MathJax finishes while the pane is detached in .rail-stack; expanding it shows the SVG.
+            await pg.locator('.citem[data-conv="cStackMjx"]').click()
+            await pg.locator('#panes > .rail-stack').wait_for()
+            await pg.wait_for_function("""() => new Promise(ok => {
+              const q = indexedDB.open('digress-render', 1);
+              q.onsuccess = () => {
+                const req = q.result.transaction('r').objectStore('r').getAllKeys();
+                req.onsuccess = () => ok((req.result || []).some(k => String(k).includes('w + 9')));
+                req.onerror = () => ok(false);
+              };
+              q.onerror = () => ok(false);
+            })""", timeout=20000)
+            await pg.locator('.pane[data-tid=main] .anchor[data-tid=b1]').first.click()
+            await pg.locator('.pane[data-tid=b1]').wait_for()
+            check('MathJax render finishing while pane is detached in a stack is not dropped',
+                  await pg.locator('.pane[data-tid=b1] .math mjx-container svg').count() == 1
+                  and await pg.locator('.pane[data-tid=b1] .math.raw').count() == 0)
+            await ctx_stack.close()
+
+            # 8. Starting in Canvas view with focused/stacked panes -> switch to Columns and unfocus (opens
+            #    multiple stacked panes at once): all restored panes render KaTeX cleanly.
+            ctx_cv = await b.new_context(viewport={'width': 1300, 'height': 850})
+            pg = await ctx_cv.new_page()
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            await pg.add_init_script(BOOT_WATCH)
+            await pg.goto(base + '/#c=cCanvasStack')
+            await booted(pg)
+            await drawn(pg)
+            await pg.locator('#viewSeg button[data-v=cols]').click()
+            await pg.locator('#panes > .rail-stack').wait_for()
+            await pg.locator('.pane[data-tid=main] [data-act=focus]').click()
+            await pg.locator('.pane[data-tid=b1]').wait_for()
+            await pg.locator('.pane[data-tid=b2]').wait_for()
+            await drawn(pg)
+            check('Canvas -> Columns -> unfocus expands multiple stacked panes and renders all LaTeX',
+                  await pg.locator('.pane[data-tid=b1] .math .katex').count() == 1
+                  and await pg.locator('.pane[data-tid=b2] .math .katex').count() == 1
+                  and await pg.locator('#panes .math.raw').count() == 0)
+            await ctx_cv.close()
 
             check('no page errors', not errs, errs[:3])
             await ctx.close()

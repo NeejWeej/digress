@@ -1987,7 +1987,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, openDetailsFor,
+  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, typesetPendingMath, openDetailsFor,
   imageBlob, imageURL, storeImages, openActivity, openLimits, closeLimits,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,
