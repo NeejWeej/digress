@@ -150,6 +150,8 @@ async def main():
 
             # Open a side branch to the right of main
             await M.locator('.pane[data-tid="main"] .msg.assistant [data-act="wbranch"]').last.click()
+            await M.locator('.pane[data-tid="main"] textarea').fill('Side branch one')
+            await M.locator('.pane[data-tid="main"] textarea').press('Enter')
             await soon(M, "()=>document.querySelectorAll('#panes > .pane:not(.rail)').length===2", timeout=5000)
             await frames(M, 3)
             w_pair = await M.evaluate("""()=>[...document.querySelectorAll('#panes > .pane:not(.rail)')].map(e=>Math.round(e.getBoundingClientRect().width))""")
@@ -158,6 +160,8 @@ async def main():
 
             # Open a 3rd pane via the actual UI (a second side branch from main)
             await M.locator('.pane[data-tid="main"] .msg.assistant [data-act="wbranch"]').last.click()
+            await M.locator('.pane[data-tid="main"] textarea').fill('Side branch two')
+            await M.locator('.pane[data-tid="main"] textarea').press('Enter')
             await soon(M, "()=>document.querySelectorAll('#panes > .pane:not(.rail)').length>=3", timeout=5000)
             await frames(M, 3)
             w_triple = await M.evaluate("""()=>[...document.querySelectorAll('#panes > .pane:not(.rail)')].map(e=>Math.round(e.getBoundingClientRect().width))""")

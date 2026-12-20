@@ -43,9 +43,9 @@ async def main():
         async def branch_from(tid, q):
             before = await pg.evaluate('Object.keys(__digress.conv.threads)')
             await pg.locator(f'.pane[data-tid="{tid}"] [data-act="wbranch"]').first.click()
+            await ask(tid, q)
             await pg.wait_for_function('n => Object.keys(__digress.conv.threads).length > n', arg=len(before))
-            new = await pg.evaluate(f"Object.keys(__digress.conv.threads).find(t=>!{json.dumps(before)}.includes(t))")
-            await ask(new, q); return new
+            return await pg.evaluate(f"Object.keys(__digress.conv.threads).find(t=>!{json.dumps(before)}.includes(t))")
         async def relayout():   # the Columns button lays the panes out again from conv.ui (sizes kept)
             await pg.locator('#viewSeg [data-v=cols]').click(); await frames(pg)
         opened = lambda: pg.evaluate('__digress.conv.ui.open')

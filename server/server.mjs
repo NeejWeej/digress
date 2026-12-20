@@ -1002,15 +1002,11 @@ if (DEV) {
   catch { watch(path.dirname(WEB), onWebChange); }
 }
 const DEV_CLIENT = `<script>(()=>{
-  let boot=null,want=false;
-  const pill=document.createElement('button');
-  pill.textContent='Updated · reload';
-  pill.style.cssText='position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:6px 12px;border-radius:999px;border:0;background:#2563eb;color:#fff;font:13px system-ui;box-shadow:0 2px 8px rgba(0,0,0,.25);cursor:pointer;display:none';
-  pill.onclick=()=>location.reload();
-  addEventListener('DOMContentLoaded',()=>document.body.appendChild(pill));
+  let boot=null,want=false,shown=false;
   const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'||a.isContentEditable)&&((a.value||a.textContent||'').trim().length>0)};
   const busy=()=>(window.__digressBusy&&window.__digressBusy())||typing();
-  function go(){want=true;if(busy())pill.style.display='block'}
+  function show(){if(shown)return;shown=true;if(window.__digressUpdateToast)window.__digressUpdateToast();else window.__digressUpdatePending=true}
+  function go(){want=true;if(busy())show()}
   let idle=0; // wait for ~2s of quiet after a reply so the app has saved it
   setInterval(()=>{idle=busy()?0:idle+1;if(want&&idle>=2)location.reload()},1000);
   const es=new EventSource('/__dev/events');

@@ -7,6 +7,7 @@ import {
   resetThreadIdx, noteBranch,
 } from './state.js';
 import { getPending, takePending, renderPending, userMsgBody } from './media.js';
+import { setupReplySections, syncSectionBarsSoon } from './sections.js';
 import { copyText } from './render.js';
 import { invalidate, onRedraw } from './redraw.js';
 
@@ -23,7 +24,6 @@ export function createCanvas() {
   const closeThread = (...a) => app.closeThread(...a);
   const continueReply = (...a) => app.continueReply(...a);
   const convHasMultiModels = (...a) => app.convHasMultiModels(...a);
-  const createBranch = (...a) => app.createBranch(...a);
   const docBranches = (...a) => app.docBranches(...a);
   const docInDock = (...a) => app.docInDock(...a);
   const docPagesLabel = (...a) => app.docPagesLabel(...a);
@@ -85,7 +85,9 @@ function applyCam(){
 }
 function canvasMsgEl(m){
   const key=msgKey(m);
-  if(!m.pending){const hit=cvMsgCache.get(m.id);if(hit&&hit.key===key)return hit.el}
+  const hit=cvMsgCache.get(m.id);
+  if(!m.pending&&hit&&hit.key===key)return hit.el;
+  const openDet=hit&&hit.el?[...hit.el.querySelectorAll('.body details')].map(d=>d.open):null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);const vbar=versionBarHtml(m);if(vbar)el.insertAdjacentHTML('beforeend',`<div class="uact has-v">${vbar}</div>`);if(!m.pending)cvMsgCache.set(m.id,{key,el});return el}
   if(m.role==='note'){
@@ -95,13 +97,14 @@ function canvasMsgEl(m){
   }else el.innerHTML='<div class="body"></div>';
   const body=el.querySelector('.body');
   if(m.pending)streamInto(body,m);
-  else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.role==='assistant')applyAnchors(body,m);renderMermaid(body).then(drawEdgesSoon);
+  else{renderRich(body,m.content,true);enableMsgCheckboxes(body,m);if(m.role==='assistant'){applyAnchors(body,m);setupReplySections(el,m)}renderMermaid(body).then(drawEdgesSoon);
     if(m.error){const e=document.createElement('div');e.className='err';e.textContent=m.error;body.appendChild(e)}
     if(m.role==='assistant'){   // the same line under it as in a pane: Side question, Copy, ⋯, Redo / Retry / Continue, model, context, branch chips
       const ws=webSources(m);if(ws)el.appendChild(ws);
       const dr=docReads(m);if(dr)el.appendChild(dr);
       const f=document.createElement('div');f.className='mfoot';buildFoot(f,m);el.appendChild(f)}
     else{const w=branchChips(m.id);if(w)el.appendChild(w)}
+    if(openDet&&openDet.length)el.querySelectorAll('.body details').forEach((d,i)=>{if(openDet[i])d.open=true});
     cvMsgCache.set(m.id,{key,el})}
   return el;
 }
@@ -109,7 +112,7 @@ function canvasMsgEl(m){
 function replyAct(a,mid,btn){
   if(!state.conv.msgs[mid])return;
   switch(a){
-    case 'wbranch':createBranch(mid,'',null);break;
+    case 'wbranch':app.setBranchTarget(state.conv.msgs[mid].thread,mid);break;
     case 'rmore':openReplyMenu(btn,mid);break;
     case 'ctxinfo':openUsage(btn,mid);break;
     case 'copy':copyText(state.conv.msgs[mid].content).then(()=>toast('Copied'),()=>toast('Copy isn\'t allowed here'));break;
@@ -194,7 +197,7 @@ function renderCanvas(){
       n.appendChild(cj);
       const ask=document.createElement('div');ask.className='cask';
       ask.innerHTML=`<textarea rows="1" placeholder="${t.parent?'Ask a follow-up in this branch…':'Ask anything…'}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
-      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));
+      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));
       const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}
       const upd=(fromScroll)=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
@@ -202,7 +205,7 @@ function renderCanvas(){
         if(fromScroll){n.classList.add('jshow');clearTimeout(n.__jshowT);n.__jshowT=setTimeout(()=>n.classList.remove('jshow'),2200)}
         const k=cvPrevKey(t.id),p=cvPrev.get(k);if(p&&!p.jumping&&Math.abs(full.scrollTop-p.top)<40){cvPrev.delete(k);n.classList.remove('hasprev')}};
       if(cvPrev.has(cvPrevKey(t.id)))n.classList.add('hasprev');   // survives the card being redrawn
-      full.addEventListener('scroll',()=>{drawEdgesSoon();upd(true)},{passive:true});requestAnimationFrame(()=>upd(false));
+      full.addEventListener('scroll',()=>{drawEdgesSoon();upd(true);syncSectionBarsSoon(full)},{passive:true});requestAnimationFrame(()=>upd(false));
     }else{
       const rows=document.createElement('div');rows.className='crs';
       // a long thread's summary keeps only its first exchange, every message a branch comes off (the lines between
@@ -573,6 +576,7 @@ function canvasRevealSource(tid){
     const n=$('#cv').querySelector(`.cnode[data-ctid="${t.parent}"]`);if(!n)return;const f=n.querySelector('.cfull');if(!f)return;
     if(was){const k=cvPrevKey(t.parent),p={top:was.scrollTop,jumping:true};cvPrev.set(k,p);n.classList.add('hasprev');setTimeout(()=>{p.jumping=false},900)}   // the card's Return button goes back here
     const a=f.querySelector(`.anchor[data-tid="${tid}"]`)||f.querySelector(`sup.fn[data-tid="${tid}"]`)||f.querySelector(`.msg[data-mid="${t.anchorMsg}"]`);if(!a)return;
+    app.openDetailsFor(a);
     // scroll inside the card so the passage sits a third of the way down (scroll distances are in the card's own, unzoomed pixels)
     const sc=contentScale(n),fr=f.getBoundingClientRect();
     f.scrollTop+=(a.getBoundingClientRect().top-fr.top)/sc-fr.height/sc/3;
@@ -612,7 +616,7 @@ function canvasAction(act,tid,btn){
   else if(act==='zin'){setCardZoom(tid,cardZoom(tid)*1.15)}
   else if(act==='zout'){setCardZoom(tid,cardZoom(tid)/1.15)}
   else if(act==='zedit'){editZoom(btn,cardZoom(tid),z=>setCardZoom(tid,z))}
-  else if(act==='ask'){if(streaming.has(tid))return;const i=btn.closest('.cnode').querySelector('.cask textarea');const v=i.value.trim();if(!v&&!getPending(tid).length)return;const imgs=takePending(tid);i.value='';autosizeCask(i);setDraft(tid,'');send(tid,v,imgs)}
+  else if(act==='ask'){const i=btn.closest('.cnode').querySelector('.cask textarea');const target=app.getBranchTarget(tid);if(target){app.submitAsBranch(tid,target,i,true);return}if(streaming.has(tid))return;const v=i.value.trim();if(!v&&!getPending(tid).length)return;const imgs=takePending(tid);i.value='';autosizeCask(i);setDraft(tid,'');send(tid,v,imgs)}
 }
 (()=>{
   const cv=$('#cv');let pan=null,cd=null;
@@ -757,7 +761,14 @@ function canvasAction(act,tid,btn){
     if(e.ctrlKey||Math.abs(e.deltaY)>=Math.abs(e.deltaX))zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-r.left,e.clientY-r.top);
     else{cam.x-=e.deltaX;applyCam()}
   },{passive:false});
-  cv.addEventListener('keydown',e=>{const i=e.target.closest('.cask textarea');if(i&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();canvasAction('ask',i.closest('.cnode').dataset.ctid,i)}});
+  cv.addEventListener('toggle',e=>{if(e.target&&e.target.tagName==='DETAILS')drawEdgesSoon()},true);
+  cv.addEventListener('keydown',e=>{
+    const i=e.target.closest('.cask textarea');if(!i||e.isComposing)return;
+    const tid=i.closest('.cnode').dataset.ctid;
+    if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key==='Enter'){e.preventDefault();app.branchKeyAction(tid,i,true);return}
+    if(e.key==='Escape'&&app.clearBranchTarget(tid,{focus:true})){e.preventDefault();e.stopPropagation();return}
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();canvasAction('ask',tid,i)}
+  });
   $('#zIn').innerHTML=ic('plus');$('#zOut').innerHTML=ic('minus');$('#zFit').innerHTML=ic('fit');
   $('#zTidy').innerHTML=ic('canvas')+'Tidy';
   $('#zHere').innerHTML=ic('locate')+'You were here';

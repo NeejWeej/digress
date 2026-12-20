@@ -24,6 +24,7 @@ import { createDoc } from './doc.js';
 import { createShareTarget, parseSharedQuery, stripSharedQuery } from './share-target.js';
 import { createPanes } from './panes.js';
 import { togglePaneMenu, closePaneMenu, convMenuItems } from './panemenu.js';
+import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSectionPop, setSecHidden, toggleSecHidden } from './sections.js';
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
@@ -195,7 +196,7 @@ const {
 
 /* ---------- markdown / math / mermaid (web/js/render.js) ---------- */
 const {
-  renderRich, renderMathText, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
+  renderRich, renderMathText, openDetailsFor, typesetPendingMath, renderMermaid, mermaidTheme, mermaidSrc, isMermaidOk, mmAct, openSide, closeSide, closeFloatPeek, floatVisible, setFloatVisible, syncFloatConv, widgetsIdle,
 } = createRenderer();
 
 /* anchors: wrap the highlighted text and add a numbered footnote marker after it */
@@ -297,7 +298,7 @@ const PANES_MOD = createPanes();
 const {
   msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, rememberSpot, autosize,
-  updateComposer, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
@@ -371,6 +372,7 @@ const KEYS=[
   ['Asking',[
     [['Enter'],'Send',['Enter']],
     [['Shift+Enter'],'A new line',['Shift+Enter']],
+    [['Mod+Shift+Enter'],'Send as a side question (or toggle the side-question bar)',['Mod+Shift+Enter']],
     [['Esc'],'Close the question box; put back the panes “Collapse others” folded, as they were',['Escape']],
   ]],
   ['In search',[
@@ -617,11 +619,14 @@ function keepPaneTops(f){
 // that renders a frame later, math, would otherwise leave it short: the first try is clamped to a shorter pane).
 // Stops at once if the reader scrolls, touches, clicks or types.
 function holdScroll(pb,top,ms=1000){
-  pb.scrollTop=top;const end=performance.now()+ms;let stop=false;
+  pb.scrollTop=top;let last=pb.scrollTop;const end=performance.now()+ms;let stop=false;
   const quit=()=>{stop=true};const evs=['wheel','touchstart','pointerdown','keydown'];
   for(const t of evs)pb.addEventListener(t,quit,{passive:true,once:true});
   const tick=()=>{if(stop||performance.now()>end||!pb.isConnected){for(const t of evs)pb.removeEventListener(t,quit);return}
-    if(Math.abs(pb.scrollTop-top)>1&&pb.scrollHeight-pb.clientHeight>=top-1)pb.scrollTop=top;requestAnimationFrame(tick)};
+    const max=pb.scrollHeight-pb.clientHeight;
+    if(pb.scrollTop>0&&Math.abs(pb.scrollTop-last)>24&&!(pb.scrollTop>=max-1&&pb.scrollTop<last)){for(const t of evs)pb.removeEventListener(t,quit);return}
+    if(Math.abs(pb.scrollTop-top)>1&&max>=top-1){pb.scrollTop=top;last=pb.scrollTop}
+    requestAnimationFrame(tick)};
   requestAnimationFrame(tick);
 }
 // redraw the open conversation after it changed underneath (layout stays as it is on this device)
@@ -1111,10 +1116,12 @@ function paneReadingKey(e){
     const cur=e.target.closest(paneSelector)||paneEls.get(curPane());
     if(cur&&!cur.classList.contains('rail'))reply=cur.querySelector('.composer textarea:enabled');
   }else if(e.key==='Escape'&&e.target.matches('.composer textarea')){
-    pane=e.target.closest(paneSelector);
+    const cur=e.target.closest(paneSelector);
+    if(cur&&clearBranchTarget(cur.dataset.tid,{focus:true})){e.preventDefault();return true}
+    pane=cur;
   }
   if(!pane&&!reply)return false;
-  if(document.querySelector('.modal.show,.pal.show,[role="dialog"].show,[role="dialog"].open,[role="menu"].open,.brpop,.rspop,.lightbox,#pop.show'))return false;
+  if(document.querySelector('.modal.show,.pal.show,[role="dialog"].show,[role="dialog"].open,[role="menu"].open,.brpop,.rspop,.sec-pop.open,.lightbox,#pop.show'))return false;
   e.preventDefault();
   if(reply)reply.focus({preventScroll:true});
   else{
@@ -1185,6 +1192,34 @@ document.addEventListener('click',e=>{
       focusCard(fn.dataset.tid);return}
     cnode=null;
   }
+  const secBtn=e.target.closest('.sec-bar [data-sec]');
+  if(secBtn){
+    const msg=secBtn.closest('.msg[data-mid]');
+    if(msg){
+      const a=secBtn.dataset.sec;
+      if(a==='toc')openSectionPop(msg,secBtn);
+      else if(a==='fold')toggleFoldAll(msg);
+      else if(a==='prev')stepSection(msg,-1);
+      else if(a==='next')stepSection(msg,1);
+      else if(a==='hide')setSecHidden(true);
+    }
+    return;
+  }
+  const secH=e.target.closest('.msg .body > .sec-h');
+  if(secH&&window.getSelection().isCollapsed&&!e.target.closest('a,button,sup.fn,.anchor')){
+    toggleHeadingFold(secH);
+    return;
+  }
+  const csqAct=e.target.closest('.csq [data-act]');
+  if(csqAct){
+    const host=csqAct.closest('.pane[data-tid], .cnode[data-ctid]');
+    const tid=host&&(host.dataset.tid||host.dataset.ctid);
+    if(tid){
+      if(csqAct.dataset.act==='csq-clear')clearBranchTarget(tid,{focus:true});
+      else if(csqAct.dataset.act==='csq-jump')jumpToBranchTarget(tid);
+    }
+    return;
+  }
   if(cnode){
     const tid=cnode.dataset.ctid;
     const ca=e.target.closest('[data-cact]');if(ca){canvasAction(ca.dataset.cact,tid,ca);return}
@@ -1226,6 +1261,7 @@ document.addEventListener('click',e=>{
       case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
       case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
       case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
+      case 'sec-toggle':toggleSecHidden();break;
       case 'jsearch':openPalette('','thread',tid);break;
       case 'jmark':markButton(act);break;
       case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m){rememberSpot(pane,true);pb.scrollTo({top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'})}break}
@@ -1566,7 +1602,9 @@ function closeTopmost(){
   if(closePaneMenu())return true;
   if(closeReplyMenu())return true;
   if(closeUsage())return true;
+  if(closeSectionPop())return true;
   if(closeFolderMenu())return true;
+  if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
   if($('#cardsModal').classList.contains('show')){closeCards();return true}
@@ -1949,14 +1987,14 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
-  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText,
+  focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, openDetailsFor,
   imageBlob, imageURL, storeImages, openActivity, openLimits, closeLimits,
   cvState, REGIONS, contentScale, save, catchUp, docReady,
   buildContext, resolveContext, modelFor, runDocTool,
   trashLeft, openConv, restoreConv, dockCard, openDocPane, goToPage, focusCard,
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
-  updateComposer, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
@@ -2059,16 +2097,19 @@ if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathRead
 // on touch screens, skip the initial auto-focus altogether (the soft keyboard won't open without a tap).
 if(!matchMedia('(hover:none)').matches)paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
+let updateNotified=false;
+const notifyUpdate=()=>{
+  if(updateNotified)return;
+  updateNotified=true;
+  toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
+};
+window.__digressUpdateToast=notifyUpdate;
+if(window.__digressUpdatePending)notifyUpdate();
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
   const hadController=!!navigator.serviceWorker.controller;
-  let updateNotified=false;
-  const notifyUpdate=()=>{
-    if(!hadController||updateNotified)return;
-    updateNotified=true;
-    toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
-  };
-  navigator.serviceWorker.addEventListener('controllerchange',notifyUpdate);
-  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)notifyUpdate()}).catch(e=>console.warn('offline support unavailable',e));
+  const onSwUpdate=()=>{if(hadController)notifyUpdate()};
+  navigator.serviceWorker.addEventListener('controllerchange',onSwUpdate);
+  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)onSwUpdate()}).catch(e=>console.warn('offline support unavailable',e));
 }
 const pendingShare = parseSharedQuery(location.search);
 if (pendingShare) stripSharedQuery();

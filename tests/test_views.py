@@ -49,9 +49,10 @@ async def main():
 
             A = await device()
             ta = A.locator('.pane[data-tid="main"] textarea'); await ask(A, ta, 'Explain gradients')
-            await A.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click(); await A.wait_for_function("Object.keys(__digress.conv.threads).length>1")
+            await A.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+            await ask(A, ta, 'And in two dimensions?')
+            await A.wait_for_function("Object.keys(__digress.conv.threads).length>1")
             tid = await A.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
-            bt = A.locator(f'.pane[data-tid="{tid}"] textarea'); await ask(A, bt, 'And in two dimensions?')
             cid = await A.evaluate('__digress.conv.id')
             await canvas(A); await A.locator(f'#cv .cnode[data-ctid="{tid}"]').wait_for(); await steady(A, CAM)
             await drag(A, tid, 260, 140)

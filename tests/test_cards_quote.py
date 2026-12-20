@@ -53,9 +53,10 @@ async def main():
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ta.fill('Why scale?'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1'); await frames(pg, 3)
         bt = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
-        bta = pg.locator(f'.pane[data-tid="{bt}"] textarea'); await bta.fill('Why scale?'); await answered(pg, bta.press('Enter'))
+        bta = pg.locator(f'.pane[data-tid="{bt}"] textarea')
         # flashcards on for this conversation
         await pg.locator('#convMore').click(); await pg.locator('#convMenu.open [data-act=cards]').click(); await pg.locator('#cardsModal [data-kact=on]').click()
         await pg.keyboard.press('Escape'); await frames(pg)

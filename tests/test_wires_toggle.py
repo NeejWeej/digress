@@ -42,6 +42,7 @@ async def main():
         await goto_app(pg); await booted(pg)
         ta = pg.locator('.pane[data-tid=main] textarea'); await ta.fill('What is attention?'); await answered(pg, ta.press('Enter'))
         await pg.locator('.pane[data-tid="main"] [data-act="wbranch"]').first.click()
+        await ta.fill('Tell me more'); await answered(pg, ta.press('Enter'))
         await pg.wait_for_function('Object.keys(__digress.conv.threads).length > 1'); await frames(pg, 3)
         async def reopen():   # make sure the branch's pane is open beside main (so there's a line to draw)
             await frames(pg, 2)

@@ -1,6 +1,6 @@
 """An expanded canvas card's replies have the same line under them as a pane's (buildFoot), and the buttons work.
   - each reply: one .mfoot with Side question, Copy and Redo, the model label and the context label; a summary card has none
-  - Side question in a card opens a new expanded card whose .cask textarea has the focus
+  - Side question in a card targets its composer (without creating an empty card) and sending opens a new expanded card
   - Redo in a card makes a version card (alt thread); Retry on a failed reply, Continue on a cut one
   - the failed reply's error text shows in the card
   - Copy copies the reply's Markdown (clipboard stubbed); with no clipboard API it uses execCommand('copy') and still says Copied,
@@ -75,13 +75,17 @@ async def main():
         # --- Side question
         n0 = await pg.evaluate("document.querySelectorAll('#cv .cnode').length")
         await click(pg, foot('a1') + ' [data-act=wbranch]')
+        armed = await soon(pg, "() => { const c = document.querySelector('#cv .cnode[data-ctid=main]'); const ta = c && c.querySelector('.cask textarea'); return !!(c && c.querySelector('.csq[data-tmid=a1]') && ta && document.activeElement === ta); }")
+        check('Side question: arms the composer bar without spawning an empty card', armed and await pg.evaluate("document.querySelectorAll('#cv .cnode').length") == n0)
+        ta = pg.locator(CARD + ' .cask textarea')
+        await ta.fill('Follow-up side question'); await ta.press('Enter')
         ok = await soon(pg, f"n => document.querySelectorAll('#cv .cnode').length === n + 1", n0)
-        check('Side question: a new card opens', ok)
+        check('Side question: sending opens a new card', ok)
         await settle(pg)
         st = await pg.evaluate("""() => { const t = Object.values(__digress.conv.threads).find(t => t.id !== 'main'); if (!t) return null;
-          const c = document.querySelector('#cv .cnode[data-ctid="' + t.id + '"]'); const ta = c && c.querySelector('.cask textarea');
-          return {full: !!(c && c.querySelector('.cfull')), focus: !!ta && document.activeElement === ta} }""")
-        check('the new card is expanded and its composer has the focus', bool(st) and st['full'] and st['focus'], st)
+          const c = document.querySelector('#cv .cnode[data-ctid="' + t.id + '"]');
+          return {full: !!(c && c.querySelector('.cfull')), anchor: t.anchorMsg} }""")
+        check('the new card is expanded and anchored to a1', bool(st) and st['full'] and st['anchor'] == 'a1', st)
         await pg.close()
 
         # --- Redo makes a version card
@@ -151,6 +155,9 @@ async def main():
         check('Columns: Copy in a pane copies the reply', ok and got == [A0], got)
         n0 = await pg.evaluate("Object.keys(__digress.conv.threads).length")
         await pg.locator(P + ' .mfoot [data-act=wbranch]').click()
+        await soon(pg, "() => !!document.querySelector('.pane[data-tid=main] .csq')")
+        mta = pg.locator('.pane[data-tid=main] textarea')
+        await mta.fill('Pane side question'); await mta.press('Enter')
         ok = await soon(pg, "n => Object.keys(__digress.conv.threads).length === n + 1", n0)
         check('Columns: Side question in a pane opens a branch', ok)
         await pg.close()

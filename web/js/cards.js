@@ -384,7 +384,7 @@ export function createCards() {
     if (!root || !quote) return null;
     // A verbatim source quote can contain TeX whose rendered glyphs have different text.
     const sourceMath = quote.includes('$') || quote.includes('\\(') || quote.includes('\\[');
-    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg,.katex-mathml'), true, sourceMath);
+    const { nodes, text } = linedText(root, (el) => el.closest('.acts,button,svg,.katex-mathml,sup.fn'), true, sourceMath);
     if (!nodes.length) return null;
     const low = text.toLowerCase(), ws = quoteWords(quote);
     if (ws.length < (opts.exact ? 2 : 3)) return null;
@@ -425,6 +425,7 @@ export function createCards() {
     if (!root || !scroller) return false;
     const r = matchQuote(root, quote, opts);
     if (!r) return false;
+    app.openDetailsFor(r.startContainer);
     const rr = r.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
     scroller.scrollBy({ top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
     clearHit();

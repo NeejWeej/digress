@@ -101,6 +101,7 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 | <kbd>⌥1–9</kbd> (Alt+1–9) | Select the numbered expanded pane in Columns or Rows, including offscreen panes. Collapsed panes are skipped. Works outside text fields. |
 | <kbd>/</kbd> | From a keyboard-focused thread pane, focus its reply box. Press <kbd>Esc</kbd> to return to the pane with your draft intact. |
 | <kbd>Enter</kbd> / <kbd>⇧Enter</kbd> | Send and return to reading in the pane / a new line |
+| <kbd>⌘⇧Enter</kbd> | Send as a side question off the latest reply (or toggle the side-question bar when empty) |
 | <kbd>Esc</kbd> | Close the question box; put back the panes **Collapse others** folded, as they were |
 | <kbd>?</kbd> | Show or hide the keyboard shortcuts (not while typing) |
 | <kbd>Space</kbd> | On the canvas: read the selected card full screen (again or <kbd>Esc</kbd>: back) |
