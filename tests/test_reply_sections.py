@@ -193,6 +193,24 @@ async def main():
         check('All levels expands all 12 outline rows back',
               await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 12)
 
+        # 4b. Jumping from bottom to top while .sec-pop-list overflows completes the full jump (no scrollIntoView abort)
+        await pg.evaluate("""() => {
+          const pb = document.querySelector('.pane[data-tid=main] .pb');
+          const list = document.querySelector('.pane[data-tid=main] .sec-side .sec-pop-list');
+          list.style.maxHeight = '140px';
+          pb.scrollTop = pb.scrollHeight;
+        }""")
+        await frames(pg, 4)
+        await pg.evaluate("document.querySelector('.pane[data-tid=main] .sec-side .sec-pop-list').scrollTop = 0")
+        await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row[data-secp-i="0"]').click()
+        jumped_top = await soon(pg, f"""() => {{
+          const pb = document.querySelector('.pane[data-tid=main] .pb');
+          const h = document.querySelector('{msg_sel} .body > h1.sec-h');
+          return Math.abs((h.getBoundingClientRect().top - pb.getBoundingClientRect().top) - 12) <= 24;
+        }}""")
+        await pg.evaluate("document.querySelector('.pane[data-tid=main] .sec-side .sec-pop-list').style.maxHeight = ''")
+        check('jumping from bottom to Chapter 1 in an overflowing side outline reaches Chapter 1 completely', jumped_top)
+
         # 5. Collapse side outline to slim tick strip (.sec-side.mini), hover pill, click tick to jump, expand back
         await pg.locator('.pane[data-tid=main] .sec-side [data-secp="mini"]').click(); await frames(pg, 3)
         mini_r = await pg.evaluate("""() => {

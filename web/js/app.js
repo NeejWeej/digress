@@ -2097,16 +2097,19 @@ if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathRead
 // on touch screens, skip the initial auto-focus altogether (the soft keyboard won't open without a tap).
 if(!matchMedia('(hover:none)').matches)paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
+let updateNotified=false;
+const notifyUpdate=()=>{
+  if(updateNotified)return;
+  updateNotified=true;
+  toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
+};
+window.__digressUpdateToast=notifyUpdate;
+if(window.__digressUpdatePending)notifyUpdate();
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
   const hadController=!!navigator.serviceWorker.controller;
-  let updateNotified=false;
-  const notifyUpdate=()=>{
-    if(!hadController||updateNotified)return;
-    updateNotified=true;
-    toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
-  };
-  navigator.serviceWorker.addEventListener('controllerchange',notifyUpdate);
-  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)notifyUpdate()}).catch(e=>console.warn('offline support unavailable',e));
+  const onSwUpdate=()=>{if(hadController)notifyUpdate()};
+  navigator.serviceWorker.addEventListener('controllerchange',onSwUpdate);
+  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)onSwUpdate()}).catch(e=>console.warn('offline support unavailable',e));
 }
 const pendingShare = parseSharedQuery(location.search);
 if (pendingShare) stripSharedQuery();

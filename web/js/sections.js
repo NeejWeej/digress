@@ -463,7 +463,30 @@ export function jumpToHeading(msgEl, h, { recordSpot = true } = {}) {
   const card = msgEl.closest('.cnode');
   const scale = card ? app.contentScale(card) : 1;
   const hr = h.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-  scroller.scrollBy({ top: (hr.top - sr.top - barH - 12) / scale, behavior: 'smooth' });
+  const delta = (hr.top - sr.top - barH - 12) / scale;
+  if (pane) {
+    if (pane.__endSecJump) pane.__endSecJump();
+    pane.__secJumping = true;
+    const finish = () => {
+      if (!pane.__secJumping) return;
+      pane.__secJumping = false;
+      clearTimeout(pane.__secJumpT);
+      scroller.removeEventListener('scrollend', finish);
+      scroller.removeEventListener('wheel', finish);
+      scroller.removeEventListener('pointerdown', finish);
+      scroller.removeEventListener('touchstart', finish);
+      if (pane.__endSecJump === finish) pane.__endSecJump = null;
+      syncBarForMsg(msgEl);
+      syncPaneSideOutline(pane, true);
+    };
+    pane.__endSecJump = finish;
+    scroller.addEventListener('scrollend', finish, { once: true });
+    scroller.addEventListener('wheel', finish, { passive: true, once: true });
+    scroller.addEventListener('pointerdown', finish, { passive: true, once: true });
+    scroller.addEventListener('touchstart', finish, { passive: true, once: true });
+    pane.__secJumpT = setTimeout(finish, 1800);
+  }
+  scroller.scrollBy({ top: delta, behavior: 'smooth' });
   h.classList.remove('sec-flash');
   void h.offsetWidth;
   h.classList.add('sec-flash');
@@ -751,11 +774,20 @@ function hideRailTip() {
   if (railTip) railTip.classList.remove('open');
 }
 
+function keepChildVisible(list, item, pad = 8) {
+  if (!list || !item || list.scrollHeight <= list.clientHeight) return;
+  const ir = item.getBoundingClientRect(), lr = list.getBoundingClientRect();
+  if (ir.top < lr.top + pad) list.scrollTop += ir.top - lr.top - pad;
+  else if (ir.bottom > lr.bottom - pad) list.scrollTop += ir.bottom - lr.bottom + pad;
+}
+
 function updateActiveRowOnly(container, msgEl) {
   const body = msgEl && msgEl.querySelector(':scope > .body');
   if (!body) return;
   const hs = directHeadings(body);
   if (!hs.length) return;
+  const pane = msgEl.closest('.pane');
+  const jumping = !!(pane && pane.__secJumping);
   if (container.classList.contains('mini')) {
     const active = activeRailIdx(msgEl, body, hs);
     if (container.dataset.activeH === String(active)) return;
@@ -765,11 +797,7 @@ function updateActiveRowOnly(container, msgEl) {
     const cur = container.querySelector(`.sec-tick[data-secp-i="${active}"]`);
     if (cur) {
       cur.classList.add('cur');
-      const list = container.querySelector('.sec-ticks');
-      if (list && list.scrollHeight > list.clientHeight) {
-        const ir = cur.getBoundingClientRect(), lr = list.getBoundingClientRect();
-        if (ir.top < lr.top + 6 || ir.bottom > lr.bottom - 6) cur.scrollIntoView({ block: 'nearest' });
-      }
+      if (!jumping) keepChildVisible(container.querySelector('.sec-ticks'), cur, 6);
     }
     return;
   }
@@ -787,13 +815,7 @@ function updateActiveRowOnly(container, msgEl) {
   const item = btn && btn.closest('.sec-item');
   if (item) {
     item.classList.add('cur');
-    const list = container.querySelector('.sec-pop-list');
-    if (list && list.scrollHeight > list.clientHeight) {
-      const ir = item.getBoundingClientRect(), lr = list.getBoundingClientRect();
-      if (ir.top < lr.top + 8 || ir.bottom > lr.bottom - 8) {
-        item.scrollIntoView({ block: 'nearest' });
-      }
-    }
+    if (!jumping) keepChildVisible(container.querySelector('.sec-pop-list'), item, 8);
   }
 }
 
