@@ -1124,7 +1124,7 @@ export function openSectionPop(msgEl, anchorBtn) {
   const curEl = pop.querySelector('.sec-item.cur');
   if (curEl) requestAnimationFrame(() => curEl.scrollIntoView({ block: 'nearest' }));
   const inp = pop.querySelector('.sec-pop-q');
-  if (inp) inp.focus({ preventScroll: true });
+  if (inp && !matchMedia('(hover: none), (pointer: coarse)').matches) inp.focus({ preventScroll: true });
 }
 
 export function closeSectionPop() {
