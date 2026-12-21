@@ -528,6 +528,7 @@ export function createWidgets(host = {}) {
       } else {
         morphKids(w.stage, frag);
       }
+      w.box.style.minHeight = '';
       w.box.classList.remove('wg-wait');
     };
     if (w.box.classList.contains('wg-wait') && host.keepStreamBottom) host.keepStreamBottom(w.box, paint);
@@ -542,6 +543,7 @@ export function createWidgets(host = {}) {
     syncPlay(w);
     const box = w.box, reply = box.closest('.msg.assistant') && box.closest('.pane[data-tid]');
     const showErr = () => {
+      box.style.minHeight = '';
       box.classList.add('wg-bad');
       box.classList.remove('wg-wait');
       box.dataset.err = String(e && e.message || e);

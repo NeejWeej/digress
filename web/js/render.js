@@ -581,19 +581,76 @@ export function createRenderer() {
   function keepStreamBottom(box, fn) {
     const msg = box && box.closest && box.closest('.msg[data-mid]');
     const m = msg && state.conv && state.conv.msgs && state.conv.msgs[msg.dataset.mid];
-    if (!m || !m.pending) return fn();
-    const cv = box.closest('#cv');
-    if (cv) {
-      const f = box.closest('.cfull');
-      const stick = f && f.scrollHeight - f.scrollTop - f.clientHeight < 80;
+    if (m && m.pending) {
+      const cv = box.closest('#cv');
+      if (cv) {
+        const f = box.closest('.cfull');
+        const stick = f && f.scrollHeight - f.scrollTop - f.clientHeight < 80;
+        fn();
+        if (stick) f.scrollTop = f.scrollHeight;
+        return;
+      }
+      const pb = box.closest('.pb');
+      const stick = pb && !pb.__touching && !pb.__userUp && pb.scrollHeight - pb.scrollTop - pb.clientHeight < 40;
       fn();
-      if (stick) f.scrollTop = f.scrollHeight;
+      if (stick) { pb.__autoScroll = true; pb.scrollTop = pb.scrollHeight; pb.__lastTop = pb.scrollTop; pb.__autoScroll = false; }
       return;
     }
-    const pb = box.closest('.pb');
-    const stick = pb && !pb.__touching && !pb.__userUp && pb.scrollHeight - pb.scrollTop - pb.clientHeight < 40;
+    const sc = box && box.closest && box.closest('.pb, .wk-view, .cfull');
+    const pe = sc && sc.closest && sc.closest('.pane');
+    if (!sc || !sc.isConnected || !sc.clientHeight || (pe && (pe.classList.contains('rail') || pe.__jumping))) return fn();
+    const sr = sc.getBoundingClientRect(), br = box.getBoundingClientRect();
+    if (br.top >= sr.top || sc.scrollTop <= 2) return fn();
+    // Box sits at least partly above the top of the scroller: anchor a visible element below it so
+    // async height changes (Mermaid, widgets, MathJax) never shift the reader's view in Chromium or WebKit.
+    let anchor = null, anchorY = 0;
+    const spNode = pe && ((pe.__spot && pe.__spot.text && pe.__spot.text.node) || (pe.__wkSpot && pe.__wkSpot.node));
+    const spOff = pe && ((pe.__spot && pe.__spot.text && pe.__spot.text.off) ?? (pe.__wkSpot && pe.__wkSpot.off));
+    if (spNode && spNode.isConnected && sc.contains(spNode) && spNode.length) {
+      const r0 = document.createRange(), off = Math.min(spOff || 0, spNode.length - 1);
+      r0.setStart(spNode, off); r0.setEnd(spNode, off + 1);
+      const q = r0.getClientRects()[0] || r0.getBoundingClientRect();
+      if (q && q.height && q.bottom >= sr.top && q.top <= sr.bottom) { anchor = { node: spNode, off }; anchorY = q.top; }
+    }
+    if (!anchor) {
+      const cand = [...sc.querySelectorAll('p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,.wg-box')].find((x) => {
+        if (x === box || box.contains(x) || x.contains(box)) return false;
+        const r = x.getBoundingClientRect();
+        return r.height > 0 && r.top >= br.bottom - 1 && r.bottom > sr.top + 4 && r.top < sr.bottom;
+      });
+      if (cand) { anchor = { el: cand }; anchorY = cand.getBoundingClientRect().top; }
+    }
     fn();
-    if (stick) { pb.__autoScroll = true; pb.scrollTop = pb.scrollHeight; pb.__lastTop = pb.scrollTop; pb.__autoScroll = false; }
+    if (!anchor) return;
+    let afterY = anchorY;
+    if (anchor.node && anchor.node.isConnected && anchor.node.length) {
+      const r1 = document.createRange(), off = Math.min(anchor.off, anchor.node.length - 1);
+      r1.setStart(anchor.node, off); r1.setEnd(anchor.node, off + 1);
+      const q = r1.getClientRects()[0] || r1.getBoundingClientRect();
+      if (q && q.height) afterY = q.top;
+    } else if (anchor.el && anchor.el.isConnected) {
+      afterY = anchor.el.getBoundingClientRect().top;
+    }
+    const dy = afterY - anchorY;
+    if (Math.abs(dy) > 0.5) {
+      const isDoc = pe && pe.dataset.tid === 'doc', isWiki = pe && pe.dataset.tid === 'wiki';
+      const wasRest = isDoc ? app.docView.restoring : isWiki ? pe.__wkRestoring : pe && pe.__restoring;
+      if (isDoc) app.docView.restoring = true;
+      else if (isWiki) pe.__wkRestoring = true;
+      else if (pe) pe.__restoring = true;
+      sc.scrollTop += dy;
+      sc.__lastTop = sc.scrollTop;
+      if (isDoc && app.docView.spot) app.docView.spot.top = sc.scrollTop;
+      else if (isWiki) pe.__wkSpotTop = sc.scrollTop;
+      else if (pe) pe.__spotTop = sc.scrollTop;
+      if (!wasRest) {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (isDoc) { app.docView.restoring = false; if (app.docView.spot) app.docView.spot.top = sc.scrollTop; }
+          else if (isWiki) { pe.__wkRestoring = false; pe.__wkSpotTop = sc.scrollTop; }
+          else if (pe) { pe.__restoring = false; pe.__spotTop = sc.scrollTop; }
+        }));
+      }
+    }
   }
 
   let floatDrawer = null;
@@ -631,8 +688,10 @@ export function createRenderer() {
     s.textContent = m.raw;
     mjSvg(tex, m.d, !!preamble).then((svg) => {
       if (s.classList.contains('raw')) {
-        s.classList.remove('raw');
-        s.innerHTML = svg;
+        keepStreamBottom(s, () => {
+          s.classList.remove('raw');
+          s.innerHTML = svg;
+        });
         if (s.isConnected) invalidate('wires-soon');
       }
     }, () => {});
@@ -906,6 +965,7 @@ export function createRenderer() {
 
   function showMermaidSrc(box, why, err) {
     const reply = box.closest('.msg.assistant') && box.closest('.pane[data-tid]');
+    box.style.minHeight = '';
     box.classList.add('mm-bad');
     box.innerHTML = `<div class="mm-why"><span></span>${reply && err ? `<button class="tb" data-mmfix="1" title="Put a request for a corrected diagram in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}</div>${err ? '<pre class="mm-msg"></pre>' : ''}<pre class="mm-err"><code></code></pre>`;
     box.querySelector('.mm-why span').textContent = why;
@@ -920,6 +980,7 @@ export function createRenderer() {
 
   function showMermaidSvg(box, svg) {
     keepStreamBottom(box, () => {
+      box.style.minHeight = '';
       box.classList.remove('mm-bad', 'mmz-on');
       delete box.dataset.k;
       const v = document.createElement('div');

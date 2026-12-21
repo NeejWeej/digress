@@ -105,6 +105,10 @@ function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
   const openDet=c&&c.el?[...c.el.querySelectorAll('.body details')].map(d=>d.open):null;
+  const prevBoxH=c&&c.el?{
+    wg:[...c.el.querySelectorAll('.body .wg-box')].map(b=>b.offsetHeight),
+    mm:[...c.el.querySelectorAll('.body .mermaid-box')].map(b=>b.offsetHeight),
+  }:null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m),mkOn=isMarked(m,'q');
     if(mkOn)el.classList.add('msg-marked');
@@ -128,6 +132,10 @@ function msgEl(m){
     }
   }
   if(openDet&&openDet.length)el.querySelectorAll('.body details').forEach((d,i)=>{if(openDet[i])d.open=true});
+  if(prevBoxH){
+    if(prevBoxH.wg.length)el.querySelectorAll('.body .wg-box').forEach((b,i)=>{if(prevBoxH.wg[i]>40&&!b.dataset.done)b.style.minHeight=prevBoxH.wg[i]+'px'});
+    if(prevBoxH.mm.length)el.querySelectorAll('.body .mermaid-box').forEach((b,i)=>{if(prevBoxH.mm[i]>40&&!b.dataset.done)b.style.minHeight=prevBoxH.mm[i]+'px'});
+  }
   msgCache.set(m.id,{key,el});return el;
 }
 // Under a reply: how full the context was when it ended ("52k / 1M context · 75% cached"), from the provider's own count.
@@ -395,7 +403,8 @@ function captureScrollSpot(scroller,root,opts){
   if(scroller.scrollTop<=2)return {top:true};
   if(opts&&opts.keepBottom&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<4)return {bottom:true};
   const sr=scroller.getBoundingClientRect(),y=sr.top+sr.height*app.READ_LINE;
-  const c=caretAt(sr.left+sr.width/2,y);
+  const rr=root.getBoundingClientRect(),probeX=rr.width>20?Math.max(sr.left+8,Math.min(sr.right-8,rr.left+rr.width/2)):sr.left+sr.width/2;
+  const c=caretAt(probeX,y);
   if(c&&root.contains(c.node)&&!c.node.parentElement?.closest(SPOT_IGNORE)){
     const cr=charRect(c.node,c.off);
     if(cr&&cr.height&&cr.bottom>=sr.top&&cr.top<=sr.bottom&&Math.abs((cr.top+cr.bottom)/2-y)<=Math.max(48,cr.height*2)){
@@ -415,20 +424,22 @@ function restoreScrollSpot(scroller,spot,scale=1){
   else if(spot.bottom){scroller.scrollTop=scroller.scrollHeight;ok=true}
   else{
     const sr=scroller.getBoundingClientRect(),inv=scale>0?scale:1;
+    const maxY=spot.clampBottom?Math.max(8,sr.height-Math.min(80,sr.height*0.25)):Infinity;
+    const wantY=(y)=>spot.clampBottom?Math.min(maxY,Math.max(4,y)):y;
     if(spot.node&&spot.node.isConnected&&scroller.contains(spot.node)){
       const cr=charRect(spot.node,spot.off);
-      if(cr&&cr.height){scroller.scrollTop+=(cr.top-sr.top-spot.y)/inv;ok=true}
+      if(cr&&cr.height){scroller.scrollTop+=(cr.top-sr.top-wantY(spot.y))/inv;ok=true}
     }
     if(!ok&&spot.el&&spot.el.isConnected&&scroller.contains(spot.el)){
-      const r=spot.el.getBoundingClientRect(),y=sr.top+sr.height*app.READ_LINE;
-      scroller.scrollTop+=(r.top+spot.f*r.height-y)/inv;ok=true;
+      const r=spot.el.getBoundingClientRect(),y=Number.isFinite(spot.y)?sr.top+wantY(spot.y):sr.top+sr.height*app.READ_LINE;
+      scroller.scrollTop+=(r.top+(Number.isFinite(spot.y)?0:spot.f*r.height)-y)/inv;ok=true;
     }
   }
   if(ok)scroller.__zspot={spot,top:scroller.scrollTop};
   return ok;
 }
-function paneSpotNow(pb){
-  if(pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
+function paneSpotNow(pb,{allowBottom=true}={}){
+  if(allowBottom&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
   const pbRect=pb.getBoundingClientRect(),top=pbRect.top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
   const m=msgs.find(x=>{const r=x.getBoundingClientRect();return r.bottom>y})||msgs[msgs.length-1];if(!m)return null;
   const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS));
@@ -438,7 +449,9 @@ function paneSpotNow(pb){
   let probeY=y;
   const bar=m.querySelector(':scope>.sec-bar');
   if(bar){const br=bar.getBoundingClientRect();if(br.height&&br.bottom>probeY&&br.top<=probeY)probeY=Math.min(pbRect.bottom-8,br.bottom+6)}
-  const c=caretAt(pbRect.left+pb.clientWidth/2,probeY);
+  const mr=m.getBoundingClientRect();
+  const probeX=mr.width>20?Math.max(pbRect.left+8,Math.min(pbRect.right-8,mr.left+mr.width/2)):pbRect.left+pb.clientWidth/2;
+  const c=caretAt(probeX,probeY);
   // measured from the top of the pane, not of its scrolling part: the header can change height too (a narrow pane's
   // buttons wrap onto a second row), and the text should stay where it is on screen
   if(c&&pb.contains(c.node)&&!c.node.parentElement?.closest(SPOT_IGNORE)){
@@ -470,16 +483,20 @@ function putPaneSpot(el,sp){
   const pb=el.querySelector('.pb');if(!sp||!pb)return;
   if(el.__stopHold)el.__stopHold(true);
   const gen=(el.__restGen=(el.__restGen||0)+1);
-  el.__restoring=true;clearTimeout(el.__spotT);
+  el.__restoring=true;el.__lag=false;clearTimeout(el.__spotT);
+  const pbRect=pb.getBoundingClientRect(),elTop=el.getBoundingClientRect().top;
+  const maxY=sp.clampBottom?Math.max(pbRect.top+8,pbRect.bottom-Math.min(80,pbRect.height*0.25)):Infinity;
+  const targetYOf=(y)=>Math.min(maxY,Math.max(pbRect.top+4,elTop+y));
   const t=sp.text,cr=t&&t.node.isConnected&&pb.contains(t.node)&&charRect(t.node,t.off);
+  const se=sp.el&&sp.el.isConnected&&pb.contains(sp.el)?sp.el:null,er=se&&se.getBoundingClientRect();
   if(sp.bottom)pb.scrollTop=pb.scrollHeight;
   else if(cr&&cr.height){
-    const targetY=Math.max(pb.getBoundingClientRect().top+4,el.getBoundingClientRect().top+t.y);
-    pb.scrollTop+=cr.top-targetY;
-  }
-  else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
+    pb.scrollTop+=cr.top-targetYOf(t.y);
+  }else if(er&&er.height&&Number.isFinite(sp.y)){
+    pb.scrollTop+=er.top-targetYOf(sp.y);
+  }else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
-    pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE}}
+    pb.scrollTop+=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*app.READ_LINE}}
   pb.__lastTop=pb.scrollTop;el.__spotTop=pb.scrollTop;
   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
 }
@@ -629,8 +646,16 @@ const paneRO=new ResizeObserver(es=>{for(const e of es){
     if(el.__lag){   // scrolled moments ago outside layout(): the noted spot is out of date
       clearTimeout(el.__spotT);el.__spot=null;if(el.__atEnd)putPaneSpot(el,{bottom:true});el.__lag=false;pb.__tw=w;pb.__th=h;setTimeout(()=>notePaneSpot(el),60);continue}
     if(el.__spot)putPaneSpot(el,el.__spot);
-  }else if(hShrink&&!el.__lag&&el.__spot&&el.__spot.bottom){
-    putPaneSpot(el,el.__spot);
+  }else if(hShrink&&!el.__lag&&el.__spot){
+    if(el.__spot.bottom){
+      putPaneSpot(el,el.__spot);
+    }else if(el.__spot.clampBottom){
+      const sp=el.__spot,pbRect=pb.getBoundingClientRect();
+      const t=sp.text,cr=t&&t.node.isConnected&&pb.contains(t.node)&&charRect(t.node,t.off);
+      const se=sp.el&&sp.el.isConnected&&pb.contains(sp.el)?sp.el:null,er=se&&se.getBoundingClientRect();
+      const rect=(cr&&cr.height)?cr:(er&&er.height?er:null);
+      if(rect&&rect.bottom>pbRect.bottom-8)putPaneSpot(el,sp);
+    }
   }
   pb.__tw=w;pb.__th=h;
 }});
@@ -1142,7 +1167,56 @@ function rebuildPdf(){   // at the new zoom; buildPdfPages keeps the reading spo
   const el=paneEls.get('doc');if(!el||!state.docState||!state.docState.pdf)return;
   return buildPdfPages(el,el.querySelector('.docwrap'));
 }
-function renderPane(tid,toBottom){
+function durableBranchSpot(el,pb,anchorTid){
+  const bt=anchorTid&&T(anchorTid);if(!bt||!bt.anchorMsg)return null;
+  const am=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(bt.anchorMsg)}"]`);if(!am)return null;
+  const pbRect=pb.getBoundingClientRect(),elTop=el.getBoundingClientRect().top,body=am.querySelector(':scope>.body');
+  if(body&&bt.anchorRange&&Number.isFinite(bt.anchorRange.s)){
+    const at=charAt(body,bt.anchorRange.s),cr=at&&charRect(at[0],at[1]);
+    if(cr&&cr.height&&cr.bottom>=pbRect.top&&cr.top<=pbRect.bottom){
+      return {mid:bt.anchorMsg,bodyAt:bt.anchorRange.s,y:Math.round(cr.top-elTop),anchorTid:bt.id,clampBottom:true};
+    }
+  }
+  if(body&&Array.isArray(bt.anchorMath)){
+    const ms=body.querySelectorAll('span.math')[bt.anchorMath[0]],mr=ms&&ms.getBoundingClientRect();
+    if(mr&&mr.height&&mr.bottom>=pbRect.top&&mr.top<=pbRect.bottom){
+      return {mid:bt.anchorMsg,mathIdx:bt.anchorMath[0],y:Math.round(mr.top-elTop),anchorTid:bt.id,clampBottom:true};
+    }
+  }
+  if(bt.anchorDiagram){
+    const dg=am.querySelectorAll('.wg-box,.wg-away')[bt.anchorDiagram-1],dr=dg&&dg.getBoundingClientRect();
+    if(dr&&dr.height&&dr.bottom>=pbRect.top&&dr.top<=pbRect.bottom){
+      return {mid:bt.anchorMsg,diagIdx:bt.anchorDiagram-1,y:Math.round(dr.top-elTop),anchorTid:bt.id,clampBottom:true};
+    }
+  }
+  return null;
+}
+function resolveDurableSpot(pb,d){
+  if(!d)return null;
+  if(d.bottom)return {bottom:true};
+  const m=d.mid&&pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(d.mid)}"]`);if(!m)return null;
+  const body=m.querySelector(':scope>.body');
+  const sp={mid:d.mid,i:d.i??-1,f:d.f??0,...(d.clampBottom?{clampBottom:true}:{})};
+  if(d.bodyAt!=null&&body){
+    const a=charAt(body,d.bodyAt);
+    if(a){sp.text={node:a[0],off:a[1],y:d.y};if(sp.i<0){const b=a[0].parentElement?.closest(PANE_BLOCKS);if(b){const bs=[...m.querySelectorAll(PANE_BLOCKS)].filter(x=>!x.parentElement.closest(PANE_BLOCKS));sp.i=bs.indexOf(b)}}}
+  }else if(d.at!=null){
+    const a=charAt(m,d.at);
+    if(a)sp.text={node:a[0],off:a[1],y:d.y};
+  }else if(d.mathIdx!=null&&body){
+    const ms=body.querySelectorAll('span.math')[d.mathIdx];
+    if(ms){sp.el=ms;sp.y=d.y}
+  }else if(d.diagIdx!=null){
+    const dg=m.querySelectorAll('.wg-box,.wg-away')[d.diagIdx];
+    if(dg){sp.el=dg;sp.y=d.y}
+  }
+  if(!sp.text&&!sp.el&&d.anchorTid){
+    const an=m.querySelector(`.anchor[data-tid="${CSS.escape(d.anchorTid)}"]`);
+    if(an){sp.el=an;sp.y=d.y}
+  }
+  return sp;
+}
+function renderPane(tid,toBottom,opts={}){
   if(tid==='slot')return;
   resetThreadIdx();
   applyPaneZoom(tid);
@@ -1151,14 +1225,20 @@ function renderPane(tid,toBottom){
   if(tid==='wiki-chat'){renderWikiChatPane();return}
   const el=paneEls.get(tid);if(!el||!T(tid))return;
   if(tid==='main'){const rb=el.querySelector('.ph [data-act=restart]');if(rb)rb.style.display=state.conv.doc&&state.conv.order.main.length?'':'none'}
-  // a redraw keeps the scroll offset: a rebuilt message (a new branch marker or chip) leaves the page for a moment while
-  // the others are built, the pane is shorter meanwhile and the browser pulls the scroll up (Side question jumped up
-  // by a screenful, and the width change that followed then took it as the reader's own jump and left it there)
+  // Capture a DOM-independent reading/highlight spot before rebuilding messages: replacing a message
+  // temporarily collapses async widgets/diagrams or adds markers/chips, and narrowing a pane at the bottom
+  // must keep the highlighted passage (or reading line) in place rather than snapping down to the new bottom.
   const t=T(tid),list=el.querySelector('.msgs'),nodes=[],pb0=el.querySelector('.pb'),top0=pb0.scrollTop;
-  // sample the live spot before rebuilding so a width change right after (e.g. a new branch opening)
-  // never falls back to a stale debounced spot or discards it under el.__lag
-  if(!toBottom&&pb0.clientWidth>100&&pb0.clientHeight&&!el.__restoring){
-    clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb0);el.__spotTop=top0;el.__lag=false;
+  let durable=null;
+  const keepPlace=!!(opts&&(opts.anchorTid||opts.keepPlace));
+  if(!toBottom&&pb0.clientWidth>100&&pb0.clientHeight){
+    if(keepPlace&&el.__stopHold)el.__stopHold(true);
+    if(opts&&opts.anchorTid)durable=durableBranchSpot(el,pb0,opts.anchorTid);
+    if(!durable&&(keepPlace||!el.__restoring)){
+      const live=paneSpotNow(pb0,{allowBottom:!keepPlace});
+      durable=live&&(live.bottom?{bottom:true}:savedSpot(el,live));
+    }
+    if(durable){clearTimeout(el.__spotT);el.__lag=false}
   }
   if(t.parent)nodes.push(originCard(t));
   const mids=state.conv.order[tid]||[];
@@ -1167,10 +1247,15 @@ function renderPane(tid,toBottom){
   for(const mid of mids)if(state.conv.msgs[mid]){nodes.push(msgEl(state.conv.msgs[mid]));for(const n of cuts.get(mid)||[])nodes.push(tkcutEl(n))}
   list.replaceChildren(...nodes);
   hydrateRich(el);
-  if(!toBottom&&pb0.scrollTop!==top0)pb0.scrollTop=top0;
-  // the noted spot's character may be in a message just rebuilt: note it again in the new one, so a width change
-  // right after (the branch's pane opening) puts back that exact character, not just its paragraph
-  const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&pb0.clientWidth>100&&pb0.clientHeight){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
+  if(!toBottom){
+    const resolved=durable&&pb0.clientWidth>100&&pb0.clientHeight?resolveDurableSpot(pb0,durable):null;
+    if(resolved){
+      el.__spot=resolved;
+      putPaneSpot(el,resolved);
+    }else if(pb0.scrollTop!==top0){
+      pb0.scrollTop=top0;
+    }
+  }
   updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);syncMarksButton(tid);
   if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false;clearTimeout(el.__spotT);el.__spot={bottom:true};el.__spotTop=pb.scrollTop;el.__lag=false}
   requestAnimationFrame(()=>updateJump(el));
@@ -1370,8 +1455,13 @@ function flushLiveSpots(){
   const inDock=docInDock(),dEl=paneEls.get('doc'),wEl=paneEls.get('wiki');
   const docWasFolded=dEl&&dEl.classList.contains('rail');
   const wikiWasFolded=wEl&&wEl.classList.contains('rail');
-  if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()||!docSpotNow()))app.sampleDocSpot();
-  if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){if(isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot)app.sampleWikiSpot();if(isCollapsed('wiki'))app.flushWikiSpot()}
+  if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()||app.docSpotStale()||!docSpotNow()))app.sampleDocSpot();
+  if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){
+    const wv=wEl.querySelector('.wk-view');
+    const wkStale=isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot||(!wEl.__wkRestoring&&wv&&(Math.abs(wv.scrollTop-(wEl.__wkSpotTop??-1))>2||(wEl.__wkSpot.node&&!wEl.__wkSpot.node.isConnected)));
+    if(wkStale)app.sampleWikiSpot();
+    if(isCollapsed('wiki'))app.flushWikiSpot();
+  }
   for(const [tid,el] of paneEls){
     if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||el.classList.contains('rail')||el.parentNode!==wrap||el.__restoring||el.__jumping)continue;
     const pb=el.querySelector(':scope>.pb');
