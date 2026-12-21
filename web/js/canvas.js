@@ -88,6 +88,10 @@ function canvasMsgEl(m){
   const hit=cvMsgCache.get(m.id);
   if(!m.pending&&hit&&hit.key===key)return hit.el;
   const openDet=hit&&hit.el?[...hit.el.querySelectorAll('.body details')].map(d=>d.open):null;
+  const prevBoxH=hit&&hit.el?{
+    wg:[...hit.el.querySelectorAll('.body .wg-box')].map(b=>b.offsetHeight),
+    mm:[...hit.el.querySelectorAll('.body .mermaid-box')].map(b=>b.offsetHeight),
+  }:null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);const vbar=versionBarHtml(m),mkOn=isMarked(m,'q');if(mkOn)el.classList.add('msg-marked');el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}<button type="button" class="ib mkbtn${mkOn?' on':''}" data-act="markmsg" aria-pressed="${mkOn}" title="${mkOn?'Remove mark':'Mark this question'}">${ic('mark')}</button></div>`);if(!m.pending)cvMsgCache.set(m.id,{key,el});return el}
   if(m.role==='note'){
@@ -105,6 +109,10 @@ function canvasMsgEl(m){
       const f=document.createElement('div');f.className='mfoot';buildFoot(f,m);el.appendChild(f)}
     else{const w=branchChips(m.id);if(w)el.appendChild(w)}
     if(openDet&&openDet.length)el.querySelectorAll('.body details').forEach((d,i)=>{if(openDet[i])d.open=true});
+    if(prevBoxH){
+      if(prevBoxH.wg.length)el.querySelectorAll('.body .wg-box').forEach((b,i)=>{if(prevBoxH.wg[i]>40&&!b.dataset.done)b.style.minHeight=prevBoxH.wg[i]+'px'});
+      if(prevBoxH.mm.length)el.querySelectorAll('.body .mermaid-box').forEach((b,i)=>{if(prevBoxH.mm[i]>40&&!b.dataset.done)b.style.minHeight=prevBoxH.mm[i]+'px'});
+    }
     cvMsgCache.set(m.id,{key,el})}
   return el;
 }

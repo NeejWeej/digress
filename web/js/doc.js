@@ -305,7 +305,7 @@ function docPaneEl(){
   docView.ro=new ResizeObserver(()=>{
     // a text document re-wraps the moment its width changes (another pane closed, the sidebar went): the same scroll
     // offset is now somewhere else, so put the reading spot back right away
-    if(docState&&docState.loaded&&docState.kind!=='pdf'){const w=pb.clientWidth;if(pb.__tw&&w>100&&Math.abs(w-pb.__tw)>1&&!el.__jumping){const sp=docSpotNow();if(sp)putDocSpot(sp)}pb.__tw=w;return}
+    if(docState&&docState.loaded&&docState.kind!=='pdf'){const w=pb.clientWidth;if(pb.__tw&&w>100&&Math.abs(w-pb.__tw)>1&&!el.__jumping){const sp=docView.spot&&state.conv&&docView.spot.conv===state.conv.id?docView.spot:null;if(sp&&sp.m)putDocSpot(sp.m,sp.y)}pb.__tw=w;return}
     if(!docViewReady()||docState.kind!=='pdf')return;
     // a redraw that was put off while the pane had no width (hidden, mid-move) happens now; otherwise only a real change
     if(pb.clientWidth<100||(!docView.stale&&Math.abs(pb.clientWidth-docView.width)<2))return;
@@ -342,7 +342,7 @@ function updateDocHeader(){
   const f=el.querySelector('[data-act="focus"]');const on=isFocused('doc');f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=state.conv.doc.name;
 }
-function renderDocPane(force){
+function renderDocPane(force,opts={}){
   const el=paneEls.get('doc');if(!el||!state.conv.doc)return;
   if(!docState)startDoc();
   const wrap=el.querySelector('.docwrap');
@@ -365,10 +365,26 @@ function renderDocPane(force){
   else if(docState.kind==='pdf'){buildPdfPages(el,wrap)}
   else{
     const pb=el.querySelector('.pb');
-    const keepSpot=force&&docViewReady()&&pb&&pb.clientHeight&&el.isConnected&&!el.classList.contains('rail')&&pb.scrollTop>2?readingSpot():null;
+    const prevMmH=force?[...wrap.querySelectorAll('.docbody .mermaid-box')].map(x=>x.offsetHeight):[];
+    let keepSpot=null,keepY=null;
+    if(force&&docViewReady()&&pb&&pb.clientHeight&&el.isConnected&&!el.classList.contains('rail')){
+      const bt=opts&&opts.anchorTid&&state.conv.threads&&state.conv.threads[opts.anchorTid];
+      const oldB=docBodyEl();
+      if(oldB&&bt&&bt.anchorRange&&Number.isFinite(bt.anchorRange.s)){
+        const at=charAt(oldB,bt.anchorRange.s);
+        if(at&&at[0].length){
+          const rg=document.createRange(),a=Math.min(at[1],at[0].length-1);
+          rg.setStart(at[0],a);rg.setEnd(at[0],a+1);
+          const cr=rg.getClientRects()[0]||rg.getBoundingClientRect(),pbRect=pb.getBoundingClientRect();
+          if(cr&&cr.height&&cr.bottom>=pbRect.top&&cr.top<=pbRect.bottom){
+            keepSpot=['o',bt.anchorRange.s];
+            keepY=cr.top-el.getBoundingClientRect().top;
+          }
+        }
+      }
+      if(!keepSpot)keepSpot=pb.scrollTop<=2?['o',0]:readingSpot();
+    }
     const st=pb.scrollTop;
-    const gen=keepSpot?(docView.restGen=(docView.restGen||0)+1):0;
-    if(keepSpot){clearTimeout(docSpotT);docSpotT=0;docView.restoring=true}
     wrap.innerHTML='<div class="docbody"></div>';const b=wrap.firstChild;
     const parts=renderRich(b,docState.text,true,{doc:true,partStarts:docState.partStarts,mathDefs:docState.mathDefs,defer:true});
     docState.partLabels=parts.map(({heading,preview})=>({heading,preview}));
@@ -376,10 +392,23 @@ function renderDocPane(force){
     const sections=collectDocSections(b);
     docState.sections=sections;b.__sections=sections;
     for(const link of document.querySelectorAll('a.pref[data-part],a.pref[data-doccite]'))labelPartLink(link);
-    articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);hydrateRich(b);
+    articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);
+    if(prevMmH.length)b.querySelectorAll('.mermaid-box').forEach((m,i)=>{if(prevMmH[i]>40&&!m.dataset.done)m.style.minHeight=prevMmH[i]+'px'});
+    hydrateRich(b);
     articleBar(wrap,b);
-    pb.scrollTop=st;
-    if(keepSpot){docView.spot={conv:state.conv&&state.conv.id,m:keepSpot};keepDocSpot(keepSpot);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}))}
+    if(keepSpot){
+      if(keepSpot[0]==='o'&&keepSpot[1]===0&&!Number.isFinite(keepY)){
+        clearTimeout(docSpotT);docSpotT=0;
+        const gen=(docView.restGen=(docView.restGen||0)+1);
+        docView.restoring=true;pb.scrollTop=0;
+        docView.spot={conv:state.conv&&state.conv.id,m:keepSpot,top:0};keepDocSpot(keepSpot);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}));
+      }else{
+        putDocSpot(keepSpot,keepY);keepDocSpot(keepSpot);
+      }
+    }else{
+      pb.scrollTop=st;
+    }
     placeMark();resumeDoc();setTimeout(offerMark,300);
     // the text reflows with the pane's width: put the mark back on its character
     let mt=0;new ResizeObserver(()=>{clearTimeout(mt);mt=setTimeout(()=>{if(b.isConnected&&docMark())placeMark()},150)}).observe(b);
@@ -697,10 +726,10 @@ function applyDocAnchorsText(root){
   }
   return drawSnipBoxes(root,branches,docMarker);
 }
-async function refreshDocAnchors(page){
+async function refreshDocAnchors(page,anchorTid){
   if(!state.conv.doc||!docViewReady())return;
   const el=paneEls.get('doc');if(!el)return;
-  if(docState.kind!=='pdf'){renderDocPane(true);return}
+  if(docState.kind!=='pdf'){renderDocPane(true,anchorTid?{anchorTid}:undefined);return}
   let pages=page!=null?[page+1]:[...docView.rendered.keys()];
   if(page!=null){   // passages running on from this page, and pages showing the rest of one (whose branch may be gone)
     const more=new Set(pages);for(const t of docBranches())if(t.anchorPage===page&&t.anchorEnd)for(let i=page+2;i<=t.anchorEnd.page+1;i++)more.add(i);
@@ -747,12 +776,18 @@ function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.d
    or is laid out again at another width (the pixels no longer point at the same place). One spot for both views. */
 let docSpotT=0;
 const docSpotPending=()=>!!docSpotT;
+function docSpotStale(){
+  if(docView.restoring)return false;
+  const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb'),sp=docView.spot;
+  if(!pb||!sp||!state.conv||sp.conv!==state.conv.id)return true;
+  return sp.top!=null&&Math.abs(pb.scrollTop-sp.top)>2;
+}
 function sampleDocSpot(){
   clearTimeout(docSpotT);docSpotT=0;
-  const el=paneEls.get('doc');
-  if(docView.restoring||!el?.isConnected||!el.querySelector('.pb')?.clientHeight)return;
+  const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
+  if(docView.restoring||!el?.isConnected||!pb?.clientHeight)return;
   const m=readingSpot();
-  if(m){docView.spot={conv:state.conv&&state.conv.id,m};keepDocSpot(m)}
+  if(m){docView.spot={conv:state.conv&&state.conv.id,m,top:pb.scrollTop};keepDocSpot(m)}
 }
 function noteDocSpot(){
   const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
@@ -781,16 +816,24 @@ function resumeDoc(){
   if(putDocSpot(m))docState.resumed=true;   // not yet when the pane has no height (hidden): the next build tries again
 }
 function docSpotNow(){const sp=docView.spot;return sp&&state.conv&&sp.conv===state.conv.id?sp.m:null}
-function putDocSpot(m){
+function putDocSpot(m,y){
   const el=paneEls.get('doc');if(!m||!el)return false;const pb=el.querySelector('.pb');
   const sp=markSpot(m);if(!sp||!pb.clientHeight)return false;
   clearTimeout(docSpotT);docSpotT=0;
   const gen=(docView.restGen=(docView.restGen||0)+1);
   docView.restoring=true;
-  const r=sp.host.getBoundingClientRect();
-  pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*READ_LINE;
-  docView.spot={conv:state.conv.id,m};
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}));
+  const pbRect=pb.getBoundingClientRect(),elTop=el.getBoundingClientRect().top,r=sp.host.getBoundingClientRect();
+  if(m[0]==='o'&&Number.isFinite(y)){
+    const maxY=Math.max(pbRect.top+8,pbRect.bottom-Math.min(80,pbRect.height*0.25));
+    const targetY=Math.min(maxY,Math.max(pbRect.top+4,elTop+y));
+    const dy=r.top+sp.f*r.height-targetY;
+    if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
+  }else{
+    const dy=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*READ_LINE;
+    if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
+  }
+  docView.spot={conv:state.conv.id,m,top:pb.scrollTop,...(Number.isFinite(y)?{y}:{})};
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen){docView.restoring=false;if(docView.spot&&docView.spot.conv===state.conv?.id)docView.spot.top=pb.scrollTop}}));
   return true;
 }
 function keepDocZoom(apply){
@@ -1969,7 +2012,7 @@ async function openPdfFromBlob(blob,name,source){
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotPending, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+    sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,

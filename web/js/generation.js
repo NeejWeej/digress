@@ -734,7 +734,7 @@ function createBranch(mid,anchorText,question,title,range,page,img,imgs){
   state.conv.threads[t.id]=t;state.conv.order[t.id]=[];
   const srcTid=isDoc?'doc':isWiki?'wiki':parent,srcEl=paneEls.get(srcTid);
   if(srcEl&&srcEl.__jumping){clearTimeout(srcEl.__jumping);srcEl.__jumping=0}
-  if(isDoc)refreshDocAnchors(t.anchorPage);else if(isWiki)app.renderWikiPane();else{m.ver++;renderPane(parent)}
+  if(isDoc)refreshDocAnchors(t.anchorPage,t.id);else if(isWiki)app.renderWikiPane({anchorTid:t.id});else{m.ver++;renderPane(parent,false,anchorText||img?.diagram||img?.math?{anchorTid:t.id}:{keepPlace:true})}
   openThread(t.id,srcTid);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
   if(question||(imgs&&imgs.length))send(t.id,question||'',imgs);

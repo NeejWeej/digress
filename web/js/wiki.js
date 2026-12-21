@@ -1,6 +1,7 @@
 // Living Wiki pane: agent-maintained multi-page synthesis (Markdown + sandboxed HTML) with deep links
 // back into conversation threads/messages/PDF pages, full Digress branching, fold-in from branches, and Undo.
 import { esc, trunc, plain, parseWikiRef, listMessageDiagrams, formatBranchMessage, toggleMarkdownCheckbox } from './text.js';
+import { charPos, charAt } from './anchors.js';
 import { isWikiBranch, DOC_TOOL_NAMES, WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from './context.js';
 import { imageBlob, blobB64 } from './media.js';
 import { runId } from './connectors.js';
@@ -1607,7 +1608,7 @@ export function createWiki() {
       : '';
   }
 
-  function renderWikiPane() {
+  function renderWikiPane(opts = {}) {
     const c = state.conv;
     syncWikiTopBtn();
     const el = paneEls.get('wiki');
@@ -1733,18 +1734,52 @@ export function createWiki() {
         } else {
           // Markdown page: full Digress renderRich + doc citations + wiki/ref links + branch highlights!
           const prevMd = viewEl.querySelector('.wk-md');
-          const samePage = !!(prevMd && prevMd.dataset.wikipage === page.id && viewEl.clientHeight > 0 && !el.classList.contains('rail'));
+          const samePage = !!(prevMd && prevMd.dataset.wikipage === page.id && prevMd.dataset.wkconv === c.id && prevMd.dataset.wkseen === '1' && viewEl.clientHeight > 0 && !el.classList.contains('rail'));
           const keepTop = samePage ? viewEl.scrollTop : 0;
+          const prevMmH = samePage ? [...prevMd.querySelectorAll('.mermaid-box')].map((b) => b.offsetHeight) : [];
+          let durable = null;
+          if (samePage) {
+            const charRectOf = (node, off) => {
+              if (!node || !node.length) return null;
+              const rg = document.createRange(), a = Math.min(off, node.length - 1);
+              rg.setStart(node, a); rg.setEnd(node, a + 1);
+              return rg.getClientRects()[0] || rg.getBoundingClientRect();
+            };
+            const vr = viewEl.getBoundingClientRect();
+            const bt = opts && opts.anchorTid && T(opts.anchorTid);
+            if (bt && bt.anchorRange && Number.isFinite(bt.anchorRange.s)) {
+              const at = charAt(prevMd, bt.anchorRange.s), cr = at && charRectOf(at[0], at[1]);
+              if (cr && cr.height && cr.bottom >= vr.top && cr.top <= vr.bottom) {
+                durable = { at: bt.anchorRange.s, y: cr.top - vr.top, clampBottom: true };
+              }
+            }
+            if (!durable) {
+              if (keepTop <= 2) durable = { top: true };
+              else {
+                const cap = app.captureScrollSpot(viewEl, prevMd);
+                if (cap && cap.node && cap.node.isConnected && prevMd.contains(cap.node)) {
+                  const s = cap.node.nodeValue || '';
+                  let off = Math.min(cap.off, Math.max(0, s.length - 1));
+                  while (off > 0 && /\s/.test(s[off])) off--;
+                  const pos = charPos(prevMd, cap.node, off);
+                  if (pos >= 0) durable = { at: pos, y: cap.y };
+                }
+              }
+            }
+          }
           const pb = document.createElement('div');
           pb.className = 'wk-md-body';
           const md = document.createElement('div');
           md.className = 'body wk-md';
           md.dataset.wikipage = page.id;
+          md.dataset.wkconv = c.id;
+          if (el.isConnected && viewEl.clientHeight > 0 && !el.classList.contains('rail')) md.dataset.wkseen = '1';
           renderRich(md, page.content || '', true, { defer: true });
           enableWikiCheckboxes(md);
           if (c.doc) linkPages(md);
           linkWikiRefs(md);
           const unmatched = applyWikiAnchors(md, page.id);
+          if (prevMmH.length) md.querySelectorAll('.mermaid-box').forEach((m, i) => { if (prevMmH[i] > 40 && !m.dataset.done) m.style.minHeight = prevMmH[i] + 'px'; });
           pb.appendChild(md);
           if (unmatched.length) {
             const cw = document.createElement('div');
@@ -1752,7 +1787,7 @@ export function createWiki() {
             for (const t of unmatched) cw.appendChild(makeBranchChip(t));
             pb.appendChild(cw);
           }
-          if (samePage && keepTop > 2) {
+          if (samePage) {
             if (el.__stopWkHold) el.__stopWkHold();
             clearTimeout(el.__wkSpotT);
             el.__wkSpotT = 0;
@@ -1760,13 +1795,27 @@ export function createWiki() {
             el.__wkRestoring = true;
             viewEl.replaceChildren(pb);
             hydrateRich(md);
-            viewEl.scrollTop = keepTop;
-            el.__wkSpot = app.captureScrollSpot(viewEl, pb);
+            if (durable && durable.top) {
+              viewEl.scrollTop = 0;
+              el.__wkSpot = { top: true };
+            } else if (durable && durable.at != null) {
+              const a = charAt(md, durable.at);
+              if (a) {
+                el.__wkSpot = { node: a[0], off: a[1], y: durable.y, ...(durable.clampBottom ? { clampBottom: true } : {}) };
+                app.restoreScrollSpot(viewEl, el.__wkSpot, 1);
+              } else {
+                viewEl.scrollTop = keepTop;
+                el.__wkSpot = app.captureScrollSpot(viewEl, pb);
+              }
+            } else {
+              viewEl.scrollTop = keepTop;
+              el.__wkSpot = app.captureScrollSpot(viewEl, pb);
+            }
             el.__wkSpotTop = viewEl.scrollTop;
             el.__wkLag = false;
             keepWikiSpot(page.id, viewEl.scrollTop);
             requestAnimationFrame(() => requestAnimationFrame(() => {
-              if (el.__wkRestGen === gen) el.__wkRestoring = false;
+              if (el.__wkRestGen === gen) { el.__wkRestoring = false; el.__wkSpotTop = viewEl.scrollTop; }
             }));
           } else {
             el.__wkSpot = null;
