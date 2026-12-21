@@ -477,13 +477,30 @@ export function openDb(dataDir, opts = {}) {
     });
   }
 
+  function wouldClobberFinishedReply(prevData, nextData) {
+    const pm = prevData && prevData.msgs, nm = nextData && nextData.msgs;
+    if (!pm || !nm) return false;
+    for (const [mid, prev] of Object.entries(pm)) {
+      const next = nm[mid];
+      if (
+        prev && next && (prev.role === 'assistant' || prev.role === 'note') &&
+        !prev.run && !prev.error && !prev.cut && String(prev.content || '').trim() &&
+        next.run
+      ) return true;
+    }
+    return false;
+  }
+
   function saveConv(id, d, baseRev) {
     return tx(() => {
       const cur = stGetConv.get(id);
       if (baseRev !== undefined) {
         if (!cur && Number(baseRev) > 0) return { status: 410, error: 'This conversation was deleted.' };
-        if (cur && Number(cur.rev || 0) !== Number(baseRev)) {
-          return { status: 409, error: 'Changed elsewhere', current: JSON.parse(cur.data) };
+        if (cur) {
+          const prevData = JSON.parse(cur.data);
+          if (Number(cur.rev || 0) !== Number(baseRev) || wouldClobberFinishedReply(prevData, d)) {
+            return { status: 409, error: 'Changed elsewhere', current: prevData };
+          }
         }
       }
       d.rev = (cur ? Number(cur.rev || 0) : 0) + 1;

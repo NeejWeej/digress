@@ -277,7 +277,16 @@
         const cur = JSON.parse(localStorage.getItem(k + id) || 'null'), h = new Headers(init.headers || {}), base = h.get('x-base-rev');
         if (base !== null && !cur && Number(base) > 0) return json({ error: 'deleted' }, 410);
         if (base !== null && cur && (cur.rev || 0) !== Number(base)) return json({ error: 'Changed elsewhere', current: cur }, 409);
-        const d = JSON.parse(init.body); d.rev = (cur ? cur.rev || 0 : 0) + 1; localStorage.setItem(k + id, JSON.stringify(d));
+        const d = JSON.parse(init.body);
+        if (base !== null && cur && cur.msgs && d && d.msgs) {
+          for (const [mid, prev] of Object.entries(cur.msgs)) {
+            const next = d.msgs[mid];
+            if (prev && next && (prev.role === 'assistant' || prev.role === 'note') && !prev.run && !prev.error && !prev.cut && String(prev.content || '').trim() && next.run) {
+              return json({ error: 'Changed elsewhere', current: cur }, 409);
+            }
+          }
+        }
+        d.rev = (cur ? cur.rev || 0 : 0) + 1; localStorage.setItem(k + id, JSON.stringify(d));
         return json({ ok: true, rev: d.rev });
       }
       if (method === 'PATCH') { const v = localStorage.getItem(k + id); if (!v) return json({ error: 'Not found' }, 404); localStorage.setItem(k + id, JSON.stringify({ ...JSON.parse(v), ...JSON.parse(init.body) })); return json({ ok: true }); }

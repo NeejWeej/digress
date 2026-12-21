@@ -113,9 +113,12 @@ async function send(tid,text,imgs,onAccepted){
 async function generate(m,ctx,lockTid,o={}){
   const ctrl=new AbortController(),run=o.resume?m.run:runId(),st={mid:m.id,ctrl,run,conv:state.conv};
   streaming.set(lockTid,st);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();let tick=0,recovered=false;
+  const stale=()=>st.detached||state.conv!==st.conv||state.conv.msgs[m.id]!==m;
+  const dropStale=()=>{clearInterval(tick);if(!st.detached&&streaming.get(lockTid)===st){streaming.delete(lockTid);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies()}};
   const prefix=o.prefix||'';
   try{
     if(!io.llm)await io.ready;
+    if(stale()){dropStale();return}
     let web=!!m.web,sendModel=settings.model,sendEffort=settings.effort;
     const targetConvId=st.conv.id;
     if(!o.resume){
@@ -128,6 +131,7 @@ async function generate(m,ctx,lockTid,o={}){
       if(ctx.sourceLists?.length)m.runSourceIds=ctx.sourceLists.map(s=>s.id);
       else delete m.runSourceIds;
       m.run=run;save();await flushNow();   // saved with its run first, so the server can finish it into this message
+      if(stale()){dropStale();return}
     }
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
@@ -152,16 +156,18 @@ async function generate(m,ctx,lockTid,o={}){
     if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     else{
       const rc=await resolveContext(ctx,!!io.llm.supportsImages);
+      if(stale()){dropStale();return}
       if(rc.skipped)toast('This connection can’t send images, so the AI only gets a note where each image was.');
       r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},
         onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     }
+    if(stale()){dropStale();return}
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);
     if(nCards){const c0=st.conv;toast(`The AI suggested ${nCards} flashcard${nCards>1?'s':''}: ${nCards>1?'they’re':'it’s'} in your inbox`,{label:'Open',fn:()=>{if(state.conv===c0)openCards(c0.id,'inbox')}})}
     if(r.truncated)m.error='Reply was cut off (length limit).';
     else if(!String(r.text||'').trim())m.error=r.reason?`No answer came back from the model (${r.reason}). Retry, or ask something narrower.`:'No answer came back from the model. Retry, or ask something narrower.';   // never a blank reply that looks finished
   }catch(e){
-    if(st.detached){clearInterval(tick);return}   // the page moved to another conversation: the reply carries on without it
+    if(stale()){dropStale();return}   // moved to another conversation, or sync already adopted the finished reply
     delete m.reconnecting;
     if(e&&e.text!==undefined)m.content=prefix+e.text;
     if(e&&e.searches&&e.searches.length)m.searches=[...e.searches];if(e&&e.sources&&e.sources.length)m.sources=e.sources.slice(0,30);
@@ -169,31 +175,38 @@ async function generate(m,ctx,lockTid,o={}){
     if(e&&e.runGone&&!st.stopped&&!ctrl.signal.aborted){
       let remote=null;
       try{if(io.store&&io.store.get)remote=await io.store.get(st.conv.id)}catch(_){}
-      if(state.conv!==st.conv){clearInterval(tick);return}
-      const ord=state.conv.order[m.thread],undiverged=state.conv.msgs[m.id]===m&&m.run===run&&Array.isArray(ord)&&ord[ord.length-1]===m.id;
+      if(stale()){dropStale();return}
       const rm=remote&&remote.msgs&&remote.msgs[m.id];
-      if(remote&&(!rm||!undiverged)){
-        // Thread diverged locally or message was deleted on the server: discard stale run without touching current state.
-        clearInterval(tick);streaming.delete(lockTid);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();app.catchUp(true);return;
+      if(remote&&(!rm||m.run!==run)){
+        // Message was deleted on the server or replaced locally: discard stale run without touching current state.
+        clearInterval(tick);if(streaming.get(lockTid)===st)streaming.delete(lockTid);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();app.catchUp(true);return;
       }
       if(rm&&rm.run!==run&&!rm.pending){
-        // Server already saved the finished reply (via saveOrphan): adopt it cleanly without overwriting or conflicting.
+        // Server already saved the finished reply (via saveOrphan or another device): adopt it cleanly,
+        // even if follow-up turns were already added after it.
         m.content=rm.content||'';
         for(const k of ['model','effort','usage','searches','sources','reads','docSeen','error','cut']){
           if(rm[k]!==undefined)m[k]=rm[k];else delete m[k];
         }
         recovered=true;
-      }else if(e.hadData&&String(m.content||'').trim()){
-        m.cut=true;m.error='Reply was interrupted before it finished.';
       }else{
-        m.error='Could not reach the server to complete this reply.';
+        const ord=state.conv.order[m.thread],isLast=Array.isArray(ord)&&ord[ord.length-1]===m.id;
+        if(remote&&!isLast&&!(rm&&rm.run===run)){
+          // Thread diverged locally and server doesn't still hold this run: discard stale run and catch up.
+          clearInterval(tick);if(streaming.get(lockTid)===st)streaming.delete(lockTid);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();app.catchUp(true);return;
+        }
+        if(e.hadData&&String(m.content||'').trim()){
+          m.cut=true;m.error='Reply was interrupted before it finished.';
+        }else{
+          m.error='Could not reach the server to complete this reply.';
+        }
       }
     }else if(e&&e.cut&&!st.stopped){m.cut=true;m.error='Cut off before it finished: '+e.message}
     else m.error=st.stopped||ctrl.signal.aborted||(e&&e.stopped)?'Stopped.':(e&&e.code==='rate_limited'?'Rate limited. Wait a moment and retry.':(e&&e.message)||'Something went wrong.');
   }
   clearInterval(tick);
-  if(state.conv!==st.conv)return;
-  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;streaming.delete(lockTid);
+  if(stale())return;
+  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;if(streaming.get(lockTid)===st)streaming.delete(lockTid);
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
   syncUnreadStore(st.conv.id);
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}
@@ -246,6 +259,7 @@ function stopReply(s){if(!s)return;s.stopped=true;if(s.run&&io.llm&&io.llm.stop)
 // replies saved as still being written (m.run): from this page before a reload, or from another device.
 // Reconnect to each; the server replays it from the start and goes on with it.
 function resumeRuns(){
+  if(io.offline)return;
   for(const m of Object.values(state.conv.msgs)){
     if(!m.run||m.role!=='assistant'||[...streaming.values()].some(s=>s.mid===m.id))continue;
     if(streaming.has(m.thread))continue;
@@ -1081,6 +1095,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }

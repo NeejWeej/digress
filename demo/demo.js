@@ -573,6 +573,14 @@
         const res = await txConvWrite(id, (cur) => {
           if (base !== null && !cur && Number(base) > 0) return { status: 410, body: { error: 'deleted' } };
           if (base !== null && cur && (cur.rev || 0) !== Number(base)) return { status: 409, body: { error: 'Changed elsewhere', current: cur } };
+          if (base !== null && cur && cur.msgs && d && d.msgs) {
+            for (const [mid, prev] of Object.entries(cur.msgs)) {
+              const next = d.msgs[mid];
+              if (prev && next && (prev.role === 'assistant' || prev.role === 'note') && !prev.run && !prev.error && !prev.cut && String(prev.content || '').trim() && next.run) {
+                return { status: 409, body: { error: 'Changed elsewhere', current: cur } };
+              }
+            }
+          }
           d.rev = (cur ? cur.rev || 0 : 0) + 1;
           return { write: d, status: 200, body: { ok: true, rev: d.rev } };
         });

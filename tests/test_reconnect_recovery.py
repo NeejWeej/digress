@@ -138,6 +138,80 @@ async def main():
             synced = await soon(A, "mid=>!__digress.conv.msgs[mid]", div_mid, timeout=8000)
             check(synced, 'if message was deleted on server while offline, stale run is discarded cleanly without resurrecting it')
 
+            # 4b. Cross-device stale live stream: Device B watches a running reply whose stream hangs,
+            # while A finishes it and sends a follow-up; B catches up while still holding the live stream
+            # -> applyContent() must detach B's stale stream, adopt the finished reply, and NEVER overwrite
+            # the server back to {content:'', run:...}
+            B = await s.device()
+            await B.locator(f'[data-conv="{cid}"]').first.click()
+            await soon(B, "id=>__digress.conv.id===id", cid)
+
+            # Intercept B's /api/chat/run/ so B's resumed stream stays hung in `streaming` when catchUp runs
+            await B.evaluate("""()=>{
+              const orig = window.fetch.bind(window);
+              window.__origFetchB = orig;
+              window.__hangRunB = true;
+              window.__hangAbortCount = 0;
+              window.fetch = (url, opt) => {
+                if (window.__hangRunB && String(url).includes('api/chat/run/')) {
+                  return new Promise((_, reject) => {
+                    const sig = opt && opt.signal;
+                    const abort = () => { window.__hangAbortCount++; reject(new DOMException('Aborted', 'AbortError')); };
+                    if (sig && sig.aborted) abort();
+                    else if (sig) sig.addEventListener('abort', abort, { once: true });
+                  });
+                }
+                return orig(url, opt);
+              };
+            }""")
+
+            await s.ask(A, 'SLOWISH cross-device finish', wait=False)
+            await ticks(A, 2)
+            cd_mid = await A.evaluate(f"({LAST_MAIN}).id")
+            cd_run = await A.evaluate(f"({LAST_MAIN}).run")
+
+            # B catches up while the reply is still running -> B's resumeRuns() puts cd_mid in B's streaming map,
+            # and its /api/chat/run/ fetch hangs indefinitely until detached
+            await s.back(B, f"()=>{{const m=__digress.conv.msgs[{json.dumps(cd_mid)}];return !!(m&&m.pending&&m.run==={json.dumps(cd_run)})}}")
+
+            # A finishes cd_mid AND adds a follow-up turn in main (so cd_mid is no longer the last message)
+            await s.idle(A)
+            await s.ask(A, 'Follow-up after cross-device finish')
+            finished_text = s.convs()[cid]['msgs'][cd_mid]['content']
+            check(finished_text == 'tick ' * 30 and 'run' not in s.convs()[cid]['msgs'][cd_mid],
+                  'server has full finished reply before B catches up', finished_text[:120])
+
+            # B catches up while its local stream is STILL hung in `streaming` (not 404!)
+            adopted = await s.back(B, f"()=>{{const m=__digress.conv.msgs[{json.dumps(cd_mid)}];return !!(m&&!m.pending&&!m.run&&m.content.includes('tick tick'))}}")
+            await B.wait_for_timeout(1200)   # deliberate: give any stray debounced save on B time to fire if buggy
+            srv_after = s.convs()[cid]['msgs'].get(cd_mid, {})
+            b_state = await B.evaluate(f"""(()=>{{
+              window.__hangRunB = false;
+              window.fetch = window.__origFetchB;
+              const m=__digress.conv.msgs[{json.dumps(cd_mid)}];
+              const stopBtn=document.querySelector('.pane[data-tid=main] .sendb.stop');
+              return {{len:(m&&m.content||'').length,run:m&&m.run||null,pending:!!(m&&m.pending),err:m&&m.error||null,hasStop:!!stopBtn,aborts:window.__hangAbortCount}};
+            }})()""")
+            check(adopted and srv_after.get('content') == 'tick ' * 30 and 'run' not in srv_after and not b_state['hasStop'] and not b_state['err'],
+                  'stale hung live stream on B detaches and adopts finished reply + follow-up without overwriting server copy', {'srv': srv_after, 'b': b_state})
+            check(len(s.convs()) == 1, '…and creates no conflict copy during cross-device finish sync', list(s.convs().keys()))
+            await B.context.close()
+
+            # 4c. Stuck m.run on a non-last message (e.g., corrupted prior state) clears m.run and shows error on 404
+            d = s.convs()[cid]
+            earlier_mid = next(mid for mid in d['order']['main'][:-1] if d['msgs'][mid]['role'] == 'assistant')
+            d['msgs'][earlier_mid]['content'] = ''
+            d['msgs'][earlier_mid].pop('model', None)
+            d['msgs'][earlier_mid].pop('error', None)
+            d['msgs'][earlier_mid]['run'] = 'deadbeef00000000deadbeef00000001'
+            req(base, 'PUT', f'/api/store/convs/{cid}', d)
+            await A.reload()
+            cleaned = await soon(A, f"()=>{{const m=window.__digress&&__digress.conv&&__digress.conv.msgs[{json.dumps(earlier_mid)}];return !!(m&&!m.pending&&!m.run&&m.error)}}", timeout=10000)
+            await poll(lambda: 'run' not in s.convs()[cid]['msgs'][earlier_mid], timeout=8)
+            check(cleaned and 'run' not in s.convs()[cid]['msgs'][earlier_mid],
+                  'stuck m.run on a non-last message clears m.run and shows error on 404 instead of staying silently blank',
+                  s.convs()[cid]['msgs'][earlier_mid])
+
             await A.context.close()
 
             # 5. Mobile pane widths: subtle peek (94vw) when another pane is to the right, full width when rightmost
