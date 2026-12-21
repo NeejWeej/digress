@@ -2,7 +2,7 @@
 import { esc, trunc, mathPlain, convPreviewStats } from './text.js';
 import { isDocBranch } from './context.js';
 import {
-  state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming,
+  state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming, unread,
   PALETTE, $, ic, T, color, hiddenNow, isCollapsed, newConv,
 } from './state.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -99,7 +99,7 @@ function fillBrList(){
   // The document's fixed main row and a single chain cannot be reordered.
   controls.hidden=!ul.querySelector('li + li');
   updateSortLabels(controls.firstElementChild,controls.lastElementChild);
-  el.querySelector('.brrows').replaceChildren(...top,h,...(kids.length?[ul]:[]));placeBrList();
+  el.querySelector('.brrows').replaceChildren(...top,h,...(kids.length?[ul]:[]));placeBrList();invalidate('badges');
 }
 function placeBrList(){
   if(!brPop)return;const {el}=brPop;
@@ -285,6 +285,17 @@ function paintBrPalSel(scroll){
   rows.forEach((r,i)=>r.classList.toggle('sel',i===brPalIdx));
   if(scroll)rows[brPalIdx].scrollIntoView({block:'nearest'});
 }
+function updateBrPalFoot(){
+  const foot=$('#brPalFoot');if(!foot||!state.conv)return;
+  const ts=Object.values(state.conv.threads);
+  const total=ts.filter(t=>t.id!=='main'&&!hiddenNow(t.id)).length;
+  const nh=ts.filter(t=>t.hidden).length;
+  const nu=ts.filter(t=>!hiddenNow(t.id)&&unread.has(t.id)&&!streaming.has(t.id)).length;
+  const parts=[`${total} branch${total===1?'':'es'}`];
+  if(nu)parts.push(`${nu} unread`);
+  if(nh&&!state.conv.ui.showHidden)parts.push(`${nh} hidden`);
+  foot.textContent=parts.join(' · ');
+}
 function renderBranchesPop(resetSel){
   const pal=$('#brPal');if(!pal||!pal.classList.contains('show')||!state.conv)return;
   const list=$('#brPalList'),q=($('#brPalIn').value||'').trim().toLowerCase();
@@ -319,8 +330,17 @@ function renderBranchesPop(resetSel){
   if(!ul.children.length){
     const emp=document.createElement('div');emp.className='brempty';emp.textContent='No matching branches';list.replaceChildren(emp);
   }else list.replaceChildren(ul);
-  const total=Object.values(state.conv.threads).filter(t=>t.id!=='main'&&!hiddenNow(t.id)).length;
-  $('#brPalFoot').textContent=`${total} branch${total===1?'':'es'}`;
+  const hidBar=$('#brPalHid');
+  if(hidBar){
+    const nh=Object.values(state.conv.threads).filter(t=>t.hidden).length;
+    if(nh){
+      hidBar.innerHTML=state.conv.ui.showHidden
+        ?`<button type="button" class="brhid-btn" data-showhid="1">${ic('eyeoff')}<span>Hide hidden branches again</span></button><button type="button" class="brhid-btn brhid-all" data-unhideall="1">Unhide all</button>`
+        :`<button type="button" class="brhid-btn" data-showhid="1">${ic('eye')}<span>Show ${nh} hidden branch${nh>1?'es':''}</span></button>`;
+    }else hidBar.replaceChildren();
+  }
+  updateBrPalFoot();
+  invalidate('badges');
   const rows=brPalRows();
   if(resetSel){
     const cp=app.curPane&&app.curPane();
@@ -344,6 +364,8 @@ function openBranchesPop(){
 function closeBranchesPop(){
   const pal=$('#brPal');if(!pal||!pal.classList.contains('show'))return;
   pal.classList.remove('show');
+  const list=$('#brPalList');if(list)list.replaceChildren();
+  const hid=$('#brPalHid');if(hid)hid.replaceChildren();
 }
 (() => {
   const pal=$('#brPal'),inp=$('#brPalIn'),x=$('#brPalX');
@@ -721,8 +743,34 @@ async function setConvFlag(id,patch){
 }
 function toggleHidden(tid){
   const t=T(tid);if(!t||!t.parent)return;
-  t.hidden=!t.hidden;if(!t.hidden)delete t.hidden;
-  refreshAll();setStatus(t.hidden?'Hidden from the tree and canvas (“Show hidden” under the tree brings it back)':'Shown again');
+  const c0=state.conv;
+  t.hidden=!t.hidden;
+  if(!t.hidden){
+    delete t.hidden;
+    if(!Object.values(c0.threads).some(x=>x.hidden))delete c0.ui.showHidden;
+  }
+  refreshAll();
+  if(t.hidden){
+    toast(`Hidden “${trunc(t.title||'branch',36)}”.`,{label:'Undo',fn:()=>{if(state.conv!==c0||!T(tid)||!T(tid).hidden)return;toggleHidden(tid)}});
+    setStatus('Hidden from the tree and canvas (“Show hidden” brings it back)');
+  }else{
+    setStatus('Shown again');
+  }
+}
+function unhideAll(){
+  if(!state.conv)return;
+  const c0=state.conv;
+  const ids=Object.values(c0.threads).filter(t=>t.hidden).map(t=>t.id);
+  if(!ids.length)return;
+  for(const id of ids)delete c0.threads[id].hidden;
+  delete c0.ui.showHidden;
+  refreshAll();
+  toast(`Shown ${ids.length} hidden branch${ids.length>1?'es':''}.`,{label:'Undo',fn:()=>{
+    if(state.conv!==c0)return;
+    for(const id of ids)if(T(id))T(id).hidden=true;
+    refreshAll();
+  }});
+  setStatus('All hidden branches shown again');
 }
 // after something changes which branches show: every pane, the tree and the canvas
 function refreshAll(){for(const id of state.conv.ui.open)if(id!=='doc'&&T(id)){renderPane(id);updateHeader(id)}if(state.conv.doc)updateHeader('doc');renderMap();if(state.conv.ui.view==='canvas')invalidate('canvas');save()}
@@ -767,6 +815,6 @@ async function openPinnedBranch(cid,tid){
 
 
   return {
-    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
   };
 }

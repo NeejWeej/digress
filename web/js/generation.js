@@ -112,7 +112,7 @@ async function send(tid,text,imgs,onAccepted){
 // o.resume: reconnect to m.run instead of asking. o.prefix: text it carries on from (Continue).
 async function generate(m,ctx,lockTid,o={}){
   const ctrl=new AbortController(),run=o.resume?m.run:runId(),st={mid:m.id,ctrl,run,conv:state.conv};
-  streaming.set(lockTid,st);updateComposer(lockTid);markReplies();let tick=0,recovered=false;
+  streaming.set(lockTid,st);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();let tick=0,recovered=false;
   const prefix=o.prefix||'';
   try{
     if(!io.llm)await io.ready;
@@ -174,7 +174,7 @@ async function generate(m,ctx,lockTid,o={}){
       const rm=remote&&remote.msgs&&remote.msgs[m.id];
       if(remote&&(!rm||!undiverged)){
         // Thread diverged locally or message was deleted on the server: discard stale run without touching current state.
-        clearInterval(tick);streaming.delete(lockTid);updateComposer(lockTid);markReplies();app.catchUp(true);return;
+        clearInterval(tick);streaming.delete(lockTid);syncUnreadStore(st.conv.id);updateComposer(lockTid);markReplies();app.catchUp(true);return;
       }
       if(rm&&rm.run!==run&&!rm.pending){
         // Server already saved the finished reply (via saveOrphan): adopt it cleanly without overwriting or conflicting.
@@ -195,6 +195,7 @@ async function generate(m,ctx,lockTid,o={}){
   if(state.conv!==st.conv)return;
   delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;streaming.delete(lockTid);
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
+  syncUnreadStore(st.conv.id);
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}
   cardsAfterReply(m);nameAfterReply(m);
   renderPane(m.thread);app.updateWikiHeader();updateComposer(lockTid);invalidate('map');
@@ -743,7 +744,8 @@ function deleteBranch(tid){
   const t=T(tid);if(!t||!t.parent)return;
   const kill=[tid,...Object.keys(state.conv.threads).filter(x=>isDesc(x,tid))];
   for(const k of kill)stopReply(streaming.get(k));
-  for(const k of kill){for(const mid of state.conv.order[k]||[]){delete state.conv.msgs[mid];msgCache.delete(mid)}delete state.conv.order[k];delete state.conv.threads[k]}
+  for(const k of kill){unread.delete(k);for(const mid of state.conv.order[k]||[]){delete state.conv.msgs[mid];msgCache.delete(mid)}delete state.conv.order[k];delete state.conv.threads[k]}
+  syncUnreadStore();
   const keep=x=>state.conv.threads[x]||(x==='doc'&&state.conv.doc)||x==='wiki'||x==='wiki-chat'||x==='slot',ui=state.conv.ui;
   const swapKilled=ui.swap&&kill.includes(ui.swap);
   if(swapKilled&&ui.open.includes(ui.swap)&&!isCollapsed(ui.swap)){
@@ -797,6 +799,8 @@ function toggleSwap(tid){
 function openThread(tid,from){
   const ui=state.conv.ui;
   noteBranch(tid);
+  revealedAt.set(tid,performance.now());
+  if(unread.delete(tid))syncUnreadStore();
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
   const sw=tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot'?activeSwap():null;
   if(sw){
@@ -866,17 +870,80 @@ function closeThread(tid,o={}){
       if(u.focusPrev){if(!u.open.includes(u.focusPrev.tid))delete u.focusPrev;else u.focusPrev.collapsed=u.focusPrev.collapsed.filter(x=>u.open.includes(x))}
       invalidate('panes');invalidate('map');save()}},undo]);
 }
-/* Is this thread's conversation showing? Columns/Rows: its pane is open and not a strip. Canvas: its card is open. */
+/* Per-device unread replies & in-flight runs in localStorage (never saved on conv or conv.ui). */
+const UNREAD_KEY='digress:unread',UNREAD_TTL=60*864e5;
+const revealedAt=new Map();
+function readUnreadStore(){
+  try{const raw=localStorage.getItem(UNREAD_KEY);const o=raw?JSON.parse(raw):null;return o&&typeof o==='object'?o:{}}catch(_){return {}}
+}
+function writeUnreadStore(map){
+  const now=Date.now();
+  for(const [k,v] of Object.entries(map)){
+    const hasU=Array.isArray(v?.u)&&v.u.length,hasR=v?.r&&Object.keys(v.r).length;
+    if((!hasU&&!hasR)||(v?.at&&now-v.at>UNREAD_TTL))delete map[k];
+  }
+  try{if(Object.keys(map).length)localStorage.setItem(UNREAD_KEY,JSON.stringify(map));else localStorage.removeItem(UNREAD_KEY)}catch(_){}
+}
+function syncUnreadStore(cid=state.conv&&state.conv.id){
+  if(!cid)return;
+  const map=readUnreadStore();
+  const prev=map[cid]&&typeof map[cid]==='object'?map[cid]:{};
+  const isCur=!!(state.conv&&state.conv.id===cid);
+  const u=isCur?[...unread].filter(t=>state.conv.threads[t]):(Array.isArray(prev.u)?prev.u:[]);
+  const r={};
+  if(isCur){for(const [tid,s] of streaming)if(s&&s.conv&&s.conv.id===cid&&s.mid)r[tid]=s.mid}
+  else if(prev.r&&typeof prev.r==='object')Object.assign(r,prev.r);
+  if(u.length||Object.keys(r).length)map[cid]={u,r,at:Date.now()};
+  else delete map[cid];
+  writeUnreadStore(map);
+}
+function noteUnread(cid,tid){
+  if(!cid||!tid)return;
+  if(state.conv&&state.conv.id===cid){
+    if(!state.conv.threads[tid])return;
+    unread.add(tid);
+    syncUnreadStore(cid);
+    return;
+  }
+  const map=readUnreadStore(),cur=map[cid]&&typeof map[cid]==='object'?map[cid]:{};
+  const u=new Set(Array.isArray(cur.u)?cur.u:[]);u.add(tid);
+  map[cid]={u:[...u],r:cur.r||{},at:Date.now()};
+  writeUnreadStore(map);
+}
+function restoreUnread(){
+  if(!state.conv)return;
+  const cid=state.conv.id,map=readUnreadStore(),ent=map[cid];
+  if(!ent){markReplies();return}
+  for(const tid of Array.isArray(ent.u)?ent.u:[])if(state.conv.threads[tid])unread.add(tid);
+  const r=ent.r&&typeof ent.r==='object'?ent.r:{};
+  for(const [tid,mid] of Object.entries(r)){
+    const m=state.conv.msgs[mid];
+    if(m&&!m.run&&!m.pending&&state.conv.threads[tid])unread.add(tid);
+  }
+  syncUnreadStore(cid);
+  markReplies();
+}
+/* Is this thread's conversation showing? Columns/Rows: its pane is open, not a strip, and intersecting #panes. Canvas: its card is open. */
 function seenNow(tid){
   if(!state.conv||!state.conv.ui)return false;
   if(state.conv.ui.view==='canvas'){const S=state.conv.ui.cv||{};return !!((S.open||[]).includes(tid)||(S.dock||{})[tid])}
-  return state.conv.ui.open.includes(tid)&&!isCollapsed(tid);
+  if(!state.conv.ui.open.includes(tid)||isCollapsed(tid))return false;
+  const rt=revealedAt.get(tid);if(rt&&performance.now()-rt<700)return true;
+  const el=paneEls.get(tid),p=$('#panes');
+  if(!el||!p||el.classList.contains('rail'))return true;
+  const pr=p.getBoundingClientRect();
+  if(pr.width<=0||pr.height<=0)return true;
+  const r=el.getBoundingClientRect();
+  if(r.width<=0||r.height<=0)return true;
+  return r.right>pr.left+24&&r.left<pr.right-24&&r.bottom>pr.top+24&&r.top<pr.bottom-24;
 }
 const replyState=(tid)=>streaming.has(tid)?'writing':unread.has(tid)?'ready':'';
-// the badge on a strip, a folded canvas card and a sidebar row: a pulsing ring while it writes, a dot once it's ready
+// the badge on a strip, a folded canvas card and branch rows (#tree, #brPalList, .brpop): pulsing dots while writing, subtle Ready once unread
 function markReplies(){
   if(!state.conv)return;
-  for(const tid of [...unread])if(!state.conv.threads[tid]||seenNow(tid))unread.delete(tid);
+  let cleared=false;
+  for(const tid of [...unread])if(!state.conv.threads[tid]||seenNow(tid)){unread.delete(tid);cleared=true}
+  if(cleared)syncUnreadStore();
   const put=(host,before,st,wrap)=>{if(!host)return;let b=host.querySelector(':scope > .rbadge');
     if(!st){if(b)b.remove();if(wrap)wrap.classList.remove('rready');return}
     if(!b){b=document.createElement('span');host.insertBefore(b,before||null)}
@@ -894,7 +961,19 @@ function markReplies(){
   // the open stack's popover: each row its own (writing, or Ready), at the row's end
   document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'||n.dataset.rstid==='wiki'||n.dataset.rstid==='wiki-chat'||n.dataset.rstid==='slot'?'':st(n.dataset.rstid))});
   document.querySelectorAll('#cv .cnode[data-ctid]').forEach(n=>{const ch=n.querySelector('.ch');put(ch,ch&&ch.querySelector('.ct')&&ch.querySelector('.ct').nextSibling,st(n.dataset.ctid),n)});
-  document.querySelectorAll('#tree .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map)));
+  document.querySelectorAll('#tree .mnode[data-map], #brPalList .mnode[data-map], .brpop .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map),n));
+  document.querySelectorAll('#tree .mnode, #brPalList .mnode').forEach(n=>{
+    const h=n.querySelector(':scope > .hid');if(!h)return;
+    const id=n.dataset.map||(n.dataset.mapdoc?'doc':'');if(!id)return;
+    const ds=app.descendants(id),sts=ds.map(st);
+    const nr=sts.filter(x=>x==='ready').length,nw=sts.filter(x=>x==='writing').length;
+    h.classList.toggle('rready',nr>0);
+    h.classList.toggle('rwriting',!nr&&nw>0);
+    if(nr)h.title=`${ds.length} collapsed branch${ds.length===1?'':'es'} (${nr} unread)`;
+    else if(nw)h.title=`${ds.length} collapsed branch${ds.length===1?'':'es'} (replying…)`;
+    else h.title=`${ds.length} hidden branch${ds.length===1?'':'es'}`;
+  });
+  if($('#brPal')?.classList.contains('show'))app.updateBrPalFoot();
 }
 function toggleCollapse(tid){
   const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now
@@ -921,6 +1000,8 @@ function unfocus(){
 }
 function revealPane(tid){
   const el=paneEls.get(tid);if(!el)return;
+  revealedAt.set(tid,performance.now());
+  if(unread.delete(tid)){syncUnreadStore();invalidate('badges')}
   requestAnimationFrame(()=>{
     const p=$('#panes');const r=el.getBoundingClientRect(),pr=p.getBoundingClientRect();
     if(state.conv.ui.layout==='cols'){if(r.right>pr.right||r.left<pr.left)p.scrollBy({left:r.right>pr.right?r.right-pr.right+12:r.left-pr.left-12,behavior:'smooth'})}
@@ -1000,6 +1081,6 @@ function revealMsg(tid,mid){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }

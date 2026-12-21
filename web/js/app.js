@@ -190,7 +190,7 @@ const {
   versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
-  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap,
+  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, restoreUnread, noteUnread,
   toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
 } = createGeneration();
 
@@ -434,12 +434,12 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-keys]')){e.prev
 /* ---------- sidebar (web/js/sidebar.js) ---------- */
 const SIDEBAR_MOD = createSidebar();
 const {
-  renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, renderMap,
+  renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, renderMap,
   toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, renderConvList, toggleFolder,
   folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
-  toggleHidden, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
 } = SIDEBAR_MOD;
 
 /* ---------- persistence, and the same conversation on several devices ----------
@@ -591,17 +591,19 @@ async function mergeRemote(j,c,theirs,mine){
 }
 // put merged content into the live conversation, keeping the objects of replies being written here
 function applyContent(c,next){
-  const live=new Set([...streaming.values()].filter(s=>s.conv===c).map(s=>s.mid)),msgs={};
+  const live=new Set([...streaming.values()].filter(s=>s.conv===c).map(s=>s.mid)),msgs={},freshReplies=[];
   for(const [id,x] of Object.entries(next.msgs||{})){
     const old=c.msgs[id];
     if(old&&live.has(id)){old.thread=x.thread;msgs[id]=old;continue}
     if(old&&JSON.stringify(plainMsg(old))===JSON.stringify(x)){msgs[id]=old;continue}
+    if(x.role==='assistant'&&!x.pending&&!x.run&&(!old||old.pending||old.run))freshReplies.push(x.thread);
     msgs[id]={...x,ver:((old&&old.ver)||0)+1};msgCache.delete(id);cvMsgCache.delete(id);
   }
   for(const id of Object.keys(c.msgs))if(!msgs[id]){for(const s of streaming.values())if(s.mid===id&&s.conv===c)stopReply(s);msgCache.delete(id);cvMsgCache.delete(id)}
   for(const k of Object.keys(c))if(!['id','ui','msgs','rev'].includes(k)&&!(k in next))delete c[k];
   for(const [k,v] of Object.entries(next))if(k!=='msgs'&&k!=='ui'&&k!=='rev')c[k]=v;
   c.msgs=msgs;
+  for(const tid of freshReplies)noteUnread(c.id,tid);
   // flashcards drafted from messages that now sit in another thread follow them
   for(const card of CARDS.values()){
     if(card.conv!==c.id||!card.at)continue;const m=msgs[card.at.msg];
@@ -821,6 +823,7 @@ function setConv(c,o={}){
   closeViews();syncViewsUI();
   applyConvLlm();showInUrl();resumeRuns();syncSkillT();
   restorePaneSpots(o.atTop);
+  restoreUnread();
 }
 // The address names the open conversation (#c=ID) once it's saved, so a window can be opened, reloaded or
 // bookmarked straight to it. replaceState: switching conversations doesn't add Back steps.
@@ -1322,6 +1325,7 @@ document.addEventListener('click',e=>{
   const ub=e.target.closest('[data-unpinb]');if(ub){e.stopPropagation();const [c,t]=ub.dataset.unpinb.split('|');unpinRemoteBranch(c,t);return}
   const pbr=e.target.closest('[data-pinb]');if(pbr){const [c,t]=pbr.dataset.pinb.split('|');openPinnedBranch(c,t);return}
   const sh=e.target.closest('[data-showhid]');if(sh){e.stopPropagation();conv.ui.showHidden=!conv.ui.showHidden;if(!conv.ui.showHidden)delete conv.ui.showHidden;refreshAll();return}
+  const uh=e.target.closest('[data-unhideall]');if(uh){e.stopPropagation();unhideAll();return}
   const uv=e.target.closest('[data-usev]');if(uv){e.stopPropagation();useVersion(uv.dataset.usev);return}
   const vp=e.target.closest('[data-vpick]');if(vp){e.stopPropagation();const [from,to]=vp.dataset.vpick.split('|');switchVersion(from,to);return}
   const vc=e.target.closest('[data-vers]');if(vc){e.stopPropagation();openVersions(vc.dataset.vers);return}
@@ -2007,7 +2011,7 @@ Object.assign(app, {
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
-  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
+  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,

@@ -778,6 +778,13 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .panes.rows .pane.rail .rbadge.writing{flex-direction:row}
 .pane.rail.rready{border-color:var(--accent)}
 .cnode.rready{border-color:var(--accent)}
+.mnode .rbadge{margin-top:2px}
+.mnode.rready{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.mnode.rready:hover{background:color-mix(in srgb,var(--accent) 11%,var(--user-bg))}
+.mnode.rready:hover .macts{background:linear-gradient(to right,transparent,color-mix(in srgb,var(--accent) 11%,var(--user-bg)) 16px)}
+.mnode.rready .mt{font-weight:500;color:var(--ink)}
+.mnode .hid.rready{color:var(--ink);border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
+.mnode .hid.rwriting{border-color:var(--muted);color:var(--muted)}
 
 /* Panes are reordered by the grip at the left of the header (shown on hover; always on touch), so the rest of
    the header (crumbs, quote, title) is plain clicking. */
@@ -1933,7 +1940,14 @@ kbd.k{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2p
 .brpal .pres{padding:8px 10px 10px}
 .brpal .mnode{padding:7px 10px}
 .brpal .mnode.sel{background:var(--user-bg);outline:1.5px solid color-mix(in srgb,var(--c) 55%,var(--accent));outline-offset:-1.5px}
+.brpal .mnode.rready.sel{background:color-mix(in srgb,var(--accent) 11%,var(--user-bg))}
 .brpal .brempty{padding:24px 12px;text-align:center;color:var(--faint);font-size:13px}
+.brhidbar{display:flex;align-items:center;gap:12px;padding:7px 14px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel-2) 60%,var(--panel))}
+.brhidbar:empty{display:none}
+.brhid-btn{display:inline-flex;align-items:center;gap:6px;padding:2px 0;border:0;background:none;font:12px var(--sans);color:var(--muted);cursor:pointer}
+.brhid-btn:hover{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+.brhid-btn .i{width:13px;height:13px;flex:none}
+.brhid-all{margin-left:auto;color:var(--accent)}
 @media (max-width:760px){.brpal{padding:8vh 12px 12px}.brpal .pbox{max-height:82vh}.brpal .mnode{padding:10px 10px}.brpal .pfoot{display:none}}
 .pempty{padding:28px 16px;text-align:center;color:var(--muted)}
 .csys{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:left}
