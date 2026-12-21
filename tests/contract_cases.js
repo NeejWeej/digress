@@ -92,9 +92,31 @@ globalThis.digressContract = async (opts) => {
     const p = await call('PUT', 'store/convs/' + ID, { json: conv({ title: 'stale' }), headers: { 'x-base-rev': String(rev1) } });
     need(p.status === 409 && typeof p.json.error === 'string' && obj(p.json.current) && p.json.current.title === 'second ' + sfx && p.json.current.rev === rev1 + 1, p.status + ' ' + p.text.slice(0, 300));
   });
+  run('store/convs: versioned PUT cannot overwrite a finished reply with a run placeholder -> 409', async () => {
+    const fin = conv({
+      title: 'finished ' + sfx,
+      msgs: {
+        q1: { id: 'q1', thread: 'main', role: 'user', content: 'Hi' },
+        a1: { id: 'a1', thread: 'main', role: 'assistant', content: 'Finished answer', model: 'm1' },
+      },
+      order: { main: ['q1', 'a1'] },
+    });
+    const p1 = await call('PUT', 'store/convs/' + ID, { json: fin, headers: { 'x-base-rev': String(rev1 + 1) } });
+    need(p1.status === 200 && p1.json.rev === rev1 + 2, p1.status + ' ' + p1.text);
+    const clobber = conv({
+      title: 'finished ' + sfx,
+      msgs: {
+        q1: { id: 'q1', thread: 'main', role: 'user', content: 'Hi' },
+        a1: { id: 'a1', thread: 'main', role: 'assistant', content: '', run: 'deadbeef00000000deadbeef00000000' },
+      },
+      order: { main: ['q1', 'a1'] },
+    });
+    const p2 = await call('PUT', 'store/convs/' + ID, { json: clobber, headers: { 'x-base-rev': String(p1.json.rev) } });
+    need(p2.status === 409 && obj(p2.json.current) && p2.json.current.msgs.a1.content === 'Finished answer' && !p2.json.current.msgs.a1.run, p2.status + ' ' + p2.text.slice(0, 300));
+  });
   run('store/convs: PUT without x-base-rev overwrites', async () => {
     const p = await call('PUT', 'store/convs/' + ID, { json: conv({ title: 'third ' + sfx }) });
-    need(p.status === 200 && p.json.rev === rev1 + 2, p.status + ' ' + p.text);
+    need(p.status === 200 && p.json.rev === rev1 + 3, p.status + ' ' + p.text);
   });
   run('store/convs: PATCH merges fields -> {ok:true}', async () => {
     const p = await call('PATCH', 'store/convs/' + ID, { json: { pinned: true } });

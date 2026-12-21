@@ -172,6 +172,39 @@ for (const k of ['auto', 'suggest']) {
   const merged3 = O.merge(merged2, del2, merged2, { newId: (p) => p + 'N' }).conv;
   if (merged3.floatWidgets !== undefined) fail(`deleting last floatWidget left stale field: ${JSON.stringify(merged3.floatWidgets)}`);
 }
+{  // finished reply beats still-running even without a shared base, and never leaks the other side's run/error/cut
+  const base = { id: 'c', title: 'T', updated: 1, nextColor: 1, rev: 1, threads: { main: { id: 'main', title: 'Main' } }, msgs: {}, order: { main: [] } };
+  const withRunning = clone(base);
+  withRunning.msgs.q1 = { id: 'q1', thread: 'main', role: 'user', content: 'Q1' };
+  withRunning.msgs.a1 = { id: 'a1', thread: 'main', role: 'assistant', content: '', run: 'run1' };
+  withRunning.order.main = ['q1', 'a1'];
+  const withFinished = clone(withRunning);
+  withFinished.msgs.a1 = { id: 'a1', thread: 'main', role: 'assistant', content: 'Full answer', model: 'm1' };
+
+  // !base.msgs[a1]: mine still running, theirs finished -> theirs wins
+  const r1 = O.merge(base, withRunning, withFinished, { newId: (p) => p + 'N' }).conv;
+  if (r1.msgs.a1.content !== 'Full answer' || r1.msgs.a1.run) fail(`!base running mine overwrote finished theirs: ${JSON.stringify(r1.msgs.a1)}`);
+
+  // !base.msgs[a1]: mine finished, theirs still running -> mine wins without leaking theirs.run
+  const r2 = O.merge(base, withFinished, withRunning, { newId: (p) => p + 'N' }).conv;
+  if (r2.msgs.a1.content !== 'Full answer' || r2.msgs.a1.run) fail(`!base running theirs leaked run onto finished mine: ${JSON.stringify(r2.msgs.a1)}`);
+
+  // base.msgs[a1].run: mine failed/errored, theirs finished cleanly -> clean theirs wins
+  const withErr = clone(withRunning);
+  withErr.msgs.a1 = { id: 'a1', thread: 'main', role: 'assistant', content: '', error: 'Could not reach the server to complete this reply.' };
+  const r3 = O.merge(withRunning, withErr, withFinished, { newId: (p) => p + 'N' }).conv;
+  if (r3.msgs.a1.content !== 'Full answer' || r3.msgs.a1.error || r3.msgs.a1.run) fail(`errored mine overwrote clean theirs: ${JSON.stringify(r3.msgs.a1)}`);
+
+  // base.msgs[a1].run: mine finished cleanly, theirs was cut off -> clean mine wins without grafting error/cut
+  const withCut = clone(withRunning);
+  withCut.msgs.a1 = { id: 'a1', thread: 'main', role: 'assistant', content: 'Partial', cut: true, error: 'Cut off before it finished.' };
+  const withChecks = clone(withFinished);
+  withChecks.msgs.a1.checks = { '0': true };
+  const r4 = O.merge(withRunning, withChecks, withCut, { newId: (p) => p + 'N' }).conv;
+  if (r4.msgs.a1.content !== 'Full answer' || r4.msgs.a1.error || r4.msgs.a1.cut || !r4.msgs.a1.checks?.['0']) {
+    fail(`cut theirs grafted error/cut onto clean mine: ${JSON.stringify(r4.msgs.a1)}`);
+  }
+}
 for (let s = 1; s <= 3000; s++) one(s);
 console.log(JSON.stringify(stats));
 const rate = stats.conflicts / stats.cases;

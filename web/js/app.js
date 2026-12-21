@@ -190,7 +190,7 @@ const {
   versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
-  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, restoreUnread, noteUnread,
+  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore,
   toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
 } = createGeneration();
 
@@ -456,7 +456,7 @@ const {
 const emptySync={id:null,rev:0,base:null,sent:'',ui:'',uiSaving:0};
 const saveJobs=new Map();
 const LOCAL_MSG=['pending','ver','live','t0','toolNow','reconnecting'];   // per page, never saved
-const plainMsg=(m)=>{const x={...m};for(const f of LOCAL_MSG)delete x[f];return x};
+const plainMsg=(m)=>{const x={...m};for(const f of LOCAL_MSG)delete x[f];if(m.pending&&m.run)x.content=String(m.content||'').slice(0,m.runFrom||0);return x};
 function serialize(c){const msgs={};for(const [k,m] of Object.entries(c.msgs))msgs[k]=plainMsg(m);return {...c,msgs}}
 function contentOf(c){const {ui:_ui,rev:_rev,...rest}=serialize(c);return JSON.parse(JSON.stringify(rest))}
 const contentKey=(x)=>JSON.stringify({...x,updated:0});
@@ -589,12 +589,21 @@ async function mergeRemote(j,c,theirs,mine){
   if(c===conv)refreshAfterSync();
   return contentOf(c);
 }
-// put merged content into the live conversation, keeping the objects of replies being written here
+// put merged content into the live conversation, keeping the objects of replies still being written here
 function applyContent(c,next){
-  const live=new Set([...streaming.values()].filter(s=>s.conv===c).map(s=>s.mid)),msgs={},freshReplies=[];
+  const liveByMid=new Map();
+  for(const [lockTid,s] of streaming)if(s.conv===c&&s.mid)liveByMid.set(s.mid,[lockTid,s]);
+  const msgs={},freshReplies=[],detachedTids=[];
   for(const [id,x] of Object.entries(next.msgs||{})){
     const old=c.msgs[id];
-    if(old&&live.has(id)){old.thread=x.thread;msgs[id]=old;continue}
+    const liveEntry=old&&liveByMid.get(id);
+    if(liveEntry){
+      if(!old.run||(x.run&&x.run===old.run)){old.thread=x.thread;msgs[id]=old;continue}
+      const [lockTid,s]=liveEntry;
+      s.detached=true;s.ctrl.abort();
+      if(streaming.get(lockTid)===s)streaming.delete(lockTid);
+      detachedTids.push(lockTid);
+    }
     if(old&&JSON.stringify(plainMsg(old))===JSON.stringify(x)){msgs[id]=old;continue}
     if(x.role==='assistant'&&!x.pending&&!x.run&&(!old||old.pending||old.run))freshReplies.push(x.thread);
     msgs[id]={...x,ver:((old&&old.ver)||0)+1};msgCache.delete(id);cvMsgCache.delete(id);
@@ -604,6 +613,10 @@ function applyContent(c,next){
   for(const [k,v] of Object.entries(next))if(k!=='msgs'&&k!=='ui'&&k!=='rev')c[k]=v;
   c.msgs=msgs;
   for(const tid of freshReplies)noteUnread(c.id,tid);
+  if(detachedTids.length){
+    syncUnreadStore(c.id);
+    if(c===conv){for(const tid of detachedTids)updateComposer(tid);markReplies()}
+  }
   // flashcards drafted from messages that now sit in another thread follow them
   for(const card of CARDS.values()){
     if(card.conv!==c.id||!card.at)continue;const m=msgs[card.at.msg];

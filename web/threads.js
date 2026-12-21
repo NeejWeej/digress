@@ -310,8 +310,25 @@ const ThreadOps = (() => {
       if (!has(mm, id)) { out.msgs[id] = copy(tm[id]); continue; }
       if (!has(tm, id)) { out.msgs[id] = copy(mm[id]); continue; }
       const b = bm[id], m = mm[id], t = tm[id];
-      if (b && b.run && !t.run && m.run) { out.msgs[id] = copy(t); continue; }   // the server finished it meanwhile
-      if (b && b.run && !m.run && t.run) { out.msgs[id] = copy(m); continue; }
+      const bRun = !b || !!b.run;
+      if (bRun && !t.run && m.run) { out.msgs[id] = copy(t); continue; }   // finished beats still-running
+      if (bRun && !m.run && t.run) { out.msgs[id] = copy(m); continue; }
+      if (bRun && !m.run && !t.run && (b || !same(m, t))) {
+        // Both sides completed the same run (or message without a shared base): pick one whole completion
+        // instead of field-merging, which could graft one side's error/cut onto the other's finished reply.
+        const mGood = !m.error && !m.cut && !!String(m.content || '').trim();
+        const tGood = !t.error && !t.cut && !!String(t.content || '').trim();
+        let win = m, lose = t;
+        if (!mGood && tGood) { win = t; lose = m; }
+        else if (!mGood && !tGood && String(t.content || '').length > String(m.content || '').length) { win = t; lose = m; }
+        const merged = copy(win);
+        for (const k of ['checks', 'marks', 'diagramEdits']) {
+          if (has(lose, k) && !has(merged, k)) merged[k] = copy(lose[k]);
+          else if (has(lose, k) && has(merged, k)) merged[k] = merge3(b && b[k], m[k], t[k]);
+        }
+        out.msgs[id] = merged;
+        continue;
+      }
       out.msgs[id] = merge3(b, m, t);
     }
 
