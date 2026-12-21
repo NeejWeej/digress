@@ -378,7 +378,7 @@ function renderDocPane(force,opts={}){
           const cr=rg.getClientRects()[0]||rg.getBoundingClientRect(),pbRect=pb.getBoundingClientRect();
           if(cr&&cr.height&&cr.bottom>=pbRect.top&&cr.top<=pbRect.bottom){
             keepSpot=['o',bt.anchorRange.s];
-            keepY=Math.round(cr.top-el.getBoundingClientRect().top);
+            keepY=cr.top-el.getBoundingClientRect().top;
           }
         }
       }
@@ -826,9 +826,11 @@ function putDocSpot(m,y){
   if(m[0]==='o'&&Number.isFinite(y)){
     const maxY=Math.max(pbRect.top+8,pbRect.bottom-Math.min(80,pbRect.height*0.25));
     const targetY=Math.min(maxY,Math.max(pbRect.top+4,elTop+y));
-    pb.scrollTop+=r.top+sp.f*r.height-targetY;
+    const dy=r.top+sp.f*r.height-targetY;
+    if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
   }else{
-    pb.scrollTop+=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*READ_LINE;
+    const dy=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*READ_LINE;
+    if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
   }
   docView.spot={conv:state.conv.id,m,top:pb.scrollTop,...(Number.isFinite(y)?{y}:{})};
   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen){docView.restoring=false;if(docView.spot&&docView.spot.conv===state.conv?.id)docView.spot.top=pb.scrollTop}}));

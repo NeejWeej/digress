@@ -1750,7 +1750,7 @@ export function createWiki() {
             if (bt && bt.anchorRange && Number.isFinite(bt.anchorRange.s)) {
               const at = charAt(prevMd, bt.anchorRange.s), cr = at && charRectOf(at[0], at[1]);
               if (cr && cr.height && cr.bottom >= vr.top && cr.top <= vr.bottom) {
-                durable = { at: bt.anchorRange.s, y: Math.round(cr.top - vr.top), clampBottom: true };
+                durable = { at: bt.anchorRange.s, y: cr.top - vr.top, clampBottom: true };
               }
             }
             if (!durable) {

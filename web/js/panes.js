@@ -428,11 +428,11 @@ function restoreScrollSpot(scroller,spot,scale=1){
     const wantY=(y)=>spot.clampBottom?Math.min(maxY,Math.max(4,y)):y;
     if(spot.node&&spot.node.isConnected&&scroller.contains(spot.node)){
       const cr=charRect(spot.node,spot.off);
-      if(cr&&cr.height){scroller.scrollTop+=(cr.top-sr.top-wantY(spot.y))/inv;ok=true}
+      if(cr&&cr.height){const dy=(cr.top-sr.top-wantY(spot.y))/inv;if(Math.abs(dy)>=0.5)scroller.scrollTop+=dy;ok=true}
     }
     if(!ok&&spot.el&&spot.el.isConnected&&scroller.contains(spot.el)){
       const r=spot.el.getBoundingClientRect(),y=Number.isFinite(spot.y)?sr.top+wantY(spot.y):sr.top+sr.height*app.READ_LINE;
-      scroller.scrollTop+=(r.top+(Number.isFinite(spot.y)?0:spot.f*r.height)-y)/inv;ok=true;
+      const dy=(r.top+(Number.isFinite(spot.y)?0:spot.f*r.height)-y)/inv;if(Math.abs(dy)>=0.5)scroller.scrollTop+=dy;ok=true;
     }
   }
   if(ok)scroller.__zspot={spot,top:scroller.scrollTop};
@@ -491,12 +491,12 @@ function putPaneSpot(el,sp){
   const se=sp.el&&sp.el.isConnected&&pb.contains(sp.el)?sp.el:null,er=se&&se.getBoundingClientRect();
   if(sp.bottom)pb.scrollTop=pb.scrollHeight;
   else if(cr&&cr.height){
-    pb.scrollTop+=cr.top-targetYOf(t.y);
+    const dy=cr.top-targetYOf(t.y);if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
   }else if(er&&er.height&&Number.isFinite(sp.y)){
-    pb.scrollTop+=er.top-targetYOf(sp.y);
+    const dy=er.top-targetYOf(sp.y);if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
   }else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
-    pb.scrollTop+=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*app.READ_LINE}}
+    const dy=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*app.READ_LINE;if(Math.abs(dy)>=0.5)pb.scrollTop+=dy}}
   pb.__lastTop=pb.scrollTop;el.__spotTop=pb.scrollTop;
   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
 }
@@ -506,7 +506,7 @@ function putPaneSpot(el,sp){
    it (counted as anchors are: charPos, so math that renders later doesn't shift it) and how far down the pane; a pane
    at its bottom keeps nothing, so it comes back at the bottom, following what's new. A layout-only save a moment after
    scrolling stops, and at once when the tab hides or another conversation opens (flushPaneSpots). */
-function savedSpot(el,sp){
+function savedSpot(el,sp,round=true){
   if(!sp||sp.bottom||!sp.mid)return null;
   const out={mid:sp.mid,i:sp.i,f:Math.round(sp.f*1000)/1000};
   const m=el.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`),t=sp.text;
@@ -516,7 +516,7 @@ function savedSpot(el,sp){
     // of the next paragraph or line, a line or more lower
     const s=t.node.nodeValue;let off=Math.min(t.off,s.length-1);while(off>0&&/\s/.test(s[off]))off--;
     const at=off>=0?charPos(m,t.node,off):-1,cr=at>=0&&charRect(t.node,off);
-    if(cr){out.at=at;out.y=Math.round(cr.top-el.getBoundingClientRect().top)}
+    if(cr){const y=cr.top-el.getBoundingClientRect().top;out.at=at;out.y=round?Math.round(y):y}
   }
   return out;
 }
@@ -1174,19 +1174,19 @@ function durableBranchSpot(el,pb,anchorTid){
   if(body&&bt.anchorRange&&Number.isFinite(bt.anchorRange.s)){
     const at=charAt(body,bt.anchorRange.s),cr=at&&charRect(at[0],at[1]);
     if(cr&&cr.height&&cr.bottom>=pbRect.top&&cr.top<=pbRect.bottom){
-      return {mid:bt.anchorMsg,bodyAt:bt.anchorRange.s,y:Math.round(cr.top-elTop),anchorTid:bt.id,clampBottom:true};
+      return {mid:bt.anchorMsg,bodyAt:bt.anchorRange.s,y:cr.top-elTop,anchorTid:bt.id,clampBottom:true};
     }
   }
   if(body&&Array.isArray(bt.anchorMath)){
     const ms=body.querySelectorAll('span.math')[bt.anchorMath[0]],mr=ms&&ms.getBoundingClientRect();
     if(mr&&mr.height&&mr.bottom>=pbRect.top&&mr.top<=pbRect.bottom){
-      return {mid:bt.anchorMsg,mathIdx:bt.anchorMath[0],y:Math.round(mr.top-elTop),anchorTid:bt.id,clampBottom:true};
+      return {mid:bt.anchorMsg,mathIdx:bt.anchorMath[0],y:mr.top-elTop,anchorTid:bt.id,clampBottom:true};
     }
   }
   if(bt.anchorDiagram){
     const dg=am.querySelectorAll('.wg-box,.wg-away')[bt.anchorDiagram-1],dr=dg&&dg.getBoundingClientRect();
     if(dr&&dr.height&&dr.bottom>=pbRect.top&&dr.top<=pbRect.bottom){
-      return {mid:bt.anchorMsg,diagIdx:bt.anchorDiagram-1,y:Math.round(dr.top-elTop),anchorTid:bt.id,clampBottom:true};
+      return {mid:bt.anchorMsg,diagIdx:bt.anchorDiagram-1,y:dr.top-elTop,anchorTid:bt.id,clampBottom:true};
     }
   }
   return null;
@@ -1231,12 +1231,13 @@ function renderPane(tid,toBottom,opts={}){
   const t=T(tid),list=el.querySelector('.msgs'),nodes=[],pb0=el.querySelector('.pb'),top0=pb0.scrollTop;
   let durable=null;
   const keepPlace=!!(opts&&(opts.anchorTid||opts.keepPlace));
-  if(!toBottom&&pb0.clientWidth>100&&pb0.clientHeight){
+  const pendingViewRestore=el.__viewTop!=null&&Math.abs(top0-el.__viewTop)>1;
+  if(!toBottom&&!pendingViewRestore&&pb0.clientWidth>100&&pb0.clientHeight){
     if(keepPlace&&el.__stopHold)el.__stopHold(true);
     if(opts&&opts.anchorTid)durable=durableBranchSpot(el,pb0,opts.anchorTid);
     if(!durable&&(keepPlace||!el.__restoring)){
       const live=paneSpotNow(pb0,{allowBottom:!keepPlace});
-      durable=live&&(live.bottom?{bottom:true}:savedSpot(el,live));
+      durable=live&&(live.bottom?{bottom:true}:savedSpot(el,live,false));
     }
     if(durable){clearTimeout(el.__spotT);el.__lag=false}
   }
