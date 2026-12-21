@@ -581,7 +581,7 @@ export function createWiki() {
               const diag = msgEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[r.diagram - 1];
               if (diag) {
                 const dr = diag.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-                scroller.scrollBy({ top: (dr.top - sr.top - sr.height / 4) / contentScale(n), behavior: 'smooth' });
+                app.jumpScrollBy(scroller, { top: (dr.top - sr.top - sr.height / 4) / contentScale(n), behavior: 'smooth' });
                 flashEl(diag);
               } else {
                 toast('Couldn’t find that diagram in the message.');
@@ -611,7 +611,7 @@ export function createWiki() {
               const diag = msgEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[r.diagram - 1];
               if (diag) {
                 const dr = diag.getBoundingClientRect(), br = pb.getBoundingClientRect();
-                pb.scrollBy({ top: dr.top - br.top - br.height / 4, behavior: 'smooth' });
+                app.jumpScrollBy(pb, { top: dr.top - br.top - br.height / 4, behavior: 'smooth' });
                 flashEl(diag);
                 return;
               }
@@ -2622,7 +2622,7 @@ export function createWiki() {
       if (spans.length && view) {
         const ar = spans[0].getBoundingClientRect();
         const vr = view.getBoundingClientRect();
-        view.scrollBy({ top: ar.top - vr.top - vr.height / 3, behavior: 'smooth' });
+        app.jumpScrollBy(view, { top: ar.top - vr.top - vr.height / 3, behavior: 'smooth' });
         spans.forEach((s) => { s.classList.remove('flash'); void s.offsetWidth; s.classList.add('flash'); });
         setTimeout(() => invalidate('wires'), 450);
       }

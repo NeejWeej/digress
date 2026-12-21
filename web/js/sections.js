@@ -514,7 +514,7 @@ export function jumpToHeading(msgEl, h, { recordSpot = true } = {}) {
     scroller.addEventListener('touchstart', finish, { passive: true, once: true });
     pane.__secJumpT = setTimeout(finish, 1800);
   }
-  scroller.scrollBy({ top: delta, behavior: 'smooth' });
+  app.jumpScrollBy(scroller, { top: delta, behavior: 'smooth' });
   h.classList.remove('sec-flash');
   void h.offsetWidth;
   h.classList.add('sec-flash');
@@ -1471,7 +1471,7 @@ export function jumpToMark(host, mid, key) {
   const scale = card ? app.contentScale(card) : 1;
   const mr = msgEl.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
   const delta = (mr.top - sr.top - 12) / scale;
-  scroller.scrollBy({ top: delta, behavior: 'smooth' });
+  app.jumpScrollBy(scroller, { top: delta, behavior: 'smooth' });
   msgEl.classList.remove('mk-flash');
   void msgEl.offsetWidth;
   msgEl.classList.add('mk-flash');
@@ -1639,17 +1639,17 @@ function ensureJumpPop() {
       if (!pb) return;
       if (a === 'jtop') {
         app.rememberSpot(pane, true);
-        pb.scrollTo({ top: 0, behavior: 'smooth' });
+        app.jumpScrollTo(pb, { top: 0, behavior: 'smooth' });
       } else if (a === 'jend') {
         app.rememberSpot(pane, true);
-        pb.scrollTo({ top: pb.scrollHeight, behavior: 'smooth' });
+        app.jumpScrollTo(pb, { top: pb.scrollHeight, behavior: 'smooth' });
       } else if (a === 'jlast') {
         const ms = pane.querySelectorAll('.msgs > .msg');
         let m = ms[ms.length - 1];
         if (m && m.classList.contains('assistant') && ms.length > 1 && ms[ms.length - 2].classList.contains('user')) m = ms[ms.length - 2];
         if (m) {
           app.rememberSpot(pane, true);
-          pb.scrollTo({ top: pb.scrollTop + m.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
+          app.jumpScrollTo(pb, { top: pb.scrollTop + m.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
         }
       }
       return;
@@ -1663,7 +1663,7 @@ function ensureJumpPop() {
       const el = pb && pb.querySelector(`.msg[data-mid="${CSS.escape(mid)}"]`);
       if (el && pb) {
         app.rememberSpot(pane, true);
-        pb.scrollTo({ top: pb.scrollTop + el.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
+        app.jumpScrollTo(pb, { top: pb.scrollTop + el.getBoundingClientRect().top - pb.getBoundingClientRect().top - 12, behavior: 'smooth' });
         el.classList.remove('mk-flash');
         void el.offsetWidth;
         el.classList.add('mk-flash');

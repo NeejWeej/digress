@@ -102,6 +102,45 @@ test('a delegate stub only stands in for a function, never a value', () => {
   assert.deepEqual(bad, [], bad.join('\n'));
 });
 
+test('programmatic pane jumps go through jumpScrollTo / jumpScrollBy so paneRO never undoes them', () => {
+  // paneRO restores el.__spot on width changes unless el.__jumping is set. Every programmatic jump on a pane
+  // scroller (.pb / .wk-view / scroller) must go through jumpScrollTo / jumpScrollBy (web/js/panes.js), which
+  // marks el.__jumping automatically. Only explicit non-pane scrollers (window, #panes strip, canvas .cfull,
+  // diagram modal viewer) and the helpers themselves may call raw .scrollTo() / .scrollBy().
+  const allowedScrollCall = {
+    'app.js': new Set(['window']),           // viewport scroll reset
+    'canvas.js': new Set(['f']),             // canvas card .cfull (no paneRO)
+    'generation.js': new Set(['p']),         // #panes horizontal/vertical strip in revealPane
+    'panes.js': new Set(['scroller', 'f']),  // jumpScrollTo/jumpScrollBy helpers + canvas card .cfull
+    'render.js': new Set(['v']),             // diagram lightbox zoom viewer (.dg-view)
+  };
+  const bad = [];
+  for (const f of files) {
+    const allowed = allowedScrollCall[f] || new Set();
+    const lines = strip(src[f]).split('\n');
+    lines.forEach((line, idx) => {
+      for (const m of line.matchAll(new RegExp(`\\b(${ID})\\.(scrollTo|scrollBy)\\s*\\(`, 'g'))) {
+        if (!allowed.has(m[1])) {
+          bad.push(`${f}:${idx + 1}: raw ${m[1]}.${m[2]}() — use app.jumpScroll${m[2].slice(6)}(${m[1]}, …) so el.__jumping protects the jump from paneRO`);
+        }
+      }
+    });
+  }
+  // Raw pb.scrollTop assignments outside scroll-management modules (panes/doc/app) also bypass el.__jumping
+  // unless they are streaming tail auto-scroll (guarded by pb.__autoScroll).
+  const pbWriteModules = new Set(['panes.js', 'doc.js', 'app.js']);
+  for (const f of files) {
+    if (pbWriteModules.has(f)) continue;
+    const lines = strip(src[f]).split('\n');
+    lines.forEach((line, idx) => {
+      if (/\bpb\.scrollTop\s*(?:\+|-)?=(?!=)/.test(line) && !line.includes('pb.__autoScroll')) {
+        bad.push(`${f}:${idx + 1}: raw pb.scrollTop write — use app.jumpScrollTo/jumpScrollBy(pb, {..., behavior: 'instant'}) so el.__jumping is set`);
+      }
+    });
+  }
+  assert.deepEqual(bad, [], bad.join('\n'));
+});
+
 const unused = [...registered].filter((n) => !files.some((f) => uses[f].has(n))).sort();
 const edges = new Map();   // "user -> owner" -> Set(names)
 for (const f of files) for (const [n] of uses[f]) {

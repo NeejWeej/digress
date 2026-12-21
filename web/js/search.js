@@ -496,7 +496,7 @@ function showHit(root,scroller,terms,scale,before,near){
     const r=document.createRange(),[a,ao]=at(hits[j][0]),[b,bo]=at(hits[j][1]-1);r.setStart(a,ao);r.setEnd(b,bo+1);ranges.push(r)}
   before&&before();
   const rr=ranges[0].getBoundingClientRect(),sr=scroller.getBoundingClientRect();
-  scroller.scrollBy({top:(rr.top-sr.top-sr.height/3)/scale,behavior:'smooth'});
+  app.jumpScrollBy(scroller,{top:(rr.top-sr.top-sr.height/3)/scale,behavior:'smooth'});
   clearHit();try{CSS.highlights.set('digress-hit',new Highlight(...ranges))}catch(e){}
   hitTimer=setTimeout(clearHit,6000);
   return true;
@@ -527,7 +527,7 @@ async function goBack(){
   if(s.view==='canvas'){if(state.conv.ui.view!=='canvas')setView('canvas');else invalidate('canvas');Object.assign(app.cam,s.cam);applyCam()}
   else{if(state.conv.ui.view==='canvas'||state.conv.ui.layout!==s.layout)setView(s.layout);else invalidate('panes')}
   invalidate('map');save();
-  const put=()=>{for(const [tid,top] of Object.entries(s.scroll)){const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');if(pb)pb.scrollTop=top}$('#panes').scrollLeft=s.panesLeft;$('#panes').scrollTop=s.panesTop;invalidate('wires-soon')};
+  const put=()=>{for(const [tid,top] of Object.entries(s.scroll)){const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');if(pb)app.jumpScrollTo(pb,{top,behavior:'instant'},400)}$('#panes').scrollLeft=s.panesLeft;$('#panes').scrollTop=s.panesTop;invalidate('wires-soon')};
   requestAnimationFrame(put);setTimeout(put,300);   // again once the document's pages have their sizes
 }
 (()=>{

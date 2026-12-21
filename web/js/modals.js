@@ -1698,7 +1698,7 @@ modelMenu.addEventListener('click',async e=>{e.stopPropagation();
 document.addEventListener('click',closeModels);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&modelsOpen()){e.stopPropagation();e.preventDefault();const a=menuFor&&menuFor.anchor;closeModels();(a&&a.isConnected?a:mPick).focus({preventScroll:true})}},true);
 addEventListener('resize',()=>{if(modelsOpen())placeModels()});
-$('#tSide').addEventListener('click',()=>{const appEl=$('#app');if(app.zen){appEl.classList.toggle('zenside');return}if(innerWidth<760){appEl.classList.toggle('sideopen')}else{appEl.classList.toggle('noside');try{localStorage.setItem('sq:noside',appEl.classList.contains('noside')?'1':'')}catch(e){}}setTimeout(()=>{invalidate('wires');if(state.conv.ui.view==='canvas')applyCam()},50)});
+$('#tSide').addEventListener('click',()=>{const appEl=$('#app');if(app.zen){appEl.classList.toggle('zenside');return}app.flushLiveSpots();if(innerWidth<760){appEl.classList.toggle('sideopen')}else{appEl.classList.toggle('noside');try{localStorage.setItem('sq:noside',appEl.classList.contains('noside')?'1':'')}catch(e){}}setTimeout(()=>{invalidate('wires');if(state.conv.ui.view==='canvas')applyCam()},50)});
 try{if(localStorage.getItem('sq:noside'))$('#app').classList.add('noside')}catch(e){}
 (()=>{
   // The sidebar's width, dragged by its edge. A phone's drawer (an overlay under 760px) has a width of its own
@@ -1709,11 +1709,11 @@ try{if(localStorage.getItem('sq:noside'))$('#app').classList.add('noside')}catch
   const after=()=>{invalidate('wires');if(state.conv&&state.conv.ui.view==='canvas')applyCam()};
   for(const m of Object.values(K))try{const w=+localStorage.getItem(m.k);if(w)setW(m,w)}catch(e){}
   let drag=null;
-  g.addEventListener('pointerdown',e=>{drag={x:e.clientX,w:$('#side').offsetWidth,m:phone()?K.m:K.d};g.classList.add('on');appEl.classList.add('sizing');try{g.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
+  g.addEventListener('pointerdown',e=>{app.flushLiveSpots();drag={x:e.clientX,w:$('#side').offsetWidth,m:phone()?K.m:K.d};g.classList.add('on');appEl.classList.add('sizing');try{g.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
   g.addEventListener('pointermove',e=>{if(drag)setW(drag.m,drag.w+e.clientX-drag.x)});
   const end=()=>{if(!drag)return;const m=drag.m;drag=null;g.classList.remove('on');appEl.classList.remove('sizing');try{localStorage.setItem(m.k,String($('#side').offsetWidth))}catch(e){}after()};
   g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end);
-  g.addEventListener('dblclick',()=>{const m=phone()?K.m:K.d;setW(m,0);try{localStorage.removeItem(m.k)}catch(e){}after()});
+  g.addEventListener('dblclick',()=>{app.flushLiveSpots();const m=phone()?K.m:K.d;setW(m,0);try{localStorage.removeItem(m.k)}catch(e){}after()});
 })();
 $('#viewSeg').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b)setView(b.dataset.v)});
 $('#newConv').addEventListener('click',async()=>{if(!await leaveOk())return;app.BACK.length=0;renderBack();setConv(newConv());setTimeout(()=>{if(!$('#pal').classList.contains('show'))paneEls.get('main').querySelector('textarea').focus({preventScroll:true})},30)});   // not if search opened meanwhile
