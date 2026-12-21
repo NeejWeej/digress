@@ -297,11 +297,11 @@ function wrapText(root,needle,t,opts){
 const PANES_MOD = createPanes();
 const {
   msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
-  webSources, queueStream, updateJump, rememberSpot, autosize,
+  webSources, queueStream, updateJump, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, autosize,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
-  wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots,
+  wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots, flushLiveSpots,
 } = PANES_MOD;
 
 /* ---------- canvas view (web/js/canvas.js) ---------- */
@@ -1267,13 +1267,13 @@ document.addEventListener('click',e=>{
       case 'promote':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')openPromoteBranch(tid);break;
       case 'jmenu':openJumpPop(pane,act);break;
       case 'mkmenu':openMarksPop(pane,act);break;
-      case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:pb.scrollHeight,behavior:'smooth'});break}
-      case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');pb.scrollTo({top:0,behavior:'smooth'});break}
+      case 'jend':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');jumpScrollTo(pb,{top:pb.scrollHeight,behavior:'smooth'});break}
+      case 'jtop':{const pb=pane.querySelector('.pb');rememberSpot(pane,tid!=='doc');jumpScrollTo(pb,{top:0,behavior:'smooth'});break}
       case 'sec-toggle':toggleSecHidden();break;
       case 'jsearch':openPalette('','thread',tid);break;
       case 'jmark':markButton(act);break;
-      case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m){rememberSpot(pane,true);pb.scrollTo({top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'})}break}
-      case 'jprev':case 'jback':{const pb=pane.querySelector('.pb');if(pane.__prev!=null)pb.scrollTo({top:pane.__prev,behavior:'smooth'});pane.__prev=null;pane.classList.remove('hasprev','backpill');break}
+      case 'jlast':{const pb=pane.querySelector('.pb');const ms=pane.querySelectorAll('.msgs>.msg');let m=ms[ms.length-1];if(m&&m.classList.contains('assistant')&&ms.length>1&&ms[ms.length-2].classList.contains('user'))m=ms[ms.length-2];if(m){rememberSpot(pane,true);jumpScrollTo(pb,{top:pb.scrollTop+m.getBoundingClientRect().top-pb.getBoundingClientRect().top-12,behavior:'smooth'})}break}
+      case 'jprev':case 'jback':{const pb=pane.querySelector('.pb');if(pane.__prev!=null)jumpScrollTo(pb,{top:pane.__prev,behavior:'smooth'});pane.__prev=null;pane.classList.remove('hasprev','backpill');break}
       case 'jbackx':pane.classList.remove('backpill');break;
       case 'zin':stepPaneZoom(tid,1);break;
       case 'zout':stepPaneZoom(tid,-1);break;
@@ -1565,6 +1565,7 @@ webT.querySelector('.wi').outerHTML=ic('globe');
 // usual; the tab at the top of the screen (#zenX), the Zen button or ⌘/Ctrl+. switch it.
 let zen=false;
 function setZen(on){
+  flushLiveSpots();
   zen=!!on;$('#app').classList.toggle('zen',zen);$('#app').classList.remove('zenside');const zr=document.querySelector('.thzen');if(zr)zr.setAttribute('aria-checked',zen?'true':'false');   /* the view menu's row: made after this first runs */
   try{if(zen)sessionStorage.setItem('digress:zen','1');else sessionStorage.removeItem('digress:zen')}catch(e){}
   closeMore();if(themeMenu.classList.contains('open'))themeMenu.classList.remove('open');
@@ -2009,7 +2010,7 @@ Object.assign(app, {
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
-  originRO, paneZoom, rememberSpot,
+  originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
   setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
   bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,

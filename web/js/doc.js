@@ -754,7 +754,11 @@ function sampleDocSpot(){
   const m=readingSpot();
   if(m){docView.spot={conv:state.conv&&state.conv.id,m};keepDocSpot(m)}
 }
-function noteDocSpot(){if(docView.restoring)return;clearTimeout(docSpotT);docSpotT=setTimeout(sampleDocSpot,150)}
+function noteDocSpot(){
+  const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
+  if(docView.restoring||(pb&&pb.__tw&&Math.abs(pb.clientWidth-pb.__tw)>1))return;
+  clearTimeout(docSpotT);docSpotT=setTimeout(sampleDocSpot,150);
+}
 /* The same spot is kept in this device's layout (ui.dspot, saved with api/layout, never with the conversation), so
    opening the conversation again, here or after a reload, puts the document back where this screen was: resumeDoc.
    Saved a moment after scrolling stops, and at once when the tab is hidden; a layout-only save, so a long
@@ -786,7 +790,7 @@ function putDocSpot(m){
   const r=sp.host.getBoundingClientRect();
   pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*READ_LINE;
   docView.spot={conv:state.conv.id,m};
-  requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen)docView.restoring=false}));
   return true;
 }
 function keepDocZoom(apply){
@@ -1003,7 +1007,7 @@ async function goToDocPart(part,quote){
   if(quote&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
   const target=body.__parts?.[part-1]?.target;
   if(target?.isConnected){
-    pb.scrollBy({top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/screenScale(body)-pb.clientHeight*READ_LINE,behavior:'smooth'});
+    app.jumpScrollBy(pb,{top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/screenScale(body)-pb.clientHeight*READ_LINE,behavior:'smooth'});
   }else toast('Couldn’t locate this passage in the document.');
 }
 function findEarlierHit(fromMid,quote){
@@ -1071,7 +1075,7 @@ async function revealDocAnchor(t,quiet,opts={}){
     const a=findAnchor();if(!a)return;
     if(!keepPane||!inView(a)){
       if(keepPane&&!quiet&&docState.kind!=='pdf')rememberSpot(el);
-      pb.scrollBy({top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
+      app.jumpScrollBy(pb,{top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
     }
     if(!keepPane)revealPane('doc');
     flash(a);

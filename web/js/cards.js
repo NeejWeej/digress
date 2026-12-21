@@ -427,7 +427,7 @@ export function createCards() {
     if (!r) return false;
     app.openDetailsFor(r.startContainer);
     const rr = r.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-    scroller.scrollBy({ top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
+    app.jumpScrollBy(scroller, { top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
     clearHit();
     try { CSS.highlights.set('digress-hit', new Highlight(r)); } catch (e) {}
     if (opts.sticky) setHitSticky(true);

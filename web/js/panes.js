@@ -378,6 +378,7 @@ function paneEl(tid){
    at the bottom; a width change puts that back. Safari has no scroll anchoring of its own, and Chrome's misses this. */
 const PANE_BLOCKS='p,li,pre,blockquote,h1,h2,h3,h4,h5,h6,table,.mermaid-box,.wg-box,.math.display,mjx-container[display],img,hr';
 const ZOOM_BLOCKS=PANE_BLOCKS+',figure,.aimg';
+const SPOT_IGNORE='.sec-bar,.sec-side,.dmark,.katex-mathml,.mfoot,.uact,.acts';
 // Capture what sits at the reading line before a CSS zoom change (the DOM stays connected, so a live
 // text node or block keeps the exact visual spot across reflows in both Chromium and WebKit).
 function captureScrollSpot(scroller,root,opts){
@@ -395,7 +396,7 @@ function captureScrollSpot(scroller,root,opts){
   if(opts&&opts.keepBottom&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<4)return {bottom:true};
   const sr=scroller.getBoundingClientRect(),y=sr.top+sr.height*app.READ_LINE;
   const c=caretAt(sr.left+sr.width/2,y);
-  if(c&&root.contains(c.node)&&!c.node.parentElement?.closest('.dmark')){
+  if(c&&root.contains(c.node)&&!c.node.parentElement?.closest(SPOT_IGNORE)){
     const cr=charRect(c.node,c.off);
     if(cr&&cr.height&&cr.bottom>=sr.top&&cr.top<=sr.bottom&&Math.abs((cr.top+cr.bottom)/2-y)<=Math.max(48,cr.height*2)){
       return {node:c.node,off:c.off,y:cr.top-sr.top};
@@ -428,16 +429,24 @@ function restoreScrollSpot(scroller,spot,scale=1){
 }
 function paneSpotNow(pb){
   if(pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
-  const top=pb.getBoundingClientRect().top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
+  const pbRect=pb.getBoundingClientRect(),top=pbRect.top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
   const m=msgs.find(x=>{const r=x.getBoundingClientRect();return r.bottom>y})||msgs[msgs.length-1];if(!m)return null;
   const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS));
   const host=blocks.find(b=>b.getBoundingClientRect().bottom>y)||m,r=host.getBoundingClientRect();
   const sp={mid:m.dataset.mid,i:host===m?-1:blocks.indexOf(host),f:r.height?Math.max(0,Math.min(1,(y-r.top)/r.height)):0};
   // exactly: the character at the reading line, and how far below its line's top the reading line is
-  const c=caretAt(pb.getBoundingClientRect().left+pb.clientWidth/2,y);
+  let probeY=y;
+  const bar=m.querySelector(':scope>.sec-bar');
+  if(bar){const br=bar.getBoundingClientRect();if(br.height&&br.bottom>probeY&&br.top<=probeY)probeY=Math.min(pbRect.bottom-8,br.bottom+6)}
+  const c=caretAt(pbRect.left+pb.clientWidth/2,probeY);
   // measured from the top of the pane, not of its scrolling part: the header can change height too (a narrow pane's
   // buttons wrap onto a second row), and the text should stay where it is on screen
-  if(c&&pb.contains(c.node)){const cr=charRect(c.node,c.off);if(cr)sp.text={node:c.node,off:c.off,y:cr.top-pb.closest('.pane').getBoundingClientRect().top}}
+  if(c&&pb.contains(c.node)&&!c.node.parentElement?.closest(SPOT_IGNORE)){
+    const cr=charRect(c.node,c.off);
+    if(cr&&cr.height&&cr.bottom>=pbRect.top&&cr.top<=pbRect.bottom&&Math.abs((cr.top+cr.bottom)/2-probeY)<=Math.max(48,cr.height*2)){
+      sp.text={node:c.node,off:c.off,y:cr.top-pb.closest('.pane').getBoundingClientRect().top};
+    }
+  }
   return sp;
 }
 function caretAt(x,y){
@@ -464,11 +473,14 @@ function putPaneSpot(el,sp){
   el.__restoring=true;clearTimeout(el.__spotT);
   const t=sp.text,cr=t&&t.node.isConnected&&pb.contains(t.node)&&charRect(t.node,t.off);
   if(sp.bottom)pb.scrollTop=pb.scrollHeight;
-  else if(cr&&cr.height)pb.scrollTop+=cr.top-el.getBoundingClientRect().top-t.y;
+  else if(cr&&cr.height){
+    const targetY=Math.max(pb.getBoundingClientRect().top+4,el.getBoundingClientRect().top+t.y);
+    pb.scrollTop+=cr.top-targetY;
+  }
   else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
     pb.scrollTop+=r.top+sp.f*r.height-pb.getBoundingClientRect().top-pb.clientHeight*app.READ_LINE}}
-  pb.__lastTop=pb.scrollTop;
+  pb.__lastTop=pb.scrollTop;el.__spotTop=pb.scrollTop;
   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
 }
 /* Where each pane was, kept per conversation in this window's layout (ui.pspot[tid]: saved with api/layout, never with
@@ -607,17 +619,40 @@ function restorePaneSpots(atTop){
   }
 }
 const paneRO=new ResizeObserver(es=>{for(const e of es){
-  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='wiki'||el.dataset.tid==='wiki-chat'||el.dataset.tid==='slot')continue;const w=pb.clientWidth;
+  const pb=e.target,el=pb.closest('.pane');if(!el||el.dataset.tid==='doc'||el.dataset.tid==='wiki'||el.dataset.tid==='wiki-chat'||el.dataset.tid==='slot')continue;const w=pb.clientWidth,h=pb.clientHeight;
   if(w<100)continue;   // a collapsed strip: keep the width it had, so expanding it puts the place back too
-  if(el.__jumping){pb.__tw=w;continue}   // a jump to a passage while panes open must win over restoring the old spot
-  // unless something jumped it elsewhere meanwhile (a jump to a passage while panes open must win): restore if it hasn't
-  // scrolled, or only a little (the browser's own scroll anchoring nudging it), i.e. it's still at about the same place
-  if(pb.__tw&&Math.abs(w-pb.__tw)>1&&el.__lag){   // scrolled moments ago: the noted spot is out of date
-    clearTimeout(el.__spotT);el.__spot=null;if(el.__atEnd)putPaneSpot(el,{bottom:true});el.__lag=false;pb.__tw=w;setTimeout(()=>notePaneSpot(el),60);continue}
-  if(pb.__tw&&Math.abs(w-pb.__tw)>1&&el.__spot){const sp=el.__spot,now=Math.abs(pb.scrollTop-el.__spotTop)<2?null:paneSpotNow(pb);
-    if(sp.bottom||!now||(now.mid===sp.mid&&Math.abs(now.i-sp.i)<=3))putPaneSpot(el,sp)}
-  pb.__tw=w;
+  if(el.__jumping){pb.__tw=w;pb.__th=h;continue}   // a jump to a passage while panes open must win over restoring the old spot
+  const wChg=pb.__tw&&Math.abs(w-pb.__tw)>1;
+  const hShrink=pb.__th&&h<pb.__th-1;
+  if(wChg){
+    if(el.__lag){   // scrolled moments ago outside layout(): the noted spot is out of date
+      clearTimeout(el.__spotT);el.__spot=null;if(el.__atEnd)putPaneSpot(el,{bottom:true});el.__lag=false;pb.__tw=w;pb.__th=h;setTimeout(()=>notePaneSpot(el),60);continue}
+    if(el.__spot)putPaneSpot(el,el.__spot);
+  }else if(hShrink&&!el.__lag&&el.__spot&&el.__spot.bottom){
+    putPaneSpot(el,el.__spot);
+  }
+  pb.__tw=w;pb.__th=h;
 }});
+function markJumping(pe,ms=900){
+  if(!pe)return;
+  clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},ms);
+}
+// Programmatic pane/card jumps go through jumpScrollTo/jumpScrollBy so any pane scroller automatically gets
+// el.__jumping and ResizeObserver (paneRO / docView.ro) never snaps a jump back to the pre-jump reading spot.
+function jumpScrollTo(scroller,opts,ms=900){
+  if(!scroller)return;
+  const pe=scroller.closest('.pane');
+  if(pe)markJumping(pe,ms);
+  if(opts&&opts.behavior==='instant'&&typeof opts.top==='number')scroller.scrollTop=opts.top;
+  else scroller.scrollTo(opts);
+}
+function jumpScrollBy(scroller,opts,ms=900){
+  if(!scroller)return;
+  const pe=scroller.closest('.pane');
+  if(pe)markJumping(pe,ms);
+  if(opts&&opts.behavior==='instant'&&typeof opts.top==='number')scroller.scrollTop+=opts.top;
+  else scroller.scrollBy(opts);
+}
 function updateJump(el,fromScroll){
   const pb=el.querySelector('.pb');if(!pb)return;
   el.classList.toggle('away',pb.scrollHeight-pb.scrollTop-pb.clientHeight>100);
@@ -635,7 +670,7 @@ function rememberSpot(pe,pill){
     pe.__pillT=setTimeout(()=>{if(pe.isConnected&&!pe.querySelector('.jback:hover'))pe.classList.remove('backpill')},3000);
   }
   // A quick return can finish scrolling while the initial jump is still guarded.
-  clearTimeout(pe.__jumping);pe.__jumping=setTimeout(()=>{pe.__jumping=0;if(pe.isConnected)updateJump(pe)},900);
+  markJumping(pe,900);
 }
 /* Side-question target bar: clicking "Side question" on any reply (or pressing Mod+Shift+Enter) aims this pane's
    composer at that reply without creating an empty branch until the question is actually sent. In-memory only. */
@@ -1136,7 +1171,7 @@ function renderPane(tid,toBottom){
   // right after (the branch's pane opening) puts back that exact character, not just its paragraph
   const sp0=el.__spot;if(!toBottom&&sp0&&sp0.text&&!sp0.text.node.isConnected&&pb0.clientWidth>100&&pb0.clientHeight){el.__spot=paneSpotNow(pb0);el.__spotTop=pb0.scrollTop}
   updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);syncMarksButton(tid);
-  if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false}
+  if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false;clearTimeout(el.__spotT);el.__spot={bottom:true};el.__spotTop=pb.scrollTop;el.__lag=false}
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();
 }
@@ -1327,6 +1362,24 @@ function makeRailStackEl(run){
   return el;
 }
 
+// Capture each visible expanded pane's live reading spot before a layout/width change (collapse, expand, close,
+// sidebar toggle, Zen, drag resize) so ResizeObservers always restore where the reader actually is right now.
+function flushLiveSpots(){
+  const wrap=$('#panes');if(!wrap||!state.conv||!state.conv.ui||state.conv.ui.view!=='panes')return;
+  const inDock=docInDock(),dEl=paneEls.get('doc'),wEl=paneEls.get('wiki');
+  const docWasFolded=dEl&&dEl.classList.contains('rail');
+  const wikiWasFolded=wEl&&wEl.classList.contains('rail');
+  if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()||!docSpotNow()))app.sampleDocSpot();
+  if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){if(isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot)app.sampleWikiSpot();if(isCollapsed('wiki'))app.flushWikiSpot()}
+  for(const [tid,el] of paneEls){
+    if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||el.classList.contains('rail')||el.parentNode!==wrap||el.__restoring||el.__jumping)continue;
+    const pb=el.querySelector(':scope>.pb');
+    if(!pb||pb.clientWidth<=100||!pb.clientHeight)continue;
+    const stale=el.__lag||!el.__spot||Math.abs(pb.scrollTop-(el.__spotTop??-1))>2||(el.__spot.text&&!el.__spot.text.node.isConnected);
+    if(stale){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+  }
+}
+
 let dragStack=null;
 function layout(){
   closeRailStack();
@@ -1337,14 +1390,8 @@ function layout(){
   const docWasFolded=dEl&&dEl.classList.contains('rail');
   const wikiWasFolded=wEl&&wEl.classList.contains('rail');
   const restoreDoc=dEl&&(docWasFolded||dEl.parentNode!==wrap);
-  // Flush any pending (debounced) live reading spots BEFORE layout mutates className/children and changes pane widths.
-  if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()))app.sampleDocSpot();
-  if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){if(isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot)app.sampleWikiSpot();if(isCollapsed('wiki'))app.flushWikiSpot()}
-  for(const [tid,el] of paneEls){
-    if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||el.classList.contains('rail')||el.parentNode!==wrap||el.__restoring||el.__jumping||!el.__lag)continue;
-    const pb=el.querySelector(':scope>.pb');
-    if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
-  }
+  // Flush live reading spots BEFORE layout mutates className/children and changes pane widths.
+  flushLiveSpots();
   const keepResizing=wrap.classList.contains('resizing'),keepReordering=wrap.classList.contains('reordering');
   wrap.className='panes '+ui.layout+(keepResizing?' resizing':'')+(keepReordering?' reordering':'');
   for(const [tid,el] of paneEls)if(!ui.open.includes(tid)||(!T(tid)&&!(tid==='doc'&&state.conv.doc)&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')){el.remove();paneEls.delete(tid);gutEls.get(tid)&&gutEls.get(tid).remove();gutEls.delete(tid)}
@@ -1559,6 +1606,7 @@ $('#panes').addEventListener('pointerdown',e=>{
     const stepDx=ev.clientX-lastX;lastX=ev.clientX;
     if(!moved&&Math.abs(ev.clientX-x0)<5)return;
     if(!moved){
+      flushLiveSpots();
       moved=true;pw.classList.add('drag');box.classList.add('resizing');pane.classList.add('sized');
       getSelection().removeAllRanges();
       curW=w0;
@@ -1740,6 +1788,7 @@ function snapTag(on,x,y,cols){
 }
 function startDrag(e,g){
   const tg=gutTarget(g);if(!tg)return;const {tid,el,sign}=tg;
+  flushLiveSpots();
   const cols=state.conv.ui.layout==='cols';const r=el.getBoundingClientRect();
   const initSize=cols?r.width:r.height;
   const hadSize=Object.prototype.hasOwnProperty.call(state.conv.ui.sizes,tid),prevSize=hadSize?state.conv.ui.sizes[tid]:null;
@@ -1941,6 +1990,6 @@ document.addEventListener('change', (e) => {
 $('#panes').addEventListener('toggle',e=>{if(e.target&&e.target.tagName==='DETAILS')wiresSoon()},true);
 
   return {
-    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, flushLiveSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

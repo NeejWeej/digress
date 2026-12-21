@@ -948,8 +948,8 @@ function revealAnchor(tid,quiet){
     app.openDetailsFor(a);
     const pb=pe.querySelector('.pb');const ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
     if(!quiet&&wasOpen)rememberSpot(pe);
-    if(wasOpen){pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
-    else{pe.__jumping=true;pb.scrollTop+=ar.top-br.top-br.height/3;setTimeout(()=>{pe.__jumping=false},400)}
+    if(wasOpen){app.jumpScrollBy(pb,{top:ar.top-br.top-br.height/3,behavior:'smooth'})}
+    else{app.jumpScrollBy(pb,{top:ar.top-br.top-br.height/3,behavior:'instant'},400)}
     revealPane(t.parent);
     const spans=pe.querySelectorAll(`.anchor[data-tid="${qid(tid)}"]`);
     if(spans.length)spans.forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
@@ -984,7 +984,7 @@ function syncVisibleSource(tid){
     app.openDetailsFor(a);
     const pb=se.querySelector('.pb'),ar=a.getBoundingClientRect(),br=pb.getBoundingClientRect();
     const inView=ar.top>=br.top&&Math.min(ar.bottom,ar.top+br.height*0.7)<=br.bottom;
-    if(!inView){rememberSpot(se);pb.scrollBy({top:ar.top-br.top-br.height/3,behavior:'smooth'})}
+    if(!inView){rememberSpot(se);app.jumpScrollBy(pb,{top:ar.top-br.top-br.height/3,behavior:'smooth'})}
     const spans=se.querySelectorAll(`.anchor[data-tid="${qid(tid)}"]`);
     if(spans.length)spans.forEach(s=>{s.classList.remove('flash');void s.offsetWidth;s.classList.add('flash')});
     else{const m=se.querySelector(`.msg[data-mid="${qid(alt||t.anchorMsg)}"]`);if(m){m.style.setProperty('--c',color(t));m.classList.remove('flash');void m.offsetWidth;m.classList.add('flash')}}
@@ -994,7 +994,7 @@ function syncVisibleSource(tid){
 function revealMsg(tid,mid){
   const pe=paneEls.get(tid);if(!pe)return;
   requestAnimationFrame(()=>{const m=pe.querySelector(`.msg[data-mid="${qid(mid)}"]`);if(!m)return;const pb=pe.querySelector('.pb');rememberSpot(pe);
-    pb.scrollBy({top:m.getBoundingClientRect().top-pb.getBoundingClientRect().top-20,behavior:'smooth'});
+    app.jumpScrollBy(pb,{top:m.getBoundingClientRect().top-pb.getBoundingClientRect().top-20,behavior:'smooth'});
     m.style.setProperty('--c',color(T(tid)));m.classList.remove('flash');void m.offsetWidth;m.classList.add('flash')});
 }
 
