@@ -3,7 +3,7 @@ import { esc, trunc, mathPlain, plain } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
-  state, app, paneEls, gutEls, msgCache, cvMsgCache, streaming, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
+  state, app, paneEls, gutEls, msgCache, cvMsgCache, streaming, unread, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
   STARTERS, effortLabel, modelLabel, sysPrompt, quickList, resetThreadIdx,
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
@@ -529,6 +529,7 @@ $('#panes').addEventListener('scroll',()=>{
   pscrollT=setTimeout(()=>{
     pscrollT=0;
     if(samplePanesScroll()){clearTimeout(pspotT);pspotT=setTimeout(()=>{pspotT=0;app.saveLayoutNow()},2000)}
+    if(unread.size)invalidate('badges');
   },120);
 },{passive:true});
 // leaving the conversation (another one opening: a save later would be of that one's layout) or the tab hiding:

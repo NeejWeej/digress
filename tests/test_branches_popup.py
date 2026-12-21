@@ -2,12 +2,14 @@
   - opens via Mod+Shift+K (including while typing) and via #treePop in the sidebar
   - shows the full branch tree with the last-visited branch (.cur) pre-selected (.sel)
   - supports ArrowUp/ArrowDown + Enter navigation and type-to-filter
+  - supports hiding branches with the eye button, Undo toast, showing hidden branches, individual unhide, and Unhide all
+  - shows subtle writing/unread cues (.rbadge, .rready, footer count, folded parent .hid.rready), including off-screen panes and across reloads
   - closes on Escape, backdrop click, or selecting a branch
-  - works cleanly on mobile (closes the sidebar drawer and fits within the viewport)
+  - works cleanly on mobile (closes the sidebar drawer, shows hidden-branch bar, and fits within the viewport)
 Asserts and exits non-zero."""
 import asyncio, sys
 from playwright.async_api import async_playwright
-from common import ROOT, launch_args, goto_app, booted, answered, frames, CORS
+from common import ROOT, OUT, launch_args, goto_app, booted, answered, frames, saved, CORS
 
 MAP = {
     'marked.min.js': ROOT + 'marked/marked.min.js',
@@ -16,7 +18,10 @@ MAP = {
     'tex-svg-full.js': ROOT + 'mathjax/es5/tex-svg-full.js',
     'mermaid.min.js': ROOT + 'mermaid/dist/mermaid.min.js',
 }
-FAKE = r"""window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{
+FAKE = r"""window.__gates=[];window.__go=()=>{const g=window.__gates.shift();g&&g()};
+window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{
+  const q=JSON.stringify(input[input.length-1].content);
+  if(q.includes('slow'))await new Promise(r=>window.__gates.push(r));
   const out='Alpha explains gradients. Beta explains momentum. Gamma explains adam.';
   opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};"""
 
@@ -147,12 +152,172 @@ async def main():
         await frames(pg)
         check('Mod+Shift+K again toggles #brPal closed', await pg.locator('#brPal.show').count() == 0)
 
-        # Mobile viewport: sidebar drawer closes and popup fits within viewport
+        # Hiding branches via the eye button inside #brPal and getting them back
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        row_b1 = pg.locator(f'#brPalList .mnode[data-map="{b1}"]')
+        await row_b1.hover()
+        await row_b1.locator('[data-hideb]').click()
+        await frames(pg)
+        check('eye button hides branch from #brPalList', await pg.locator(f'#brPalList .mnode[data-map="{b1}"]').count() == 0)
+        check('#brPalHid offers to show hidden branch', 'Show 1 hidden branch' in await pg.locator('#brPalHid').inner_text(), await pg.locator('#brPalHid').inner_text())
+        check('#brPalFoot notes hidden count', '1 hidden' in await pg.locator('#brPalFoot').inner_text(), await pg.locator('#brPalFoot').inner_text())
+        check('hiding offers an Undo toast', 'Undo' in await pg.locator('#toast').inner_text(), await pg.locator('#toast').inner_text())
+        await pg.locator('#toast .tact').click()
+        await frames(pg)
+        check('Undo toast immediately restores hidden branch in #brPal',
+              await pg.locator(f'#brPalList .mnode[data-map="{b1}"]').count() == 1 and await pg.locator('#brPalHid button').count() == 0)
+
+        # Hide two branches, close and reopen #brPal, reveal them, unhide one individually, then Unhide all
+        await row_b1.hover()
+        await row_b1.locator('[data-hideb]').click()
+        await frames(pg)
+        row_b2 = pg.locator(f'#brPalList .mnode[data-map="{b2}"]')
+        await row_b2.hover()
+        await row_b2.locator('[data-hideb]').click()
+        await frames(pg)
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        check('reopening #brPal still shows hidden-branches recovery bar',
+              'Show 2 hidden branches' in await pg.locator('#brPalHid').inner_text(),
+              await pg.locator('#brPalHid').inner_text())
+        # Filtering for a hidden branch keeps the recovery bar available and reveals it on click
+        await pg.locator('#brPalIn').fill('gradients')
+        await frames(pg)
+        check('filtered empty state still offers Show hidden',
+              'No matching branches' in await pg.locator('#brPalList').inner_text()
+              and 'Show 2 hidden branches' in await pg.locator('#brPalHid').inner_text())
+        await pg.locator('#brPalHid [data-showhid]').click()
+        await frames(pg)
+        check('Show hidden reveals matching hidden branch even while filtered',
+              await pg.locator(f'#brPalList .mnode.hiddenb[data-map="{b1}"]').count() == 1)
+        await pg.locator('#brPalIn').fill('')
+        await frames(pg)
+        await pg.screenshot(path=OUT + '/brpal_hidden_shown.png')
+        # Individual unhide on b1 via eye button
+        await pg.locator(f'#brPalList .mnode.hiddenb[data-map="{b1}"]').hover()
+        await pg.locator(f'#brPalList .mnode.hiddenb[data-map="{b1}"] [data-hideb]').click()
+        await frames(pg)
+        check('eye button on revealed hidden branch unhides just that one',
+              await pg.locator(f'#brPalList .mnode.hiddenb[data-map="{b1}"]').count() == 0
+              and await pg.locator(f'#brPalList .mnode.hiddenb[data-map="{b2}"]').count() == 1)
+        # Unhide all restores the remaining hidden branch and cleans up showHidden
+        await pg.locator('#brPalHid [data-unhideall]').click()
+        await frames(pg)
+        check('Unhide all restores remaining hidden branches and clears bar',
+              await pg.locator(f'#brPalList .mnode.hiddenb').count() == 0
+              and await pg.locator('#brPalHid button').count() == 0
+              and await pg.evaluate("!__digress.conv.ui.showHidden"))
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+
+        # Unread / writing cues in #brPal (and persistence across reload)
+        p_b2 = pg.locator(f'.pane[data-tid="{b2}"]')
+        if not await p_b2.count():
+            await pg.locator(f'#tree .mnode[data-map="{b2}"]').click()
+            await frames(pg)
+        await p_b2.locator('textarea').fill('A slow follow-up in b2')
+        await p_b2.locator('textarea').press('Enter')
+        await pg.wait_for_function(f"__digress.conv.msgs[__digress.conv.order['{b2}'].slice(-1)[0]].pending")
+        await p_b2.locator('[data-act=close]').click()
+        await frames(pg)
+
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        check('#brPal shows writing indicator for closed streaming branch',
+              await pg.locator(f'#brPalList .mnode[data-map="{b2}"] > .rbadge.writing').count() == 1)
+        await pg.wait_for_function("window.__gates.length > 0")
+        await pg.evaluate('window.__go()')
+        await pg.wait_for_function(f"!__digress.conv.msgs[__digress.conv.order['{b2}'].slice(-1)[0]].pending")
+        await frames(pg, 2)
+        check('#brPal updates live to subtle Ready cue (.rbadge.ready + .rready) and footer unread count',
+              await pg.locator(f'#brPalList .mnode.rready[data-map="{b2}"] > .rbadge.ready').count() == 1
+              and '1 unread' in await pg.locator('#brPalFoot').inner_text(),
+              await pg.locator('#brPalFoot').inner_text())
+        await pg.screenshot(path=OUT + '/brpal_unread.png')
+
+        # Fold main in #brPal and confirm folded parent's +N pill reflects unread descendant
+        await pg.locator('#brPalList .mnode[data-map="main"] [data-tfold]').click()
+        await frames(pg)
+        check('folded parent .hid pill shows subtle unread cue when descendant is unread',
+              await pg.locator('#brPalList .mnode[data-map="main"] > .hid.rready').count() == 1)
+        await pg.locator('#brPalList .mnode[data-map="main"] [data-tfold]').click()
+        await frames(pg)
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+
+        # Reload page: unread cue persists in #brPal without touching conv / conv.ui
+        await saved(pg, layout=True)
+        await pg.reload()
+        await booted(pg)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        check('unread cue persists across reload in #brPal',
+              await pg.locator(f'#brPalList .mnode.rready[data-map="{b2}"] > .rbadge.ready').count() == 1)
+        check('unread state is not saved inside conv or conv.ui',
+              'unread' not in await pg.evaluate("JSON.stringify(__digress.conv)"))
+        # Opening the unread branch from #brPal clears its cue
+        await pg.locator(f'#brPalList .mnode[data-map="{b2}"]').click()
+        await frames(pg, 2)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        check('opening the branch from #brPal clears its unread cue',
+              await pg.locator('#brPalList .rbadge').count() == 0
+              and 'unread' not in await pg.locator('#brPalFoot').inner_text())
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+
+        # Off-screen open pane finishing a reply also marks unread until scrolled into view / opened
+        # Open all three branches side-by-side at a narrow desktop width so b3 overflows off-screen to the right
+        await pg.set_viewport_size({'width': 820, 'height': 820})
+        await frames(pg, 2)
+        for tid in (b1, b2, b3):
+            if not await pg.locator(f'.pane[data-tid="{tid}"]').count():
+                await pg.locator(f'#tree .mnode[data-map="{tid}"]').click()
+                await frames(pg)
+        p_b3 = pg.locator(f'.pane[data-tid="{b3}"]')
+        await p_b3.locator('textarea').fill('A slow offscreen question')
+        await p_b3.locator('textarea').press('Enter')
+        await pg.wait_for_function(f"__digress.conv.msgs[__digress.conv.order['{b3}'].slice(-1)[0]].pending")
+        # Scroll #panes back to the far left so b3 is completely off-screen
+        await pg.evaluate("document.getElementById('panes').scrollLeft = 0")
+        await pg.wait_for_function(f"""() => {{
+          const p = document.getElementById('panes').getBoundingClientRect();
+          const r = document.querySelector('.pane[data-tid="{b3}"]').getBoundingClientRect();
+          return r.left >= p.right - 24;
+        }}""")
+        await pg.wait_for_function("window.__gates.length > 0")
+        await pg.evaluate('window.__go()')
+        await pg.wait_for_function(f"!__digress.conv.msgs[__digress.conv.order['{b3}'].slice(-1)[0]].pending")
+        await frames(pg, 2)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        check('open pane scrolled off-screen gets unread cue in #brPal',
+              await pg.locator(f'#brPalList .mnode.rready[data-map="{b3}"] > .rbadge.ready').count() == 1)
+        await pg.locator(f'#brPalList .mnode[data-map="{b3}"]').click()
+        await frames(pg, 2)
+        check('clicking off-screen unread branch in #brPal clears its badge',
+              await pg.locator('#tree .rbadge').count() == 0)
+
+        # Mobile viewport: sidebar drawer closes, hidden bar still shows, and popup fits within viewport
         await pg.set_viewport_size({'width': 412, 'height': 840})
         await frames(pg)
         await pg.locator('#tSide').click()
         await frames(pg)
         await pg.locator('#treePop').click()
+        await frames(pg)
+        # Hide a branch on mobile too and confirm #brPalHid is visible even though .pfoot is hidden
+        mob_row = pg.locator(f'#brPalList .mnode[data-map="{b1}"]')
+        await mob_row.hover()
+        await mob_row.locator('[data-hideb]').click()
+        await frames(pg)
+        check('mobile: hidden-branch recovery bar is visible inside #brPal',
+              await pg.locator('#brPalHid [data-showhid]').is_visible())
+        await pg.locator('#brPalHid [data-showhid]').click()
+        await frames(pg)
+        await pg.locator('#brPalHid [data-unhideall]').click()
         await frames(pg)
         box = await pg.locator('#brPal .pbox').bounding_box()
         check('mobile: #treePop closes sidebar drawer and fits popup in viewport',
