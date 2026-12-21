@@ -106,7 +106,8 @@ async def main():
         await sender.locator('.pane[data-tid=clip1] [data-act=promote]').click()
         await sender.locator('#pmTitle').fill('RL Deep Dive')
         assert await sender.locator('#pmClipDoc').is_checked()
-        await sender.locator('[name=pmOrig][value=resolve]').check()
+        assert await sender.locator('[name=pmOrig][value=resolve]').count() == 0
+        await sender.locator('[name=pmOrig][value=keep]').check()
         await sender.locator('#mOk').click()
         await soon(sender, "__digress.conv?.title === 'RL Deep Dive' && !!__digress.conv.doc")
 
@@ -143,10 +144,10 @@ async def main():
         assert await sender.locator(f'#xHostedMode option[value="{branch_share_id}"]').count() == 1
         await sender.locator('#mCancel').click()
 
-        # 3. Go back to Twitter clippings: verify clip1 is resolved, then move clip2 into "RL Deep Dive" and remove original!
+        # 3. Go back to Twitter clippings: verify clip1 is kept, then move clip2 into "RL Deep Dive" and remove original!
         await sender.locator('.citem', has_text='Twitter clippings').click()
         await soon(sender, "__digress.conv?.id === 'c_tw'")
-        assert await sender.evaluate("__digress.conv.threads.clip1.resolved === true")
+        assert await sender.evaluate("!!__digress.conv.threads.clip1")
         await pane_menu(sender, 'clip2')
         await sender.locator('.pane[data-tid=clip2] [data-act=promote]').click()
         await sender.locator('[name=pmDest][value=existing]').check()

@@ -49,7 +49,7 @@
 // @property {{page:number, e:number, s?:number}} [anchorEnd]
 // @property {string} title
 // @property {number} colorIdx
-// @property {boolean} [resolved]
+// @property {boolean} [marked]                 // personal branch ribbon (stripped on export)
 // @property {boolean} [pinned]
 // @property {boolean} [hidden]
 // @property {boolean} [alt]                    // alternate version of a question/reply
@@ -361,7 +361,7 @@ const ThreadOps = (() => {
       const t = out.threads[tid], id = newId('t');
       if (anchor === 'START' && prefixed(t)) {   // a side branch's first question: a sibling branch on the same passage
         out.threads[id] = { ...copy(t), id };
-        delete out.threads[id].pinned; delete out.threads[id].hidden; delete out.threads[id].resolved;
+        delete out.threads[id].pinned; delete out.threads[id].hidden; delete out.threads[id].marked; delete out.threads[id].resolved;
       } else out.threads[id] = { id, parent: tid, anchorMsg: anchor, anchorText: '', title: t.title, colorIdx: t.colorIdx, alt: true };
       out.order[id] = [];
       return id;

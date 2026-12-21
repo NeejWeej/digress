@@ -22,7 +22,9 @@ FAKE = r"""window.__gates=[];window.__go=()=>{const g=window.__gates.shift();g&&
 window.fakeLLM={use:async(n)=>n!=='sample'?null:async(input,opts)=>{
   const q=JSON.stringify(input[input.length-1].content);
   if(q.includes('slow'))await new Promise(r=>window.__gates.push(r));
-  const out='Alpha explains gradients. Beta explains momentum. Gamma explains adam.';
+  const out=q.includes('gradients')
+    ? '## Gradient intuition\n\nSteepest ascent.\n\n## Chain rule\n\nBackprop decomposes derivatives.\n\n## Conditioning\n\nCurvature scales steps.'
+    : 'Alpha explains gradients. Beta explains momentum. Gamma explains adam.';
   opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};"""
 
 fails = []
@@ -76,6 +78,19 @@ async def main():
         await booted(pg)
 
         check('#treePop hidden before any branches exist', not await pg.locator('#treePop').is_visible())
+        check('#brBtn always visible in top bar even at 0 branches', await pg.locator('#brBtn').is_visible())
+
+        # Clicking #brBtn and the Digress logo (.brand Easter egg) both open #brPal
+        await pg.locator('#brBtn').click()
+        await frames(pg)
+        check('#brBtn opens #brPal at 0 branches', await pg.locator('#brPal.show').count() == 1)
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+        await pg.locator('.brand').click()
+        await frames(pg)
+        check('.brand logo click (Easter egg) opens #brPal', await pg.locator('#brPal.show').count() == 1)
+        await pg.keyboard.press('Escape')
+        await frames(pg)
 
         ta = pg.locator('.pane[data-tid=main] textarea')
         await ta.fill('Explain optimizers')
@@ -88,6 +103,75 @@ async def main():
         b3 = await select_and_branch(pg, '.pane[data-tid=main] .msg.assistant .body', 'adam', 'Why adam?')
 
         check('#treePop visible once branches exist', await pg.locator('#treePop').is_visible())
+        check('#brBtn shows live branch count (3)', (await pg.locator('#brBtn .brcnt').inner_text()).strip() == '3')
+
+        # Branch ribbon marks via .sdot[data-markbranch], branch ⋯ menu, and #brPal Marked + Sections filters
+        await pg.locator(f'.pane[data-tid="{b2}"] .ph .sdot[data-markbranch="{b2}"]').click()
+        await frames(pg)
+        check('clicking branch .sdot toggles colored ribbon mark (.sdot.marked + t.marked)',
+              await pg.locator(f'.pane[data-tid="{b2}"] .ph .sdot.marked').count() == 1
+              and await pg.evaluate(f"__digress.conv.threads['{b2}'].marked === true && !__digress.conv.threads['{b2}'].resolved"))
+        check('parent branch chip shows colored ribbon badge (.bchip.marked .bmk)',
+              await pg.locator(f'.pane[data-tid=main] .bchip.marked[data-tid="{b2}"] .bmk').count() == 1)
+        check('#brBtn shows total mark count badge', (await pg.locator('#brBtn .brmk').inner_text()).strip() == '1')
+
+        # Open closed branch b1, mark a section heading inside it, then close b1
+        await pg.locator(f'#tree .mnode[data-map="{b1}"]').click()
+        await frames(pg)
+        await pg.locator(f'.pane[data-tid="{b1}"] .sec-h .sec-mk').nth(1).click()
+        await frames(pg)
+        await pg.locator(f'.pane[data-tid="{b1}"] .ph [data-act=close]').click()
+        await frames(pg)
+        check('#tree shows inner-mark count badge (.mkm) on b1 and #brBtn updates to 2',
+              (await pg.locator(f'#tree .mnode[data-map="{b1}"] .mkm').inner_text()).strip() == '1'
+              and (await pg.locator('#brBtn .brmk').inner_text()).strip() == '2')
+
+        # Reload so b1 is completely unmounted (testing Markdown heading label fallback in #brPal)
+        await saved(pg, layout=True)
+        await pg.reload()
+        await booted(pg)
+        await pg.locator('#brBtn').click()
+        await frames(pg)
+        await pg.locator('#brPalFilt [data-brf=marked]').click()
+        await frames(pg)
+        mk_nodes = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode')].map(n=>n.dataset.map)")
+        sec_lbls = await pg.evaluate("[...document.querySelectorAll('#brPalList .mmark-row .mmark-lbl')].map(e=>e.textContent)")
+        check('Marked filter shows marked branch b2 and b1 with its Markdown-resolved section title',
+              set(mk_nodes) == {b1, b2} and sec_lbls == ['Chain rule'], (mk_nodes, sec_lbls))
+        # Toggle Sections off -> only marked branches (b2)
+        await pg.locator('#brPalSec').click()
+        await frames(pg)
+        only_br = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode')].map(n=>n.dataset.map)")
+        check('toggling Sections off in Marked narrows to marked branches only',
+              only_br == [b2] and await pg.locator('#brPalList .mmark-row').count() == 0, only_br)
+        # Toggle Sections back on and 1-click jump straight to the saved section in closed branch b1
+        await pg.locator('#brPalSec').click()
+        await frames(pg)
+        await pg.locator('#brPalList .mmark-row').first.click()
+        await frames(pg, 2)
+        check('clicking a saved section in #brPal opens the closed branch and closes #brPal',
+              await pg.locator('#brPal.show').count() == 0
+              and await pg.locator(f'.pane[data-tid="{b1}"]').count() == 1)
+        # Re-open #brPal, remove the section mark inline and unmark b2 via .sdot
+        await pg.locator('#brBtn').click()
+        await frames(pg)
+        await pg.locator('#brPalFilt [data-brf=marked]').click()
+        await frames(pg)
+        await pg.locator('#brPalList .mmark-row .mmark-rm').first.click()
+        await frames(pg)
+        check('inline × in #brPal removes the saved section mark',
+              await pg.locator('#brPalList .mmark-row').count() == 0)
+        await pg.locator(f'#brPalList .mnode[data-map="{b2}"] .sdot[data-markbranch="{b2}"]').click()
+        await frames(pg)
+        check('clicking .sdot inside #brPal unmarks b2 and shows clean empty state',
+              await pg.locator('#brPalList .mnode').count() == 0
+              and 'No marked' in await pg.locator('#brPalList').inner_text())
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+        # Restore b1 closed & b3 as last-visited for the remaining existing checks below
+        await pg.locator(f'.pane[data-tid="{b1}"] .ph [data-act=close]').click()
+        await pg.locator(f'.pane[data-tid="{b3}"] .ph').click()
+        await frames(pg)
 
         # Open via sidebar expand icon
         await pg.locator('#treePop').click()
@@ -301,8 +385,16 @@ async def main():
         check('clicking off-screen unread branch in #brPal clears its badge',
               await pg.locator('#tree .rbadge').count() == 0)
 
-        # Mobile viewport: sidebar drawer closes, hidden bar still shows, and popup fits within viewport
+        # Mobile viewport: #brBtn stays visible in top bar and opens #brPal, and #treePop still works
         await pg.set_viewport_size({'width': 412, 'height': 840})
+        await frames(pg)
+        check('mobile: #brBtn visible in top bar and opens #brPal',
+              await pg.locator('.top #brBtn').is_visible())
+        await pg.locator('.top #brBtn').click()
+        await frames(pg)
+        check('mobile: #brBtn opens #brPal directly without sidebar',
+              await pg.locator('#brPal.show').count() == 1)
+        await pg.keyboard.press('Escape')
         await frames(pg)
         await pg.locator('#tSide').click()
         await frames(pg)
@@ -326,6 +418,93 @@ async def main():
         await pg.locator('#brPalX').click()
         await frames(pg)
         check('close button closes #brPal', await pg.locator('#brPal.show').count() == 0)
+
+        # Mobile touch (hover:none) + deep 7-level nesting + Ready badge + marked branch:
+        # verify #brPal header controls don't clip and deep rows never overlap Ready or overflow .macts.
+        mctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True)
+        mpg = await mctx.new_page()
+        mpg.on('pageerror', lambda e: errs.append(str(e)))
+        await mpg.route('**/*', route)
+        await mpg.add_init_script(FAKE)
+        await goto_app(mpg)
+        await booted(mpg)
+        mta = mpg.locator('.pane[data-tid="main"] textarea')
+        await mta.fill('Intro question')
+        await answered(mpg, mta.press('Enter'))
+        await frames(mpg)
+        # Create one real branch so we can trigger save() via UI after seeding 7 deep levels
+        d0 = await select_and_branch(mpg, '.pane[data-tid="main"] .msg.assistant .body', 'Alpha', 'Branch root')
+        await frames(mpg)
+        deep_id = await mpg.evaluate("""(rootId) => {
+          const c = __digress.conv;
+          let parent = rootId;
+          for (let i = 2; i <= 7; i++) {
+            const id = 'deep' + i;
+            const pord = c.order[parent];
+            c.threads[id] = {
+              id, parent, colorIdx: i % 8,
+              title: i === 7 ? 'Posterior Weights and Predictive Convergence' : 'Deep nested branch level ' + i,
+              anchorMsg: pord[pord.length - 1], anchorText: 'sample anchor text', created: Date.now() + i,
+              marked: i === 7,
+            };
+            const qid = 'dq' + i, aid = 'dm' + i;
+            c.msgs[qid] = { id: qid, role: 'user', content: 'Question ' + i, created: Date.now() + i };
+            c.msgs[aid] = { id: aid, role: 'assistant', content: 'Answer ' + i, created: Date.now() + i };
+            c.order[id] = [qid, aid];
+            parent = id;
+          }
+          const ukey = 'digress:unread';
+          const cur = JSON.parse(localStorage.getItem(ukey) || '{}');
+          cur[c.id] = { u: ['deep7'], r: {}, at: Date.now() };
+          localStorage.setItem(ukey, JSON.stringify(cur));
+          return 'deep7';
+        }""", d0)
+        # Toggle mark on d0 to persist the mutated conv via the normal save pipeline, then reload
+        await mpg.locator(f'.pane[data-tid="{d0}"] .sdot').click()
+        await saved(mpg, layout=True)
+        await mpg.reload()
+        await booted(mpg)
+        await mpg.locator('.top #brBtn').click()
+        await frames(mpg, 2)
+        await mpg.locator(f'#brPalList .mnode[data-map="{deep_id}"]').scroll_into_view_if_needed()
+        await frames(mpg)
+        await mpg.screenshot(path=OUT + '/brpal_mobile_deep.png')
+        geom = await mpg.evaluate(f"""(d0) => {{
+          const box = document.querySelector('#brPal .pbox').getBoundingClientRect();
+          const sb = document.querySelector('#brPalSortBy').getBoundingClientRect();
+          const sd = document.querySelector('#brPalSortDir').getBoundingClientRect();
+          const x = document.querySelector('#brPalX').getBoundingClientRect();
+          const row = document.querySelector('#brPalList .mnode[data-map="{deep_id}"]');
+          const rr = row.getBoundingClientRect();
+          const mb = row.querySelector('.mbody').getBoundingClientRect();
+          const mt = row.querySelector('.mt').getBoundingClientRect();
+          const rb = row.querySelector('.rbadge.ready')?.getBoundingClientRect();
+          const del = row.querySelector('[data-delb]')?.getBoundingClientRect();
+          const d0El = document.querySelector('#brPalList .mnode[data-map="' + d0 + '"]');
+          const d0Svg = d0El?.querySelector('.sdot.marked svg.i')?.getBoundingClientRect();
+          const overlap = (a, b) => a && b && !(a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1);
+          return {{
+            box, sb, sd, x, rr, mb, mt, rb, del, d0Svg,
+            d0Html: d0El?.outerHTML.slice(0, 600),
+            d0Thread: __digress.conv.threads[d0],
+            headerFits: sb.right <= box.right + 1 && sd.right <= box.right + 1 && x.right <= box.right + 1 && x.width > 16,
+            sortNoWrap: sb.height < 30 && sd.height < 30,
+            hasReady: !!rb && rb.width > 20,
+            titleClearOfReady: !!rb && !overlap(mt, rb),
+            delInsideRow: del && del.right <= rr.right + 1 && del.right <= box.right + 1,
+            mbodyWide: mb.width >= 120,
+            d0HasRibbon: !!d0Svg && d0Svg.width >= 10 && d0Svg.height >= 10,
+          }};
+        }}""", d0)
+        check('mobile touch: #brPal sort buttons and close button fit inside modal without clipping',
+              geom['headerFits'] and geom['sortNoWrap'], geom)
+        check('mobile touch: 7-level-deep Ready badge renders and does not overlap branch title',
+              geom['hasReady'] and geom['titleClearOfReady'] and geom['mbodyWide'], geom)
+        check('mobile touch: 7-level-deep row actions stay inside row and modal',
+              geom['delInsideRow'], geom)
+        check('mobile touch: marked branch d0 renders visible colored ribbon',
+              geom['d0HasRibbon'], (geom['d0Svg'], geom['d0Thread'], geom['d0Html']))
+        await mctx.close()
 
         check('no page errors', not errs, errs[:3])
         await b.close()

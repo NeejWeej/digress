@@ -3,7 +3,7 @@
 // Folding uses pure CSS classes (.sec-closed on headings, .sec-folded on hidden sibling blocks)
 // with zero extra DOM text inside .body, so textWalker anchor offsets stay completely invariant.
 import { esc, mathPlain, plain, trunc } from './text.js';
-import { state, app, ic, T, color, paneEls, msgCache, cvMsgCache } from './state.js';
+import { state, app, ic, T, color, hiddenNow, paneEls, msgCache, cvMsgCache } from './state.js';
 import { invalidate } from './redraw.js';
 
 const MIN_HEADINGS = 3;
@@ -1221,11 +1221,66 @@ export function toggleMark(mid, key) {
   }
   syncMsgMarks(m);
   syncMarksButton(m.thread);
+  invalidate('map');
   app.save();
   return on;
 }
 
-function collectThreadMarks(tid, host) {
+function markdownHeadingLabels(md) {
+  if (!md || typeof md !== 'string') return [];
+  const out = [];
+  let fence = '';
+  let detailsDepth = 0;
+  for (const rawLine of md.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const fm = line.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fence) fence = fm[1][0].repeat(fm[1].length);
+      else if (line.startsWith(fence) && line.slice(fence.length).trim() === '') fence = '';
+      continue;
+    }
+    if (fence) continue;
+    const opens = (line.match(/<details\b/gi) || []).length;
+    const closes = (line.match(/<\/details>/gi) || []).length;
+    if (opens) detailsDepth += opens;
+    if (detailsDepth > 0) {
+      if (closes) detailsDepth = Math.max(0, detailsDepth - closes);
+      continue;
+    }
+    const hm = rawLine.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (hm) {
+      const txt = mathPlain(plain(hm[2])).replace(/\s+/g, ' ').trim();
+      out.push(txt || `Section ${out.length + 1}`);
+    }
+  }
+  return out;
+}
+
+export function countThreadMarks(tid, c = state.conv) {
+  const order = c && c.order && c.order[tid];
+  if (!order || !order.length) return 0;
+  let n = 0;
+  for (const mid of order) {
+    const m = c.msgs && c.msgs[mid];
+    if (!m || m.pending || !m.marks || typeof m.marks !== 'object') continue;
+    for (const v of Object.values(m.marks)) if (v) n++;
+  }
+  return n;
+}
+
+export function countConvMarks(c = state.conv) {
+  if (!c || !c.threads) return { branches: 0, sections: 0, doc: 0, total: 0 };
+  let branches = 0, sections = 0;
+  for (const t of Object.values(c.threads)) {
+    if (!t || hiddenNow(t.id)) continue;
+    if (t.parent && t.marked) branches++;
+    sections += countThreadMarks(t.id, c);
+  }
+  const doc = c.doc && Array.isArray(c.doc.mark) ? 1 : 0;
+  return { branches, sections, doc, total: branches + sections + doc };
+}
+
+export function collectThreadMarks(tid, host) {
   const c = state.conv;
   const order = c && c.order && c.order[tid];
   if (!order || !order.length) return [];
@@ -1277,6 +1332,7 @@ function collectThreadMarks(tid, host) {
       || null;
     const body = el && el.querySelector(':scope > .body');
     const hs = body ? directHeadings(body) : [];
+    const mdHs = hs.length ? null : markdownHeadingLabels(m.content || '');
     for (const k of keys) {
       if (k === 'reply') {
         const label = trunc(plain(m.content || ''), 140) || prevQ || 'Marked reply';
@@ -1284,7 +1340,7 @@ function collectThreadMarks(tid, host) {
       } else if (/^\d+$/.test(k)) {
         const idx = Number(k);
         if (hs.length && idx >= hs.length) continue;
-        const label = (hs[idx] && headingLabel(hs[idx])) || `Section ${idx + 1}`;
+        const label = (hs[idx] && headingLabel(hs[idx])) || (mdHs && mdHs[idx]) || `Section ${idx + 1}`;
         items.push({ mid, key: k, turnId, turnNum, isQ: false, label, qSnip: prevQ });
       }
     }

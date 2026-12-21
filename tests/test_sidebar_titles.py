@@ -90,7 +90,7 @@ async def main():
         rebuilt = await pg.evaluate("window.__row!==document.querySelector('#clist .citem:not(.cur)')")
         check('title still shows when the list re-renders mid-hover', rebuilt and s_ and t_ == LONG1, f'rebuilt={rebuilt} {t_!r}')
         await pg.evaluate("window.__row=document.querySelector('#clist .citem')")
-        await pg.locator('[data-v=rows]').click(); await saved(pg, layout=True); await pg.locator('[data-v=cols]').click(); await saved(pg, layout=True)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await saved(pg, layout=True); await pg.locator('[data-v=cols]').click(); await saved(pg, layout=True)
         check('saving with nothing changed leaves the rows alone', await pg.evaluate("window.__row===document.querySelector('#clist .citem')"))
 
         # branch rows: the tooltip names the branch and the passage it came from

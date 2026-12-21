@@ -34,7 +34,7 @@ async def main():
         await pg.route('**/*', route)
         await goto_app(pg); await booted(pg)
         view = lambda: pg.evaluate("(u=>u.view==='canvas'?'canvas':u.layout)(__digress.conv.ui)")
-        on = lambda: pg.evaluate("document.querySelector('#viewSeg button.on').dataset.v")
+        on = lambda: pg.evaluate("document.querySelector('#viewSeg button.on')?.dataset.v || (document.querySelector('#viewMore.on') ? 'rows' : null)")
 
         check('(starts in Columns)', await view() == 'cols')
         await pg.locator('.pane[data-tid=main] textarea').focus()
@@ -55,8 +55,8 @@ async def main():
         await pg.keyboard.press('Shift+Slash'); await frames(pg)   # ? opens the shortcuts panel
         keys = await pg.locator('#keysPanel').inner_text()
         check('the shortcuts panel lists them', all(x in keys for x in ['Ctrl+K', 'Ctrl+B', 'Ctrl+.', "Ctrl+'", "Ctrl+Shift+'", 'Space']), keys)
-        tips = await pg.evaluate("[...document.querySelectorAll('#viewSeg button')].map(b=>b.title||b.dataset.tip)")
-        check("the view buttons' tooltips name the shortcuts", all("Ctrl+" in t for t in tips), tips)
+        tips = await pg.evaluate("[...document.querySelectorAll('#viewSeg button, #zenB')].map(b=>b.title||b.dataset.tip)")
+        check("the view and Zen buttons' tooltips name the shortcuts", all("Ctrl+" in t for t in tips), tips)
         await pg.locator('#keysPanel').screenshot(path=OUT + '/view_keys_panel.png')
         check('no page errors', not errs, errs[:3])
         await b.close()

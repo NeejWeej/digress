@@ -209,15 +209,6 @@ export const WIKI_WRITE_TOOLS = [
       required: ['order'], additionalProperties: false,
     },
   },
-  {
-    name: 'wiki_resolve_branch',
-    description: 'Mark a Wiki-originated branch as resolved/absorbed once its insight has been folded into the Wiki (removes its inline margin highlight while keeping the branch in history so you can still link to it).',
-    schema: {
-      type: 'object',
-      properties: { thread: { type: 'string', description: 'Thread id of the resolved branch.' } },
-      required: ['thread'], additionalProperties: false,
-    },
-  },
 ];
 const WIKI_WRITE_NAMES = new Set(WIKI_WRITE_TOOLS.map((t) => t.name));
 export const WIKI_TOOLS = [...WIKI_READ_TOOLS, ...WIKI_WRITE_TOOLS];

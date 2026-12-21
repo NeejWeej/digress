@@ -639,7 +639,7 @@ export function canonicalConvForSync(c) {
     delete out.doc.mark;
     delete out.doc.unsaved;
   }
-  for (const t of Object.values(out.threads || {})) if (t) delete t.pinned;
+  for (const t of Object.values(out.threads || {})) if (t) { delete t.pinned; delete t.marked; delete t.resolved; }
   for (const m of Object.values(out.msgs || {})) {
     if (!m) continue;
     for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
@@ -681,6 +681,11 @@ export function applyPersonalFields(mine, target) {
     if (mine[k] !== undefined) target[k] = cloneJson(mine[k]);
   }
   if (mine.doc && mine.doc.mark && target.doc) target.doc.mark = cloneJson(mine.doc.mark);
+  if (mine.threads && target.threads) {
+    for (const [id, t] of Object.entries(mine.threads)) {
+      if (t && t.marked && target.threads[id]) target.threads[id].marked = true;
+    }
+  }
   if (mine.msgs && target.msgs) {
     for (const [id, m] of Object.entries(mine.msgs)) {
       if (m && m.marks && target.msgs[id] && !target.msgs[id].marks) target.msgs[id].marks = cloneJson(m.marks);

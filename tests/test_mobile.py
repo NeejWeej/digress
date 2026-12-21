@@ -50,7 +50,10 @@ async def main():
         await pg.locator('#popIn').fill('Why?'); await answered(pg, pg.locator('#popIn').press('Enter'))
         assert await pg.locator('.pane').count() == 2
         await pg.screenshot(path=OUT + '/m3.png')
-        await pg.locator('[data-v=rows]').click(); await calm(pg)
+        if not await pg.locator('#viewMore').is_visible():
+            await pg.locator('#moreB').click(); await calm(pg)
+        await pg.locator('#viewMore').click(); await soon(pg, "() => !!document.querySelector('.thview.open [data-v=rows]')")
+        await pg.locator('.thview.open [data-v=rows]').click(); await calm(pg)
         await pg.screenshot(path=OUT + '/m4.png')
         await pg.locator('#tSide').click(); await calm(pg)
         await pg.screenshot(path=OUT + '/m5.png')

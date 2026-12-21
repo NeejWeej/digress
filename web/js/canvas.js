@@ -132,7 +132,7 @@ function replyAct(a,mid,btn){
 }
 function statusDot(t){
   if(!t.parent)return '<span class="mdot"></span>';
-  return `<span class="sdot${t.resolved?' res':''}" data-resolve="${esc(t.id)}" style="--c:${color(t)}" title="${t.resolved?'Resolved. Click to mark as still open.':'Open. Click to mark as resolved once you\'ve got it.'}"></span>`;
+  return `<span class="sdot${t.marked?' marked':''}" data-markbranch="${esc(t.id)}" style="--c:${color(t)}" title="${t.marked?'Marked branch. Click to remove mark.':'Click to mark this branch to revisit'}">${ic('mark')}</span>`;
 }
 const CARD_ROWS_ALL=8;   // a card's summary lists every message up to this many (renderCanvas)
 let cvNodes=new Map();
@@ -158,12 +158,12 @@ function renderCanvas(){
     const sz=S.size[t.id],dk=S.dock[t.id];
     const kind=altKind(t),isMainAlt=kind==='main-alt',isAlt=!!kind&&!isMainAlt;
     const mod=threadModel(t.id),showMod=mod&&(convHasMultiModels()||t.alt);
-    let csig=`${state.conv.id}|${t.id}|${t.parent?t.title:state.conv.title}|${t.resolved?1:0}|${t.colorIdx}|${kind}|${t.alt&&joinable(t)?1:0}|${showMod?mod:''}|${t.anchorMsg||''}|${t.anchorText||''}|${exp?1:0}|${docked?1:0}|${folded?1:0}|${kids.length}|${nd}|${S.cz[t.id]||''}|${sz?sz.w+'x'+sz.h:''}|${dk?dk.x+','+dk.y+','+dk.w+','+dk.h:''}|${getPending(t.id).length}|${cvPrev.has(cvPrevKey(t.id))?1:0}|`;
+    let csig=`${state.conv.id}|${t.id}|${t.parent?t.title:state.conv.title}|${t.marked?1:0}|${t.colorIdx}|${kind}|${t.alt&&joinable(t)?1:0}|${showMod?mod:''}|${t.anchorMsg||''}|${t.anchorText||''}|${exp?1:0}|${docked?1:0}|${folded?1:0}|${kids.length}|${nd}|${S.cz[t.id]||''}|${sz?sz.w+'x'+sz.h:''}|${dk?dk.x+','+dk.y+','+dk.w+','+dk.h:''}|${getPending(t.id).length}|${cvPrev.has(cvPrevKey(t.id))?1:0}|`;
     if(exp){
       for(const mid of mids){const m=state.conv.msgs[mid];csig+=(m.pending?'P'+Math.random():msgKey(m))+';';if(cuts&&cuts.has(mid))csig+='c'+cuts.get(mid).length+';'}
     }else{
       csig+=mids.length+':';
-      for(const mid of mids){const m=state.conv.msgs[mid];const bs=branchesOn(mid);csig+=mid+m.role+(m.content||'').length+(m.ver||0)+bs.map(b=>b.id+(b.resolved?'r':'')+b.colorIdx+branchNum(b)).join(',')+';'}
+      for(const mid of mids){const m=state.conv.msgs[mid];const bs=branchesOn(mid);csig+=mid+m.role+(m.content||'').length+(m.ver||0)+bs.map(b=>b.id+(b.marked?'m':'')+b.colorIdx+branchNum(b)).join(',')+';'}
     }
     const targetParent=docked?dock:world;
     const prev=prevNodes.get(t.id);
@@ -177,7 +177,7 @@ function renderCanvas(){
     const label=!t.parent?(state.conv.title||'Main thread')
       :isMainAlt?(t.title||'Earlier main').replace(/^(Earlier main\s*·\s*|↻\s*)/i,'')
       :isAlt?(t.title||'Another version').replace(/^↻\s*/,''):t.title;
-    const n=document.createElement('div');n.className='cnode'+(t.parent?'':' main')+(isMainAlt?' is-main-alt':'')+(isAlt?' is-alt':'')+(exp?' exp':'')+(docked?' docked':'')+(t.resolved?' res':'');n.dataset.ctid=t.id;n.style.setProperty('--c',isMainAlt?'var(--faint)':color(t));n.__csig=csig;
+    const n=document.createElement('div');n.className='cnode'+(t.parent?'':' main')+(isMainAlt?' is-main-alt':'')+(isAlt?' is-alt':'')+(exp?' exp':'')+(docked?' docked':'')+(t.marked?' marked':'');n.dataset.ctid=t.id;n.style.setProperty('--c',isMainAlt?'var(--faint)':color(t));n.__csig=csig;
     n.innerHTML=`<div class="ch" title="Drag to move. Shift-drag moves its sub-branches too. Double-click to open in panes.">${lead}<span class="ct"></span>`+
       (showMod?`<span class="cmod"></span>`:'')+
       (kids.length?`<button class="fold${folded?' on':''}" data-cact="fold" title="${folded?'Show':'Hide'} the ${nd} branch${nd===1?'':'es'} below this card">${folded?'+'+nd:ic('minus').replace('class="i"','class="i" style="width:12px;height:12px"')+kids.length}</button>`:'')+
@@ -230,7 +230,7 @@ function renderCanvas(){
         const r=document.createElement('div');r.className='cr '+(m.role==='user'?'q':m.role==='note'?'n':'a');r.dataset.cmid=mid;r.title='Expand the card at this message';
         r.textContent=m.role==='note'?'Takeaway: '+trunc(plain(m.content),160):trunc(plain(m.content),m.role==='user'?140:180)||'…';
         const bs=branchesOn(mid);
-        if(bs.length){const f=document.createElement('span');f.className='fns';bs.forEach(b=>{const s=document.createElement('sup');s.className='fn'+(b.resolved?' res':'');s.dataset.tid=b.id;s.style.setProperty('--c',color(b));s.textContent=branchNum(b);s.title='Go to branch: '+b.title;f.appendChild(s)});r.prepend(f)}
+        if(bs.length){const f=document.createElement('span');f.className='fns';bs.forEach(b=>{const s=document.createElement('sup');s.className='fn';s.dataset.tid=b.id;s.style.setProperty('--c',color(b));s.textContent=branchNum(b);s.title='Go to branch: '+b.title;f.appendChild(s)});r.prepend(f)}
         rows.appendChild(r);
       }
       flush();
@@ -262,7 +262,7 @@ function renderCanvas(){
   }else if(state.conv.doc){
     const nb=docBranches(),folded=S.fold.includes('doc'),nd=descCount('doc');
     const hasThumb=docViewReady()&&state.docState.kind==='pdf'&&state.docState.pdf;
-    const dsig=`doc-card|${state.conv.id}|${state.conv.doc.name}|${folded?1:0}|${nd}|${hasThumb?1:0}|${docViewReady()?(state.docState.kind==='pdf'?state.docState.n:'t'):'l'}|${nb.map(b=>b.id+(b.resolved?'r':'')+b.colorIdx+branchNum(b)+b.anchorText).join(';')}`;
+    const dsig=`doc-card|${state.conv.id}|${state.conv.doc.name}|${folded?1:0}|${nd}|${hasThumb?1:0}|${docViewReady()?(state.docState.kind==='pdf'?state.docState.n:'t'):'l'}|${nb.map(b=>b.id+(b.marked?'m':'')+b.colorIdx+branchNum(b)+b.anchorText).join(';')}`;
     const prev=prevNodes.get('doc');
     if(prev&&prev.__csig===dsig&&prev.parentElement===world){
       prev.classList.remove('flash');prevNodes.delete('doc');nodes.doc=prev;
@@ -277,7 +277,7 @@ function renderCanvas(){
       }
       const info=document.createElement('div');info.className='cr a';info.textContent=docViewReady()?(state.docState.kind==='pdf'?`${state.docState.n} pages`:'Text document'):'Loading…';rows.appendChild(info);
       for(const b of nb){const r=document.createElement('div');r.className='cr';r.dataset.cdocrow=b.id;r.title='Go to this branch';
-        const f=document.createElement('span');f.className='fns';const sp=document.createElement('sup');sp.className='fn'+(b.resolved?' res':'');sp.dataset.tid=b.id;sp.style.setProperty('--c',color(b));sp.textContent=branchNum(b);f.appendChild(sp);r.appendChild(f);
+        const f=document.createElement('span');f.className='fns';const sp=document.createElement('sup');sp.className='fn';sp.dataset.tid=b.id;sp.style.setProperty('--c',color(b));sp.textContent=branchNum(b);f.appendChild(sp);r.appendChild(f);
         r.append((state.conv.doc.kind==='pdf'?`${docPagesLabel(b)} · `:'')+'“'+trunc(mathPlain(b.anchorText),70)+'”');rows.appendChild(r)}
       addSizing(n,'doc',false,S);
       if(prev){prev.remove();prevNodes.delete('doc')}
@@ -347,7 +347,7 @@ function drawEdges(){
     const ax=right?p.offsetLeft+p.offsetWidth:p.offsetLeft;
     const bx=right?c.offsetLeft:c.offsetLeft+c.offsetWidth,by=c.offsetTop+18;
     const col=t.id==='main'||isMainAlt?'var(--faint)':color(t);
-    const op=t.resolved?0.45:(off?0.55:(isAlt?0.78:0.95));
+    const op=off?0.55:(isAlt?0.78:0.95);
     const dx=Math.max(30,Math.abs(bx-ax)/2)*(right?1:-1);
     const dash=off?' stroke-dasharray="5 4"':(isAlt?' stroke-dasharray="6 4"':'');
     paths+=`<path d="M${ax} ${ay} C${ax+dx} ${ay},${bx-dx} ${by},${bx} ${by}" fill="none" stroke="${col}" stroke-width="${isAlt?'1.55':'1.8'}" opacity="${op}"${dash}/><circle cx="${ax}" cy="${ay}" r="${isAlt?'3':'3.5'}" fill="${col}" opacity="${op}"/>`;
@@ -663,11 +663,11 @@ function canvasAction(act,tid,btn){
       cvTake();n.classList.add('sizing');(()=>{try{hz.setPointerCapture(e.pointerId)}catch(_){}})();e.preventDefault();e.stopPropagation();return;
     }
     const h=e.target.closest('.cnode .ch');
-    if(h&&!e.target.closest('button,[data-resolve],.czoom')&&h.closest('.cnode').classList.contains('docked')){
+    if(h&&!e.target.closest('button,[data-markbranch],.czoom')&&h.closest('.cnode').classList.contains('docked')){
       const n=h.closest('.cnode'),r=n.getBoundingClientRect();
       dd={n,tid:n.dataset.ctid,sx:e.clientX,sy:e.clientY,gx:(e.clientX-r.left)/r.width};cvTake();e.preventDefault();return;
     }
-    if(h&&!e.target.closest('button,[data-resolve],.czoom')){
+    if(h&&!e.target.closest('button,[data-markbranch],.czoom')){
       const n=h.closest('.cnode'),tid=n.dataset.ctid,move=[tid,...(e.shiftKey?descendants(tid):[])];
       const start={};move.forEach(id=>{const el=$('#cv').querySelector(`.cnode[data-ctid="${id}"]`);if(el)start[id]={el,x:el.offsetLeft,y:el.offsetTop}});
       cvTake();cd={sx:e.clientX,sy:e.clientY,start,moved:false,n,tid,snap:!e.shiftKey,zone:null};(()=>{try{h.setPointerCapture(e.pointerId)}catch(_){}})();e.preventDefault();return;
@@ -763,7 +763,7 @@ function canvasAction(act,tid,btn){
   };
   cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
   cv.addEventListener('dblclick',e=>{const hz=e.target.closest('.cnode .rzh');if(hz){const n=hz.closest('.cnode');delete cvState().size[sizeKey(n.dataset.ctid,n.classList.contains('exp'))];renderCanvas();save();return}
-    const h=e.target.closest('.cnode .ch');if(h&&!e.target.closest('button,[data-resolve]')){const id=h.closest('.cnode').dataset.ctid;if(id==='doc')openDocPane();else openFromCanvas(id);return}
+    const h=e.target.closest('.cnode .ch');if(h&&!e.target.closest('button,[data-markbranch]')){const id=h.closest('.cnode').dataset.ctid;if(id==='doc')openDocPane();else openFromCanvas(id);return}
   });
   cv.addEventListener('wheel',e=>{
     const zc=e.altKey&&e.target.closest('.cnode');
@@ -1076,7 +1076,8 @@ function setView(v,{skipArrival=false}={}){
 let tabReady=false;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tabReady){tabReady=false;if(state.conv)tabName()}});
 function tabName(){if(!state.conv)return;const t=`${tabReady?'● ':''}${state.conv.title||'New conversation'} · Digress`;if(document.title!==t)document.title=t}
-function syncViewSeg(){tabName();const v=state.conv.ui.view==='canvas'?'canvas':state.conv.ui.layout;document.querySelectorAll('#viewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+function syncViewSeg(){tabName();const v=state.conv.ui.view==='canvas'?'canvas':state.conv.ui.layout;document.querySelectorAll('#viewSeg button[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  const vm=$('#viewMore');if(vm)vm.classList.toggle('on',v==='rows');
   $('#resetOrder').style.display=state.conv.ui.view!=='canvas'&&state.conv.ui.open.join()!==branchOrder().join()?'':'none';
   app.syncWikiTopBtn()}
 // the order panes open in: the document and its branches, then main and its branches, each right after what it came from (newest first)
