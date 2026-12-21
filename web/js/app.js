@@ -245,7 +245,7 @@ function wrapText(root,needle,t,opts){
     for(let i=Math.max(0,am[0]);i<=Math.min(maths.length-1,am[1]);i++)mathEls.push(maths[i]);
   }
   const c=color(t);
-  const marker=()=>{const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',c);s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s};
+  const marker=()=>{const s=document.createElement('sup');s.className='fn';s.dataset.tid=t.id;s.style.setProperty('--c',c);s.textContent=branchNum(t);s.title=`Open branch ${branchNum(t)}: ${t.title||''}`;return s};
   if(idx<0&&!mathEls.length){
     // passage couldn't be located: put the marker at the end of the reply
     if(opts&&opts.noMarker)return null;
@@ -264,7 +264,7 @@ function wrapText(root,needle,t,opts){
     for(const [node,{from,to}] of segs){
       if(!node.nodeValue.slice(from,to).trim())continue;
       const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);
-      const sp=document.createElement('span');sp.className='anchor'+(t.resolved?' res':'');sp.dataset.tid=t.id;sp.style.setProperty('--c',c);
+      const sp=document.createElement('span');sp.className='anchor';sp.dataset.tid=t.id;sp.style.setProperty('--c',c);
       sp.title='Open branch: '+(t.title||'');if(first){sp.dataset.first='1';first=false}
       try{r.surroundContents(sp);lastSpan=sp;if(!firstSpan)firstSpan=sp}catch(e){}
     }
@@ -276,7 +276,7 @@ function wrapText(root,needle,t,opts){
   }
   let firstMath=null,lastMath=null;
   for(const m of mathEls){
-    m.classList.add('anchor');if(t.resolved)m.classList.add('res');
+    m.classList.add('anchor');
     m.dataset.tid=t.id;m.style.setProperty('--c',c);m.title='Open branch: '+(t.title||'');
     if(!firstMath)firstMath=m;
     lastMath=m;
@@ -314,14 +314,14 @@ const {
   syncViewsUI, closeViews, setView, tabName, syncViewSeg, autosizeCask,
 } = CANVAS_MOD;
 
-/* ---------- open / resolved status ---------- */
-function toggleResolved(tid){
+/* ---------- branch ribbon mark ---------- */
+function toggleBranchMark(tid){
   const t=T(tid);if(!t||!t.parent)return;
-  t.resolved=!t.resolved;if(!t.resolved)delete t.resolved;
+  t.marked=!t.marked;if(!t.marked)delete t.marked;
   if(conv.msgs[t.anchorMsg])conv.msgs[t.anchorMsg].ver++;
-  renderPane(t.parent);updateHeader(tid);renderMap();if(isDocBranch(t))refreshDocAnchors(t.anchorPage);updateHeader('doc');
+  renderPane(t.parent);updateHeader(tid);renderMap();
   if(conv.ui.view==='canvas')renderCanvas();
-  setStatus(t.resolved?'Marked resolved':'Marked open');save();
+  setStatus(t.marked?'Branch marked':'Branch mark removed');save();
 }
 
 /* ---------- document mode (web/js/doc.js) ---------- */
@@ -330,7 +330,7 @@ const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
-  sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+  sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToMark, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob,
@@ -434,7 +434,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-keys]')){e.prev
 /* ---------- sidebar (web/js/sidebar.js) ---------- */
 const SIDEBAR_MOD = createSidebar();
 const {
-  renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, renderMap,
+  renderTitle, brCount, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, syncBranchesBtn, renderMap,
   toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, renderConvList, toggleFolder,
   folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
@@ -1199,7 +1199,7 @@ document.addEventListener('click',e=>{
       pane.classList.toggle('hfold');wiresSoon();return;
     }
   }
-  const rs=e.target.closest('[data-resolve]');if(rs){e.stopPropagation();toggleResolved(rs.dataset.resolve);return}
+  const mb=e.target.closest('[data-markbranch]');if(mb){e.stopPropagation();toggleBranchMark(mb.dataset.markbranch);return}
   const mz=e.target.closest('.mm-bar [data-mmz]');if(mz){e.stopPropagation();mmAct(mz);return}
   let cnode=e.target.closest('.cnode');
   if(cnode&&e.target.closest('.cdocpane')){   // the document pane docked in a card: branch links go to their cards; the rest is the pane's own
@@ -1272,6 +1272,7 @@ document.addEventListener('click',e=>{
       case 'pmenu':togglePaneMenu(act);break;
       case 'focus':toggleFocus(tid);break;
       case 'oexp':{const ph=act.closest('.ph'),on=ph.classList.toggle('oexp');act.title=on?'Back to one line':'Show the whole line';fitOrigin(pane);wiresSoon();break}
+      case 'markbranch':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')toggleBranchMark(tid);break;
       case 'pin':if(tid&&tid!=='main'&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')toggleBranchPin(tid);break;
       case 'swap':toggleSwap(tid);break;
       case 'collapse':toggleCollapse(tid);break;
@@ -1542,6 +1543,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&citePop.classList.c
 
 /* ---------- top bar ---------- */
 $('#tSide').innerHTML=ic('side');$('#logo').innerHTML=`<svg class="i logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5C8 16 12 12 15 4.8"/><path class="a" d="M10.6 13.7c3-.4 5.7.3 8.9 2"/><path class="a" d="M15.2 14c1.1-1.6 2.7-2.6 5-3.1"/><circle class="fi" cx="15.2" cy="4.3" r="1.9"/><circle class="fa" cx="19.8" cy="15.9" r="1.7"/><circle class="fa" cx="20.4" cy="10.5" r="1.4"/></svg>`;   // the Digress mark (web/icon.svg)
+{const brand=$('.brand');if(brand){brand.title=`Digress · Branches (${keyLabel('Mod+Shift+K')})`;brand.onclick=()=>openBranchesPop()}}
+$('#brBtn .wi').outerHTML=ic('branch');
+$('#brBtn').onclick=()=>openBranchesPop();
 $('#cFilt').addEventListener('click',e=>{const b=e.target.closest('[data-cf]');if(!b)return;e.stopPropagation();SIDEBAR_MOD.convFilt=b.dataset.cf;try{localStorage.setItem('digress:cfilt',SIDEBAR_MOD.convFilt)}catch(e){}renderConvList()});
 $('#backChip .bi').innerHTML=ic('back');
 $('#backGo').addEventListener('click',goBack);$('#backX').addEventListener('click',()=>{BACK.length=0;renderBack()});
@@ -1567,13 +1571,12 @@ $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelecto
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
 $('#newConv').innerHTML=ic('plus')+'New chat';$('#libraryBtn').innerHTML=ic('library')+'<span>Library</span><span class="lib-btncnt"></span>';$('#libraryBtn').onclick=()=>openLibrary();$('#foldLibBtn').innerHTML=ic('expand');$('#foldLibBtn').onclick=(e)=>{e.stopPropagation();openLibrary()};$('#actBtn').innerHTML=ic('activity')+'Activity';$('#promptsBtn').innerHTML=ic('tune')+'Prompts';$('#settingsBtn').innerHTML=ic('gear')+'Settings';$('#settingsBtn').onclick=()=>openSettingsPage();$('#skillT .wi').outerHTML=ic('tune');$('#wikiB .wi').outerHTML=ic('wiki');$('#wikiB').onclick=toggleWikiPane;$('#newDoc').innerHTML=ic('doc')+'Chat with a document';$('#newDoc').onclick=openDocModal;
 $('#status').classList.add('clickable');$('#status').title='App & data: offline storage and sync';$('#status').onclick=()=>openSettingsPage('storage');
-['cols','rows','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
+['cols','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
 MODELS.forEach(([v,l])=>mSel.add(new Option(l,v)));EFFORTS.forEach(([v,l])=>eSel.add(new Option(l,v)));
 function fillModelPicker(){
   const list=io.llm?io.llm.models():MODELS;mSel.replaceChildren();list.forEach(([v,l])=>mSel.add(new Option(l,v)));
   applyConvLlm();syncPick();
-  eSel.closest('.sel').style.display=io.llm&&io.llm.supportsEffort?'':'none';
   webT.style.display=io.llm&&io.llm.supportsWeb?'':'none';
 }
 webT.querySelector('.wi').outerHTML=ic('globe');
@@ -1581,12 +1584,17 @@ webT.querySelector('.wi').outerHTML=ic('globe');
 // Zen (per window, kept across reloads in sessionStorage): only the panes. Selecting, branching and Back work as
 // usual; the tab at the top of the screen (#zenX), the Zen button or ⌘/Ctrl+. switch it.
 let zen=false;
+const zenB=$('#zenB');
 function setZen(on){
   flushLiveSpots();
-  zen=!!on;$('#app').classList.toggle('zen',zen);$('#app').classList.remove('zenside');const zr=document.querySelector('.thzen');if(zr)zr.setAttribute('aria-checked',zen?'true':'false');   /* the view menu's row: made after this first runs */
+  zen=!!on;$('#app').classList.toggle('zen',zen);$('#app').classList.remove('zenside');
+  if(zenB){zenB.setAttribute('aria-pressed',String(zen));zenB.classList.toggle('on',zen)}
   try{if(zen)sessionStorage.setItem('digress:zen','1');else sessionStorage.removeItem('digress:zen')}catch(e){}
   closeMore();if(themeMenu.classList.contains('open'))themeMenu.classList.remove('open');
 }
+zenB.innerHTML=ic('zen')+'<b class="mlbl">Zen</b>';
+zenB.title=`Zen: hide everything but the panes, for reading (${keyLabel(IS_IPAD?'Ctrl+.':'Mod+.')})`;
+zenB.onclick=()=>setZen(!zen);
 $('#zenX').onclick=()=>setZen(false);
 $('#zenS').innerHTML=ic('side');$('#zenS').onclick=()=>$('#app').classList.add('zenside');
 const zenSideAway=()=>$('#app').classList.remove('zenside');
@@ -1778,13 +1786,13 @@ expandRow.innerHTML=`${ic('expand')}<span>Expand all panes</span>`;
 const floatRow=document.createElement('button');floatRow.className='thwire';floatRow.dataset.floatwg='';floatRow.setAttribute('role','menuitemcheckbox');
 floatRow.title='Show or hide the floating mini-widget corner pill';
 floatRow.innerHTML=`${ic('pin')}<span>Floating widgets</span><span class="ck">${ic('check')}</span>`;
-const zenRow=document.createElement('button');zenRow.className='thzen';zenRow.dataset.zen='';zenRow.setAttribute('role','menuitemcheckbox');zenRow.setAttribute('aria-checked','false');
-zenRow.title='Hide everything but the panes, for reading. ⌘. / Ctrl+. or the tab at the top leaves it';
-zenRow.innerHTML=`${ic('zen')}<span>Zen</span><kbd class="thkey">${keyLabel(IS_IPAD?'Ctrl+.':'Mod+.')}</kbd><span class="ck">${ic('check')}</span>`;
+const rowsRow=document.createElement('button');rowsRow.className='thwire';rowsRow.dataset.v='rows';rowsRow.setAttribute('role','menuitemcheckbox');rowsRow.setAttribute('aria-checked','false');
+rowsRow.title="Show threads as panes stacked top to bottom (⌘⇧' / Ctrl+Shift+' switches Columns and Rows)";
+rowsRow.innerHTML=`${ic('rows')}<span>Rows</span><kbd class="thkey">${keyLabel("Mod+Shift+'")}</kbd><span class="ck">${ic('check')}</span>`;
 const spaceRow=document.createElement('button');spaceRow.className='thexp';spaceRow.dataset.canvas3d='';spaceRow.setAttribute('role','menuitem');
 spaceRow.title='Explore branches and versions in 3D. Escape returns to this view.';
 spaceRow.innerHTML=`${ic('cube')}<span>3D Canvas</span>`;
-viewMenu.append(fitRow,expandRow,spaceRow,wireRow,floatRow,zenRow);
+viewMenu.append(fitRow,expandRow,rowsRow,spaceRow,wireRow,floatRow);
 function expandAll(){
   if(!conv)return;const ui=conv.ui,was=ui.collapsed.slice();if(!was.length)return;
   ui.collapsed=[];delete ui.focusPrev;layout();save();
@@ -1793,7 +1801,7 @@ function expandAll(){
 function syncViewMenu(){
   const can=!!conv&&conv.ui.view==='panes'&&conv.ui.collapsed.length>0;
   expandRow.disabled=!can;expandRow.title=!conv||conv.ui.view!=='panes'?'In Columns and Rows: expand every collapsed pane':can?`Expand the ${conv.ui.collapsed.length} collapsed pane${conv.ui.collapsed.length>1?'s':''} (Undo in the note that follows)`:'No pane is collapsed';
-  zenRow.setAttribute('aria-checked',zen?'true':'false');
+  rowsRow.setAttribute('aria-checked',conv&&conv.ui.view==='panes'&&conv.ui.layout==='rows'?'true':'false');
   floatRow.setAttribute('aria-checked',floatVisible()?'true':'false');
 }
 function placeViewMenu(){
@@ -1808,10 +1816,10 @@ viewMenu.addEventListener('click',e=>{e.stopPropagation();
   if(e.target.closest('button[data-wires]'))return setWires(settings.wires===false,true);
   if(e.target.closest('button[data-floatwg]')){const on=!floatVisible();setFloatVisible(on,on);floatRow.setAttribute('aria-checked',on?'true':'false');return}
   const done=(fn)=>{closeViewMenu();if(moreMenu.classList.contains('open'))closeMore();fn()};
+  if(e.target.closest('button[data-v="rows"]'))return done(()=>setView(conv&&conv.ui.view==='panes'&&conv.ui.layout==='rows'?'cols':'rows'));
   if(e.target.closest('button[data-canvas3d]'))return done(()=>{(viewMore.offsetWidth?viewMore:moreB).focus({preventScroll:true});CANVAS_MOD.openExplorer()});
   if(e.target.closest('button[data-fitscreen]'))return done(fitScreen);
   const x=e.target.closest('button[data-expandall]');if(x&&!x.disabled)return done(expandAll);
-  if(e.target.closest('button[data-zen]'))return done(()=>setZen(!zen));
 });
 document.addEventListener('click',closeViewMenu);
 addEventListener('keydown',e=>{if(e.key==='Escape'&&viewMenu.classList.contains('open')){e.stopPropagation();closeViewMenu()}},true);
@@ -1908,8 +1916,9 @@ convMore.onclick=()=>{syncConvMenus();togglePaneMenu(convMore,convMenu)};
 convMenu.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b){closeMore();runConvAct(b.dataset.act)}});
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
-const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,eSel.closest('.sel'),convMore,$('#viewSeg'),mSel.closest('.sel')];
-const MENU_ORDER=new Map([[convMore,0],[mSel.closest('.sel'),1],[eSel.closest('.sel'),2],[webT,3],[$('#skillT'),4],[$('#wikiB'),5],[$('#viewSeg'),6],[themeB,7],[$('#resetOrder'),8]]);
+const brBtn=$('#brBtn');
+const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,convMore,$('#viewSeg'),zenB,brBtn,mSel.closest('.sel')];
+const MENU_ORDER=new Map([[brBtn,0],[convMore,1],[mSel.closest('.sel'),2],[webT,3],[$('#skillT'),4],[$('#wikiB'),5],[$('#viewSeg'),6],[zenB,7],[themeB,8],[$('#resetOrder'),9]]);
 for(const el of TOP_MOVABLE){el.__home=document.createComment('');el.before(el.__home)}
 let fitting=false;
 function fitTop(){
@@ -2013,7 +2022,7 @@ mDef.onclick=async(e)=>{e.preventDefault();e.stopPropagation();const id=settings
   settings.model='auto';saveSettings();fillModelPicker();setStatus(name+' is now the default');toast(`${name} is now the default model, on all your devices.`)};
 // another device may have changed the default: refresh the list when this tab comes back
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&io.llm&&io.llm.setDefault)io.llm.loadModels().then(fillModelPicker)});
-eSel.onchange=()=>{settings.effort=eSel.value;if(stickLlm(pickerTid())&&hasMsgs())save()};
+eSel.onchange=()=>{settings.effort=eSel.value;syncPick();if(stickLlm(pickerTid())&&hasMsgs())save()};
 /* ---------- cross-module action registry ---------- */
 Object.assign(app, {
   focusReadingPane, toggleFocus, toast, lightbox, loadScript, linkPages, renderRich, renderMathText, hydrateRich, openDetailsFor,
@@ -2024,7 +2033,7 @@ Object.assign(app, {
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
-  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, curPane, descendants, docInDock, flushNow,
+  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, markLabel, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,

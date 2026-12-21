@@ -349,7 +349,7 @@ async function newVersion(qid,text){
   text=(text||'').trim();if(!text&&!(q.images&&q.images.length))return;
   let x;
   if(i===0&&ThreadOps.prefixed(t)){   // the first question of a side branch: ask it again as a new side branch about the same passage
-    x={...t,id:'t'+rid(),created:Date.now(),colorIdx:state.conv.nextColor++};for(const k of ['pinned','resolved','hidden','autoTitle'])delete x[k];
+    x={...t,id:'t'+rid(),created:Date.now(),colorIdx:state.conv.nextColor++};for(const k of ['pinned','marked','resolved','hidden','autoTitle'])delete x[k];
   }else{
     let parent=q.thread,anchor=i?ord[i-1]:'START';
     if(i===0&&t.alt){parent=t.parent;anchor=t.anchorMsg}   // a version of a version starts where both do
@@ -988,6 +988,7 @@ function markReplies(){
     else h.title=`${ds.length} hidden branch${ds.length===1?'':'es'}`;
   });
   if($('#brPal')?.classList.contains('show'))app.updateBrPalFoot();
+  else if(app.syncBranchesBtn)app.syncBranchesBtn();
 }
 function toggleCollapse(tid){
   const ui=state.conv.ui;delete ui.focusPrev;   // a pane collapsed or expanded by hand: that's the layout now

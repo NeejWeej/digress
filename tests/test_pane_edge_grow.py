@@ -112,7 +112,7 @@ async def main():
         check('letting go at the snap leaves the pane exactly filling the window', abs(saved - fit) < 2 and not await pg.evaluate("!!document.querySelector('.gut.snap,#snapTag.on')"), [saved, fit])
 
         # Rows: the same at the bottom
-        await pg.locator('#viewSeg [data-v=rows]').click(); await frames(pg)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await frames(pg)
         await pg.evaluate("document.querySelector('#panes').scrollTop=1e6"); await frames(pg)
         h0 = (await size(br))[1]; r = await gut.bounding_box(); x, y = r['x'] + 300, r['y'] + r['height'] / 2
         await pg.mouse.move(x, y); await pg.mouse.down()

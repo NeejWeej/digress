@@ -620,7 +620,7 @@ function renderPdfPage(i,force){
   });
   docView.rendered.set(i,entry);return entry.job;
 }
-function docMarker(t){const s=document.createElement('sup');s.className='fn'+(t.resolved?' res':'');s.dataset.tid=t.id;s.style.setProperty('--c',color(t));setDocMarkerLabel(s,t);return s}
+function docMarker(t){const s=document.createElement('sup');s.className='fn';s.dataset.tid=t.id;s.style.setProperty('--c',color(t));setDocMarkerLabel(s,t);return s}
 function setDocMarkerLabel(marker,t){const n=branchNum(t);marker.textContent=n;marker.title=`Open branch ${n}: ${t.title||''}`}
 function applyDocAnchorsPdf(pg,tl,pageIdx){
   const used=[], passages=new Map();delete pg.dataset.cont;
@@ -634,7 +634,7 @@ function applyDocAnchorsPdf(pg,tl,pageIdx){
     let y=6;
     if(t.anchorRegion){
       const r=t.anchorRegion;
-      if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion'+(t.resolved?' res':'');d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
+      if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion';d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
     }else{
       const first=wrapText(tl,t.anchorText,t,{noMarker:true,passages});
       if(first){
@@ -893,7 +893,7 @@ function placeMark(){
 function setMark(m,quiet){
   if(!state.conv||!state.conv.doc)return;
   if(m)state.conv.doc.mark=m;else delete state.conv.doc.mark;
-  placeMark();save();
+  placeMark();invalidate('map');save();
   if(!quiet)toast(m?`Marked where you got up to (${markLabel(m)}). The ribbon button in the corner brings you back.`:'Mark removed.');
 }
 async function goToMark(){
@@ -1544,7 +1544,7 @@ function docImages(root){
 }
 function imgMarker(w,t,i){
   const r=t.anchorImg||{x:0,y:0,w:1,h:1};
-  if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion'+(t.resolved?' res':'');d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;w.appendChild(d)}
+  if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion';d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;w.appendChild(d)}
   const m=docMarker(t);m.style.top=`calc(${isWholePage(r)?0:r.y*100}% + ${i*18}px)`;w.appendChild(m);
 }
 /* A picture of part of a text document (Snip anywhere but inside one image). The page has no way to photograph
@@ -2012,7 +2012,7 @@ async function openPdfFromBlob(blob,name,source){
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToPage, goToDocPart, goToEarlier, citeInfo,
+    sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToMark, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,

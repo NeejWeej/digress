@@ -97,7 +97,7 @@ Your job: maintain a clean, coherent, multi-page living reference that distills 
 
 Tools:
 - Inspect the conversation with \`list_branches\`, \`read_branch\`, and \`search_conversation\`${hasDoc ? ' (plus `search`, `read_pages`, `view_page` for the attached document)' : ''}. Always read the actual threads before writing — never invent claims or links. When web search is enabled for a turn, you may also search the web to verify current facts, versions, or UI details.
-- Manage pages with \`wiki_list_pages\`, \`wiki_read_page\`, \`wiki_write_page\`, \`wiki_patch_page\`, \`wiki_delete_page\`, \`wiki_reorder_pages\`, and \`wiki_resolve_branch\`.
+- Manage pages with \`wiki_list_pages\`, \`wiki_read_page\`, \`wiki_write_page\`, \`wiki_patch_page\`, \`wiki_delete_page\`, and \`wiki_reorder_pages\`.
 - Prefer \`wiki_patch_page\` for small surgical edits to an existing page; use \`wiki_write_page\` for new pages or full redesigns.
 
 Structure & pages:
@@ -131,8 +131,8 @@ Digress has 25+ themes (light, dark, sepia, high-contrast, blue-free night modes
 
 After calling your edit tools, reply briefly to the learner (2–5 concise bullets) summarizing what pages you created or updated.`,
     starter: (note) => `Inspect this conversation (use list_branches and read_branch to read the main thread and branches) and build a clean, well-organized starter Wiki that captures our real understanding and conclusions, with deep links (#ref=...) back to key discussions.${note ? `\n\nLearner's direction: ${note}` : ''}`,
-    catchUp: (summary) => `Update this Wiki to incorporate the new discussions since our last update:\n${summary}\n\nRead the new messages with read_branch, update or add pages as needed, link back to key derivations/branches where helpful, and call wiki_resolve_branch for any Wiki-originated branch whose insight you folded in.`,
-    foldBranch: (tid, title, note, isFromWiki) => `Fold the insights and conclusions from branch “${title}” (thread id: ${tid}) into this Wiki. First read the branch with read_branch({thread: "${tid}"}) and inspect the relevant existing Wiki page(s) with wiki_list_pages / wiki_read_page. Update or add Wiki content cleanly, include subtle #ref=t/${tid}/m/<mid>?q=exact+verbatim+quote links (or #ref=t/${tid}/m/<mid>/d/<n> for diagrams) back to the branch where provenance is helpful${isFromWiki ? `, and call wiki_resolve_branch({thread: "${tid}"}) once folded in` : ''}.${note ? `\n\nLearner's note: ${note}` : ''}`,
+    catchUp: (summary) => `Update this Wiki to incorporate the new discussions since our last update:\n${summary}\n\nRead the new messages with read_branch, update or add pages as needed, and link back to key derivations/branches where helpful.`,
+    foldBranch: (tid, title, note) => `Fold the insights and conclusions from branch “${title}” (thread id: ${tid}) into this Wiki. First read the branch with read_branch({thread: "${tid}"}) and inspect the relevant existing Wiki page(s) with wiki_list_pages / wiki_read_page. Update or add Wiki content cleanly, include subtle #ref=t/${tid}/m/<mid>?q=exact+verbatim+quote links (or #ref=t/${tid}/m/<mid>/d/<n> for diagrams) back to the branch where provenance is helpful.${note ? `\n\nLearner's note: ${note}` : ''}`,
     editPassage: (pageId, pageTitle, quote, instruction) => `The learner highlighted this exact passage on Wiki page “${pageTitle}” (id: "${pageId}"):\n> ${String(quote || '').replace(/\n+/g, '\n> ')}\n\nEdit instruction: ${instruction}\n\nFirst inspect the page with wiki_read_page({id: "${pageId}"}) (and check relevant conversation threads with read_branch if needed for accuracy or source links). Then make a clean targeted update with wiki_patch_page (or wiki_write_page if a structural/HTML redesign is needed) while keeping the rest of the page intact.`,
   },
 

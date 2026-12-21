@@ -140,7 +140,7 @@ async def main():
         check('holding pill drag at right window edge continues growing smoothly', grew_edge)
 
         # Hidden in Rows view and when only 1 pane is expanded
-        await pg.locator('#viewSeg [data-v=rows]').click(); await frames(pg, 2)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await frames(pg, 2)
         vis_rows = await pg.evaluate("getComputedStyle(document.querySelector('.pane[data-tid=main] .pwidth')).display")
         await pg.locator('#viewSeg [data-v=cols]').click(); await frames(pg, 2)
         await pg.locator('.pane[data-tid=b1] [data-act=collapse]').click()

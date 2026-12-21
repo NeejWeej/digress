@@ -58,11 +58,11 @@ async def main():
         b = await p.chromium.launch(**launch_args())
         pg, errs = await open_page(b, 1600, 900)
 
-        check('the caret is the last button of Columns · Rows · Canvas', await pg.evaluate("document.querySelector('#viewSeg').lastElementChild.id") == 'viewMore')
-        check('Zen has no button of its own any more', await pg.locator('#zenB').count() == 0)
+        check('the caret is the last button of Columns · Canvas', await pg.evaluate("document.querySelector('#viewSeg').lastElementChild.id") == 'viewMore')
+        check('Zen has its own top-bar button (#zenB)', await pg.locator('.top #zenB').is_visible())
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         rows = await pg.locator(f'{MENU} button').evaluate_all("bs=>bs.map(b=>b.querySelector('span').textContent)")
-        check('the view menu: Fit to this screen, Expand all panes, 3D Canvas, Lines between panes, Floating widgets, Zen', rows == ['Fit to this screen', 'Expand all panes', '3D Canvas', 'Lines between panes', 'Floating widgets', 'Zen'], rows)
+        check('the view menu: Fit to this screen, Expand all panes, Rows, 3D Canvas, Lines between panes, Floating widgets', rows == ['Fit to this screen', 'Expand all panes', 'Rows', '3D Canvas', 'Lines between panes', 'Floating widgets'], rows)
         check('…marked open on the caret', await pg.locator('#viewMore').get_attribute('aria-expanded') == 'true')
         check('Expand all panes is greyed out with nothing collapsed', await pg.locator(f'{MENU} [data-expandall]').is_disabled())
         await pg.screenshot(path=OUT + '/view_menu.png')
@@ -74,8 +74,14 @@ async def main():
               and await pg.locator('.thmenu.open [data-theme]').count() > 3)
         await pg.mouse.click(800, 450); await settle(pg)
 
-        # Expand all panes: every collapsed pane, with Undo
-        await pg.evaluate("__digress.conv.ui.collapsed=['t2','t4']"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
+        # Rows from the view menu, and Expand all panes: every collapsed pane, with Undo
+        await pg.evaluate("__digress.conv.ui.collapsed=['t2','t4']")
+        await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
+        await pg.locator(f'{MENU} [data-v=rows]').click(); await settle(pg)
+        check('Rows from the view menu switches layout and lights the caret', await pg.evaluate("__digress.conv.ui.layout==='rows'") and await pg.locator('#viewMore.on').count() == 1)
+        await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
+        check('…and Rows shows checked in the view menu', await pg.locator(f'{MENU} [data-v=rows]').get_attribute('aria-checked') == 'true')
+        await pg.locator('#viewSeg button[data-v=cols]').click(); await settle(pg)
         await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
         check('with panes collapsed it’s available', not await pg.locator(f'{MENU} [data-expandall]').is_disabled())
         await pg.locator(f'{MENU} [data-expandall]').click(); await settle(pg)
@@ -92,12 +98,11 @@ async def main():
         check('a click elsewhere closes the menu', await pg.locator(MENU).count() == 0)
         await pg.locator('button[data-v=cols]').click(); await settle(pg)
 
-        # Zen from the menu, and its tab back out
-        await pg.locator('#viewMore').click(); await pg.locator(f'{MENU} [data-zen]').click(); await settle(pg)
-        check('Zen from the menu hides the top bar', await pg.evaluate("document.querySelector('#app').classList.contains('zen')"))
+        # Zen from its top-bar button, and its tab back out
+        await pg.locator('#zenB').click(); await settle(pg)
+        check('Zen button hides the top bar', await pg.evaluate("document.querySelector('#app').classList.contains('zen')"))
         await pg.locator('#zenX').click(); await settle(pg)
-        await pg.locator('#viewMore').click(); await soon(pg, f"document.querySelector('{MENU}')")
-        check('…and the row isn’t ticked once you’ve left it', await pg.locator(f'{MENU} [data-zen]').get_attribute('aria-checked') == 'false')
+        check('…and aria-pressed resets once you’ve left it', await pg.locator('#zenB').get_attribute('aria-pressed') == 'false')
         check('no page errors', not errs, '; '.join(errs[:5]))
 
         # a phone: a caret you can hit with a finger

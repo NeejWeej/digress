@@ -80,7 +80,7 @@ function versionBarHtml(m){
     `<button type="button" class="varr vnext" data-vpick="${esc(m.thread)}|${esc(next.tid)}" title="Next version (${esc(next.label)})">${ic('back')}</button>`+
     `<button type="button" class="vsplit" data-vers="${esc(m.id)}" title="Open all ${n} versions side by side">${ic('cols')}</button></div>`;
 }
-function anchorsKey(m){return branchesOn(m.id).map(t=>t.id+t.title+(t.resolved?'r':'')+(hiddenNow(t.id)?'h':'')).join(',')}
+function anchorsKey(m){return branchesOn(m.id).map(t=>t.id+t.title+(t.marked?'m':'')+(hiddenNow(t.id)?'h':'')).join(',')}
 function checksKey(m){
   if(!m||!m.checks||typeof m.checks!=='object')return '';
   const ks=Object.keys(m.checks).sort();
@@ -196,8 +196,8 @@ function buildFoot(f,m){
 // a chip under a reply for each branch off it (the only way into a branch about the whole reply, which has no
 // highlight to click); the same in a pane and in a canvas card
 function makeBranchChip(t){
-  const b=document.createElement('span');b.className='bchip'+(t.resolved?' res':'');b.dataset.tid=t.id;b.style.setProperty('--c',color(t));
-  b.innerHTML=`<span class="n">${branchNum(t)}</span><span class="bt"></span><button class="bx" data-delb="${esc(t.id)}" title="Delete this branch and everything branched from it">${ic('trash')}</button>`;
+  const b=document.createElement('span');b.className='bchip'+(t.marked?' marked':'');b.dataset.tid=t.id;b.style.setProperty('--c',color(t));
+  b.innerHTML=`<span class="n">${branchNum(t)}</span>${t.marked?`<span class="bmk" title="Marked branch">${ic('mark')}</span>`:''}<span class="bt"></span><button class="bx" data-delb="${esc(t.id)}" title="Delete this branch and everything branched from it">${ic('trash')}</button>`;
   b.querySelector('.bt').textContent=t.title;b.title=`Open branch ${branchNum(t)}`+(t.alt?', what followed this reply until it was moved out':t.anchorDiagram?', about this diagram':t.anchorText?`, from “${trunc(mathPlain(t.anchorText),120)}”`:', about the whole reply');
   return b;
 }
@@ -313,7 +313,7 @@ function paneEl(tid){
   if(tid==='slot')return slotPaneEl();
   const isMain=tid==='main';
   el=document.createElement('section');el.className='pane'+(isMain?' main':'');el.dataset.tid=tid;
-  el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-resolve="${esc(tid)}"></span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
+  el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span>${isMain?'<span class="dot"></span>':`<span class="sdot" data-markbranch="${esc(tid)}">${ic('mark')}</span>`}<div class="ph-main"><div class="ph-title" spellcheck="false"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
     <div class="ph-act"><button type="button" class="swpill" data-act="swap" title="Swap slot is on: opening or creating a branch replaces this pane at the same width. Click to keep this pane instead.">${ic('swap')}<span>Swap</span></button><div class="pjump"><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button type="button" class="ib jmbtn" data-act="jmenu" aria-haspopup="menu" aria-expanded="false" title="Jump within this thread (top, latest reply, bottom, or any turn)">${ic('jump')}</button><button type="button" class="ib pmk" data-act="mkmenu" aria-haspopup="menu" aria-expanded="false" title="Marks in this thread"></button></div><button type="button" class="ib psec" data-act="sec-toggle" title="Hide outline">${ic('list')}</button><button class="ib" data-act="jsearch" title="Search this thread">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button></div>${paneWidth()}${paneMenu(isMain
       ?pmi('data-act="restart"','restart','Start over','An empty main thread from the document','Start the main thread over: an empty main thread, from just the document. What was in it is kept as another version (Branches in the sidebar), with its branches and flashcards; “Use this version” there brings it back.')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
@@ -323,6 +323,7 @@ function paneEl(tid){
         +pmi('data-act="promote"','ext','Promote or move','To its own conversation, or into another','Promote this branch to its own conversation, or move it into an existing conversation')
         +pmi('data-act="export"','dl','Export or share','Download, or share a link','Export or share this branch')
         +'<button type="button" class="pmi" role="menuitem" data-act="swap"></button>'
+        +'<button type="button" class="pmi" role="menuitem" data-act="markbranch"></button>'
         +'<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
         +pmSep+pmi(`data-delb="${esc(tid)}"`,'trash','Delete branch','With everything branched from it','Delete this branch and everything branched from it','dz'))}</div>
     ${paneWin(isMain?'Close the main thread’s pane. Main thread, under Branches in the sidebar, brings it back.':'Close this pane. Branches open under it stay open; the branch stays saved.')}</div>
@@ -986,14 +987,15 @@ function updateHeader(tid){
     syncFoldWikiButtons(el,tid);
   }else o.innerHTML=brCount(tid,nb,tid==='main'&&(!!state.conv.doc||!!(state.conv.wiki&&Object.keys(state.conv.wiki.pages||{}).length)));
   if(tid!=='main'){
+    const mb_=el.querySelector('[data-act="markbranch"]');if(mb_){const mk=!!t.marked;mb_.innerHTML=pmiBody('mark',mk?'Remove branch mark':'Mark branch',mk?'Take the ribbon off this branch':'Highlight this branch to revisit in this conversation');mb_.classList.toggle('marked',mk);mb_.title=mk?'Remove the ribbon mark from this branch':'Mark this branch with a ribbon so it stands out in Branches'}
     const pb_=el.querySelector('[data-act="pin"]');if(pb_){const pinned=!!t.pinned;pb_.innerHTML=pmiBody('pin',`${pinned?'Unpin':'Pin'} branch`,pinned?'Take it off the top of the sidebar':'Keep it at the top of the sidebar');pb_.classList.toggle('pinned',pinned);pb_.title=pinned?'Unpin this branch':'Pin this branch to the top of the sidebar, so you can jump straight back to it'}
   }
   const sw_=el.querySelector('.pmenu [data-act="swap"]');if(sw_){const swOn=state.conv.ui.swap===tid;sw_.innerHTML=pmiBody('swap',swOn?'Stop reusing pane':'Reuse this pane',swOn?'Keep this pane when opening another':'Opening a branch replaces this pane in place');sw_.classList.toggle('swon',swOn);sw_.title=swOn?'Turn off swap slot mode so new branches open beside this pane':'Make this pane a swap slot: opening or creating a branch replaces it at the same width instead of adding a new pane'}
   el.classList.toggle('is-swap',state.conv.ui.swap===tid);
   const f=el.querySelector('[data-act="focus"]');const on=isFocused(tid);f.innerHTML=ic('focus');f.setAttribute('aria-pressed',on?'true':'false');f.title=(on?'Restore the other panes':'Collapse the other panes')+' (⌘⌥\\ / Ctrl+Alt+\\'+(on?' or Esc)':')');f.classList.toggle('on',on);
   el.querySelector('.rl').textContent=tid==='main'?'Main':t.title;
-  const sd=el.querySelector('.sdot');if(sd){sd.classList.toggle('res',!!t.resolved);sd.title=t.resolved?'Resolved. Click to mark as still open.':'Open. Click to mark as resolved once you\'ve got it.'}
-  el.classList.toggle('res',!!t.resolved);
+  const sd=el.querySelector('.sdot');if(sd){sd.classList.toggle('marked',!!t.marked);sd.title=t.marked?'Marked branch. Click to remove mark.':'Click to mark this branch to revisit'}
+  el.classList.toggle('marked',!!t.marked);
   fitOrigin(el);
 }
 // what a version is and where it starts, with the button that uses it: for a pane's first card and a canvas card's line

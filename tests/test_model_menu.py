@@ -30,13 +30,29 @@ async def main():
         await pg.add_init_script(FAKE + MODELS_JS % json.dumps(MODELS))
         await goto_app(pg); await booted(pg)
         await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 5")
-        check('the button shows the current model', 'Default' in await pg.locator('#mPick').inner_text(), await pg.locator('#mPick').inner_text())
+        check('the button shows the resolved default model cleanly (no "Default (...)" duplication)', 'Opus 5.5' in await pg.locator('#mPick').inner_text() and 'Default' not in await pg.locator('#mPick').inner_text(), await pg.locator('#mPick').inner_text())
         await pg.locator('#mPick').click(); await frames(pg)
-        check('opening it shows Default, then Anthropic and OpenAI', await pg.evaluate("[...document.querySelectorAll('.mmenu > button:not(.mconn), .mmenu > .thgrp')].map(b => b.dataset.model || b.dataset.g)") == ['auto', 'claude', 'gpt'])
+        check('opening it shows Effort bar (when supported), Anthropic and OpenAI (no duplicate Default row)',
+              await pg.locator('.mmenu .meff button[data-effort]').count() == 4
+              and await pg.locator('.mmenu button[data-model=auto]').count() == 0
+              and await pg.evaluate("[...document.querySelectorAll('.mmenu > button:not(.mconn), .mmenu > .thgrp')].map(b => b.dataset.model || b.dataset.g)") == ['claude', 'gpt'])
+        check('the default model carries a Default badge and is checked (no redundant quick-switch chip)',
+              await pg.locator('.mmenu button[data-model="claude-opus-5-5"][aria-checked=true] .mdef-tag').count() == 1
+              and await pg.locator('.mmenu .mdef-go').count() == 0)
+        # Clicking Effort inside .mmenu updates #eSel, shows High badge on desktop #mPick, and keeps menu open
+        await pg.locator('.mmenu button[data-effort=high]').click(); await frames(pg)
+        check('clicking Effort sets #eSel, shows desktop High badge, and keeps menu open',
+              await pg.evaluate("document.getElementById('eSel').value") == 'high'
+              and await pg.locator('.mmenu.open').count() == 1
+              and await pg.locator('#mPick .mp-eff-f').is_visible()
+              and (await pg.locator('#mPick .mp-eff-f').inner_text()).strip() == 'High',
+              await pg.locator('#mPick').inner_text())
+        await pg.locator('.mmenu button[data-effort=auto]').click(); await frames(pg)
+        check('switching Effort back to Auto hides the badge', await pg.locator('#mPick .mp-eff').count() == 0)
         check('…and Connections… at the bottom', await pg.locator('.mmenu > .mconn').count() == 1)
         g = await pg.evaluate(GROUPS)
-        check('Default (not yet known which model): the first group, Anthropic, open; OpenAI folded (with its count)', g == [['claude', 'true', '', '2'], ['gpt', 'false', '', '10']], g)
-        check('…so OpenAI’s 10 models aren’t in the way', await pg.evaluate(VISIBLE) == ['auto', 'claude-opus-5-5', 'claude-haiku-5-5'], await pg.evaluate(VISIBLE))
+        check('Default model (Opus 5.5): Anthropic open, OpenAI folded (with its count)', g == [['claude', 'true', 'Opus 5.5', '2'], ['gpt', 'false', '', '10']], g)
+        check('…so OpenAI’s 10 models aren’t in the way', await pg.evaluate(VISIBLE) == ['claude-opus-5-5', 'claude-haiku-5-5'], await pg.evaluate(VISIBLE))
         await pg.screenshot(path=OUT + '/model_menu.png')
         await pg.locator('.mmenu .thgrp[data-g=gpt]').click(); await frames(pg)
         vis = await pg.evaluate(VISIBLE)
@@ -50,10 +66,20 @@ async def main():
         await pg.locator('#mPick').click(); await frames(pg)
         g = await pg.evaluate(GROUPS)
         check('opened again: OpenAI (the current one’s) open, Anthropic folded', [x[:2] for x in g] == [['claude', 'false'], ['gpt', 'true']], g)
+        check('…and Model header offers a 1-click shortcut back to the default model',
+              await pg.locator('.mmenu .mdef-go').is_visible()
+              and 'Opus 5.5' in await pg.locator('.mmenu .mdef-go').inner_text())
+        await pg.screenshot(path=OUT + '/model_menu_nondefault.png')
         check('…and its Older open, since the current model is an older one', await pg.locator('.mmenu .thgrp[data-g=gpt] + .thlist .molder').get_attribute('aria-expanded') == 'true')
         check('Anthropic has nothing older, so no Older row', await pg.locator('.mmenu .thgrp[data-g=claude] + .thlist .molder').count() == 0)
         await pg.locator('.mmenu .thgrp[data-g=gpt]').click(); await frames(pg)
         check('a folded group still says which of its models is picked', (await pg.evaluate(GROUPS))[1][2] == 'GPT-6-SOL', await pg.evaluate(GROUPS))
+        await pg.locator('.mmenu .mdef-go').click(); await frames(pg)
+        check('clicking the Default shortcut switches straight back and closes the menu',
+              await pg.evaluate("document.getElementById('mSel').value") == 'claude-opus-5-5'
+              and not await pg.locator('.mmenu.open').count()
+              and 'Opus 5.5' in await pg.locator('#mPick').inner_text())
+        await pg.locator('#mPick').click(); await frames(pg)
         await pg.keyboard.press('Escape'); await frames(pg)
         check('Esc closes it', not await pg.locator('.mmenu.open').count())
         await pg.select_option('#mSel', 'claude-haiku-5-5'); await frames(pg)
@@ -68,7 +94,7 @@ async def main():
         await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 2")
         await pg.locator('#mPick').click(); await frames(pg)
         check('with one family, no groups: a plain list', await pg.locator('.mmenu .thgrp').count() == 0 and len(await pg.evaluate(VISIBLE)) >= 3)
-        # on a phone it's in the ⋯ menu and still opens
+        # on a phone: unified Model + Effort picker opens on screen, and non-Auto shows ultra-compact L/M/H badge
         await pg.close()
         pg = await b.new_page(viewport={'width': 390, 'height': 800}, has_touch=True, is_mobile=True); pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.add_init_script(FAKE + MODELS_JS % json.dumps(MODELS)); await goto_app(pg); await booted(pg)
@@ -78,6 +104,16 @@ async def main():
         await pg.locator('#mPick').click(); await frames(pg)
         box = await pg.locator('.mmenu').bounding_box()
         check('on a phone it opens on screen', box and box['x'] >= 0 and box['x'] + box['width'] <= 390 and box['y'] + box['height'] <= 800, box)
+        await pg.locator('.mmenu button[data-effort=high]').click(); await frames(pg)
+        await pg.locator('.mmenu .thgrp[data-g=gpt]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-model="gpt-6.2-astra"]').click(); await frames(pg)
+        await pg.screenshot(path=OUT + '/model_menu_phone_effort.png')
+        check('phone: non-Auto effort shows ultra-compact H badge while keeping model name visible',
+              await pg.locator('#mPick .mp-eff-s').is_visible()
+              and not await pg.locator('#mPick .mp-eff-f').is_visible()
+              and (await pg.locator('#mPick .mp-eff-s').inner_text()).strip() == 'H'
+              and '6.2' in await pg.locator('#mPick .mp-name').inner_text(),
+              await pg.locator('#mPick').inner_text())
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

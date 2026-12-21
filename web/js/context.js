@@ -13,7 +13,7 @@ export const WIKI_READ_TOOL_NAMES = [
 ];
 export const WIKI_TOOL_NAMES = [
   ...WIKI_READ_TOOL_NAMES,
-  'wiki_write_page', 'wiki_patch_page', 'wiki_delete_page', 'wiki_reorder_pages', 'wiki_resolve_branch',
+  'wiki_write_page', 'wiki_patch_page', 'wiki_delete_page', 'wiki_reorder_pages',
 ];
 
 export const isDocBranch = (t) => !!t && t.anchorMsg === 'DOC';

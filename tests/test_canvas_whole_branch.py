@@ -44,7 +44,7 @@ async def main():
         br = await pg.evaluate("Object.keys(__digress.conv.threads).find(t=>t!=='main')")
         await frames(pg)
         check('Columns: a chip under the reply goes to the branch', await pg.locator(f'.pane[data-tid=main] .bchip[data-tid="{br}"]').count() == 1)
-        await pg.locator('#viewSeg [data-v=rows]').click(); await frames(pg)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await frames(pg)
         check('Rows: the same chip', await pg.locator(f'.pane[data-tid=main] .bchip[data-tid="{br}"]').count() == 1)
 
         await pg.evaluate("document.querySelector('#viewSeg button[data-v=canvas]').click()"); await pg.locator(card('main')).wait_for(); await calm(pg)

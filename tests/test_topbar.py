@@ -31,10 +31,11 @@ async def main():
             sw, cw = await pg.evaluate("(()=>{const t=document.querySelector('.top');return [t.scrollWidth,t.clientWidth]})()")
             check(f'{w}px: nothing in the top bar is cut off', sw <= cw + 1, (sw, cw))
             reach = {}
-            for sel in ['#convMore', '#mSel', '#eSel', '#webT', '#viewSeg', '#themeB']:
+            for sel in ['#convMore', '#brBtn', '#mSel', '#webT', '#viewSeg', '#zenB', '#themeB']:
                 in_bar = await pg.locator(f'.top {sel}').count() and await pg.locator(f'.top {sel}').is_visible()
                 reach[sel] = 'bar' if in_bar else 'menu' if await pg.locator(f'.tmore {sel}').count() else 'nowhere'
             check(f'{w}px: every setting is in the bar or the ⋯ menu', 'nowhere' not in reach.values(), reach)
+            check(f'{w}px: Zen stays directly on the top bar', reach['#zenB'] == 'bar', reach)
             # ⋯ shows iff .tmore holds a movable control. Which ones move depends on width (at 900px it can be just
             # Zen, or Theme too), so read the menu's contents rather than a fixed list, in one evaluate.
             last = await pg.evaluate("(()=>{const m=document.getElementById('moreB');return {more:getComputedStyle(m).display!=='none',inMenu:[...document.querySelectorAll('.tmore > *')].filter(e=>e!==m).map(e=>e.id||e.className)}})()")
@@ -43,9 +44,6 @@ async def main():
             if more:
                 await pg.locator('#moreB').click(); await frames(pg)
                 check(f'{w}px: the menu opens', await pg.locator('.tmore.open').count() == 1)
-                if reach['#eSel'] == 'menu':
-                    await pg.select_option('.tmore #eSel', 'high'); await frames(pg)
-                    check(f'{w}px: effort can be set from the menu', await pg.evaluate("document.getElementById('eSel').value") == 'high')   # (it's kept per conversation now, not in localStorage)
                 if reach['#themeB'] == 'menu':
                     await pg.locator('.tmore #themeB').click(); await frames(pg); await pg.evaluate(UNFOLD)
                     await pg.locator('.thmenu button[data-theme=sand]').click(); await frames(pg)
@@ -53,6 +51,13 @@ async def main():
                 await pg.screenshot(path=f'{OUT}/topbar-{w}.png')
                 await pg.keyboard.press('Escape'); await pg.keyboard.press('Escape'); await pg.mouse.click(5, 700); await frames(pg)
                 check(f'{w}px: it closes', await pg.locator('.tmore.open').count() == 0)
+            # Effort lives inside the unified Model popover at every width (never hidden in ⋯ separately)
+            await pg.locator('#mPick').click(); await frames(pg)
+            if await pg.locator('.mmenu .meff').count():
+                await pg.locator('.mmenu button[data-effort=high]').click(); await frames(pg)
+                check(f'{w}px: effort can be set from the unified model menu', await pg.evaluate("document.getElementById('eSel').value") == 'high')
+                await pg.locator('.mmenu button[data-effort=auto]').click(); await frames(pg)
+            await pg.keyboard.press('Escape'); await frames(pg)
             if w == 1500:
                 side = "document.getElementById('app').classList.contains('noside')"
                 await pg.keyboard.press('Control+b'); await frames(pg)

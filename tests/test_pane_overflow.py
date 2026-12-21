@@ -107,10 +107,11 @@ async def main():
         await pg.locator('.rspop [data-rsexpand=t4]').click(); await settle(pg)
         check('a pane expanded by hand while the others are collapsed is the layout from then on (the saved one is dropped)',
               await pg.evaluate(COLLAPSED) == ['t2', 't3'] and await pg.evaluate("!('focusPrev' in __digress.conv.ui)"), [await pg.evaluate(COLLAPSED), await pg.evaluate("Object.keys(__digress.conv.ui)")])
-        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev"); await pg.locator('button[data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
+        await pg.evaluate("__digress.conv.ui.collapsed=[];delete __digress.conv.ui.focusPrev")
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await pg.locator('button[data-v=cols]').click(); await settle(pg)
 
         # in Rows the same, top to bottom (each pane at least 340 px tall)
-        await pg.locator('button[data-v=rows]').click(); await settle(pg)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await settle(pg)
         await pg.keyboard.press('Alt+Digit4')
         check('fourth row is brought fully into view', (await pg.evaluate(WHERE))['t4'] == 'in')
         tall = await pg.evaluate("(()=>{const w=document.querySelector('#panes');return w.scrollHeight>w.clientHeight+1})()")

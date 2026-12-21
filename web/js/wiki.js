@@ -679,9 +679,9 @@ export function createWiki() {
     }
   }
 
-  // Highlight active (non-resolved) WIKI branches on a Markdown page; fall back to chips if text moved/was rewritten.
+  // Highlight active WIKI branches on a Markdown page; fall back to chips if text moved/was rewritten.
   function applyWikiAnchors(body, pageId) {
-    const bs = wikiBranches(state.conv, pageId).filter((t) => !t.resolved);
+    const bs = wikiBranches(state.conv, pageId);
     const unmatched = [];
     const passages = new Map();
     for (const t of bs) {
@@ -1688,7 +1688,7 @@ export function createWiki() {
             if (hunk) hunk.scrollIntoView({ block: 'center', behavior: 'instant' });
           });
         } else if (page.kind === 'html') {
-          const branches = wikiBranches(c, page.id).filter((t) => !t.resolved);
+          const branches = wikiBranches(c, page.id);
           let wrap = viewEl.querySelector('.wk-html-wrap');
           if (!wrap) {
             viewEl.innerHTML = `<div class="wk-html-wrap"><div class="wk-hchips"></div></div>`;
@@ -1897,7 +1897,6 @@ export function createWiki() {
     if (name === 'wiki_patch_page') return `Updating Wiki page “${i.id || ''}”…`;
     if (name === 'wiki_delete_page') return `Deleting Wiki page “${i.id || ''}”…`;
     if (name === 'wiki_reorder_pages') return 'Reordering Wiki pages…';
-    if (name === 'wiki_resolve_branch') return 'Resolving folded branch…';
     return `Running ${name}…`;
   }
 
@@ -1928,7 +1927,7 @@ export function createWiki() {
           : t.anchorMsg === 'DOC' ? 'from document'
           : t.anchorMsg === 'WIKI' ? (t.anchorWikiPage ? `from Wiki page "${t.anchorWikiPage}"` : 'from Wiki')
           : `from ${t.parent}`;
-        lines.push(`- id: "${t.id}" | title: "${t.id === 'main' ? 'Main thread' : (t.title || 'Branch')}" | ${origin}${t.alt ? ' (alt version)' : ''}${t.resolved ? ' [resolved]' : ''} | msgs: ${mids.length} (${newN} new)${t.anchorText ? ` | passage: "${trunc(t.anchorText, 120)}"` : ''}`);
+        lines.push(`- id: "${t.id}" | title: "${t.id === 'main' ? 'Main thread' : (t.title || 'Branch')}" | ${origin}${t.alt ? ' (alt version)' : ''} | msgs: ${mids.length} (${newN} new)${t.anchorText ? ` | passage: "${trunc(t.anchorText, 120)}"` : ''}`);
       }
       if (c.doc) lines.unshift(`Attached document: "${c.doc.name || 'Document'}" (kind: ${c.doc.kind || 'text'}) — use search / read_pages / view_page to inspect it.`);
       return ok(lines.length ? lines.join('\n') : 'No threads or messages in this conversation yet.');
@@ -2114,16 +2113,6 @@ export function createWiki() {
       w.updated = Date.now();
       refreshAfterWikiChange();
       return ok(`Reordered Wiki pages: ${next.join(', ')}.`);
-    }
-
-    if (name === 'wiki_resolve_branch') {
-      const tid = String(inp.thread || '');
-      const t = c.threads[tid];
-      if (!t || !t.parent) return err(`No branch with id "${tid}".`);
-      t.resolved = true;
-      app.updateHeader(tid);
-      refreshAfterWikiChange();
-      return ok(`Marked branch "${t.title || tid}" as resolved.`);
     }
 
     return err(`Unknown Wiki tool "${name}".`);

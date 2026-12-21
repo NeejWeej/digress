@@ -46,7 +46,10 @@ async def draft_matches(pg, tid, expected, cid=None):
     return ((d or {}).get(cid) or {}).get(tid, {}).get('v') == expected
 
 async def view(pg, v):
-    await pg.evaluate("v => document.querySelector(`#viewSeg button[data-v=${v}]`).click()", v)
+    if v == 'rows':
+        await pg.evaluate("document.querySelector('#viewMore').click();document.querySelector('.thview.open [data-v=rows]').click()")
+    else:
+        await pg.evaluate("v => document.querySelector(`#viewSeg button[data-v=${v}]`).click()", v)
     if v == 'canvas': await pg.locator('#cv .cnode').first.wait_for()
     else: await pg.locator('.pane[data-tid="main"]').wait_for()
     await settle(pg)

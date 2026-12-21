@@ -39,8 +39,7 @@ window.fakeLLM = {use: async (n) => n !== 'sample' ? null : async (input, opts) 
         old_text: 'Followers vote for the most up-to-date log.',
         new_text: 'Followers vote for the most up-to-date log, and a leader never commits an entry from a previous term directly by counting replicas.',
       });
-      if (tid) await opts.callTool('wiki_resolve_branch', { thread: tid });
-      const summary = patchRes.error ? ('Patch error: ' + patchRes.error) : 'Folded the branch insight into **Overview** and marked the branch resolved.';
+      const summary = patchRes.error ? ('Patch error: ' + patchRes.error) : 'Folded the branch insight into **Overview**.';
       opts.onText && opts.onText({ text: summary });
       return { text: summary, truncated: false };
     }
@@ -452,8 +451,6 @@ async def main():
         updated_md = await pg.locator('.pane[data-tid=wiki] .wk-md').text_content()
         check('Fold into Wiki patches the Overview page with the branch conclusion',
               'previous term directly by counting replicas' in updated_md, updated_md)
-        is_resolved = await pg.evaluate(f"() => document.querySelector('.pane[data-tid=\"{md_branch_tid}\"] .sdot.res') !== null")
-        check('wiki_resolve_branch marks the folded branch resolved', is_resolved)
         folded_ph = (await md_branch_pane.locator('.ph-origin .wk-fbadge.done').text_content()).strip()
         folded_ob = (await md_branch_pane.locator('.origin [data-act="foldwiki"]').text_content()).strip()
         await pane_menu(pg, md_branch_tid)

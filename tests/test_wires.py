@@ -213,7 +213,7 @@ async def main():
         await ok('expanded again: right')
 
         # Rows and back
-        await pg.locator('#viewSeg [data-v=rows]').click(); await calm(pg)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await calm(pg)
         await ok('in Rows: every line where it should be, with no masks')
         await pg.locator('.pane[data-tid="main"] .pb').evaluate('e=>e.scrollTop=e.scrollHeight'); await calm(pg)
         await ok('…and with main scrolled')

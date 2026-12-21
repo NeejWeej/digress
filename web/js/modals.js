@@ -12,7 +12,7 @@ import {
 } from './share.js';
 import { okOrThrow } from './connectors.js';
 import {
-  state, app, io, settings, CUSTOM, paneEls, streaming, isDesc,
+  state, app, io, settings, CUSTOM, paneEls, streaming, isDesc, EFFORTS, effortLabel,
   defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
@@ -20,7 +20,7 @@ import { copyText } from './render.js';
 import { invalidate } from './redraw.js';
 
 export function createModals() {
-  const mSel = $('#mSel');
+  const mSel = $('#mSel'), eSel = $('#eSel');
   const applyCam = (...a) => app.applyCam(...a);
   const askConfirm = (...a) => app.askConfirm(...a);
   const buildContext = (...a) => app.buildContext(...a);
@@ -570,7 +570,7 @@ const TOOL_INFO=[
   ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
   ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, in branches started from a Wiki page, and when building a floating widget.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
-  ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages','wiki_resolve_branch'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki and retires branches folded into it.'],
+  ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki.'],
 ];
 async function renderToolList(){
   const box=$('#ppTools');if(!box)return;
@@ -649,7 +649,7 @@ async function digressFile(id,o={}){
   const raw=await convFull(id),c=exportScope(raw,o.branch),files={},withImgs=o.images!==false;
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
   for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
-  for(const t of Object.values(c.threads))delete t.pinned;
+  for(const t of Object.values(c.threads)){delete t.pinned;delete t.marked;delete t.resolved}
   for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;if(!withImgs)delete m.images}
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
@@ -987,7 +987,6 @@ async function openPromoteBranch(tid){
     </div>
     <div class="pm-sec">Original branch</div>
     <label class="xopt"><input type="radio" name="pmOrig" value="keep" checked><span><b>Keep in “${esc(trunc(cur.title||'this conversation',40))}”</b></span></label>
-    <label class="xopt"><input type="radio" name="pmOrig" value="resolve"><span><b>Mark original resolved</b><small>Keeps it in place, marked done.</small></span></label>
     <label class="xopt"><input type="radio" name="pmOrig" value="remove"><span><b>Remove from “${esc(trunc(cur.title||'this conversation',40))}”</b><small>Deletes the original branch${sub.length>1?` and its ${sub.length-1} sub-branch${sub.length>2?'es':''}`:''} after moving.</small></span></label>
     ${scopedCards.length?`<div id="pmCardsBox" class="xsub" style="margin-left:0;margin-top:6px"></div>`:''}
   </div>`,async()=>{
@@ -1043,9 +1042,7 @@ async function openPromoteBranch(tid){
           if(mapped)await putCard(mapped);
         }
       }
-      if(orig==='resolve'){
-        cur.threads[tid].resolved=true;state.dirty=true;await flushNow();
-      }else if(orig==='remove'){
+      if(orig==='remove'){
         deleteBranch(tid);await flushNow();
       }
       await loadList();invalidate('conv-list');
@@ -1609,17 +1606,56 @@ if(mLbl){
   });
 }
 const modelMenu=document.createElement('div');modelMenu.className='thmenu mmenu';modelMenu.setAttribute('role','menu');document.body.appendChild(modelMenu);
-function syncPick(){const o=mSel.selectedOptions[0];mPick.textContent=o?o.textContent:'Model'}
+const EFF_SHORT={low:['Low','L'],medium:['Med','M'],high:['High','H']};
+function syncPick(){
+  const defId=io.llm&&io.llm.defaultModel;
+  const o=mSel.value==='auto'&&defId
+    ?([...mSel.options].find(x=>x.value===defId)||mSel.selectedOptions[0])
+    :mSel.selectedOptions[0];
+  const name=o?o.textContent:'Model';
+  const eff=io.llm&&io.llm.supportsEffort&&eSel&&eSel.value&&eSel.value!=='auto'?EFF_SHORT[eSel.value]:null;
+  mPick.innerHTML=eff
+    ?`<span class="mp-name"></span><span class="mp-eff" data-e="${esc(eSel.value)}" title="${esc(effortLabel(eSel.value))}"><span class="mp-eff-f">${eff[0]}</span><span class="mp-eff-s">${eff[1]}</span></span>`
+    :'<span class="mp-name"></span>';
+  mPick.querySelector('.mp-name').textContent=name;
+}
 mSel.addEventListener('change',syncPick);
+if(eSel)eSel.addEventListener('change',syncPick);
 let menuFor=null;   // {anchor, cur(), pick(id), find}: the top bar's picker, or Describe it instead's
 function fillModelMenu(keepFam){
   const find=!!(menuFor&&menuFor.find),cur=menuFor?menuFor.cur():mSel.value;
   const opts=[...mSel.options].map(o=>[o.value,o.textContent]).filter(([v])=>!(find&&v==='auto'));
-  const item=(v,l)=>{const b=document.createElement('button');b.type='button';b.dataset.model=v;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',v===cur?'true':'false');
-    b.innerHTML=`<span></span><span class="ck">${ic('check')}</span>`;b.firstChild.textContent=l;return b};
-  const head=document.createElement('div');head.className='thh';head.textContent=find?'Describe it instead asks':'Model';modelMenu.replaceChildren(head);
+  const defId=!find&&io.llm&&io.llm.defaultModel;
+  const hasDefConcrete=!!(defId&&opts.some(([v])=>v===defId));
+  const active=cur==='auto'&&hasDefConcrete?defId:cur;
+  const item=(v,l)=>{const b=document.createElement('button');b.type='button';b.dataset.model=v;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',v===active?'true':'false');
+    b.innerHTML=`<span></span>${!find&&defId&&v===defId?'<span class="mdef-tag">Default</span>':''}<span class="ck">${ic('check')}</span>`;b.firstChild.textContent=l;return b};
+  modelMenu.replaceChildren();
+  if(!find&&io.llm&&io.llm.supportsEffort&&eSel){
+    const curE=eSel.value||'auto';
+    const ew=document.createElement('div');ew.className='meff';ew.setAttribute('role','group');ew.setAttribute('aria-label','Thinking effort');
+    ew.innerHTML='<div class="thh">Effort</div><div class="meff-seg"></div>';
+    const seg=ew.querySelector('.meff-seg');
+    for(const [v,l] of EFFORTS){
+      const b=document.createElement('button');b.type='button';b.dataset.effort=v;
+      const on=v===curE;b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));
+      b.textContent=v==='medium'?'Med':l;b.title=effortLabel(v);
+      seg.appendChild(b);
+    }
+    modelMenu.append(ew);
+  }
+  const head=document.createElement('div');head.className='thh mmenu-mh';
+  const hlbl=document.createElement('span');hlbl.textContent=find?'Describe it instead asks':'Model';head.append(hlbl);
+  const defOpt=hasDefConcrete?opts.find(([v])=>v===defId):null;
+  if(defOpt&&active!==defId){
+    const gb=document.createElement('button');gb.type='button';gb.className='mdef-go';gb.dataset.usedef=defId;
+    gb.title=`Switch to your default model (${defOpt[1]})`;
+    gb.textContent=`Default · ${defOpt[1]}`;
+    head.append(gb);
+  }
+  modelMenu.append(head);
   if(find){const n=document.createElement('div');n.className='mnote';n.textContent='It gets what you typed and your conversations’ titles; short snippets only if you let it pick.';modelMenu.append(n)}
-  const auto=opts.find(([v])=>v==='auto'),rest=opts.filter(([v])=>v!=='auto');if(auto)modelMenu.append(item(...auto));
+  const auto=!hasDefConcrete?opts.find(([v])=>v==='auto'):null,rest=opts.filter(([v])=>v!=='auto');if(auto)modelMenu.append(item(...auto));
   const fams=[...FAMILIES,['other','Other']].map(([k,n])=>[k,n,rest.filter(([v])=>famOf(v)===k)]).filter(f=>f[2].length);
   const tail=()=>{if(find)return;const c=document.createElement('button');c.type='button';c.className='thwire mconn';c.dataset.conn='1';c.innerHTML=`${ic('plug')}<span>Connections…</span>`;c.title='Which providers are connected; add or remove an API key (Anthropic, Google Gemini)';modelMenu.append(c)};
   const routeBar=(fam)=>{
@@ -1636,7 +1672,7 @@ function fillModelMenu(keepFam){
     return d;
   };
   if(fams.length<2){const rb=fams.length?routeBar(fams[0][0]):null;if(rb)modelMenu.append(rb);for(const [v,l] of rest)modelMenu.append(item(v,l));if(fams.length&&fams[0][0]==='google')modelMenu.append(geminiNote());tail();return}
-  let open=keepFam&&fams.some(f=>f[0]===keepFam)?keepFam:famOf(cur==='auto'?resolvedModel():cur);   // Default: the family of the model it stands for
+  let open=keepFam&&fams.some(f=>f[0]===keepFam)?keepFam:famOf(active==='auto'?resolvedModel():active);   // Default: the family of the model it stands for
   if(!fams.some(f=>f[0]===open))open=fams[0][0];   // (not known yet: the first)
   for(const [k,n,ms] of fams){
     const g=document.createElement('button');g.type='button';g.className='thgrp';g.dataset.g=k;g.setAttribute('aria-expanded',k===open?'true':'false');
@@ -1645,7 +1681,7 @@ function fillModelMenu(keepFam){
     const actOpt=rf&&rf.options&&rf.options.length>=2&&rf.options.find(o=>o.id===rf.active);
     g.querySelector('.thgn').textContent=actOpt?`${n} · ${actOpt.label.split(' · ')[0]}`:n;
     g.querySelector('.mcount').textContent=ms.length;
-    const c=ms.find(([v])=>v===cur);if(c)g.querySelector('.thcur').textContent=c[1];   // folded, it still says which is picked
+    const c=ms.find(([v])=>v===active);if(c)g.querySelector('.thcur').textContent=c[1];   // folded, it still says which is picked
     const list=document.createElement('div');list.className='thlist';list.setAttribute('role','group');
     const rb=routeBar(k);if(rb)list.append(rb);
     if(k==='google')list.append(geminiNote());
@@ -1655,7 +1691,7 @@ function fillModelMenu(keepFam){
     const old=ms.filter(([v])=>verCmp(modelVer(v),newest.get(modelTier(v)))<0);
     for(const [v,l] of ms)if(!old.some(o=>o[0]===v))list.append(item(v,l));
     if(old.length){
-      const ob=document.createElement('button');ob.type='button';ob.className='molder';ob.setAttribute('aria-expanded',old.some(([v])=>v===cur)?'true':'false');
+      const ob=document.createElement('button');ob.type='button';ob.className='molder';ob.setAttribute('aria-expanded',old.some(([v])=>v===active)?'true':'false');
       ob.innerHTML=`<span class="chev">${ic('chev')}</span><span>Older</span><span class="mcount"></span>`;ob.querySelector('.mcount').textContent=old.length;
       const ol=document.createElement('div');ol.className='molist';ol.setAttribute('role','group');for(const [v,l] of old)ol.append(item(v,l));
       list.append(ob,ol);
@@ -1681,6 +1717,14 @@ function openModelMenu(m){
 const mainPick={anchor:mPick,cur:()=>mSel.value,pick:(v)=>{if(mSel.value!==v){mSel.value=v;mSel.dispatchEvent(new Event('change'))}}};
 mPick.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(modelsOpen()&&menuFor===mainPick)return closeModels();openModelMenu(mainPick)});
 modelMenu.addEventListener('click',async e=>{e.stopPropagation();
+  const eb=e.target.closest('button[data-effort]');
+  if(eb&&eSel){
+    const v=eb.dataset.effort;
+    if(eSel.value!==v){eSel.value=v;eSel.dispatchEvent(new Event('change'))}
+    modelMenu.querySelectorAll('.meff-seg button[data-effort]').forEach(x=>{const on=x.dataset.effort===v;x.classList.toggle('on',on);x.setAttribute('aria-pressed',String(on))});
+    setStatus(effortLabel(v));
+    return;
+  }
   const rc=e.target.closest('button[data-route]');
   if(rc&&io.llm&&io.llm.setRoute){
     rc.disabled=true;
@@ -1693,6 +1737,8 @@ modelMenu.addEventListener('click',async e=>{e.stopPropagation();
   if(g){g.setAttribute('aria-expanded',g.getAttribute('aria-expanded')==='true'?'false':'true');placeModels();
     if(g.getAttribute('aria-expanded')==='true'){const l=g.nextElementSibling;if(l.getBoundingClientRect().bottom>modelMenu.getBoundingClientRect().bottom)g.scrollIntoView({block:'start',behavior:'smooth'})}return}
   if(e.target.closest('[data-conn]')){closeModels();openConnections();return}
+  const ud=e.target.closest('button[data-usedef]');
+  if(ud){const m=menuFor||mainPick;closeModels();m.pick(ud.dataset.usedef);m.anchor.focus({preventScroll:true});return}
   const b=e.target.closest('button[data-model]');if(!b)return;
   const m=menuFor||mainPick;closeModels();m.pick(b.dataset.model);m.anchor.focus({preventScroll:true})});
 document.addEventListener('click',closeModels);

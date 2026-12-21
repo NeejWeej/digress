@@ -99,7 +99,7 @@ async def main():
         check('…and puts them back: main, then each branch after it', await order(pg) == ['What is attention?', 'Renamed', 'Why soft?'] and not await pg.locator('#resetOrder').is_visible(), str(await order(pg)))
         await drag(pg, main_ph, 0, 0, to=(1580, 90))
         # rows
-        await pg.locator('[data-v=rows]').click(); await calm(pg)
+        await pg.locator('#viewMore').click(); await pg.locator('.thview.open [data-v=rows]').click(); await calm(pg)
         before = await order(pg)
         await drag(pg, pg.locator('#panes>.pane').first.locator('.pgrip'), 0, 700)
         after = await order(pg)

@@ -72,12 +72,11 @@ async def main():
           document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); }"""
         await pg.evaluate(SEL, ['.pane[data-tid=main] .msg.assistant .body','soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup?'); await answered(pg, pg.locator('#popIn').press('Enter')); await drawn(pg); await calm(pg)
-        # --- status toggle
+        # --- branch mark toggle
         await pg.locator('.pane').nth(1).locator('.ph .sdot').click(); await frames(pg)
-        assert await pg.locator('.pane.res .ph .sdot.res').count() == 1
-        assert await pg.locator('.pane[data-tid=main] sup.fn.res').count() == 1
-        assert await pg.locator('.pane[data-tid=main] .anchor.res').count() >= 1
-        assert await pg.locator('#tree .mnode.res').count() == 1
+        assert await pg.locator('.pane.marked .ph .sdot.marked').count() == 1
+        assert await pg.locator('.pane[data-tid=main] .bchip.marked .bmk').count() == 1
+        assert await pg.locator('#tree .mnode.marked').count() == 1
         # --- jump buttons
         pb = pg.locator('.pane[data-tid=main] .pb')
         await pb.evaluate('e=>e.scrollTop=0'); await calm(pg)
