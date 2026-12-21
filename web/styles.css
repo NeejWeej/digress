@@ -445,10 +445,21 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 #activity,#promptsPage,#settingsPage{position:fixed;inset:0;z-index:85;background:var(--bg);overflow-y:auto;display:none}#activity.show,#promptsPage.show,#settingsPage.show{display:block}
 /* Prompts & skills */
 .create-row{display:flex;flex-wrap:wrap;column-gap:5px}.create-row .newbtn{width:auto;flex:1 0 auto;justify-content:center;padding-inline:3px;gap:3px;font-size:13px;white-space:nowrap}.create-row .i{width:14px;height:14px}
-.share-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}.share-entry>div{min-width:0}.share-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}.share-entry code{overflow-wrap:anywhere}.share-entry button{white-space:nowrap}.share-entry strong{overflow-wrap:anywhere}.share-entry small{display:block;color:var(--muted)}
+.share-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:10px 0}.share-entry>div{min-width:0}.share-actions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}.share-entry code{overflow-wrap:anywhere}.share-entry button{white-space:nowrap}.share-entry strong{color:var(--ink);overflow-wrap:anywhere}.share-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.4;margin-top:2px}
 .share-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger);vertical-align:middle}
 .pmi.off{display:none}
 #modal:has(#shareList) #mCancel{display:none}
+#modal:has(#shareList) .mbox{width:min(620px,100%);max-height:100%;display:flex;flex-direction:column}
+#modal:has(#shareList) #mBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;padding:0 4px}
+#modal:has(#shareList) .ma{flex-shrink:0;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+#shareList>p{margin:0 0 10px;font-size:12.5px;color:var(--muted)}
+@media (max-width:600px){
+  #modal:has(#shareList){padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+  #modal:has(#shareList) .mbox{padding:16px 14px 12px}
+  .share-entry{flex-direction:column;align-items:stretch;gap:8px;padding:12px 0}
+  .share-actions{justify-content:flex-start}
+}
+@media (pointer:coarse){.share-actions .mbtn{min-height:36px}}
 .sbrow{display:flex;gap:5px}.sbrow .newbtn{flex:1 1 0;min-width:0;padding:7px 5px;gap:4px;font-size:12px;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sbrow .newbtn .i{width:13px;height:13px;flex:none}
 .ppnote{color:var(--muted);font-size:13px;line-height:1.5;margin:-4px 0 12px}.ppnote code{font-size:12px}
 .pptag{font:500 11px var(--sans);color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:1px 6px;vertical-align:middle;margin-left:6px}
