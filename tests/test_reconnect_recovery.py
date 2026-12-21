@@ -190,9 +190,10 @@ async def main():
               window.fetch = window.__origFetchB;
               const m=__digress.conv.msgs[{json.dumps(cd_mid)}];
               const stopBtn=document.querySelector('.pane[data-tid=main] .sendb.stop');
-              return {{len:(m&&m.content||'').length,run:m&&m.run||null,pending:!!(m&&m.pending),err:m&&m.error||null,hasStop:!!stopBtn,aborts:window.__hangAbortCount}};
+              const paneTxt=document.querySelector('.pane[data-tid=main]')?.innerText||'';
+              return {{len:(m&&m.content||'').length,run:m&&m.run||null,pending:!!(m&&m.pending),err:m&&m.error||null,hasStop:!!stopBtn,aborts:window.__hangAbortCount,hasFollowUp:paneTxt.includes('Follow-up after cross-device finish'),rev:__digress.conv.rev||0}};
             }})()""")
-            check(adopted and srv_after.get('content') == 'tick ' * 30 and 'run' not in srv_after and not b_state['hasStop'] and not b_state['err'],
+            check(adopted and srv_after.get('content') == 'tick ' * 30 and 'run' not in srv_after and not b_state['hasStop'] and not b_state['err'] and b_state['hasFollowUp'] and b_state['aborts'] >= 1,
                   'stale hung live stream on B detaches and adopts finished reply + follow-up without overwriting server copy', {'srv': srv_after, 'b': b_state})
             check(len(s.convs()) == 1, '…and creates no conflict copy during cross-device finish sync', list(s.convs().keys()))
             await B.context.close()

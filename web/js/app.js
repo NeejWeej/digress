@@ -190,7 +190,7 @@ const {
   versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
-  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, restoreUnread, noteUnread, syncUnreadStore,
+  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore,
   toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
 } = createGeneration();
 
@@ -615,7 +615,7 @@ function applyContent(c,next){
   for(const tid of freshReplies)noteUnread(c.id,tid);
   if(detachedTids.length){
     syncUnreadStore(c.id);
-    if(c===conv){for(const tid of detachedTids)updateComposer(tid);invalidate('badges')}
+    if(c===conv){for(const tid of detachedTids)updateComposer(tid);markReplies()}
   }
   // flashcards drafted from messages that now sit in another thread follow them
   for(const card of CARDS.values()){
