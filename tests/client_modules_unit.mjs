@@ -696,7 +696,7 @@ await test('share.js: deterministicRemapConvIds + mergeSharedUpdate support mult
   mine1.id = 'cshare-test';
   mine1.folder = 'My RL';
   mine1.pinned = true;
-  mine1.doc = { kind: 'pdf', name: 'rl.pdf', assetId: '7'.repeat(32), mark: ['p', 3, 0.5] };
+  mine1.doc = { kind: 'pdf', name: 'rl.pdf', assetId: '7'.repeat(32), mark: ['p', 3, 0.5], marks: { m1: { at: ['p', 3, 0.5], label: 'Bellman eq' } } };
   mine1.threads.t_local = { id: 't_local', parent: 'main', anchorMsg: localM2, anchorText: 'reward', title: 'My local Q', colorIdx: 2 };
   mine1.order.t_local = ['m_local1'];
   mine1.msgs.m_local1 = { id: 'm_local1', thread: 't_local', role: 'user', content: 'My personal follow-up' };
@@ -714,6 +714,7 @@ await test('share.js: deterministicRemapConvIds + mergeSharedUpdate support mult
   assert.equal(r2.conv.doc.left, undefined);
   assert.equal(r2.conv.folder, 'My RL');
   assert.deepEqual(r2.conv.doc.mark, ['p', 3, 0.5]);
+  assert.deepEqual(r2.conv.doc.marks, { m1: { at: ['p', 3, 0.5], label: 'Bellman eq' } });
 
   // v3 arrives: base is v2 (with recipient's doc kept), mine is r2.conv
   const base2 = canonicalConvForSync(preserveLocalDocOnUpdate(mine1, JSON.parse(JSON.stringify(v2))));

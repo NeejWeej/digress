@@ -134,38 +134,52 @@ async def main():
         await frames(pg)
         await pg.locator('#brPalFilt [data-brf=marked]').click()
         await frames(pg)
-        mk_nodes = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode')].map(n=>n.dataset.map)")
+        mk_nodes = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode:not(.ctx)')].map(n=>n.dataset.map)")
+        ctx_nodes = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode.ctx')].map(n=>n.dataset.map)")
         sec_lbls = await pg.evaluate("[...document.querySelectorAll('#brPalList .mmark-row .mmark-lbl')].map(e=>e.textContent)")
-        check('Marked filter shows marked branch b2 and b1 with its Markdown-resolved section title',
-              set(mk_nodes) == {b1, b2} and sec_lbls == ['Chain rule'], (mk_nodes, sec_lbls))
-        # Toggle Sections off -> only marked branches (b2)
-        await pg.locator('#brPalSec').click()
+        check('Marked filter shows pruned tree (dimmed main ancestor, marked b2 and b1 with Markdown-resolved section, fold chevrons, no separate toggle)',
+              set(mk_nodes) == {b1, b2} and ctx_nodes == ['main'] and sec_lbls == ['Chain rule']
+              and await pg.locator('#brPalList [data-mkfold="main"]').count() == 1
+              and await pg.locator('#brPalSec').count() == 0,
+              (mk_nodes, ctx_nodes, sec_lbls))
+        # Folding main inside Marked collapses its subtree without mutating conv.ui.tfold
+        await pg.locator('#brPalList [data-mkfold="main"]').click()
         await frames(pg)
-        only_br = await pg.evaluate("[...document.querySelectorAll('#brPalList .mnode')].map(n=>n.dataset.map)")
-        check('toggling Sections off in Marked narrows to marked branches only',
-              only_br == [b2] and await pg.locator('#brPalList .mmark-row').count() == 0, only_br)
-        # Toggle Sections back on and 1-click jump straight to the saved section in closed branch b1
-        await pg.locator('#brPalSec').click()
+        check('folding in Marked hides subtree with +N badge without touching conv.ui.tfold',
+              await pg.locator('#brPalList .mnode').count() == 1
+              and '+2' in await pg.locator('#brPalList .mnode[data-map="main"] .hid').inner_text()
+              and await pg.evaluate("!( __digress.conv.ui.tfold || [] ).includes('main')"))
+        await pg.locator('#brPalList [data-mkfold="main"]').click()
         await frames(pg)
+        # 1-click jump straight to the saved section in closed branch b1
         await pg.locator('#brPalList .mmark-row').first.click()
         await frames(pg, 2)
         check('clicking a saved section in #brPal opens the closed branch and closes #brPal',
               await pg.locator('#brPal.show').count() == 0
               and await pg.locator(f'.pane[data-tid="{b1}"]').count() == 1)
-        # Re-open #brPal, remove the section mark inline and unmark b2 via .sdot
+        # Re-open #brPal, check always-visible × on section mark + Undo toast, then remove and unmark b2 via .sdot
         await pg.locator('#brBtn').click()
         await frames(pg)
         await pg.locator('#brPalFilt [data-brf=marked]').click()
         await frames(pg)
+        rm_op = await pg.evaluate("parseFloat(getComputedStyle(document.querySelector('#brPalList .mmark-row .mmark-rm')).opacity || '0')")
+        check('always-visible × without hovering in #brPal Marked view', rm_op > 0.4, rm_op)
         await pg.locator('#brPalList .mmark-row .mmark-rm').first.click()
         await frames(pg)
-        check('inline × in #brPal removes the saved section mark',
-              await pg.locator('#brPalList .mmark-row').count() == 0)
+        check('inline × in #brPal removes the saved section mark and offers Undo',
+              await pg.locator('#brPalList .mmark-row').count() == 0
+              and 'Undo' in await pg.locator('#toast').inner_text())
+        await pg.locator('#toast .tact').click()
+        await frames(pg)
+        check('Undo toast restores the removed saved section mark in #brPal',
+              await pg.locator('#brPalList .mmark-row').count() == 1)
+        await pg.locator('#brPalList .mmark-row .mmark-rm').first.click()
+        await frames(pg)
         await pg.locator(f'#brPalList .mnode[data-map="{b2}"] .sdot[data-markbranch="{b2}"]').click()
         await frames(pg)
         check('clicking .sdot inside #brPal unmarks b2 and shows clean empty state',
               await pg.locator('#brPalList .mnode').count() == 0
-              and 'No marked' in await pg.locator('#brPalList').inner_text())
+              and 'Nothing marked' in await pg.locator('#brPalList').inner_text())
         await pg.keyboard.press('Escape')
         await frames(pg)
         # Restore b1 closed & b3 as last-visited for the remaining existing checks below
@@ -504,6 +518,40 @@ async def main():
               geom['delInsideRow'], geom)
         check('mobile touch: marked branch d0 renders visible colored ribbon',
               geom['d0HasRibbon'], (geom['d0Svg'], geom['d0Thread'], geom['d0Html']))
+        # Switch to Marked on the 7-level deep tree: deep2..deep6 auto-collapse into 1 .mchain row, click expands them
+        await mpg.locator('#brPalFilt [data-brf=marked]').click()
+        await frames(mpg)
+        chain_cnt = await mpg.locator('#brPalList .mchain').count()
+        chain_txt = (await mpg.locator('#brPalList .mchain .mchain-cnt').inner_text()).strip() if chain_cnt else ''
+        check('Marked auto-collapses 5 unmarked intermediate levels into one compact .mchain row',
+              chain_cnt == 1 and chain_txt == '5'
+              and await mpg.locator(f'#brPalList .mnode[data-map="{deep_id}"]').count() == 1,
+              (chain_cnt, chain_txt))
+        await mpg.screenshot(path=OUT + '/brpal_marked_chain.png')
+        await mpg.locator('#brPalList .mchain').click()
+        await frames(mpg)
+        check('clicking .mchain expands the 5 intermediate dimmed context rows and shows Collapse 5',
+              await mpg.locator('#brPalList .mchain').count() == 0
+              and await mpg.locator('#brPalList .mnode.ctx').count() == 6
+              and await mpg.locator('#brPalList .mchain-col').count() == 1
+              and 'Collapse 5' in await mpg.locator('#brPalList .mchain-col').inner_text())
+        await mpg.locator('#brPalList .mchain-col').click()
+        await frames(mpg)
+        check('clicking Collapse 5 tucks the 5 intermediate rows back into the compact .mchain row',
+              await mpg.locator('#brPalList .mchain').count() == 1
+              and (await mpg.locator('#brPalList .mchain .mchain-cnt').inner_text()).strip() == '5')
+        # Switch to Unread tab: shows badge count 1, auto-collapses Main..deep6 (7 levels) above unread deep7
+        check('Unread tab shows live unread count badge (1)',
+              (await mpg.locator('#brPalUnCnt').inner_text()).strip() == '1')
+        await mpg.locator('#brPalFilt [data-brf=unread]').click()
+        await frames(mpg)
+        u_chain_cnt = await mpg.locator('#brPalList .mchain').count()
+        u_chain_txt = (await mpg.locator('#brPalList .mchain .mchain-cnt').inner_text()).strip() if u_chain_cnt else ''
+        check('Unread tab renders pruned tree with collapsed chain above unread deep7',
+              u_chain_cnt == 1 and u_chain_txt == '7'
+              and await mpg.locator(f'#brPalList .mnode.rready[data-map="{deep_id}"]').count() == 1,
+              (u_chain_cnt, u_chain_txt))
+        await mpg.screenshot(path=OUT + '/brpal_unread_tab.png')
         await mctx.close()
 
         check('no page errors', not errs, errs[:3])

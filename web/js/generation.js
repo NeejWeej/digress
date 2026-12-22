@@ -599,7 +599,7 @@ function moveRestOut(mid){
 async function newFromDoc(){
   if(!state.conv.doc)return;
   if(!await leaveOk())return;
-  const src=state.conv,c=newConv(),d=JSON.parse(JSON.stringify(src.doc));delete d.mark;
+  const src=state.conv,c=newConv(),d=JSON.parse(JSON.stringify(src.doc));delete d.mark;delete d.marks;
   c.doc=d;c.ui.open=['doc','main'];
   if(src.titleKept){c.title=src.title;c.titleKept=true}else{c.title=d.name||'New conversation';if(d.kind==='pdf')c.autoTitle=c.title}
   const data=app.docBlobCache.get(src.id);if(data!=null)cacheDocBlob(c.id,data);

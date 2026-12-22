@@ -205,6 +205,24 @@ for (const k of ['auto', 'suggest']) {
     fail(`cut theirs grafted error/cut onto clean mine: ${JSON.stringify(r4.msgs.a1)}`);
   }
 }
+{  // conv.doc.marks: concurrent adds, move + rename on same mark, delete + edit, and empty cleanup
+  const base = { id: 'c', title: 'T', updated: 1, nextColor: 1, rev: 3, doc: { kind: 'pdf', name: 'p.pdf' }, threads: { main: { id: 'main', title: 'Main' } }, msgs: {}, order: { main: [] } };
+  device(base, 'b').send();
+  const a = clone(base); a.doc.marks = { d1: { at: ['p', 2, 0.4], auto: 'Intro', created: 10 } };
+  const b = clone(base); b.doc.marks = { d2: { at: ['p', 5, 0.2], auto: 'Proof', created: 11 } };
+  const m1 = O.merge(base, a, b, { newId: (p) => p + 'N' }).conv;
+  if (!m1.doc?.marks?.d1 || !m1.doc?.marks?.d2) fail(`concurrent doc.marks additions did not both survive: ${JSON.stringify(m1.doc)}`);
+  const move1 = clone(m1); move1.doc.marks.d1.at = ['p', 3, 0.65];
+  const ren1 = clone(m1); ren1.doc.marks.d1.label = 'Key theorem';
+  const m2 = O.merge(m1, move1, ren1, { newId: (p) => p + 'N' }).conv;
+  if (JSON.stringify(m2.doc?.marks?.d1?.at) !== '["p",3,0.65]' || m2.doc?.marks?.d1?.label !== 'Key theorem') {
+    fail(`concurrent doc mark move + rename failed: ${JSON.stringify(m2.doc?.marks?.d1)}`);
+  }
+  const del1 = clone(m2); delete del1.doc.marks.d1;
+  const del2 = clone(m2); delete del2.doc.marks.d2;
+  const m3 = O.merge(m2, del1, del2, { newId: (p) => p + 'N' }).conv;
+  if (m3.doc.marks !== undefined) fail(`deleting last doc marks left empty object: ${JSON.stringify(m3.doc)}`);
+}
 for (let s = 1; s <= 3000; s++) one(s);
 console.log(JSON.stringify(stats));
 const rate = stats.conflicts / stats.cases;

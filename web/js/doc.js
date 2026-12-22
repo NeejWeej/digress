@@ -13,6 +13,7 @@ import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
 import {
   state, app, io, paneEls, $, ic, rid, memoSet,
   color, hiddenNow, branchNum, isCollapsed, resetThreadIdx, newConv, folderSources, defaultSys,
+  readDocMarks, ensureDocMarks, validDocPos,
 } from './state.js';
 import {
   IMG_MAX, encodeCanvas, imageBlob, imageURL, blobB64,
@@ -93,6 +94,7 @@ function clearPdfRendered(){
   docView.rendered=new Map();
 }
 function destroyDoc(st){
+  closeMarkMenu();
   if(st&&st===docState)clearPdfRendered();
   if(st&&st.pdf){try{st.pdf.destroy().catch(()=>{})}catch(_){}}
 }
@@ -297,7 +299,7 @@ function docPaneEl(){
       pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.'))}</div>
     ${paneWin('Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source).')}</div>
     <div class="pb"><div class="docwrap"></div></div>
-    <div class="jumpw"><div class="jump"><button class="ib jm" data-act="jmark" title="Mark where you got up to">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
+    <div class="jumpw"><div class="jump"><button class="ib jm" data-act="jmark" aria-haspopup="menu" aria-expanded="false" title="Mark this spot">${ic('mark')}</button><button class="ib jp" data-act="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib jt" data-act="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib je" data-act="jend" title="Jump to the very bottom">${ic('jend')}</button></div></div>
     <div class="rail-label"><span class="docico">${ic('doc')}</span><span class="rl"></span></div>`;
   const pb=el.querySelector('.pb');
   pb.addEventListener('scroll',()=>{invalidate('wires-soon');updateJump(el,true);trackDocPage();noteDocSpot()},{passive:true});
@@ -411,7 +413,7 @@ function renderDocPane(force,opts={}){
     }
     placeMark();resumeDoc();setTimeout(offerMark,300);
     // the text reflows with the pane's width: put the mark back on its character
-    let mt=0;new ResizeObserver(()=>{clearTimeout(mt);mt=setTimeout(()=>{if(b.isConnected&&docMark())placeMark()},150)}).observe(b);
+    let mt=0;new ResizeObserver(()=>{clearTimeout(mt);mt=setTimeout(()=>{if(b.isConnected&&docMarks().length)placeMark()},150)}).observe(b);
   }
   updateDocHeader();requestAnimationFrame(()=>updateJump(el));invalidate('wires-soon');
 }
@@ -757,17 +759,102 @@ async function scrollDocToPage(n,flash=true){
   pb.scrollTop+=pg.getBoundingClientRect().top-pb.getBoundingClientRect().top-10;
   if(flash){pg.classList.remove('flash');void pg.offsetWidth;pg.classList.add('flash')}
 }
-/* ---------- reading mark: where you got up to in the document (state.conv.doc.mark, synced) ----------
-   ['p', page, y] in a PDF (y: 0-1 down the page), ['o', offset] in a text document (characters, ignoring
-   whitespace, counted like anchors). An array, so a merge takes one device's mark whole, never half of each.
-   Set and moved with the ribbon button in the pane's corner (or by dragging the ribbon); the line it leaves
-   across the page is drawn in the margin and never touches the text. */
-const READ_LINE=0.15;   // the mark goes, and is brought back to, this far down the pane
-const docMark=()=>{const m=state.conv&&state.conv.doc&&state.conv.doc.mark;return Array.isArray(m)&&(m[0]==='p'&&m[1]>=1||m[0]==='o'&&m[1]>=0)?m:null};
-function markLabel(m){
-  if(m[0]==='p')return `p. ${m[1]}`;
+/* ---------- document marks: saved spots in the document (state.conv.doc.marks, synced; legacy doc.mark migrated) ----------
+   Each mark stores at: ['p', page, y] (PDF, y: 0-1 down the page) or ['o', offset] (text document, characters
+   ignoring whitespace, counted like anchors), plus an auto-grabbed first line (`auto`), optional user rename
+   (`label`), and optional cached text percentage (`pct`). Keyed by mark id in `doc.marks` so concurrent adds/edits
+   across devices merge cleanly, and `at` is an array so moves replace atomically. Ribbons sit in the margin and
+   never touch document text, so anchors stay invariant. */
+const READ_LINE=0.15;   // marks go, and are brought back to, this far down the pane
+const docMarks=()=>readDocMarks(state.conv&&state.conv.doc);
+function markPosLabel(at,savedPct){
+  if(!validDocPos(at))return '';
+  if(at[0]==='p'){
+    const pct=Math.min(100,Math.max(0,Math.round((+at[2]||0)*100)));
+    return `p. ${at[1]} · ${pct}%`;
+  }
   const body=docBodyEl(),length=body&&flatLen(body);
-  return length?`${Math.min(100,Math.round(m[1]/length*100))}% in`:'in the text';
+  if(length)return `${Math.min(100,Math.round(at[1]/length*100))}% in`;
+  if(Number.isFinite(savedPct))return `${Math.min(100,Math.max(0,Math.round(savedPct)))}% in`;
+  return 'in the text';
+}
+function markLabel(m){
+  if(Array.isArray(m))return markPosLabel(m,null);
+  if(m&&typeof m==='object'&&m.at)return markPosLabel(m.at,m.pct);
+  return '';
+}
+function textDocPct(at){
+  if(!at||at[0]!=='o')return null;
+  const body=docBodyEl(),length=body&&flatLen(body);
+  return length?Math.min(100,Math.max(0,Math.round(at[1]/length*100))):null;
+}
+function docMarkDisplay(rec){
+  if(!rec)return {title:'',pos:''};
+  const pos=markPosLabel(rec.at,rec.pct);
+  const title=(rec.label||'').trim()||(rec.auto||'').trim();
+  return title?{title,pos}:{title:pos||'Document mark',pos:''};
+}
+function sameDocSpot(a,b){
+  if(!a||!b||a[0]!==b[0])return false;
+  if(a[0]==='p')return a[1]===b[1]&&Math.abs((+a[2]||0)-(+b[2]||0))<0.03;
+  return Math.abs(+a[1]-+b[1])<40;
+}
+function autoDocMarkLabel(at){
+  if(!validDocPos(at)||!docViewReady())return '';
+  if(at[0]==='p'){
+    const el=paneEls.get('doc'),pg=el&&el.querySelector(`.dpage[data-page="${at[1]}"]`);
+    if(pg){
+      const tl=pg.querySelector('.textLayer'),pr=pg.getBoundingClientRect();
+      if(tl&&pr.height){
+        const y=pr.top+pr.height*Math.min(1,Math.max(0,+at[2]||0));
+        const items=[];
+        const w=textWalker(tl),rg=document.createRange();let n;
+        while((n=w.nextNode())){
+          const txt=(n.nodeValue||'').replace(/\s+/g,' ').trim();
+          if(!txt)continue;
+          rg.selectNodeContents(n);
+          const r=rg.getBoundingClientRect();
+          if(r.width>0&&r.height>0)items.push({top:r.top,bottom:r.bottom,left:r.left,h:r.height,txt});
+        }
+        if(items.length){
+          let below=items.filter(x=>x.bottom>=y-6);
+          if(!below.length)below=[items.reduce((a,b)=>Math.abs(b.top-y)<Math.abs(a.top-y)?b:a)];
+          let first=below[0];
+          for(const x of below)if(x.top<first.top)first=x;
+          const tol=Math.max(8,first.h*0.6);
+          const line=below.filter(x=>Math.abs(x.top-first.top)<=tol).sort((a,b)=>a.left-b.left);
+          const joined=line.map(x=>x.txt).join(' ').replace(/\s+/g,' ').trim();
+          if(joined)return trunc(joined,80);
+        }
+      }
+    }
+    if(docState&&Array.isArray(docState.outline)){
+      const hit=docState.outline.find(x=>x.page===at[1]&&x.title);
+      if(hit)return trunc(hit.title.replace(/\s+/g,' ').trim(),80);
+    }
+    return '';
+  }
+  const b=docBodyEl();if(!b)return '';
+  const loc=charAt(b,at[1]);if(!loc)return '';
+  const [node,rawOff]=loc;
+  let blk=node.parentElement;
+  while(blk&&blk!==b&&!/^(H[1-6]|P|LI|BLOCKQUOTE|PRE|TD|TH|FIGCAPTION|DT|DD)$/.test(blk.tagName))blk=blk.parentElement;
+  if(!blk||blk===b)blk=node.parentElement||b;
+  if(/^H[1-6]$/.test(blk.tagName)){
+    const w=textWalker(blk);let s='',n;while((n=w.nextNode()))s+=n.nodeValue;
+    return trunc(s.replace(/\s+/g,' ').trim(),80);
+  }
+  let off=rawOff;
+  const nv=node.nodeValue||'';
+  while(off>0&&!/\s/.test(nv[off-1]))off--;
+  const w=textWalker(blk);let started=false,out='',n;
+  while((n=w.nextNode())){
+    if(!started){if(n!==node)continue;started=true;out+=nv.slice(off)}
+    else out+=n.nodeValue;
+    if(out.includes('\n')){out=out.split('\n')[0];break}
+    if(out.length>=120)break;
+  }
+  return trunc(out.replace(/\s+/g,' ').trim(),80);
 }
 function docBodyEl(){const el=paneEls.get('doc');return el&&el.querySelector('.docbody')}
 // the text node and offset at nonWs character k of root (k past the end: the end)
@@ -877,51 +964,257 @@ function markSpot(m){
   const rg=document.createRange();rg.setStart(at[0],at[1]);rg.setEnd(at[0],Math.min(at[0].nodeValue.length,at[1]+1));
   const q=rg.getBoundingClientRect(),br=b.getBoundingClientRect();return {host:b,f:br.height?Math.min(1,Math.max(0,(q.top-br.top)/br.height)):0};
 }
+let markMenuEl=null,markMenuBtn=null,editingMarkId=null;
+function closeMarkMenu(){
+  if(!markMenuEl||!markMenuEl.classList.contains('open'))return false;
+  editingMarkId=null;
+  markMenuEl.classList.remove('open');
+  if(markMenuBtn){markMenuBtn.classList.remove('open');markMenuBtn.setAttribute('aria-expanded','false')}
+  return true;
+}
+function renderMarkMenuIfOpen(){
+  if(markMenuEl&&markMenuEl.classList.contains('open'))renderMarkMenu();
+}
 function placeMark(){
   const el=paneEls.get('doc');if(!el)return;
   el.querySelectorAll('.dmark').forEach(x=>x.remove());
-  const m=docMark();el.classList.toggle('marked',!!m);
-  const jm=el.querySelector('.jm');if(jm)jm.title=m?`Your mark (${markLabel(m)}): go back to it, move it here or remove it`:'Mark where you got up to';
-  if(!m||!docViewReady())return;
-  const sp=markSpot(m);if(!sp)return;
-  const d=document.createElement('div');d.className='dmark';d.style.top=(sp.f*100)+'%';
-  d.innerHTML=`<button class="rib" type="button" title="Where you got up to. Drag to move it."><svg viewBox="0 0 14 22" aria-hidden="true"><path d="M0 0h14v22l-7-5-7 5z"/></svg></button><button class="mx" type="button" title="Remove the mark">×</button>`;
-  d.querySelector('.mx').onclick=(e)=>{e.stopPropagation();setMark(null)};
-  dragMark(d.querySelector('.rib'));
-  sp.host.appendChild(d);
+  const list=docMarks();
+  el.classList.toggle('marked',list.length>0);
+  const jm=el.querySelector('.jm');
+  if(jm){
+    jm.removeAttribute('data-tip');
+    if(!list.length){
+      jm.classList.remove('has-cnt','open');
+      jm.innerHTML=ic('mark');
+      jm.title='Mark this spot';
+      jm.setAttribute('aria-label','Mark this spot');
+      jm.setAttribute('aria-expanded','false');
+      closeMarkMenu();
+    }else{
+      jm.classList.add('has-cnt');
+      jm.innerHTML=`${ic('mark')}<span class="jm-n">${list.length}</span>`;
+      const d0=docMarkDisplay(list[0]);
+      const tip=list.length===1
+        ?`1 document mark (${d0.title}${d0.pos?` · ${d0.pos}`:''}) · Click to view or add`
+        :`${list.length} document marks · Click to view or add`;
+      jm.title=tip;
+      jm.setAttribute('aria-label',tip);
+    }
+  }
+  if(!list.length||!docViewReady())return;
+  for(const m of list){
+    const sp=markSpot(m.at);if(!sp)continue;
+    const d=document.createElement('div');d.className='dmark';d.dataset.mkid=m.id;d.style.top=(sp.f*100)+'%';
+    const info=docMarkDisplay(m);
+    const tip=`${info.title}${info.pos?` (${info.pos})`:''} · Drag to move`;
+    d.innerHTML=`<button class="rib" type="button" title="${esc(tip)}"><svg viewBox="0 0 14 22" aria-hidden="true"><path d="M0 0h14v22l-7-5-7 5z"/></svg></button><button class="mx" type="button" title="Remove mark" aria-label="Remove mark">×</button>`;
+    d.querySelector('.mx').onclick=(e)=>{e.stopPropagation();removeDocMark(m.id)};
+    dragMark(d.querySelector('.rib'),m.id);
+    sp.host.appendChild(d);
+  }
+  renderMarkMenuIfOpen();
 }
-function setMark(m,quiet){
-  if(!state.conv||!state.conv.doc)return;
-  if(m)state.conv.doc.mark=m;else delete state.conv.doc.mark;
+function addDocMark(at,opts={}){
+  if(!state.conv||!state.conv.doc||!validDocPos(at))return null;
+  const map=ensureDocMarks(state.conv.doc);
+  const id=opts.id||rid();
+  const auto=opts.auto!==undefined?opts.auto:autoDocMarkLabel(at);
+  const pct=at[0]==='o'?textDocPct(at):null;
+  const rec={at,created:Date.now()};
+  if(auto)rec.auto=auto;
+  if(pct!=null)rec.pct=pct;
+  if(opts.label)rec.label=opts.label;
+  map[id]=rec;
   placeMark();invalidate('map');save();
-  if(!quiet)toast(m?`Marked where you got up to (${markLabel(m)}). The ribbon button in the corner brings you back.`:'Mark removed.');
+  if(!opts.quiet){
+    const info=docMarkDisplay({id,...rec});
+    toast(info.pos?`Marked “${trunc(info.title,48)}” (${info.pos}).`:`Marked ${info.title}.`);
+  }
+  return id;
 }
-async function goToMark(){
-  const m=docMark();if(!m)return;openDocPane();await docReady();
+function moveDocMark(id,at){
+  if(!state.conv||!state.conv.doc||!validDocPos(at))return;
+  const map=ensureDocMarks(state.conv.doc);
+  const rec=map&&map[id];if(!rec)return;
+  rec.at=at;
+  if(at[0]==='o'){const p=textDocPct(at);if(p!=null)rec.pct=p;else delete rec.pct}else delete rec.pct;
+  if(!rec.label){
+    const auto=autoDocMarkLabel(at);
+    if(auto)rec.auto=auto;else delete rec.auto;
+  }
+  placeMark();invalidate('map');save();
+}
+function renameDocMark(id,nextLabel){
+  if(!state.conv||!state.conv.doc)return;
+  const map=ensureDocMarks(state.conv.doc);
+  const rec=map&&map[id];if(!rec)return;
+  const clean=String(nextLabel||'').trim();
+  if(clean){
+    rec.label=clean;
+  }else{
+    delete rec.label;
+    const auto=autoDocMarkLabel(rec.at);
+    if(auto)rec.auto=auto;
+  }
+  placeMark();invalidate('map');save();
+}
+function removeDocMark(id,opts={}){
+  if(!state.conv||!state.conv.doc)return;
+  const conv0=state.conv;
+  const map=ensureDocMarks(conv0.doc);
+  const rec=map&&map[id];if(!rec)return;
+  const snap=JSON.parse(JSON.stringify(rec));
+  delete map[id];
+  if(!Object.keys(map).length)delete conv0.doc.marks;
+  if(editingMarkId===id)editingMarkId=null;
+  placeMark();
+  if(!docMarks().length)closeMarkMenu();
+  invalidate('map');save();
+  if(!opts.quiet){
+    toast('Mark removed.',{label:'Undo',fn:()=>{
+      if(state.conv!==conv0||!conv0.doc)return;
+      const m=ensureDocMarks(conv0.doc);
+      if(m[id])return;
+      m[id]=snap;
+      placeMark();invalidate('map');save();
+    }});
+  }
+}
+async function goToMark(id){
+  const list=docMarks();if(!list.length)return;
+  const target=(id&&list.find(x=>x.id===id))||list[0];
+  openDocPane();await docReady();
   const el=paneEls.get('doc');if(!el)return;const pb=el.querySelector('.pb');
-  const d=el.querySelector('.dmark');if(!d)return;
+  const d=el.querySelector(`.dmark[data-mkid="${CSS.escape(target.id)}"]`)||el.querySelector('.dmark');if(!d)return;
   rememberSpot(el);
   pb.scrollTop+=d.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight*READ_LINE;
   d.classList.remove('flash');void d.offsetWidth;d.classList.add('flash');
 }
-// the corner button: no mark yet -> mark here; otherwise a small menu (go back to it, move it here, remove it)
+function positionMarkMenu(force){
+  if(!markMenuEl||(!force&&!markMenuEl.classList.contains('open'))||!markMenuBtn)return;
+  const r=markMenuBtn.getBoundingClientRect();
+  const w=Math.min(340,Math.max(260,innerWidth-16));
+  markMenuEl.style.width=w+'px';
+  markMenuEl.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left-w-8))+'px';
+  const bottom=Math.max(8,innerHeight-r.bottom);
+  const maxH=Math.max(150,Math.min(440,innerHeight-bottom-12));
+  markMenuEl.style.top='';
+  markMenuEl.style.bottom=bottom+'px';
+  markMenuEl.style.maxHeight=maxH+'px';
+}
+function renderMarkMenu(){
+  if(!markMenuEl)return;
+  const list=docMarks();
+  if(!list.length){closeMarkMenu();return}
+  const h=readingSpot();
+  const atSame=!!(h&&list.some(m=>sameDocSpot(m.at,h)));
+  const addTip=!h?'Scroll into the document first':atSame?'Already marked here':`Add a mark at ${markPosLabel(h,textDocPct(h))}`;
+  const head=`<div class="mkp-head"><span class="mkp-title">${ic('mark')}<span>Marks</span><small>${list.length}</small></span><button type="button" class="dm-add" data-mk="add"${!h||atSame?' disabled':''} title="${esc(addTip)}">${ic('plus')}<span>${atSame?'Marked here':'Mark here'}</span></button></div>`;
+  const rows=list.map(m=>{
+    const d=docMarkDisplay(m);
+    if(editingMarkId===m.id){
+      return `<div class="mkp-row editing" data-mkid="${esc(m.id)}">`
+        +`<form class="dm-ren" data-mkform="${esc(m.id)}"><input type="text" class="dm-ren-in" value="${esc(m.label||m.auto||'')}" placeholder="Leave blank for auto" aria-label="Mark name">${d.pos?`<span class="mkp-sub">${esc(d.pos)}</span>`:''}</form>`
+        +`<button type="button" class="mkp-x dm-ren-ok" data-mk="save" aria-label="Save name" title="Save">${ic('check')}</button>`
+        +`</div>`;
+    }
+    return `<div class="mkp-row" data-mkid="${esc(m.id)}">`
+      +`<button type="button" class="mkp-go" role="menuitem" data-mk="go"><span class="mkp-ico">${ic('mark')}</span><span class="mkp-txt"><span class="mkp-lbl">${esc(d.title)}</span>${d.pos?`<span class="mkp-sub">${esc(d.pos)}</span>`:''}</span></button>`
+      +`<button type="button" class="mkp-edit" data-mk="edit" aria-label="Rename mark" title="Rename mark">${ic('edit')}</button>`
+      +`<button type="button" class="mkp-x" data-mk="rm" aria-label="Remove mark" title="Remove mark">${ic('x')}</button>`
+      +`</div>`;
+  }).join('');
+  markMenuEl.innerHTML=head+`<div class="mkp-list">${rows}</div>`;
+  if(editingMarkId){
+    const inp=markMenuEl.querySelector('.dm-ren-in');
+    const okBtn=markMenuEl.querySelector('.dm-ren-ok');
+    if(okBtn)okBtn.addEventListener('pointerdown',e=>e.preventDefault());
+    if(inp){
+      let done=false;
+      const finish=(commit)=>{
+        if(done)return;done=true;
+        const id=editingMarkId,val=inp.value;
+        editingMarkId=null;
+        if(commit)renameDocMark(id,val);
+        else renderMarkMenu();
+      };
+      inp.addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();e.stopPropagation();finish(true)}
+        else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(false)}
+      });
+      inp.addEventListener('blur',()=>finish(true));
+      const form=inp.closest('form');
+      if(form)form.addEventListener('submit',e=>{e.preventDefault();finish(true)});
+      inp.focus({preventScroll:true});
+      inp.select();
+    }
+  }
+  positionMarkMenu(true);
+}
+function ensureMarkMenu(){
+  if(markMenuEl)return markMenuEl;
+  markMenuEl=document.createElement('div');
+  markMenuEl.id='markMenu';
+  markMenuEl.className='marks-pop doc-marks-pop';
+  markMenuEl.setAttribute('role','menu');
+  markMenuEl.setAttribute('aria-label','Document marks');
+  document.body.appendChild(markMenuEl);
+  document.addEventListener('pointerdown',e=>{
+    if(markMenuEl.classList.contains('open')&&!markMenuEl.contains(e.target)&&!e.target.closest('[data-act=jmark]'))closeMarkMenu();
+  },true);
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&markMenuEl.classList.contains('open')&&!editingMarkId){
+      e.preventDefault();e.stopPropagation();closeMarkMenu();
+    }
+  },true);
+  addEventListener('resize',()=>positionMarkMenu());
+  markMenuEl.addEventListener('click',e=>{
+    const btn=e.target.closest('[data-mk]');if(!btn)return;
+    e.stopPropagation();
+    const act=btn.dataset.mk;
+    if(act==='add'){
+      const h=readingSpot();
+      if(h){
+        const newId=addDocMark(h);
+        const el=paneEls.get('doc'),d=newId&&el&&el.querySelector(`.dmark[data-mkid="${CSS.escape(newId)}"]`);
+        if(d){d.classList.remove('flash');void d.offsetWidth;d.classList.add('flash')}
+      }
+      return;
+    }
+    const row=btn.closest('.mkp-row[data-mkid]');if(!row)return;
+    const id=row.dataset.mkid;
+    if(act==='go'){closeMarkMenu();goToMark(id)}
+    else if(act==='edit'){editingMarkId=id;renderMarkMenu()}
+    else if(act==='save'){
+      const inp=row.querySelector('.dm-ren-in');
+      const val=inp?inp.value:'';
+      editingMarkId=null;
+      renameDocMark(id,val);
+    }
+    else if(act==='rm'){removeDocMark(id)}
+  });
+  return markMenuEl;
+}
+// the corner button: no marks yet -> mark here (1 click); otherwise open the document marks popover
 function markButton(btn){
   if(!docViewReady())return;
-  const m=docMark();if(!m){const h=readingSpot();if(h)setMark(h);return}
-  let menu=$('#markMenu');if(!menu){menu=document.createElement('div');menu.className='thmenu';menu.id='markMenu';menu.setAttribute('role','menu');document.body.appendChild(menu);
-    document.addEventListener('pointerdown',e=>{if(menu.classList.contains('open')&&!menu.contains(e.target)&&!e.target.closest('[data-act=jmark]'))menu.classList.remove('open')},true);
-    addEventListener('keydown',e=>{if(e.key==='Escape')menu.classList.remove('open')})}
-  if(menu.classList.contains('open')){menu.classList.remove('open');return}
-  const h=readingSpot(),same=h&&h[0]===m[0]&&h[1]===m[1]&&(m[0]==='o'||Math.abs(h[2]-m[2])<0.05);
-  menu.innerHTML=`<div class="thh">Where you got up to</div><button data-mk="go">${ic('mark')}Go back to it (${esc(markLabel(m))})</button>`+(h&&!same?`<button data-mk="here">${ic('jend')}Move it here${h[0]==='p'?` (p. ${h[1]})`:''}</button>`:'')+`<button data-mk="rm">${ic('x')}Remove it</button>`;
-  menu.onclick=(e)=>{const b=e.target.closest('[data-mk]');if(!b)return;menu.classList.remove('open');
-    if(b.dataset.mk==='go')goToMark();else if(b.dataset.mk==='here')setMark(h);else setMark(null)};   // here: where you were when you opened the menu
-  menu.classList.add('open');const r=btn.getBoundingClientRect();
-  menu.style.left=Math.max(8,Math.min(innerWidth-menu.offsetWidth-8,r.left-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(innerHeight-menu.offsetHeight-8,r.bottom-menu.offsetHeight))+'px';
-  menu.querySelector('button').focus();
+  const list=docMarks();
+  if(!list.length){const h=readingSpot();if(h)addDocMark(h);return}
+  if(markMenuEl&&markMenuEl.classList.contains('open')){closeMarkMenu();return}
+  const menu=ensureMarkMenu();
+  markMenuBtn=btn;
+  editingMarkId=null;
+  btn.classList.add('open');
+  btn.setAttribute('aria-expanded','true');
+  renderMarkMenu();
+  menu.classList.add('open');
+  if(!matchMedia('(hover: none)').matches){
+    const first=menu.querySelector('.mkp-go');
+    if(first)first.focus({preventScroll:true});
+  }
 }
-// drag the ribbon to move the mark (to another page too)
-function dragMark(rib){
+// drag a ribbon to move its mark (to another page too)
+function dragMark(rib,id){
   rib.addEventListener('pointerdown',e=>{
     if(e.button)return;e.preventDefault();e.stopPropagation();
     // listened for on the window: the ribbon moves to another page's element as it goes, which would end a pointer capture
@@ -933,23 +1226,26 @@ function dragMark(rib){
     const mv=(ev)=>{const t=at(ev.clientY);if(!t)return;moved=t;if(d.parentNode!==t.host)t.host.appendChild(d);d.style.top=(t.f*100)+'%'};
     const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);d.classList.remove('drag');
       if(!moved)return;
-      if(moved.m)setMark(moved.m,true);
+      if(moved.m)moveDocMark(id,moved.m);
       else{   // a text document: the character nearest the line it was dropped on
         const pb=el.querySelector('.pb'),off=READ_LINE*pb.clientHeight,keep=pb.scrollTop;
         pb.scrollTop+=moved.y-(pb.getBoundingClientRect().top+off);   // put the drop line on the reading line, measure, put it back
-        const n=readingSpot();pb.scrollTop=keep;if(n)setMark(n,true);else placeMark();
+        const n=readingSpot();pb.scrollTop=keep;if(n)moveDocMark(id,n);else placeMark();
       }};
     addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',up);
   });
 }
-// opening a document you left a mark in: offer to go back to it (once per visit)
+// opening a document with a single mark that's out of view: offer to go back to it (once per visit; quiet with 2+ marks)
 function offerMark(){
-  const m=docMark();if(!m||!docViewReady()||docState.markOffered)return;docState.markOffered=true;
-  const el=paneEls.get('doc'),d=el&&el.querySelector('.dmark');if(!d)return;
+  const list=docMarks();if(list.length!==1||!docViewReady()||docState.markOffered)return;docState.markOffered=true;
+  const m=list[0];
+  const el=paneEls.get('doc'),d=el&&el.querySelector(`.dmark[data-mkid="${CSS.escape(m.id)}"]`);if(!d)return;
   const pb=el.querySelector('.pb'),r=d.getBoundingClientRect(),pr=pb.getBoundingClientRect();
   if(r.top>pr.top&&r.top<pr.bottom)return;   // already in view
-  if(m[0]==='p'&&docView.current===m[1])return;   // already on the mark's page
-  toast(`You left a mark ${m[0]==='p'?'at ':''}${markLabel(m)}.`,{label:'Go back to it',fn:goToMark});
+  if(m.at[0]==='p'&&docView.current===m.at[1])return;   // already on the mark's page
+  const info=docMarkDisplay(m);
+  const msg=info.pos?`You left a mark: “${trunc(info.title,44)}” (${info.pos}).`:`You left a mark at ${info.title}.`;
+  toast(msg,{label:'Go back to it',fn:()=>goToMark(m.id)});
 }
 async function goToPage(n,quote){
   openDocPane();await docReady();if(!docState||!docState.loaded)return;
@@ -2012,7 +2308,7 @@ async function openPdfFromBlob(blob,name,source){
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
     buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
-    sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToMark, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
+    sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, closeMarkMenu, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,
     docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,

@@ -1,9 +1,9 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
 import { esc, trunc, mathPlain, convPreviewStats } from './text.js';
-import { isDocBranch } from './context.js';
+import { isDocBranch, isWikiBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming, unread,
-  PALETTE, $, ic, T, color, hiddenNow, isCollapsed, newConv,
+  PALETTE, $, ic, T, color, ancestors, hiddenNow, isCollapsed, newConv, readDocMarks,
 } from './state.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { collectThreadMarks, countThreadMarks, countConvMarks, toggleMark, jumpToMark } from './sections.js';
@@ -209,12 +209,22 @@ function mapNode(tid,o){
   const label=tid==='main'?(mainFirstQ?trunc(mainFirstQ.content||'Main thread',46):'Main thread')
     :isMainAlt?(t.title||'Earlier main').replace(/^(Earlier main\s*·\s*|↻\s*)/i,'')
     :isAlt?(t.title||'Another version').replace(/^↻\s*/,''):t.title;
-  n.innerHTML=`${chev(tid,normalKids)}${lead}<div class="mbody"><div class="mt"></div>${sub||showMod||altKids.length?`<div class="ma">${sub?`<span class="mas"></span>`:''}${showMod?`<span class="mmod"></span>`:''}${altKids.length?`<button type="button" class="malt-pill${altsOpen?' open':''}" title="${altsOpen?'Hide alternate takes':'Show ' + altKids.length + ' additional take' + (altKids.length===1?'':'s') + ' inside this thread'}">${ic('swap')}<span>+${altKids.length} take${altKids.length===1?'':'s'}</span><span class="mpchev">${ic('back')}</span></button>`:''}</div>`:''}</div>${hiddenBadge(tid)}${mkCnt?`<span class="mkm" title="${mkCnt} saved mark${mkCnt===1?'':'s'} in this thread">${ic('mark')}${mkCnt}</span>`:''}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||noActs?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
+  let crumbPath='';
+  if(o.showPath&&tid!=='main'){
+    const ps=ancestors(tid);
+    crumbPath=ps.slice(0,-1).map((id,i)=>{
+      const via=ps[i+1],vt=T(via);
+      return trunc(id==='main'?(isDocBranch(vt)?'Document':isWikiBranch(vt)?'Wiki':'Main'):(T(id)?.title||''),24);
+    }).filter(Boolean).join(' › ');
+  }
+  n.innerHTML=`${chev(tid,normalKids)}${lead}<div class="mbody"><div class="mt"></div>${crumbPath?'<div class="mpath"></div>':''}${!o.compact&&(sub||showMod||altKids.length)?`<div class="ma">${sub?`<span class="mas"></span>`:''}${showMod?`<span class="mmod"></span>`:''}${altKids.length?`<button type="button" class="malt-pill${altsOpen?' open':''}" title="${altsOpen?'Hide alternate takes':'Show ' + altKids.length + ' additional take' + (altKids.length===1?'':'s') + ' inside this thread'}">${ic('swap')}<span>+${altKids.length} take${altKids.length===1?'':'s'}</span><span class="mpchev">${ic('back')}</span></button>`:''}</div>`:''}</div>${hiddenBadge(tid)}${mkCnt?`<span class="mkm" title="${mkCnt} saved mark${mkCnt===1?'':'s'} in this thread">${ic('mark')}${mkCnt}</span>`:''}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||noActs?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
   if(t.hidden)n.classList.add('hiddenb');
+  if(o.ctx)n.classList.add('ctx');
   n.title=tid==='main'?'Show the main thread':`Open “${label}”`+(t.anchorText?`, from “${trunc(mathPlain(t.anchorText),240)}”`:'');
   n.querySelector('.mt').textContent=label;
-  if(sub)n.querySelector('.mas').textContent=sub;
-  if(showMod)n.querySelector('.mmod').textContent=mod;
+  if(crumbPath)n.querySelector('.mpath').textContent=crumbPath;
+  if(!o.compact&&sub)n.querySelector('.mas').textContent=sub;
+  if(!o.compact&&showMod)n.querySelector('.mmod').textContent=mod;
   const ap=n.querySelector('.malt-pill');
   if(ap)ap.onclick=(e)=>{e.stopPropagation();if(openAlts.has(altKey))openAlts.delete(altKey);else openAlts.add(altKey);renderMap()};
   li.appendChild(n);
@@ -299,19 +309,30 @@ function renderMap(){
   ta.title=any?'Show every branch':'Collapse every thread to its top level, so the tree is easier to scan';
 }
 let brPalIdx=-1;
-let brPalMode='all';       // 'all' | 'marked'
-let brPalSecUser=null;     // null (auto) | true | false
-function brPalShowSec(mk){
-  if(brPalSecUser!==null)return brPalSecUser;
-  return brPalMode==='marked'&&(mk.sections+mk.doc)>0;
+let brPalMode='all';       // 'all' | 'marked' | 'unread'
+const brPalTreeFold=new Set();
+const brPalChainExp=new Set();
+let brPalEditDocMark=null;
+let brPalUnreadSig='';
+let inRenderBrPal=false;
+function unreadBranchIds(){
+  if(!state.conv)return [];
+  return Object.values(state.conv.threads).filter(t=>!hiddenNow(t.id)&&unread.has(t.id)&&!streaming.has(t.id)).map(t=>t.id).sort();
 }
-function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row')]}
+function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain')]}
 function paintBrPalSel(scroll){
   const rows=brPalRows();
   if(!rows.length){brPalIdx=-1;return}
   if(brPalIdx<0||brPalIdx>=rows.length)brPalIdx=0;
   rows.forEach((r,i)=>r.classList.toggle('sel',i===brPalIdx));
-  if(scroll)rows[brPalIdx].scrollIntoView({block:'nearest'});
+  if(scroll){
+    const box=$('#brPalList'),r=rows[brPalIdx];
+    if(box&&r&&box.clientHeight){
+      const br=box.getBoundingClientRect(),rr=r.getBoundingClientRect();
+      if(rr.top<br.top)box.scrollTop-=(br.top-rr.top)+4;
+      else if(rr.bottom>br.bottom)box.scrollTop+=(rr.bottom-br.bottom)+4;
+    }
+  }
 }
 function updateBrPalFoot(){
   const foot=$('#brPalFoot');if(!foot||!state.conv)return;
@@ -319,13 +340,19 @@ function updateBrPalFoot(){
   const total=ts.filter(t=>t.id!=='main'&&!hiddenNow(t.id)).length;
   const mk=countConvMarks(state.conv);
   const nh=ts.filter(t=>t.hidden).length;
-  const nu=ts.filter(t=>!hiddenNow(t.id)&&unread.has(t.id)&&!streaming.has(t.id)).length;
+  const unIds=unreadBranchIds(),nu=unIds.length;
+  const unCnt=$('#brPalUnCnt');
+  if(unCnt){unCnt.textContent=nu?String(nu):'';unCnt.hidden=!nu}
   const parts=[`${total} branch${total===1?'':'es'}`];
   if(mk.total)parts.push(`${mk.total} marked`);
   if(nu)parts.push(`${nu} unread`);
   if(nh&&!state.conv.ui.showHidden)parts.push(`${nh} hidden`);
   foot.textContent=parts.join(' · ');
   syncBranchesBtn();
+  const sig=unIds.join(',');
+  if(brPalMode==='unread'&&!inRenderBrPal&&sig!==brPalUnreadSig&&$('#brPal')?.classList.contains('show')){
+    renderBranchesPop(false);
+  }
 }
 function makeMarkItemsList(tid,items){
   const ul=document.createElement('ul');ul.className='mmark-list';
@@ -340,21 +367,32 @@ function makeMarkItemsList(tid,items){
   }
   return ul;
 }
-function makeDocMarkList(){
-  const m=state.conv&&state.conv.doc&&Array.isArray(state.conv.doc.mark)?state.conv.doc.mark:null;
-  if(!m)return null;
+function makeDocMarkList(items){
+  const list=items||readDocMarks(state.conv&&state.conv.doc);
+  if(!list.length)return null;
   const ul=document.createElement('ul');ul.className='mmark-list';
-  const li=document.createElement('li');li.className='mmark-li';
-  const row=document.createElement('div');row.className='mmark-row doc-mk';
-  row.dataset.brDocmark='1';
-  const lbl=`Reading mark · ${app.markLabel?app.markLabel(m):''}`.replace(/\s*·\s*$/,'');
-  row.title='Jump to your reading mark in the document';
-  row.innerHTML=`<span class="mmark-ico">${ic('mark')}</span><span class="mmark-txt"><span class="mmark-lbl"></span></span>`;
-  row.querySelector('.mmark-lbl').textContent=lbl;
-  li.appendChild(row);ul.appendChild(li);
+  for(const m of list){
+    const li=document.createElement('li');li.className='mmark-li';
+    const d=app.docMarkDisplay?app.docMarkDisplay(m):{title:app.markLabel?app.markLabel(m):'Document mark',pos:''};
+    if(brPalEditDocMark===m.id){
+      const row=document.createElement('div');row.className='mmark-row doc-mk editing';
+      row.dataset.brDocmark=m.id;
+      row.innerHTML=`<form class="dm-ren br-dm-ren" data-br-docform="${esc(m.id)}"><input type="text" class="dm-ren-in" value="${esc(m.label||m.auto||'')}" placeholder="Leave blank for auto" aria-label="Mark name"></form>${d.pos?'<span class="mmark-pos"></span>':''}<button type="button" class="ib mmark-rm dm-ren-ok" data-br-save-doc="${esc(m.id)}" title="Save" aria-label="Save name">${ic('check')}</button>`;
+      if(d.pos)row.querySelector('.mmark-pos').textContent=d.pos;
+      li.appendChild(row);ul.appendChild(li);
+      continue;
+    }
+    const row=document.createElement('div');row.className='mmark-row doc-mk';
+    row.dataset.brDocmark=m.id;
+    row.title=`Jump to document mark: ${d.title}${d.pos?` (${d.pos})`:''}`;
+    row.innerHTML=`<span class="mmark-ico">${ic('mark')}</span><span class="mmark-txt"><span class="mmark-lbl"></span>${d.pos?'<span class="mmark-pos"></span>':''}</span><button type="button" class="ib mmark-edit" data-br-edit-doc="${esc(m.id)}" title="Rename mark" aria-label="Rename mark">${ic('edit')}</button><button type="button" class="ib mmark-rm" data-br-rm-doc="${esc(m.id)}" title="Remove mark" aria-label="Remove mark">${ic('x')}</button>`;
+    row.querySelector('.mmark-lbl').textContent=d.title;
+    if(d.pos)row.querySelector('.mmark-pos').textContent=d.pos;
+    li.appendChild(row);ul.appendChild(li);
+  }
   return ul;
 }
-function syncBrPalFilt(mk,showSec){
+function syncBrPalFilt(mk,nu){
   const filt=$('#brPalFilt');if(!filt)return;
   filt.querySelectorAll('[data-brf]').forEach(b=>{
     const on=b.dataset.brf===brPalMode;
@@ -362,47 +400,134 @@ function syncBrPalFilt(mk,showSec){
   });
   const cnt=$('#brPalMkCnt');
   if(cnt){
-    const n=showSec?mk.total:mk.branches;
-    cnt.textContent=n?String(n):'';cnt.hidden=!n;
+    cnt.textContent=mk.total?String(mk.total):'';cnt.hidden=!mk.total;
   }
-  const secBtn=$('#brPalSec');
-  if(secBtn){
-    secBtn.classList.toggle('on',showSec);
-    secBtn.setAttribute('aria-pressed',String(showSec));
-    const nSec=mk.sections+mk.doc;
-    const sc=secBtn.querySelector('.brf-scnt');
-    if(sc){sc.textContent=nSec?String(nSec):'';sc.hidden=!nSec}
+  const unCnt=$('#brPalUnCnt');
+  if(unCnt){
+    unCnt.textContent=nu?String(nu):'';unCnt.hidden=!nu;
   }
 }
-function renderBranchesPop(resetSel){
-  const pal=$('#brPal');if(!pal||!pal.classList.contains('show')||!state.conv)return;
+function renderBranchesPop(resetSel,force){
+  const pal=$('#brPal');if(!pal||(!force&&!pal.classList.contains('show'))||!state.conv)return;
+  inRenderBrPal=true;
+  try{
   const list=$('#brPalList'),q=($('#brPalIn').value||'').trim().toLowerCase();
   const nThreads=Object.keys(state.conv.threads).length,canSort=nThreads>2;
   const sWrap=$('#brPalSort'),sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
   if(sWrap){sWrap.style.display=canSort?'':'none';updateSortLabels(sb,sd)}
   const mk=countConvMarks(state.conv);
-  const showSec=brPalShowSec(mk);
-  syncBrPalFilt(mk,showSec);
+  const unIds=unreadBranchIds(),unSet=new Set(unIds);
+  brPalUnreadSig=unIds.join(',');
+  syncBrPalFilt(mk,unIds.length);
   const matchThread=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')+' '+threadModel(t.id)).toLowerCase().includes(q);
   const matchMark=(it)=>((it.label||'')+' '+(it.qSnip||'')).toLowerCase().includes(q);
   let ul;
   if(brPalMode==='all'&&!q){
     ul=buildBranchTree().ul;
-    if(showSec){
-      const docNd=ul.querySelector('.mnode[data-mapdoc]');
-      if(docNd){const dm=makeDocMarkList();if(dm){const sub=docNd.parentElement.querySelector(':scope>ul');if(sub)sub.before(dm);else docNd.parentElement.appendChild(dm)}}
-      ul.querySelectorAll('.mnode[data-map]').forEach(nd=>{
-        const tid=nd.dataset.map;
-        const items=collectThreadMarks(tid,paneEls.get(tid));
-        if(!items.length)return;
-        const ml=makeMarkItemsList(tid,items);
-        const sub=nd.parentElement.querySelector(':scope>ul');
-        if(sub)sub.before(ml);else nd.parentElement.appendChild(ml);
-      });
-    }
+  }else if(brPalMode==='marked'||brPalMode==='unread'){
+    ul=document.createElement('ul');
+    const isUnreadMode=brPalMode==='unread';
+    const matchDocMk=(m)=>{
+      const d=app.docMarkDisplay?app.docMarkDisplay(m):{title:'',pos:''};
+      return (`reading mark document mark ${d.title} ${d.pos}`).toLowerCase().includes(q);
+    };
+    const prune=(id)=>{
+      if(id==='doc'){
+        const allDocMks=isUnreadMode?[]:readDocMarks(state.conv&&state.conv.doc);
+        const docTitleHit=!q||(state.conv.doc.name||'').toLowerCase().includes(q);
+        const shownDocMks=allDocMks.length?(q&&!docTitleHit?allDocMks.filter(matchDocMk):allDocMks):[];
+        const kids=sortBranches(kidsOf('doc'),'doc').map(c=>prune(c.id)).filter(Boolean);
+        const selfMatch=shownDocMks.length>0;
+        if(!selfMatch&&!kids.length)return null;
+        const inner=shownDocMks.length+kids.reduce((a,k)=>a+k.count,0);
+        return {id:'doc',isDoc:true,selfMatch,items:shownDocMks,kids,count:inner};
+      }
+      const t=T(id);if(!t)return null;
+      const tHit=!q||matchThread(t);
+      const kids=sortBranches(kidsOf(id),id).map(c=>prune(c.id)).filter(Boolean);
+      if(isUnreadMode){
+        const selfMatch=unSet.has(id)&&tHit;
+        if(!selfMatch&&!kids.length)return null;
+        return {id,isDoc:false,selfMatch,items:[],kids,count:(selfMatch?1:0)+kids.reduce((a,k)=>a+k.count,0)};
+      }
+      const isBrMarked=!!(t.parent&&t.marked);
+      const allItems=collectThreadMarks(id,paneEls.get(id));
+      const shownItems=allItems.length?(q&&!tHit?allItems.filter(matchMark):allItems):[];
+      const selfMatch=(isBrMarked&&tHit)||shownItems.length>0;
+      if(!selfMatch&&!kids.length)return null;
+      const selfCnt=(isBrMarked&&tHit?1:0)+shownItems.length;
+      return {id,isDoc:false,selfMatch,items:shownItems,kids,count:selfCnt+kids.reduce((a,k)=>a+k.count,0)};
+    };
+    const isPassThrough=(nd)=>nd&&!nd.isDoc&&!nd.selfMatch&&nd.kids.length===1;
+    const nodeTitle=(nd)=>nd.id==='main'?'Main':trunc((T(nd.id)?.title||'Branch'),24);
+    const renderPruned=(nd,inExpandedChain)=>{
+      let collapseChain=null;
+      // Auto-collapse chains of 2+ unmarked/read single-child pass-through ancestors into one compact row
+      if(!inExpandedChain&&isPassThrough(nd)&&isPassThrough(nd.kids[0])){
+        const chain=[];let cur=nd;
+        while(isPassThrough(cur)){chain.push(cur);cur=cur.kids[0]}
+        const ids=chain.map(x=>x.id).join(',');
+        if(!brPalChainExp.has(nd.id)){
+          const li=document.createElement('li');
+          const row=document.createElement('div');row.className='mchain';row.dataset.mkchain=ids;
+          row.title=`${chain.map(nodeTitle).join(' › ')} · Click to expand ${chain.length} intermediate levels`;
+          row.innerHTML=`<span class="mchain-ico">${ic('chev')}</span><span class="mchain-path"></span><span class="mchain-cnt">${chain.length}</span>`;
+          row.querySelector('.mchain-path').textContent=chain.map(nodeTitle).join(' › ');
+          li.appendChild(row);
+          const sub=document.createElement('ul');sub.appendChild(renderPruned(cur,false));li.appendChild(sub);
+          return li;
+        }
+        collapseChain={ids,len:chain.length};
+      }
+      const hasUnder=nd.items.length>0||nd.kids.length>0;
+      const folded=hasUnder&&brPalTreeFold.has(nd.id);
+      const mkChev=()=>hasUnder
+        ?`<button type="button" class="tchev${folded?'':' open'}" data-mkfold="${esc(nd.id)}" title="${folded?'Expand':'Collapse'}">${ic('back')}</button>`
+        :'<span class="tchev none"></span>';
+      const mkHid=()=>{
+        if(!folded)return '';
+        const hiddenCnt=nd.items.length+nd.kids.reduce((a,k)=>a+k.count,0);
+        const unit=isUnreadMode?'unread branch':'marked item';
+        return hiddenCnt?`<span class="hid" title="${hiddenCnt} ${unit}${hiddenCnt===1?'':isUnreadMode?'es':'s'} hidden">+${hiddenCnt}</span>`:'';
+      };
+      let li;
+      if(nd.isDoc){
+        li=document.createElement('li');
+        const n=document.createElement('div');
+        n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'')+(nd.selfMatch?'':' ctx');
+        n.dataset.mapdoc='1';n.title='Show the document';
+        n.innerHTML=`${mkChev()}<span class="docico">${ic('doc')}</span><div class="mbody"><div class="mt"></div></div>${mkHid()}`;
+        n.querySelector('.mt').textContent=state.conv.doc.name;
+        li.appendChild(n);
+      }else{
+        li=mapNode(nd.id,{lite:true,ctx:!nd.selfMatch,compact:!nd.selfMatch,chev:mkChev,hiddenBadge:mkHid});
+        const oldSub=li.querySelector(':scope>ul');if(oldSub)oldSub.remove();
+        if(collapseChain){
+          const btn=document.createElement('button');
+          btn.type='button';btn.className='mchain-col';btn.dataset.mkchainCol=collapseChain.ids;
+          btn.title=`Collapse ${collapseChain.len} intermediate levels back into one row`;
+          btn.textContent=`Collapse ${collapseChain.len}`;
+          li.firstChild.appendChild(btn);
+        }
+      }
+      if(!folded){
+        if(nd.items.length){
+          const ml=nd.isDoc?makeDocMarkList(nd.items):makeMarkItemsList(nd.id,nd.items);
+          if(ml)li.appendChild(ml);
+        }
+        if(nd.kids.length){
+          const sub=document.createElement('ul');
+          const nextInChain=!!(collapseChain||inExpandedChain)&&isPassThrough(nd.kids[0]);
+          nd.kids.forEach(k=>sub.appendChild(renderPruned(k,nextInChain)));
+          li.appendChild(sub);
+        }
+      }
+      return li;
+    };
+    const root=prune(state.conv.doc?'doc':'main');
+    if(root)ul.appendChild(renderPruned(root,false));
   }else{
     ul=document.createElement('ul');
-    const markedOnly=brPalMode==='marked';
     const docRow=()=>{
       const li=document.createElement('li'),n=document.createElement('div');
       n.className='mnode'+(state.conv.ui.open.includes('doc')&&!isCollapsed('doc')?' open':'');n.dataset.mapdoc='1';
@@ -411,27 +536,27 @@ function renderBranchesPop(resetSel){
     };
     const walk=(tid)=>{
       if(tid==='doc'){
-        const hasDocMk=!!(state.conv.doc&&Array.isArray(state.conv.doc.mark));
+        const allDocMks=readDocMarks(state.conv&&state.conv.doc);
         const docTitleHit=!q||(state.conv.doc.name||'').toLowerCase().includes(q);
-        const docMkHit=showSec&&hasDocMk&&(!q||('reading mark '+(app.markLabel?app.markLabel(state.conv.doc.mark):'')).toLowerCase().includes(q));
-        if((!markedOnly&&docTitleHit)||docMkHit){
+        const matchDocMk=(m)=>{
+          const d=app.docMarkDisplay?app.docMarkDisplay(m):{title:'',pos:''};
+          return (`reading mark document mark ${d.title} ${d.pos}`).toLowerCase().includes(q);
+        };
+        const shownDocMks=allDocMks.length?allDocMks.filter(matchDocMk):[];
+        if(docTitleHit||shownDocMks.length>0){
           const li=docRow();
-          if(showSec&&hasDocMk&&(docTitleHit||docMkHit)){const dm=makeDocMarkList();if(dm)li.appendChild(dm)}
+          if(shownDocMks.length){const dm=makeDocMarkList(shownDocMks);if(dm)li.appendChild(dm)}
           ul.appendChild(li);
         }
         sortBranches(kidsOf('doc'),'doc').forEach(c=>walk(c.id));
         return;
       }
       const t=T(tid);if(!t)return;
-      const tHit=!q||matchThread(t);
-      const isBrMarked=!!(t.parent&&t.marked);
-      const allItems=showSec?collectThreadMarks(tid,paneEls.get(tid)):[];
-      const shownItems=allItems.length?(q&&!tHit?allItems.filter(matchMark):allItems):[];
-      const include=markedOnly
-        ?((isBrMarked&&tHit)||shownItems.length>0)
-        :(tHit||shownItems.length>0);
-      if(include){
-        const li=mapNode(tid,{lite:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();
+      const tHit=matchThread(t);
+      const allItems=collectThreadMarks(tid,paneEls.get(tid));
+      const shownItems=allItems.length?allItems.filter(matchMark):[];
+      if(tHit||shownItems.length>0){
+        const li=mapNode(tid,{lite:true,showPath:true}),sub=li.querySelector(':scope>ul');if(sub)sub.remove();
         if(shownItems.length)li.appendChild(makeMarkItemsList(tid,shownItems));
         ul.appendChild(li);
       }
@@ -442,8 +567,10 @@ function renderBranchesPop(resetSel){
   if(!ul.children.length){
     const emp=document.createElement('div');emp.className='brempty';
     emp.textContent=brPalMode==='marked'
-      ?(q?'No matching marks':showSec?'No marked branches or sections yet — click a branch’s dot or any question/heading ribbon to mark it.':'No marked branches yet — click any branch’s colored dot to mark it.')
-      :'No matching branches';
+      ?(q?'No matching marks':'Nothing marked yet — click a branch’s dot, any question/heading ribbon, or the document’s ribbon to mark it.')
+      :brPalMode==='unread'
+        ?(q?'No matching unread branches':'All caught up — no unread replies.')
+        :'No matching branches';
     list.replaceChildren(emp);
   }else list.replaceChildren(ul);
   const hidBar=$('#brPalHid');
@@ -460,27 +587,57 @@ function renderBranchesPop(resetSel){
   const rows=brPalRows();
   if(resetSel){
     const cp=app.curPane&&app.curPane();
-    const cpi=cp&&cp!=='doc'?rows.findIndex(r=>r.dataset.map===cp):-1;
-    const ci=rows.findIndex(r=>r.classList.contains('cur'));
+    const cpi=cp&&cp!=='doc'?rows.findIndex(r=>r.dataset.map===cp&&!r.classList.contains('ctx')):-1;
+    const ci=rows.findIndex(r=>r.classList.contains('cur')&&!r.classList.contains('ctx'));
+    const mi=brPalMode!=='all'?rows.findIndex(r=>(r.classList.contains('mnode')&&!r.classList.contains('ctx'))||r.classList.contains('mmark-row')):-1;
     const bi=rows.findIndex(r=>r.dataset.map&&r.dataset.map!=='main');
-    brPalIdx=cpi>=0?cpi:ci>=0?ci:bi>=0?bi:0;
+    brPalIdx=cpi>=0?cpi:ci>=0?ci:mi>=0?mi:bi>=0?bi:0;
   }
   paintBrPalSel(!!resetSel);
+  if(brPalEditDocMark){
+    const inp=list.querySelector('.br-dm-ren .dm-ren-in');
+    const okBtn=list.querySelector('[data-br-save-doc]');
+    if(okBtn)okBtn.addEventListener('pointerdown',e=>e.preventDefault());
+    if(inp){
+      let done=false;
+      const finish=(commit)=>{
+        if(done)return;done=true;
+        const id=brPalEditDocMark,val=inp.value;
+        brPalEditDocMark=null;
+        if(commit&&app.renameDocMark)app.renameDocMark(id,val);
+        else renderBranchesPop(false);
+      };
+      inp.addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();e.stopPropagation();finish(true)}
+        else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(false)}
+      });
+      inp.addEventListener('blur',()=>finish(true));
+      const form=inp.closest('form');
+      if(form)form.addEventListener('submit',e=>{e.preventDefault();finish(true)});
+      inp.focus({preventScroll:true});
+      inp.select();
+    }else brPalEditDocMark=null;
+  }
+  }finally{inRenderBrPal=false}
 }
 function openBranchesPop(opts={}){
   if(!state.conv)return;
   closeBrList();
   $('#app').classList.remove('sideopen','zenside');
-  brPalMode=opts.mode==='marked'?'marked':'all';
-  brPalSecUser=typeof opts.sections==='boolean'?opts.sections:null;
+  brPalMode=opts.mode==='marked'?'marked':opts.mode==='unread'?'unread':'all';
+  brPalTreeFold.clear();
+  brPalChainExp.clear();
+  brPalEditDocMark=null;
   const pal=$('#brPal'),inp=$('#brPalIn');
-  pal.classList.add('show');
   inp.value='';
-  renderBranchesPop(true);
+  renderBranchesPop(true,true);
+  pal.classList.add('show');
+  paintBrPalSel(true);
   if(!matchMedia('(hover: none)').matches)inp.focus();
 }
 function closeBranchesPop(){
   const pal=$('#brPal');if(!pal||!pal.classList.contains('show'))return;
+  brPalEditDocMark=null;
   pal.classList.remove('show');
   const list=$('#brPalList');if(list)list.replaceChildren();
   const hid=$('#brPalHid');if(hid)hid.replaceChildren();
@@ -492,34 +649,63 @@ function closeBranchesPop(){
   const sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
   if(sb)sb.onclick=toggleBranchSort;
   if(sd)sd.onclick=toggleBranchDir;
-  const secBtn=$('#brPalSec');
-  if(secBtn){
-    const ico=secBtn.querySelector('.brf-ico');if(ico)ico.innerHTML=ic('mark');
-    secBtn.onclick=()=>{
-      const mk=countConvMarks(state.conv);
-      brPalSecUser=!brPalShowSec(mk);
-      brPalIdx=0;
-      renderBranchesPop(false);
-    };
-  }
   const filt=$('#brPalFilt');
   if(filt){
     filt.addEventListener('click',e=>{
       const b=e.target.closest('[data-brf]');if(!b)return;
-      const next=b.dataset.brf==='marked'?'marked':'all';
+      const next=b.dataset.brf==='marked'?'marked':b.dataset.brf==='unread'?'unread':'all';
       if(next===brPalMode)return;
       brPalMode=next;
+      brPalTreeFold.clear();
+      brPalChainExp.clear();
+      brPalEditDocMark=null;
       brPalIdx=0;
-      renderBranchesPop(false);
+      renderBranchesPop(true);
     });
   }
   const list=$('#brPalList');
   if(list){
     list.addEventListener('click',e=>{
+      const mf=e.target.closest('[data-mkfold]');
+      if(mf){
+        e.stopPropagation();
+        const id=mf.dataset.mkfold;
+        if(brPalTreeFold.has(id))brPalTreeFold.delete(id);else brPalTreeFold.add(id);
+        renderBranchesPop(false);
+        return;
+      }
+      const mcCol=e.target.closest('[data-mkchain-col]');
+      if(mcCol){
+        e.stopPropagation();
+        for(const id of mcCol.dataset.mkchainCol.split(','))if(id)brPalChainExp.delete(id);
+        renderBranchesPop(false);
+        return;
+      }
+      const mc=e.target.closest('[data-mkchain]');
+      if(mc){
+        e.stopPropagation();
+        for(const id of mc.dataset.mkchain.split(','))if(id)brPalChainExp.add(id);
+        renderBranchesPop(false);
+        return;
+      }
       const rm=e.target.closest('[data-br-rm-mid]');
-      if(rm){e.stopPropagation();toggleMark(rm.dataset.brRmMid,rm.dataset.brRmKey);return}
+      if(rm){e.stopPropagation();toggleMark(rm.dataset.brRmMid,rm.dataset.brRmKey,{undo:true});return}
+      const edDoc=e.target.closest('[data-br-edit-doc]');
+      if(edDoc){e.stopPropagation();brPalEditDocMark=edDoc.dataset.brEditDoc;renderBranchesPop(false);return}
+      const svDoc=e.target.closest('[data-br-save-doc]');
+      if(svDoc){
+        e.stopPropagation();
+        const id=svDoc.dataset.brSaveDoc,inp=svDoc.closest('.mmark-row')?.querySelector('.dm-ren-in');
+        const val=inp?inp.value:'';
+        brPalEditDocMark=null;
+        if(app.renameDocMark)app.renameDocMark(id,val);
+        return;
+      }
+      if(e.target.closest('.br-dm-ren')){e.stopPropagation();return}
+      const rmDoc=e.target.closest('[data-br-rm-doc]');
+      if(rmDoc){e.stopPropagation();if(app.removeDocMark)app.removeDocMark(rmDoc.dataset.brRmDoc);return}
       const dm=e.target.closest('[data-br-docmark]');
-      if(dm){e.stopPropagation();closeBranchesPop();if(app.goToMark)app.goToMark();return}
+      if(dm){e.stopPropagation();closeBranchesPop();if(app.goToMark)app.goToMark(dm.dataset.brDocmark);return}
       const jr=e.target.closest('[data-br-jump-tid]');
       if(jr){
         e.stopPropagation();
@@ -553,6 +739,7 @@ function closeBranchesPop(){
       return;
     }
     if(!pal.classList.contains('show'))return;
+    if(e.target&&e.target.closest&&e.target.closest('.dm-ren-in'))return;
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeBranchesPop();return}
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
       const rows=brPalRows();if(!rows.length)return;

@@ -8,7 +8,7 @@ The client is `web/index.html`, `web/styles.css`, and native ES modules in `web/
 npm run dev
 ```
 
-Editing `web/` reloads open pages, and editing the server restarts it (and then reloads the pages). A page waits while a reply is streaming or you have a draft typed, and shows an "Updated · reload" button instead.
+Editing `web/` or restarting the server shows an "Update ready · Reload" toast in open pages instead of reloading them automatically, so your reading spot isn't interrupted. Clicking **Reload** flushes reading spots and pending saves before refreshing.
 
 ## Tests
 

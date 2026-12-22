@@ -273,3 +273,46 @@ export function noteBranch(tid) {
     }
   }
 }
+
+export function validDocPos(at) {
+  return Array.isArray(at) && (
+    (at[0] === 'p' && Number.isFinite(+at[1]) && +at[1] >= 1) ||
+    (at[0] === 'o' && Number.isFinite(+at[1]) && +at[1] >= 0)
+  );
+}
+export function compareDocPos(a, b) {
+  if (a[0] !== b[0]) return a[0] === 'p' ? -1 : 1;
+  if (a[0] === 'p') return (+a[1] - +b[1]) || ((+a[2] || 0) - (+b[2] || 0));
+  return +a[1] - +b[1];
+}
+export function readDocMarks(doc) {
+  if (!doc || typeof doc !== 'object') return [];
+  const list = [];
+  if (doc.marks && typeof doc.marks === 'object' && !Array.isArray(doc.marks)) {
+    for (const [id, rec] of Object.entries(doc.marks)) {
+      if (!rec || typeof rec !== 'object' || !validDocPos(rec.at)) continue;
+      list.push({
+        id,
+        at: rec.at,
+        auto: typeof rec.auto === 'string' ? rec.auto : '',
+        label: typeof rec.label === 'string' ? rec.label : '',
+        pct: Number.isFinite(rec.pct) ? rec.pct : null,
+        created: Number.isFinite(rec.created) ? rec.created : 0,
+      });
+    }
+  }
+  if (!list.length && validDocPos(doc.mark)) {
+    list.push({ id: 'dm0', at: doc.mark, auto: '', label: '', pct: null, created: 0, legacy: true });
+  }
+  list.sort((a, b) => compareDocPos(a.at, b.at) || (a.created - b.created) || String(a.id).localeCompare(String(b.id)));
+  return list;
+}
+export function ensureDocMarks(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  if (!doc.marks || typeof doc.marks !== 'object' || Array.isArray(doc.marks)) doc.marks = {};
+  if (validDocPos(doc.mark)) {
+    if (!Object.keys(doc.marks).length) doc.marks.dm0 = { at: doc.mark, created: 0 };
+    delete doc.mark;
+  }
+  return doc.marks;
+}

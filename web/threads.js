@@ -25,7 +25,7 @@
 // @property {Object<string, string[]>} order   // tid -> ordered message ids
 // @property {number} nextColor
 // @property {Object} [ui]                      // per-device layout (saved separately, stripped on export)
-// @property {{kind:string, name:string, assetId?:string, text?:string, source?:string, mark?:Array}} [doc]
+// @property {{kind:string, name:string, assetId?:string, text?:string, source?:string, mark?:Array, marks?:Object<string,{at:Array,auto?:string,label?:string,pct?:number,created?:number}>}} [doc]
 // @property {{on:boolean, auto?:boolean, suggest?:boolean, done?:Object<string,string>}} [cards]
 // @property {string} [folder]
 // @property {boolean} [pinned]
@@ -468,6 +468,11 @@ const ThreadOps = (() => {
     const listed = new Map();
     for (const [tid, ids] of Object.entries(out.order)) for (const id of ids) listed.set(id, tid);
     for (const [id, x] of Object.entries(out.msgs)) { if (!listed.has(id)) delete out.msgs[id]; else x.thread = listed.get(id); }
+
+    // tidy empty document marks object after per-id merge3
+    if (out.doc && isObj(out.doc.marks)) {
+      if (!Object.keys(out.doc.marks).length) delete out.doc.marks;
+    }
 
     // reconcile wiki page order after per-page merge3 (keep pages added on either device, drop deleted ones)
     if (out.wiki && isObj(out.wiki.pages)) {

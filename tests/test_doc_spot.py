@@ -31,7 +31,7 @@ FAKE_LLM = """window.fakeLLM = {
   } : null
 };"""
 
-MARK = "(__digress.conv.doc||{}).mark||null"
+MARK = "(Object.values(((__digress.conv.doc||{}).marks)||{})[0]||{}).at||(__digress.conv.doc||{}).mark||null"
 DSPOT = "(__digress.conv.ui||{}).dspot||null"
 PAGE_SHOWN = "(()=>{const t=document.querySelector('.docpane .ph-origin').textContent.match(/Page (\\d+) of/);return t?+t[1]:null})()"
 # which page the header says, how far down the pane the page's top is (as a fraction of the pane's height) and the scroll position

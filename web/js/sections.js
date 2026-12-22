@@ -3,7 +3,7 @@
 // Folding uses pure CSS classes (.sec-closed on headings, .sec-folded on hidden sibling blocks)
 // with zero extra DOM text inside .body, so textWalker anchor offsets stay completely invariant.
 import { esc, mathPlain, plain, trunc } from './text.js';
-import { state, app, ic, T, color, hiddenNow, paneEls, msgCache, cvMsgCache } from './state.js';
+import { state, app, ic, T, color, hiddenNow, paneEls, msgCache, cvMsgCache, readDocMarks } from './state.js';
 import { invalidate } from './redraw.js';
 
 const MIN_HEADINGS = 3;
@@ -1195,7 +1195,7 @@ export function syncMsgMarks(m) {
   });
 }
 
-export function toggleMark(mid, key) {
+export function toggleMark(mid, key, opts) {
   const m = state.conv && state.conv.msgs ? state.conv.msgs[mid] : null;
   if (!m || m.pending) return false;
   const k = String(key);
@@ -1209,6 +1209,7 @@ export function toggleMark(mid, key) {
       return false;
     }
   }
+  const conv0 = state.conv;
   let on;
   if (exists) {
     delete m.marks[k];
@@ -1223,6 +1224,17 @@ export function toggleMark(mid, key) {
   syncMarksButton(m.thread);
   invalidate('map');
   app.save();
+  if (!on && opts && opts.undo && app.toast) {
+    app.toast('Mark removed.', {
+      label: 'Undo',
+      fn: () => {
+        if (state.conv !== conv0) return;
+        const msg = conv0.msgs && conv0.msgs[mid];
+        if (!msg || (msg.marks && msg.marks[k])) return;
+        toggleMark(mid, k);
+      },
+    });
+  }
   return on;
 }
 
@@ -1276,7 +1288,7 @@ export function countConvMarks(c = state.conv) {
     if (t.parent && t.marked) branches++;
     sections += countThreadMarks(t.id, c);
   }
-  const doc = c.doc && Array.isArray(c.doc.mark) ? 1 : 0;
+  const doc = readDocMarks(c.doc).length;
   return { branches, sections, doc, total: branches + sections + doc };
 }
 
@@ -1433,7 +1445,7 @@ function ensureMarksPop() {
     const row = btn.closest('.mkp-row[data-mkmid]');
     if (!row) return;
     if (a === 'rm') {
-      toggleMark(row.dataset.mkmid, row.dataset.mkkey);
+      toggleMark(row.dataset.mkmid, row.dataset.mkkey, { undo: true });
     } else if (a === 'go') {
       const mid = row.dataset.mkmid;
       const key = row.dataset.mkkey;

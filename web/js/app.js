@@ -46,7 +46,7 @@ Object.defineProperties(state, {
   cvTook: { get: () => cvTook, set: (v) => { cvTook = v; }, enumerable: true, configurable: true },
   modalOk: { get: () => modalOk, set: (v) => { modalOk = v; }, enumerable: true, configurable: true },
 });
-window.__digressBusy = () => streaming.size > 0; // read by the server's dev live-reload, so it never reloads mid-reply
+window.__digressBusy = () => streaming.size > 0 || unsaved(); // read by dev tools / reload guards
 window.__digress = { get conv() { return conv; }, get sync() { return (conv && saveJobs.get(conv.id)) || emptySync; }, deleteConv: (id) => deleteConv(id), refresh: () => refreshAll(), get convList() { return convList; }, get keys() { return KEYS; }, get custom() { return CUSTOM; }, skillLink: (u) => skillLink(u), putSkill: (t, o) => putSkill(t, o), get cards() { return CARDS; }, runDocTool: (n, i, t, cid) => runDocTool(n, i, t, cid), get docState() { return state.docState; }, set docState(v) { DOC_MOD.docState = v; }, get docView() { return docView; }, linkPages: (r, o) => linkPages(r, o), renderRich: (el, md, f, o) => renderRich(el, md, f, o), plain, convMarkdown: (c) => convMarkdown(c), ingestClip: (p) => ingestClip(p), widgetsIdle: () => widgetsIdle(), openWikiRef: (h, w) => openWikiRef(h, w) };   // for tests and the console
 
 /* ---------- connectors: the only code that knows where the app is running ----------
@@ -330,7 +330,7 @@ const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
   buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
-  sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, goToMark, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
+  sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, closeMarkMenu, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
   docBoxText, docImageRec, ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob,
@@ -492,6 +492,7 @@ function leaveWatch(){clearTimeout(leaveT);leaveT=setTimeout(()=>{
   toast('Saved. It’s safe to close or reload now.');setStatus('Saved');
 },250)}
 addEventListener('beforeunload',e=>{
+  try{flushPaneSpots();flushDocSpot();flushWikiSpot()}catch(_){}
   if(!unsaved())return;
   saveSoon();e.preventDefault();e.returnValue='';leaveWatch();
 });
@@ -1638,6 +1639,7 @@ function closeTopmost(){
   if(closeUsage())return true;
   if(closeSectionPop())return true;
   if(closeMarksPop())return true;
+  if(closeMarkMenu())return true;
   if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
   if(clearActiveBranchTarget())return true;
@@ -2033,7 +2035,7 @@ Object.assign(app, {
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
-  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, markLabel, curPane, descendants, docInDock, flushNow,
+  CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
@@ -2155,11 +2157,19 @@ if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathRead
 // on touch screens, skip the initial auto-focus altogether (the soft keyboard won't open without a tap).
 if(!matchMedia('(hover:none)').matches)paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
-let updateNotified=false;
+let updateToastAt=0;
+const reloadSafe=async()=>{
+  try{flushPaneSpots();flushDocSpot();flushWikiSpot()}catch(_){}
+  if(unsaved()){
+    try{await Promise.race([flushNow(),new Promise(r=>setTimeout(r,1500))])}catch(_){}
+  }
+  location.reload();
+};
 const notifyUpdate=()=>{
-  if(updateNotified)return;
-  updateNotified=true;
-  toast('Update ready',{label:'Reload',fn:()=>location.reload()},15000);
+  const now=Date.now();
+  if(now-updateToastAt<15000&&$('#toast')?.classList.contains('show'))return;
+  updateToastAt=now;
+  toast('Update ready',{label:'Reload',fn:reloadSafe},15000);
 };
 window.__digressUpdateToast=notifyUpdate;
 if(window.__digressUpdatePending)notifyUpdate();
