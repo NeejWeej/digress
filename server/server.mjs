@@ -979,9 +979,9 @@ function errorText(txt, status) {
 }
 
 // ---- dev live reload (DEV=1, `npm run dev`) ---------------------------------------
-// The page keeps an EventSource open. When web/ changes we tell it to reload. When the server
-// restarts (node --watch, after a server edit) the page reconnects, sees a new boot id and reloads.
-// It holds off while a reply is streaming or you're typing, and shows a small "reload" pill instead.
+// The page keeps an EventSource open. When web/ changes or the server restarts (node --watch,
+// after a server edit), we notify the page so it can show a non-intrusive "Update ready · Reload"
+// toast instead of forcibly reloading mid-read or mid-edit.
 const DEV = /^(1|true|yes)$/i.test(process.env.DEV || '');
 const BOOT = crypto.randomBytes(6).toString('hex');
 const devClients = new Set();
@@ -996,22 +996,17 @@ if (DEV) {
   let t = null;
   const onWebChange = () => {
     clearTimeout(t);
-    t = setTimeout(() => { for (const c of devClients) c.write('event: reload\ndata: web\n\n'); console.log('[dev] web changed, reloading', devClients.size, 'page(s)'); }, 120);
+    t = setTimeout(() => { for (const c of devClients) c.write('event: reload\ndata: web\n\n'); console.log('[dev] web changed, notifying', devClients.size, 'page(s)'); }, 120);
   };
   try { watch(path.dirname(WEB), { recursive: true }, onWebChange); }
   catch { watch(path.dirname(WEB), onWebChange); }
 }
 const DEV_CLIENT = `<script>(()=>{
-  let boot=null,want=false,shown=false;
-  const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'||a.isContentEditable)&&((a.value||a.textContent||'').trim().length>0)};
-  const busy=()=>(window.__digressBusy&&window.__digressBusy())||typing();
-  function show(){if(shown)return;shown=true;if(window.__digressUpdateToast)window.__digressUpdateToast();else window.__digressUpdatePending=true}
-  function go(){want=true;if(busy())show()}
-  let idle=0; // wait for ~2s of quiet after a reply so the app has saved it
-  setInterval(()=>{idle=busy()?0:idle+1;if(want&&idle>=2)location.reload()},1000);
+  let boot=null;
+  function show(){if(window.__digressUpdateToast)window.__digressUpdateToast();else window.__digressUpdatePending=true}
   const es=new EventSource('/__dev/events');
-  es.addEventListener('hello',e=>{if(boot&&boot!==e.data)go();boot=e.data});
-  es.addEventListener('reload',go);
+  es.addEventListener('hello',e=>{if(boot&&boot!==e.data)show();boot=e.data});
+  es.addEventListener('reload',show);
 })();</script>
 `;
 

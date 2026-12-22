@@ -653,7 +653,7 @@ async function digressFile(id,o={}){
   for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;if(!withImgs)delete m.images}
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
-    delete c.doc.mark;delete c.doc.unsaved;
+    delete c.doc.mark;delete c.doc.marks;delete c.doc.unsaved;
     if(!o.docSource)delete c.doc.source;
     if(o.doc){
       if(o.inlineText&&c.doc.kind!=='pdf'&&c.doc.assetId){

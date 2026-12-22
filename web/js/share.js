@@ -440,6 +440,7 @@ export function promoteBranchToConv(src, tid, opts = {}) {
     delete sliced.doc;
   } else if (sliced.doc) {
     delete sliced.doc.mark;
+    delete sliced.doc.marks;
     delete sliced.doc.unsaved;
   }
   sliced.id = id;
@@ -637,6 +638,7 @@ export function canonicalConvForSync(c) {
   for (const k of [...PERSONAL_CONV_FIELDS, 'id', 'updated', 'created']) delete out[k];
   if (out.doc && typeof out.doc === 'object') {
     delete out.doc.mark;
+    delete out.doc.marks;
     delete out.doc.unsaved;
   }
   for (const t of Object.values(out.threads || {})) if (t) { delete t.pinned; delete t.marked; delete t.resolved; }
@@ -681,6 +683,7 @@ export function applyPersonalFields(mine, target) {
     if (mine[k] !== undefined) target[k] = cloneJson(mine[k]);
   }
   if (mine.doc && mine.doc.mark && target.doc) target.doc.mark = cloneJson(mine.doc.mark);
+  if (mine.doc && mine.doc.marks && target.doc) target.doc.marks = cloneJson(mine.doc.marks);
   if (mine.threads && target.threads) {
     for (const [id, t] of Object.entries(mine.threads)) {
       if (t && t.marked && target.threads[id]) target.threads[id].marked = true;
@@ -709,7 +712,7 @@ export function mergeSharedUpdate(base, mine, theirs, threadOps, opts = {}) {
   for (const obj of [B, M, Th]) {
     delete obj.ui;
     delete obj.rev;
-    if (obj.doc) { delete obj.doc.mark; delete obj.doc.unsaved; }
+    if (obj.doc) { delete obj.doc.mark; delete obj.doc.marks; delete obj.doc.unsaved; }
   }
   // Keep recipient's personal fields constant across B/M/Th so merge3 never conflicts on them.
   for (const k of ['folder', 'pinned', 'archived', 'trashed', 'dropCards', 'cards', 'originShares']) {
