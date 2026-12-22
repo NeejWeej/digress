@@ -964,6 +964,7 @@ function markReplies(){
     if(!b.classList.contains(st)){b.className='rbadge '+st;b.innerHTML=st==='ready'?'Ready':'<i></i><i></i><i></i>'}b.title=st==='ready'?'A reply is ready: open it to read':'Writing a reply…';
     if(wrap)wrap.classList.toggle('rready',st==='ready')};
   const st=(tid)=>seenNow(tid)?'':replyState(tid);
+  const stPal=(tid)=>{const s=streaming.get(tid);return s&&s.conv===state.conv?'writing':st(tid)};
   for(const [tid,el] of paneEls){if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot')continue;const lb=el.querySelector('.rail-label');put(lb,lb&&lb.querySelector('.rl'),el.classList.contains('rail')?st(tid):'',el)}
   document.querySelectorAll('#panes .rail-stack[data-stack]').forEach(el=>{
     const ids=(el.dataset.stack||'').split(',').filter(Boolean);
@@ -975,11 +976,13 @@ function markReplies(){
   // the open stack's popover: each row its own (writing, or Ready), at the row's end
   document.querySelectorAll('.rspop .rsitem[data-rstid]').forEach(n=>{const g=n.querySelector('.rsgo');put(g,null,n.dataset.rstid==='doc'||n.dataset.rstid==='wiki'||n.dataset.rstid==='wiki-chat'||n.dataset.rstid==='slot'?'':st(n.dataset.rstid))});
   document.querySelectorAll('#cv .cnode[data-ctid]').forEach(n=>{const ch=n.querySelector('.ch');put(ch,ch&&ch.querySelector('.ct')&&ch.querySelector('.ct').nextSibling,st(n.dataset.ctid),n)});
-  document.querySelectorAll('#tree .mnode[data-map], #brPalList .mnode[data-map], .brpop .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map),n));
+  document.querySelectorAll('#tree .mnode[data-map], .brpop .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),st(n.dataset.map),n));
+  document.querySelectorAll('#brPalList .mnode[data-map]').forEach(n=>put(n,n.querySelector('.mc'),stPal(n.dataset.map),n));
   document.querySelectorAll('#tree .mnode, #brPalList .mnode').forEach(n=>{
     const h=n.querySelector(':scope > .hid');if(!h)return;
     const id=n.dataset.map||(n.dataset.mapdoc?'doc':'');if(!id)return;
-    const ds=app.descendants(id),sts=ds.map(st);
+    const fn=n.closest('#brPalList')?stPal:st;
+    const ds=app.descendants(id),sts=ds.map(fn);
     const nr=sts.filter(x=>x==='ready').length,nw=sts.filter(x=>x==='writing').length;
     h.classList.toggle('rready',nr>0);
     h.classList.toggle('rwriting',!nr&&nw>0);

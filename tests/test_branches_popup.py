@@ -326,14 +326,28 @@ async def main():
         await frames(pg)
         check('#brPal shows writing indicator for closed streaming branch',
               await pg.locator(f'#brPalList .mnode[data-map="{b2}"] > .rbadge.writing').count() == 1)
+        check('top-bar #brBtn does not light up .has-unread while only writing',
+              await pg.locator('#brBtn.has-unread').count() == 0)
+        check('Unread tab count includes currently writing branch and footer shows 1 writing',
+              (await pg.locator('#brPalUnCnt').inner_text()).strip() == '1'
+              and '1 writing' in await pg.locator('#brPalFoot').inner_text(),
+              await pg.locator('#brPalFoot').inner_text())
+        await pg.locator('#brPalFilt [data-brf=unread]').click()
+        await frames(pg)
+        check('Unread tab lists currently writing branch with writing badge',
+              await pg.locator(f'#brPalList .mnode[data-map="{b2}"] > .rbadge.writing').count() == 1)
         await pg.wait_for_function("window.__gates.length > 0")
         await pg.evaluate('window.__go()')
         await pg.wait_for_function(f"!__digress.conv.msgs[__digress.conv.order['{b2}'].slice(-1)[0]].pending")
         await frames(pg, 2)
-        check('#brPal updates live to subtle Ready cue (.rbadge.ready + .rready) and footer unread count',
+        check('#brPal Unread tab updates live from writing to Ready + .has-unread on #brBtn',
               await pg.locator(f'#brPalList .mnode.rready[data-map="{b2}"] > .rbadge.ready').count() == 1
-              and '1 unread' in await pg.locator('#brPalFoot').inner_text(),
+              and '1 unread' in await pg.locator('#brPalFoot').inner_text()
+              and 'writing' not in await pg.locator('#brPalFoot').inner_text()
+              and await pg.locator('#brBtn.has-unread').count() == 1,
               await pg.locator('#brPalFoot').inner_text())
+        await pg.locator('#brPalFilt [data-brf=all]').click()
+        await frames(pg)
         await pg.screenshot(path=OUT + '/brpal_unread.png')
 
         # Fold main in #brPal and confirm folded parent's +N pill reflects unread descendant
@@ -364,6 +378,30 @@ async def main():
         check('opening the branch from #brPal clears its unread cue',
               await pg.locator('#brPalList .rbadge').count() == 0
               and 'unread' not in await pg.locator('#brPalFoot').inner_text())
+        await pg.keyboard.press('Escape')
+        await frames(pg)
+
+        # Visible streaming branch also appears in Unread with writing badge, then clears live once finished in view
+        p_b2 = pg.locator(f'.pane[data-tid="{b2}"]')
+        await p_b2.locator('textarea').fill('A slow visible question in b2')
+        await p_b2.locator('textarea').press('Enter')
+        await pg.wait_for_function(f"__digress.conv.msgs[__digress.conv.order['{b2}'].slice(-1)[0]].pending")
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
+        await frames(pg)
+        await pg.locator('#brPalFilt [data-brf=unread]').click()
+        await frames(pg)
+        check('visible streaming branch appears in Unread tab with writing badge (without #brBtn.has-unread)',
+              await pg.locator(f'#brPalList .mnode[data-map="{b2}"] > .rbadge.writing').count() == 1
+              and (await pg.locator('#brPalUnCnt').inner_text()).strip() == '1'
+              and await pg.locator('#brBtn.has-unread').count() == 0)
+        await pg.wait_for_function("window.__gates.length > 0")
+        await pg.evaluate('window.__go()')
+        await pg.wait_for_function(f"!__digress.conv.msgs[__digress.conv.order['{b2}'].slice(-1)[0]].pending")
+        await frames(pg, 2)
+        check('visible streaming branch clears live from Unread tab once finished in view',
+              await pg.locator(f'#brPalList .mnode[data-map="{b2}"]').count() == 0
+              and 'All caught up' in await pg.locator('#brPalList').inner_text()
+              and await pg.locator('#brBtn.has-unread').count() == 0)
         await pg.keyboard.press('Escape')
         await frames(pg)
 

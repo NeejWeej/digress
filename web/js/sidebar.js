@@ -319,6 +319,14 @@ function unreadBranchIds(){
   if(!state.conv)return [];
   return Object.values(state.conv.threads).filter(t=>!hiddenNow(t.id)&&unread.has(t.id)&&!streaming.has(t.id)).map(t=>t.id).sort();
 }
+function writingBranchIds(){
+  if(!state.conv)return [];
+  return Object.values(state.conv.threads).filter(t=>{
+    if(hiddenNow(t.id))return false;
+    const s=streaming.get(t.id);
+    return !!(s&&s.conv===state.conv);
+  }).map(t=>t.id).sort();
+}
 function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain')]}
 function paintBrPalSel(scroll){
   const rows=brPalRows();
@@ -340,16 +348,18 @@ function updateBrPalFoot(){
   const total=ts.filter(t=>t.id!=='main'&&!hiddenNow(t.id)).length;
   const mk=countConvMarks(state.conv);
   const nh=ts.filter(t=>t.hidden).length;
-  const unIds=unreadBranchIds(),nu=unIds.length;
+  const unIds=unreadBranchIds(),wrIds=writingBranchIds();
+  const nu=unIds.length,nw=wrIds.length,nTab=nu+nw;
   const unCnt=$('#brPalUnCnt');
-  if(unCnt){unCnt.textContent=nu?String(nu):'';unCnt.hidden=!nu}
+  if(unCnt){unCnt.textContent=nTab?String(nTab):'';unCnt.hidden=!nTab}
   const parts=[`${total} branch${total===1?'':'es'}`];
   if(mk.total)parts.push(`${mk.total} marked`);
+  if(nw)parts.push(`${nw} writing`);
   if(nu)parts.push(`${nu} unread`);
   if(nh&&!state.conv.ui.showHidden)parts.push(`${nh} hidden`);
   foot.textContent=parts.join(' · ');
   syncBranchesBtn();
-  const sig=unIds.join(',');
+  const sig=unIds.join(',')+'|'+wrIds.join(',');
   if(brPalMode==='unread'&&!inRenderBrPal&&sig!==brPalUnreadSig&&$('#brPal')?.classList.contains('show')){
     renderBranchesPop(false);
   }
@@ -416,9 +426,10 @@ function renderBranchesPop(resetSel,force){
   const sWrap=$('#brPalSort'),sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
   if(sWrap){sWrap.style.display=canSort?'':'none';updateSortLabels(sb,sd)}
   const mk=countConvMarks(state.conv);
-  const unIds=unreadBranchIds(),unSet=new Set(unIds);
-  brPalUnreadSig=unIds.join(',');
-  syncBrPalFilt(mk,unIds.length);
+  const unIds=unreadBranchIds(),wrIds=writingBranchIds();
+  const unSet=new Set([...unIds,...wrIds]);
+  brPalUnreadSig=unIds.join(',')+'|'+wrIds.join(',');
+  syncBrPalFilt(mk,unSet.size);
   const matchThread=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')+' '+threadModel(t.id)).toLowerCase().includes(q);
   const matchMark=(it)=>((it.label||'')+' '+(it.qSnip||'')).toLowerCase().includes(q);
   let ul;
@@ -569,7 +580,7 @@ function renderBranchesPop(resetSel,force){
     emp.textContent=brPalMode==='marked'
       ?(q?'No matching marks':'Nothing marked yet — click a branch’s dot, any question/heading ribbon, or the document’s ribbon to mark it.')
       :brPalMode==='unread'
-        ?(q?'No matching unread branches':'All caught up — no unread replies.')
+        ?(q?'No matching unread or active branches':'All caught up — no unread or active replies.')
         :'No matching branches';
     list.replaceChildren(emp);
   }else list.replaceChildren(ul);
