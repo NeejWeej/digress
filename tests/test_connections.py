@@ -47,7 +47,7 @@ async def main():
         await pg.locator('.mmenu .mconn').click()
         await pg.wait_for_selector('#connModal.show .cnrow[data-cid=gemini]')
         row = pg.locator('#connModal .cnrow[data-cid=gemini]')
-        check('Connections lists the providers, Gemini not connected', 'Not connected' in await row.inner_text() and await pg.locator('#connModal .cnrow').count() == 4)
+        check('Connections lists the providers, Gemini not connected', 'Not connected' in await row.inner_text() and await pg.locator('#connModal .cnrow').count() == 5)
         check('…with a link to get a key, and what a free-tier key means', await row.locator('a.cnget').get_attribute('href') == 'https://aistudio.google.com/apikey' and 'may use what you send' in await row.inner_text())
         await row.locator('.cnkey').fill('wrong-key-wrong-key-wrong-key'); await row.locator('[data-cx=add]').click()
         check('a bad key says why, in its row', await soon(pg, "()=>/rejected/.test((document.querySelector('#connModal .cnrow[data-cid=gemini] .cnerr')||{}).textContent||'')"))
@@ -61,6 +61,31 @@ async def main():
         await pg.locator('#mPick').click(); await frames(pg)
         check('…under Google, with the free-tier note', await pg.locator('.mmenu .thgrp[data-g=google]').count() == 1 and 'may use what you send' in await pg.locator('.mmenu .thgrp[data-g=google] + .thlist .mnote').inner_text())
         await pg.keyboard.press('Escape'); await frames(pg)
+
+        # Custom OpenAI-compatible API: Base URL + extra model names + key, all in Connections
+        await pg.locator('#mPick').click(); await frames(pg)
+        await pg.locator('.mmenu .mconn').click()
+        compat = pg.locator('#connModal .cnrow[data-cid=openai-compat]')
+        await compat.wait_for()
+        check('the OpenAI-compatible row asks for Base URL, extra model names and a key',
+              await compat.locator('.cnurl').count() == 1 and await compat.locator('.cnmodels').count() == 1 and await compat.locator('.cnpass').count() == 1)
+        await compat.locator('.cnurl').fill('https://example.com/v1')
+        await compat.locator('.cnmodels').fill('my-custom-model')
+        await compat.locator('.cnpass').fill('compat-test-key-0000000000')
+        await compat.locator('[data-cx=add]').click()
+        ok = await soon(pg, "()=>/key ending …0000/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat]')||{}).textContent||'')")
+        check('its three fields connect, and the key is never echoed',
+              ok and await compat.locator('.cnurl').input_value() == 'https://example.com/v1'
+              and await compat.locator('.cnmodels').input_value() == 'my-custom-model'
+              and 'compat-test-key-0000000000' not in await pg.content())
+        await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
+        check('a manually named model joins the picker at once',
+              await pg.evaluate("[...document.querySelectorAll('#mSel option')].some(o=>o.value==='my-custom-model')"))
+        await pg.locator('#mPick').click(); await frames(pg)
+        await pg.locator('.mmenu .mconn').click()
+        await pg.locator('#connModal .cnrow[data-cid=openai-compat] [data-cx=remove]').click()
+        await soon(pg, "()=>/Not connected/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat]')||{}).textContent||'')")
+        await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
 
         # Describe it instead: its own model, not Gemini by default
         await pg.keyboard.press('ControlOrMeta+k'); await pg.locator('#palIn').fill('that thing about gradients disappearing')

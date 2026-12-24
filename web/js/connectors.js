@@ -410,7 +410,7 @@ export function serverLlm(info) {
     ready: async () => !!info.llm,
     async loadModels() {
       try {
-        const j = await (await okOrThrow(await fetch('api/models'))).json();
+        const j = await (await okOrThrow(await fetch('api/models', { signal: AbortSignal.timeout(20000) }))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
         llm.defaultModel = j.default || null;
         llm.routes = j.routes || {};
@@ -418,11 +418,12 @@ export function serverLlm(info) {
     },
     async connections() { return (await okOrThrow(await fetch('api/connections'))).json(); },
     async limits(refresh = '') { try { const q = refresh ? '?refresh=' + encodeURIComponent(refresh === true ? '1' : String(refresh)) : ''; return (await okOrThrow(await fetch('api/limits' + q, { cache: 'no-store' }))).json(); } catch { return { limits: {} }; } },
-    async setKey(id, key, name) {
+    async setKey(id, key, name, extra) {
       const r = await fetch('api/connections/' + encodeURIComponent(id), {
-        method: id && key ? 'PUT' : 'DELETE',
+        method: id && (key || extra) ? 'PUT' : 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: key ? JSON.stringify({ key, ...(name ? { name } : {}) }) : undefined,
+        signal: AbortSignal.timeout(20000),
+        body: key || extra ? JSON.stringify({ ...(key ? { key } : {}), ...(name ? { name } : {}), ...(extra || {}) }) : undefined,
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw { message: j.error || ('The server answered ' + r.status) };
@@ -454,7 +455,7 @@ export function serverLlm(info) {
     },
     async refresh() {
       try {
-        const h = await (await okOrThrow(await fetch('api/health', { cache: 'no-store' }))).json();
+        const h = await (await okOrThrow(await fetch('api/health', { cache: 'no-store', signal: AbortSignal.timeout(20000) }))).json();
         Object.assign(info, h);
         llm.supportsWeb = !!(h.llm && h.web);
         llm.supportsTools = !!(h.llm && h.tools);
