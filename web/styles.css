@@ -1637,12 +1637,12 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 @media (prefers-reduced-motion:reduce){.modal.show,.pal.show,#activity.show,#libraryPage.show,.modal.show>*,.pal.show>.pbox,#activity.show .acwrap,#libraryPage.show .lib-main,.guide.open,.kdone,.toast{animation:none!important;transition:none!important}}
 .toast.act.show{pointer-events:auto}
 .toast .tact{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;text-decoration:underline;cursor:pointer}
-.banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:20;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:8px 10px 8px 14px;font-size:13px;color:var(--muted);box-shadow:var(--shadow);display:none;align-items:center;gap:10px;max-width:min(90%,620px)}
+.banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:20;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:7px 10px 7px 14px;font-size:13px;line-height:1.25;color:var(--muted);box-shadow:var(--shadow);display:none;align-items:center;gap:8px;width:max-content;max-width:min(calc(100% - 20px),620px)}
 .app.zen .banner{top:26px}
 .banner .bmsg{min-width:0}
-.banner .bx{width:22px;height:22px;flex:none;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--faint)}
+.banner .bx{width:18px;height:18px;flex:none;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--faint)}
 .banner .bx:hover{background:var(--user-bg);color:var(--ink)}
-.banner .bx .i{width:13px;height:13px}
+.banner .bx .i{width:12px;height:12px}
 
 .tipbox{position:fixed;z-index:95;max-width:260px;background:var(--ink);color:var(--panel);font:12px/1.4 var(--sans);padding:6px 9px;border-radius:7px;pointer-events:none;opacity:0;transition:opacity .12s;white-space:normal}
 .tipbox.show{opacity:1}
