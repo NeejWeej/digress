@@ -92,7 +92,10 @@ async def main():
             await ctx.set_offline(True)
             await pg.reload(); await booted(pg); await soon(pg, "() => (document.getElementById('reviewBtn').textContent || '').includes('2 due')")
             check('offline, the app still opens', await pg.locator('#reviewBtn').count() == 1 and await pg.evaluate("typeof marked!=='undefined'"))
-            check('it says it is offline and that cards still work', 'offline' in (await pg.locator('#banner').text_content()).lower() and await pg.locator('#banner').is_visible())
+            check('offline uses quiet top-bar pill and keeps floating banner hidden',
+                  'offline' in (await pg.locator('#offlinePill').text_content()).lower()
+                  and await pg.locator('#offlinePill').is_visible()
+                  and not await pg.locator('#banner').is_visible())
             check('the cards are there, from this browser\'s copy', '2 due' in await pg.locator('#reviewBtn').text_content(), await pg.locator('#reviewBtn').text_content())
             await pg.locator('#reviewBtn').click(); await pg.locator('#cardsModal.show').wait_for()
             await pg.keyboard.press('Space'); await frames(pg)
@@ -102,17 +105,21 @@ async def main():
             await pg.screenshot(path=OUT + '/offline_review.png')
             await pg.keyboard.press('Space'); await pg.keyboard.press('4'); await soon(pg, "() => JSON.parse(localStorage.getItem('digress:cards-outbox')||'[]').length === 2")
             check('both ratings wait in the outbox', await pg.evaluate("JSON.parse(localStorage.getItem('digress:cards-outbox')||'[]').length") == 2)
+            check('offline pill shows pending count', '2' in (await pg.locator('#offlinePill').text_content()), await pg.locator('#offlinePill').text_content())
 
             # back online: the reviews reach the server
             srv = run_server(port, data)
             await ctx.set_offline(False)
             await pg.evaluate("dispatchEvent(new Event('online'))")
             await poll(lambda: all(len(json.loads(req(base, 'GET', f'/api/store/cards/kc{i}')[1])['reviews']) == 1 for i in range(2)))
-            await soon(pg, "() => JSON.parse(localStorage.getItem('digress:cards-outbox')||'[]').length === 0 && document.getElementById('banner').textContent.includes('Back online')")
+            await soon(pg, "() => JSON.parse(localStorage.getItem('digress:cards-outbox')||'[]').length === 0 && document.getElementById('offlinePill').textContent.includes('Back online')")
             got = [json.loads(req(base, 'GET', f'/api/store/cards/kc{i}')[1]) for i in range(2)]
             check('back online, the offline reviews are saved on the server', all(len(c['reviews']) == 1 and c['due'] > now + 86400_000 for c in got), str([(len(c['reviews']), c['due'] - now) for c in got]))
             check('the outbox is empty', await pg.evaluate("JSON.parse(localStorage.getItem('digress:cards-outbox')||'[]').length") == 0)
-            check('and the banner offers to reload', 'Back online' in await pg.locator('#banner').text_content())
+            check('offline pill and toast offer to reload once back online',
+                  'Back online' in await pg.locator('#offlinePill').text_content()
+                  and 'Back online' in await pg.locator('#toast').text_content()
+                  and not await pg.locator('#banner').is_visible())
             check('no page errors', not errs, '; '.join(errs[:3]))
             await b.close()
     finally:

@@ -243,9 +243,15 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .app.zen .top,.app.zen .side,.app.zen .sgrip{display:none !important}
 /* the lines between panes stay in Zen (they're the reading's shape, not the app's chrome); the palette menu's row turns them off */
 .app.nowires #wires{display:none !important}
-.zenx{display:none;position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:45;height:15px;padding:0 16px;border:1px solid var(--line2);border-top:0;border-radius:0 0 9px 9px;background:var(--panel);color:var(--faint);opacity:.5;font-size:10.5px;line-height:13px;letter-spacing:.04em}
-.app.zen .zenx{display:block}
+.zenx{display:none;position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:45;height:15px;padding:0 16px;border:1px solid var(--line2);border-top:0;border-radius:0 0 9px 9px;background:var(--panel);color:var(--faint);opacity:.5;font-size:10.5px;line-height:13px;letter-spacing:.04em;white-space:nowrap}
+.app.zen .zenx{display:inline-flex;align-items:center;gap:5px}
+.zenx>*{pointer-events:none}
+.zenx .offdot{width:5px;height:5px;border-radius:50%;background:var(--faint);flex:none}
+.zenx.is-offline{opacity:.68;padding:0 12px}
+.zenx.is-back{opacity:.95;padding:0 12px;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line2));background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.zenx.is-back .offdot{background:var(--accent)}
 .zenx:hover,.zenx:focus-visible{opacity:1;color:var(--ink);outline:none}
+.zenx.is-back:hover,.zenx.is-back:focus-visible{color:var(--accent)}
 /* in Zen the sidebar can still come out, over the panes: ⌘/Ctrl+B or the tab at the left edge (#zenS); a click outside it puts it away */
 .zens{display:none;position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:45;width:15px;height:46px;padding:0;border:1px solid var(--line2);border-left:0;border-radius:0 9px 9px 0;background:var(--panel);color:var(--faint);opacity:.5}
 .zens .i{width:11px;height:11px}
@@ -292,6 +298,13 @@ svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .status{font-size:12px;color:var(--faint);margin-right:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .status.clickable{cursor:pointer;padding:3px 7px;border-radius:6px;transition:background .12s,color .12s}
 .status.clickable:hover{background:var(--panel-2);color:var(--ink)}
+.offpill{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line2);background:var(--user-bg);color:var(--muted);font:500 12px/1 var(--sans);white-space:nowrap;cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+.offpill:hover{background:var(--panel-2);color:var(--ink)}
+.offpill .offdot{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
+.offpill.back{border-color:color-mix(in srgb,var(--accent) 45%,var(--line2));background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--accent)}
+.offpill.back:hover{background:color-mix(in srgb,var(--accent) 18%,var(--panel));border-color:var(--accent)}
+.offpill.back .offdot{background:var(--accent)}
+.tmore .offpill{height:32px;justify-content:center;border-radius:9px}
 label.sel{display:flex;align-items:center;gap:4px;background:var(--user-bg);border-radius:9px;padding:2px 2px 2px 8px;color:var(--muted);font-size:12px;flex:none}
 .webt{display:flex;align-items:center;gap:5px;flex:none;border:1px solid transparent;background:var(--user-bg);color:var(--muted);border-radius:9px;padding:5px 9px;font:12px var(--sans);cursor:pointer}
 .webt .i{width:14px;height:14px}
@@ -484,7 +497,9 @@ label.sel{position:relative}label.sel:has(.mpick)>span{cursor:pointer}label.sel 
   .share-actions{justify-content:flex-start}
 }
 @media (pointer:coarse){.share-actions .mbtn{min-height:36px}}
-.sbrow{display:flex;gap:5px}.sbrow .newbtn{flex:1 1 0;min-width:0;padding:7px 5px;gap:4px;font-size:12px;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sbrow .newbtn .i{width:13px;height:13px;flex:none}
+.sbrow{display:flex;gap:5px}.sbrow .newbtn{position:relative;flex:1 1 0;min-width:0;padding:7px 5px;gap:4px;font-size:12px;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sbrow .newbtn .i{width:13px;height:13px;flex:none}
+#settingsBtn.is-offline::after,#settingsBtn.is-back::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--faint)}
+#settingsBtn.is-back::after{background:var(--accent)}
 .ppnote{color:var(--muted);font-size:13px;line-height:1.5;margin:-4px 0 12px}.ppnote code{font-size:12px}
 .pptag{font:500 11px var(--sans);color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:1px 6px;vertical-align:middle;margin-left:6px}
 .pptext{width:100%;box-sizing:border-box;resize:vertical;font:12.5px/1.5 var(--mono);color:var(--ink);background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:10px 12px}
@@ -1589,7 +1604,7 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .pop .chips{margin-top:8px;gap:5px}
 .pop .chip{padding:4px 10px;font-size:12px}
 .pop .hint{font-size:11px;color:var(--faint);margin:8px 4px 0}
-.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:8px 14px;border-radius:10px;font-size:13px;z-index:94;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:8px 14px;border-radius:10px;font-size:13px;z-index:94;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100vw - 24px);text-align:center}
 .toast.show{opacity:1}
 .xopts{display:flex;flex-direction:column;gap:6px;margin-top:4px}
 .xopt{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer;color:var(--ink)}
@@ -1622,7 +1637,12 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 @media (prefers-reduced-motion:reduce){.modal.show,.pal.show,#activity.show,#libraryPage.show,.modal.show>*,.pal.show>.pbox,#activity.show .acwrap,#libraryPage.show .lib-main,.guide.open,.kdone,.toast{animation:none!important;transition:none!important}}
 .toast.act.show{pointer-events:auto}
 .toast .tact{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;text-decoration:underline;cursor:pointer}
-.banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:20;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:8px 14px;font-size:13px;color:var(--muted);box-shadow:var(--shadow);display:none;max-width:90%}
+.banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:20;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:7px 10px 7px 14px;font-size:13px;line-height:1.25;color:var(--muted);box-shadow:var(--shadow);display:none;align-items:center;gap:8px;width:max-content;max-width:min(calc(100% - 20px),620px)}
+.app.zen .banner{top:26px}
+.banner .bmsg{min-width:0}
+.banner .bx{width:18px;height:18px;flex:none;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--faint)}
+.banner .bx:hover{background:var(--user-bg);color:var(--ink)}
+.banner .bx .i{width:12px;height:12px}
 
 .tipbox{position:fixed;z-index:95;max-width:260px;background:var(--ink);color:var(--panel);font:12px/1.4 var(--sans);padding:6px 9px;border-radius:7px;pointer-events:none;opacity:0;transition:opacity .12s;white-space:normal}
 .tipbox.show{opacity:1}

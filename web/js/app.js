@@ -66,8 +66,63 @@ function mergeOfflineConv(base,mine,theirs){
     return res&&res.conv?res.conv:null;
   }catch(e){return null}
 }
+let offlineBack=false;
+function offlinePendingCount(){
+  const convs=io.store&&io.store.pending?io.store.pending():0;
+  const cards=io.cards&&io.cards.pending?io.cards.pending():0;
+  return convs+cards;
+}
+function syncOfflineUI(){
+  const off=!!io.offline,back=off&&offlineBack;
+  const appEl=$('#app');
+  if(appEl){appEl.classList.toggle('offline',off&&!back);appEl.classList.toggle('back-online',back)}
+  const pill=$('#offlinePill');
+  if(pill){
+    pill.style.display=off?'':'none';
+    pill.classList.toggle('back',back);
+    const lbl=pill.querySelector('.offlbl');
+    const n=offlinePendingCount();
+    if(back){
+      if(lbl)lbl.textContent='Back online · Reload';
+      pill.title='Server is back online. Click to reload and chat again.';
+    }else if(off){
+      if(lbl)lbl.textContent=n?`Offline · ${n}`:'Offline';
+      pill.title=n
+        ?`Offline: ${n} pending edit${n===1?'':'s'} waiting to sync. Click for offline storage and sync.`
+        :'Offline: showing cached copy. Edits sync automatically once the server is back. Click for offline storage and sync.';
+    }
+  }
+  const zx=$('#zenX');
+  if(zx){
+    zx.classList.toggle('is-offline',off&&!back);
+    zx.classList.toggle('is-back',back);
+    const key=keyLabel(IS_IPAD?'Ctrl+.':'Mod+.');
+    if(back){
+      zx.innerHTML='<span class="offdot" aria-hidden="true"></span><span>Zen · Back online</span>';
+      zx.title=`Server is back online. Click to leave Zen and reload (${key})`;
+    }else if(off){
+      zx.innerHTML='<span class="offdot" aria-hidden="true"></span><span>Zen · Offline</span>';
+      zx.title=`Offline (reading from cache). Click to leave Zen (${key})`;
+    }else{
+      zx.textContent='Zen';
+      zx.title=`Leave Zen: show the top bar and sidebar again (${key})`;
+    }
+  }
+  const sb=$('#settingsBtn');
+  if(sb){sb.classList.toggle('is-offline',off&&!back);sb.classList.toggle('is-back',back)}
+  for(const ta of document.querySelectorAll('.pane .composer textarea, #cv .cask textarea')){
+    const p=ta.closest('.pane,.cnode');
+    if(!p||p.querySelector(':scope > .csq, .composer > .csq'))continue;
+    const tid=p.dataset.tid||p.dataset.ctid||'';
+    ta.placeholder=off?'Offline — reconnect to ask…':(tid==='main'?'Ask anything…':'Ask a follow-up in this branch…');
+  }
+  if(typeof fitTop==='function')fitTop();
+}
 function offlineSyncChanged(pending){
-  if(io.offline&&pending>0)setStatus(`${pending} offline edit${pending===1?'':'s'} pending`);
+  if(io.offline){
+    syncOfflineUI();
+    if(pending>0)setStatus(`${pending} offline edit${pending===1?'':'s'} pending`);
+  }
   if($('#settingsPage').classList.contains('show'))renderSettingsPage();
 }
 async function initConnectors(){
@@ -117,33 +172,43 @@ async function initConnectors(){
 }
 // served over http(s) but the server can't be reached: cached conversations + flashcards from this browser's copy
 const OFFLINE='You’re offline: the Digress server can’t be reached. Your flashcards still work (Review, in the sidebar); changes are sent once it’s back.';
-const OFFLINE_CACHED='You’re offline: showing cached conversations and flashcards. Edits sync automatically once the server is back.';
 async function offlineMode(){
   const cache=openLocalCache();
   io.cache=cache;
   const hasCached=await cache.hasData();
+  offlineBack=false;
   io.offline=true;io.llm=noLlm(OFFLINE);
   io.store=toldWindows(cachedStore(serverStore('convs','Saved offline'),cache,{offline:()=>!!io.offline,onSyncChange:offlineSyncChanged}));
   io.layout=cachedLayout(serverLayout(),cache,{offline:()=>!!io.offline});
   io.index=memoryStore();
-  io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=cardsSyncChanged;
+  io.cards=offlineCards(serverStore('cards','',{timeout:8000}));io.cards.onchange=()=>{cardsSyncChanged();if(io.offline)syncOfflineUI()};
   io.files=cachedFiles(serverFiles(),cache,{offline:()=>!!io.offline});
   io.skills=cachedSimpleStore(serverStore('skills'),cache,'skills:all',{offline:()=>!!io.offline});
   io.prompts=cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline});
   io.shareSync=memoryStore();
   io.storage=null;
-  showBanner(true,hasCached?OFFLINE_CACHED:OFFLINE);
+  syncOfflineUI();
+  toast(
+    hasCached?'Offline — showing cached copy. Edits sync when back.':'Offline — flashcards still work from Review.',
+    hasCached?[{label:'Storage',fn:()=>openSettingsPage('storage')},{label:'Dismiss',fn:()=>{}}]:[{label:'Dismiss',fn:()=>{}}],
+    5000
+  );
   const tryBack=async()=>{
     if(!await findServer())return;
     clearInterval(t);
+    removeEventListener('online',tryBack);
+    const hadPending=offlinePendingCount()>0;
     await Promise.all([
       io.cards.flush(),
       io.store.flushDirty?io.store.flushDirty(mergeOfflineConv):Promise.resolve(),
     ]);
-    const b=$('#banner');
-    b.textContent='Back online. Click here to reload and chat again.';
-    b.style.cursor='pointer';
-    b.onclick=()=>location.reload();
+    offlineBack=true;
+    syncOfflineUI();
+    toast(
+      hadPending?'Back online — edits synced.':'Back online — reload to chat again.',
+      [{label:'Reload',fn:reloadSafe},{label:'Dismiss',fn:()=>{}}],
+      15000
+    );
   };
   const t=setInterval(tryBack,15000);addEventListener('online',tryBack);
 }
@@ -1918,9 +1983,10 @@ convMore.onclick=()=>{syncConvMenus();togglePaneMenu(convMore,convMenu)};
 convMenu.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b){closeMore();runConvAct(b.dataset.act)}});
 const topBar=$('.top'),moreB=$('#moreB'),moreMenu=document.createElement('div');moreMenu.className='tmore';moreMenu.setAttribute('role','menu');document.body.appendChild(moreMenu);
 moreB.innerHTML=ic('dots');
-const brBtn=$('#brBtn');
-const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,convMore,$('#viewSeg'),zenB,brBtn,mSel.closest('.sel')];
-const MENU_ORDER=new Map([[brBtn,0],[convMore,1],[mSel.closest('.sel'),2],[webT,3],[$('#skillT'),4],[$('#wikiB'),5],[$('#viewSeg'),6],[zenB,7],[themeB,8],[$('#resetOrder'),9]]);
+const brBtn=$('#brBtn'),offlinePill=$('#offlinePill');
+if(offlinePill)offlinePill.onclick=()=>{if(offlineBack)reloadSafe();else openSettingsPage('storage')};
+const TOP_MOVABLE=[$('#resetOrder'),themeB,$('#wikiB'),$('#skillT'),webT,convMore,$('#viewSeg'),zenB,brBtn,mSel.closest('.sel'),offlinePill];
+const MENU_ORDER=new Map([[offlinePill,0],[brBtn,1],[convMore,2],[mSel.closest('.sel'),3],[webT,4],[$('#skillT'),5],[$('#wikiB'),6],[$('#viewSeg'),7],[zenB,8],[themeB,9],[$('#resetOrder'),10]]);
 for(const el of TOP_MOVABLE){el.__home=document.createComment('');el.before(el.__home)}
 let fitting=false;
 function fitTop(){
@@ -2212,7 +2278,16 @@ async function maybeOpenLatest(prefetched){
   }finally{urlOn=true;showInUrl()}
   if(shareHash)await importShareHash(shareHash);
 }
-function showBanner(on,msg){const b=$('#banner');b.textContent=msg||NO_SERVER;b.style.display=on?'block':'none'}
+function showBanner(on,msg){
+  const b=$('#banner');
+  if(!on){b.style.display='none';b.textContent='';return}
+  b.replaceChildren();
+  const span=document.createElement('span');span.className='bmsg';span.textContent=msg||NO_SERVER;
+  const x=document.createElement('button');x.type='button';x.className='bx';x.setAttribute('aria-label','Dismiss');x.title='Dismiss';x.innerHTML=ic('x');
+  x.onclick=()=>{b.style.display='none'};
+  b.append(span,x);
+  b.style.display='flex';
+}
 
 /* ---------- Settings page (App & data: offline storage, sync, server storage, connections, shared links) ---------- */
 const fmtMB=(b)=>b<1024*1024?`${Math.max(0,Math.round(b/1024))} KB`:`${(b/(1024*1024)).toFixed(1)} MB`;

@@ -3,7 +3,7 @@ import { esc, trunc, mathPlain, plain } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
-  state, app, paneEls, gutEls, msgCache, cvMsgCache, streaming, unread, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
+  state, app, io, paneEls, gutEls, msgCache, cvMsgCache, streaming, unread, $, ic, qid, T, takeawaySource, color, ancestors, branchesOn, hiddenNow, shownOn, branchNum, isCollapsed,
   STARTERS, effortLabel, modelLabel, sysPrompt, quickList, resetThreadIdx,
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
@@ -333,7 +333,7 @@ function paneEl(tid){
     <form class="composer"><div class="cbox"><textarea rows="1"></textarea><button class="sendb" type="submit"></button></div></form>
     <div class="rail-label"><span class="dot"></span><span class="rl"></span></div>`;
   const ta=el.querySelector('textarea');
-  ta.placeholder=isMain?'Ask anything…':'Ask a follow-up in this branch…';
+  ta.placeholder=io.offline?'Offline — reconnect to ask…':(isMain?'Ask anything…':'Ask a follow-up in this branch…');
   const dv=draftOf(tid);if(dv){ta.value=dv;requestAnimationFrame(()=>{autosize(ta);updateComposer(tid)})}
   ta.addEventListener('input',()=>{autosize(ta);updateComposer(tid);setDraft(tid,ta.value,ta)});
   ta.addEventListener('keydown',e=>{
@@ -725,7 +725,7 @@ function renderBranchTarget(tid){
   const mid=getBranchTarget(tid);
   const m=mid&&state.conv&&state.conv.msgs?state.conv.msgs[mid]:null;
   const snip=m?trunc(plain(m.content||''),64):'';
-  const defPh=tid==='main'?'Ask anything…':'Ask a follow-up in this branch…';
+  const defPh=io.offline?'Offline — reconnect to ask…':(tid==='main'?'Ask anything…':'Ask a follow-up in this branch…');
   const hosts=[];
   const pe=paneEls.get(tid);
   if(pe){const form=pe.querySelector('.composer');if(form)hosts.push({root:pe,barHost:form,before:form.firstElementChild,ta:form.querySelector('textarea'),box:form,sendb:form.querySelector('.sendb'),canvas:false})}

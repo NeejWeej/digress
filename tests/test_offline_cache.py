@@ -151,7 +151,32 @@ async def main():
             check('offline boot opens cached conversation c1 automatically',
                   await soon(pg, "() => __digress.conv && __digress.conv.id === 'c1'"),
                   await pg.evaluate("__digress.conv && __digress.conv.id"))
-            check('offline banner is shown', 'offline' in (await pg.locator('#banner').text_content()).lower())
+            check('offline shows quiet top-bar pill and no floating banner over panes',
+                  await pg.locator('#offlinePill').is_visible()
+                  and 'offline' in (await pg.locator('#offlinePill').text_content()).lower()
+                  and not await pg.locator('#banner').is_visible())
+            check('offline composer placeholder reminds user to reconnect',
+                  'offline' in (await pg.locator('.pane[data-tid=main] textarea').get_attribute('placeholder') or '').lower())
+            # Dismiss initial offline toast immediately if still visible
+            if await pg.locator('#toast.show').count():
+                await pg.locator('#toast .tact', has_text='Dismiss').click()
+                await soon(pg, "() => !document.getElementById('toast').classList.contains('show')")
+                check('offline toast dismisses cleanly on tap', True)
+            # In Zen mode (iPad size), #zenX shows Zen · Offline cleanly with no overlay over headers
+            await pg.set_viewport_size({'width': 1024, 'height': 768})
+            await pg.locator('#zenB').click()
+            await soon(pg, "() => document.getElementById('app').classList.contains('zen')")
+            zx_info = await pg.evaluate("""() => {
+              const zx = document.getElementById('zenX'), r = zx.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return { text: zx.textContent.trim(), cls: zx.className, hitId: hit && hit.id };
+            }""")
+            check('Zen mode folds offline state into #zenX without overlapping headers',
+                  'Zen · Offline' in zx_info['text'] and 'is-offline' in zx_info['cls'] and zx_info['hitId'] == 'zenX' and not await pg.locator('#banner').is_visible(),
+                  zx_info)
+            await pg.locator('#zenX').click()
+            await soon(pg, "() => !document.getElementById('app').classList.contains('zen')")
+            await pg.set_viewport_size({'width': 1280, 'height': 820})
             check('cached PDF still opens offline',
                   await soon(pg, "() => document.querySelector('.docpane') !== null && !document.querySelector('.docerr')"))
             check('uncached conversation c2 is dimmed in sidebar',
@@ -165,8 +190,8 @@ async def main():
                   await soon(pg, "() => document.querySelectorAll('#palRes .pr').length > 0"))
             await pg.keyboard.press('Escape')
 
-            # Settings page works (opened via Settings button or clickable #status) and closes on Esc
-            await pg.locator('#settingsBtn').click()
+            # Clicking the offline pill opens Settings -> Offline storage & sync
+            await pg.locator('#offlinePill').click()
             await pg.locator('#settingsPage.show').wait_for()
             cm_text = await pg.locator('#settingsPage').text_content()
             check('Settings page shows cached convs, files, and 50 MB conv cap',
@@ -178,6 +203,9 @@ async def main():
             t = pg.locator('#cTitle')
             await t.click(); await pg.keyboard.press('ControlOrMeta+a'); await pg.keyboard.type('Edited on subway'); await pg.keyboard.press('Enter')
             await saved(pg, timeout=10000)
+            check('offline pill shows pending edit count',
+                  await soon(pg, "() => document.getElementById('offlinePill').textContent.includes('1')"),
+                  await pg.locator('#offlinePill').text_content())
             dirty = await pg.evaluate("""async () => {
               const { openLocalCache } = await import('/js/localcache.js');
               return (await openLocalCache().listDirty()).map(d => [d.id, d.local.title]);
@@ -205,6 +233,11 @@ async def main():
             await ctx.set_offline(False)
             await pg.evaluate("dispatchEvent(new Event('online'))")
             await poll(lambda: json.loads(req(base, 'GET', '/api/store/convs/c1')[1]).get('title') == 'Edited on subway')
+            await soon(pg, "() => document.getElementById('offlinePill').textContent.includes('Back online')")
+            check('reconnect switches offline pill and Zen tab to Back online',
+                  'Back online' in await pg.locator('#offlinePill').text_content()
+                  and 'Back online' in await pg.locator('#zenX').text_content()
+                  and not await pg.locator('#banner').is_visible())
             merged = json.loads(req(base, 'GET', '/api/store/convs/c1')[1])
             check('reconnect 3-way merges offline rename with concurrent server branch',
                   merged.get('title') == 'Edited on subway' and 'b_remote' in merged.get('threads', {}) and 'a_rem' in merged.get('msgs', {}),
