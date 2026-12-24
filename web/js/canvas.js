@@ -2,7 +2,7 @@
 import { esc, trunc, plain, mathPlain } from './text.js';
 import { isDocBranch, isWikiBranch } from './context.js';
 import {
-  state, app, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
+  state, app, io, paneEls, cvMsgCache, streaming, $, ic, rid, qid,
   T, takeawaySource, color, children, branchesOn, hiddenNow, branchNum, isCollapsed,
   resetThreadIdx, noteBranch,
 } from './state.js';
@@ -206,7 +206,8 @@ function renderCanvas(){
       cj.innerHTML=`<button class="ib cjp" data-cact="jprev" title="Return to where you were reading before you jumped here">${ic('jprev')}</button><button class="ib cjt" data-cact="jtop" title="Jump to the very top">${ic('jtop')}</button><button class="ib cjl" data-cact="jlast" title="Jump to the start of the latest reply">${ic('jlast')}</button><button class="ib cje" data-cact="jend" title="Jump to the very bottom">${ic('jend')}</button>`;
       n.appendChild(cj);
       const ask=document.createElement('div');ask.className='cask';
-      ask.innerHTML=`<textarea rows="1" placeholder="${t.parent?'Ask a follow-up in this branch…':'Ask anything…'}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
+      const ph=io.offline?'Offline — reconnect to ask…':(t.parent?'Ask a follow-up in this branch…':'Ask anything…');
+      ask.innerHTML=`<textarea rows="1" placeholder="${ph}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
       n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>syncMarksButton(t.id));
       const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}

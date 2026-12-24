@@ -216,6 +216,7 @@ export function offlineCards(base) {
       return;
     }
     localOnly.delete(op.id);
+    if (st.onchange) st.onchange();
     st.flush();
   }
   if (typeof addEventListener === 'function') addEventListener('online', () => st.flush());
