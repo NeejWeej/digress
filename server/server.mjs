@@ -8,7 +8,7 @@
 //   GET  /api/models                   {models:[[id,label]], defaultLabel, default, chosen}
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
 //   GET /api/connections               the model providers and how each is connected (never a key, only its last 4)
-//   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini)
+//   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini, openai-compat)
 //   GET /api/limits                    latest passively captured 5h/7d plan usage percentages per provider family
 //   GET  /api/guide                    {docs:[{name,file,text}]}: Digress's own documentation (Ask about Digress)
 //   GET  /api/tools                    {tools:[{name,description,schema}], maxCalls, maxCards, maxWikiWrites}: what the model can be given
@@ -41,6 +41,7 @@ const gzipAsync = promisify(zlib.gzip);
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import * as chatgpt from './chatgpt.mjs';
+import * as openaiCompat from './openai-compat.mjs';
 import * as gemini from './gemini.mjs';
 import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
@@ -87,7 +88,7 @@ const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 // API keys: from .env, or pasted in the app (Connections) and kept in data/keys.json, which only this server's user
 // can read (0600). .env wins. A key is never sent back to the page: only whether one is set, where from, and its
 // last 4 characters.
-const ENV_KEYS = { anthropic: process.env.ANTHROPIC_API_KEY || '', gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '' };
+const ENV_KEYS = { anthropic: process.env.ANTHROPIC_API_KEY || '', gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '', 'openai-compat': process.env.OPENAI_COMPAT_API_KEY || '' };
 const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'claude-opus-5-5';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS || 16000);
@@ -224,7 +225,7 @@ let appKeys = { keys: {}, active: {} };
 function normalizeKeys(raw) {
   const out = { keys: {}, active: {} };
   if (!raw || typeof raw !== 'object') return out;
-  for (const p of ['anthropic', 'gemini']) {
+  for (const p of ['anthropic', 'gemini', 'openai-compat']) {
     const arr = Array.isArray(raw.keys && raw.keys[p])
       ? raw.keys[p].filter((x) => x && typeof x.key === 'string' && x.key.trim()).map((x) => ({
           id: String(x.id || crypto.randomBytes(6).toString('hex')),
@@ -465,6 +466,11 @@ const PROVIDERS = {
     label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels,
     chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail, onLimits: (p) => recordLimits('gpt', p) }),
   },
+  'openai-compat': {
+    label: 'OpenAI-compatible API', web: false, tools: true, available: () => !!apiKey('openai-compat'), why: openaiCompat.WHY,
+    models: () => { const c = compatConfig(); return openaiCompat.listModels(apiKey('openai-compat'), c.baseUrl, c.models); },
+    chat: (payload, res) => openaiCompat.chat({ ...payload, key: apiKey('openai-compat'), baseUrl: compatConfig().baseUrl }, res, { startStream, fail }),
+  },
 };
 // LLM_PROVIDER picks the default (used when the picker says "Default"); the others still work when available.
 // Route preferences (prefs.json: routes.{google,claude}) let the reader switch between subscription CLI and API keys.
@@ -499,6 +505,15 @@ function readPrefsSync() {
   return prefsCache;
 }
 const routePref = (fam) => { const r = readPrefsSync().routes; return (r && typeof r[fam] === 'string') ? r[fam] : ''; };
+// The one custom OpenAI-compatible connection: base URL and manual model names live in prefs.json, the key in
+// keys.json (0600). .env's OPENAI_COMPAT_BASE_URL / OPENAI_COMPAT_API_KEY override both, as with Anthropic/Gemini.
+const COMPAT_ENV_BASE = process.env.OPENAI_COMPAT_BASE_URL || '';
+function compatConfig() {
+  const p = readPrefsSync().openaiCompat || {};
+  let baseUrl = COMPAT_ENV_BASE || p.baseUrl || openaiCompat.DEFAULT_BASE;
+  try { baseUrl = openaiCompat.normalizeBaseUrl(baseUrl); } catch { baseUrl = openaiCompat.DEFAULT_BASE; }
+  return { baseUrl, fromEnv: !!COMPAT_ENV_BASE, models: Array.isArray(p.models) ? p.models : [] };
+}
 const primary = () => (process.env.LLM_PROVIDER || (apiKey('anthropic') ? 'anthropic' : 'claude-code')).toLowerCase();
 const claudeSide = () => {
   const rp = routePref('claude');
@@ -513,7 +528,7 @@ const googleSide = () => {
   if ((rp === 'gemini' || rp.startsWith('gemini:')) && apiKey('gemini')) return 'gemini';
   return antigravity.available() ? 'antigravity' : 'gemini';
 };
-const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide()])].filter((k) => PROVIDERS[k]);
+const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide(), 'openai-compat'])].filter((k) => PROVIDERS[k]);
 const enabled = () => candidates().filter((k) => PROVIDERS[k].available()); // checked per request: signing in or adding a key needs no restart
 const llmWhy = () => { const p = primary(); return PROVIDERS[p] ? PROVIDERS[p].why : `Unknown LLM_PROVIDER "${p}". Use ${Object.keys(PROVIDERS).join(', ')}.`; };
 const WEB_ALLOWED = !/^(0|false|no|off)$/i.test(process.env.WEB_SEARCH || '');
@@ -553,6 +568,7 @@ async function builtinDefault() {
   if (k === 'gemini') { const m = gemini.defaultModel(await gemini.listModels(apiKey('gemini'))); if (m) return m; }
   if (k === 'antigravity') { const m = antigravity.defaultModel(await antigravity.listModels()); if (m) return m; }
   if (k === 'anthropic') { const m = await anthropicModels(); if (m.length) return m[0][0]; }
+  if (k === 'openai-compat') { const c = compatConfig(); const m = await openaiCompat.listModels(apiKey('openai-compat'), c.baseUrl, c.models); if (m.length) return m[0][0]; }
   return DEFAULT_MODEL;
 }
 async function providerFor(model) {
@@ -561,9 +577,9 @@ async function providerFor(model) {
   const k = owner.get(model);
   if (k && on.includes(k)) return k;
   // Known model families only route to their own provider; never silently send one provider's model to another.
-  if (/^gemini/i.test(model)) return on.includes(googleSide()) ? googleSide() : null;
-  if (/^claude/i.test(model)) return on.includes(claudeSide()) ? claudeSide() : null;
-  if (/^(?:gpt|o\d|chatgpt)/i.test(model)) return on.includes('chatgpt') ? 'chatgpt' : null;
+  if (/^gemini/i.test(model)) { const k = googleSide(); if (on.includes(k)) return k; }
+  else if (/^claude/i.test(model)) { const k = claudeSide(); if (on.includes(k)) return k; }
+  else if (/^(?:gpt|o\d|chatgpt)/i.test(model)) { if (on.includes('chatgpt')) return 'chatgpt'; }
   return null;
 }
 // ---- Connections ----
@@ -575,8 +591,9 @@ const KEY_CHECKS = {
     } catch (e) { return { error: 'Could not reach Anthropic: ' + e.message }; }
   },
   gemini: (key) => gemini.checkKey(key),
+  'openai-compat': (key, baseUrl) => openaiCompat.checkKey(key, baseUrl || compatConfig().baseUrl),
 };
-function resetModelLists() { anthropicCache = null; gemini.resetModels(); antigravity.resetModels(); owner.clear(); }
+function resetModelLists() { anthropicCache = null; gemini.resetModels(); antigravity.resetModels(); openaiCompat.resetModels(); owner.clear(); }
 const keyInfo = (k) => {
   const v = apiKey(k);
   const envOnly = !!ENV_KEYS[k];
@@ -595,9 +612,12 @@ function routeOptions() {
   const cOpts = [...(PROVIDERS['claude-code'].available() ? [{ id: 'claude-code', label: 'Claude Code' }] : []), ...mkKeyOpts('anthropic')];
   const cSide = claudeSide();
   const cAct = cSide === 'claude-code' ? 'claude-code' : (ENV_KEYS.anthropic ? 'anthropic' : (activeAppKeyEntry('anthropic') ? `anthropic:${activeAppKeyEntry('anthropic').id}` : 'anthropic'));
+  const oOpts = mkKeyOpts('openai-compat');
+  const oAct = ENV_KEYS['openai-compat'] ? 'openai-compat' : (activeAppKeyEntry('openai-compat') ? `openai-compat:${activeAppKeyEntry('openai-compat').id}` : 'openai-compat');
   return {
     google: { active: gOpts.some((o) => o.id === gAct) ? gAct : (gOpts[0] && gOpts[0].id) || null, options: gOpts },
     claude: { active: cOpts.some((o) => o.id === cAct) ? cAct : (cOpts[0] && cOpts[0].id) || null, options: cOpts },
+    'openai-compat': { active: oOpts.some((o) => o.id === oAct) ? oAct : (oOpts[0] && oOpts[0].id) || null, options: oOpts },
   };
 }
 async function connections() {
@@ -608,6 +628,7 @@ async function connections() {
     { id: 'chatgpt', name: 'ChatGPT', kind: 'login', family: 'gpt', on: on.includes('chatgpt'), note: on.includes('chatgpt') ? 'Your ChatGPT plan' : chatgpt.WHY },
     ...(antigravity.available() ? [{ id: 'antigravity', name: 'Antigravity CLI', kind: 'cli', family: 'google', on: on.includes('antigravity'), available: true, note: on.includes('antigravity') ? 'Your Google subscription, through Antigravity CLI (ACP)' : 'Available (currently routed to Gemini API key)' }] : []),
     { id: 'gemini', name: 'Google Gemini', kind: 'key', family: 'google', on: on.includes('gemini'), ...keyInfo('gemini') },
+    { id: 'openai-compat', name: 'OpenAI-compatible API', kind: 'key', family: 'openai-compat', on: on.includes('openai-compat'), ...keyInfo('openai-compat'), ...(() => { const c = compatConfig(); return { baseUrl: c.baseUrl, baseUrlFromEnv: c.fromEnv, models: c.models }; })() },
   ];
   return list;
 }
@@ -652,6 +673,8 @@ async function handleChat(req, res) {
   const target = payload.save && validId(payload.save.conv) && validId(payload.save.msg) ? { conv: payload.save.conv, msg: payload.save.msg } : null;
   const serverExec = target ? makeServerToolExec({ db, filesDir: path.join(DATA, 'files'), convId: target.conv, msgId: target.msg }) : null;
   payload.session = PROVIDERS[k].tools ? openSession(id, pickTools(payload.tools), serverExec ? { exec: serverExec } : {}) : null;
+  payload.sessionKey = (target && target.conv) || id; // stable per conversation, for providers that need a session header
+  if (k === 'openai-compat') payload.baseUrl = compatConfig().baseUrl;
   delete payload.tools; delete payload.chat; delete payload.save;
   const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
   run.attach(res, 0);
@@ -1274,11 +1297,11 @@ async function route(req, res) {
       if (p.routes && typeof p.routes === 'object') {
         const cur = { ...((await getPrefs()).routes || {}) };
         for (const [fam, val] of Object.entries(p.routes)) {
-          if (fam !== 'google' && fam !== 'claude') continue;
+          if (fam !== 'google' && fam !== 'claude' && fam !== 'openai-compat') continue;
           if (!val) { delete cur[fam]; continue; }
           const v = String(val);
           const [prov, keyId] = v.split(':');
-          if (keyId && (prov === 'gemini' || prov === 'anthropic')) await updateAppKey(prov, keyId, { active: true });
+          if (keyId && (prov === 'gemini' || prov === 'anthropic' || prov === 'openai-compat')) await updateAppKey(prov, keyId, { active: true });
           cur[fam] = v;
         }
         patch.routes = Object.keys(cur).length ? cur : null;
@@ -1346,6 +1369,7 @@ async function fetchClaudeLimits() {
       if (ENV_KEYS[k]) return fail(res, 409, 'This key is set in .env. Remove it there (and restart) to disconnect.');
       const keyId = url.searchParams.get('keyId') || '';
       await removeAppKey(k, keyId || null);
+      if (k === 'openai-compat') await setPrefs({ openaiCompat: null });
       resetModelLists();
       return send(res, 200, { providers: await connections(), routes: routeOptions() });
     }
@@ -1357,7 +1381,7 @@ async function fetchClaudeLimits() {
       const ok = await updateAppKey(k, keyId, { name: p.name, active: !!p.active });
       if (!ok) return fail(res, 404, 'Key not found.');
       if (p.active) {
-        const fam = k === 'gemini' ? 'google' : 'claude';
+        const fam = k === 'gemini' ? 'google' : k === 'openai-compat' ? 'openai-compat' : 'claude';
         const cur = { ...((await getPrefs()).routes || {}), [fam]: `${k}:${keyId}` };
         await setPrefs({ routes: cur });
       }
@@ -1367,11 +1391,26 @@ async function fetchClaudeLimits() {
     if (req.method === 'PUT') {
       const p = await readJson(req, 4096), key = p && typeof p.key === 'string' ? p.key.trim() : '';
       const name = p && typeof p.name === 'string' ? p.name.trim() : '';
-      if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
       if (ENV_KEYS[k]) return fail(res, 409, 'A key for this is already set in .env, which takes precedence.');
-      const ok = await KEY_CHECKS[k](key);
-      if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
-      await addAppKey(k, key, name);
+      let baseUrl, models;
+      if (k === 'openai-compat') {
+        try {
+          if (p.baseUrl !== undefined && !COMPAT_ENV_BASE) baseUrl = openaiCompat.normalizeBaseUrl(p.baseUrl);
+          if (p.models !== undefined) models = openaiCompat.parseModels(p.models);
+        } catch (e) { return fail(res, 400, e.message); }
+      }
+      // The custom connection can update its address/models without re-entering an existing key.
+      if (key && !/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
+      if (!key && (k !== 'openai-compat' || !apiKey(k))) return fail(res, 400, 'That doesn’t look like an API key.');
+      if (key) {
+        const ok = await KEY_CHECKS[k](key, baseUrl);
+        if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
+      }
+      if (k === 'openai-compat') {
+        const cur = readPrefsSync().openaiCompat || {};
+        await setPrefs({ openaiCompat: { baseUrl: baseUrl || cur.baseUrl, models: models || [] } });
+      }
+      if (key) await addAppKey(k, key, name);
       resetModelLists();
       return send(res, 200, { providers: await connections(), routes: routeOptions() });
     }

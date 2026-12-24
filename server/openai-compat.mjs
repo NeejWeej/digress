@@ -1,0 +1,262 @@
+// A generic OpenAI Chat Completions provider: any service exposing /v1/models and streaming /v1/chat/completions
+// (OpenAI itself, relays, OpenRouter, Ollama, ...). It speaks standard Chat Completions, not the Responses API
+// that chatgpt.mjs uses, so its message, tool and SSE conversions live here. The base URL and extra model names
+// come from the connection's configuration (or .env), not from this file.
+//
+// Like other coding agents, it sends its own user-agent and a stable per-conversation x-session-id header; some
+// services require that for routing and prompt caching. Nothing here is vendor-specific.
+import net from 'node:net';
+import { isSilentTool, MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { publicAddress } from './fetchdoc.mjs';
+
+export const DEFAULT_BASE = 'https://api.openai.com/v1';
+export const WHY = 'The server has no OpenAI-compatible API key. Add a base URL, model names and a key in Connections (or OPENAI_COMPAT_API_KEY in .env).';
+const EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' };
+const LOOKUP_MS = 15000;   // /models must not hang Connections' "Checking…" forever
+const CONNECT_MS = 30000;  // opening a reply (including tool rounds), not the whole stream
+const SPECIAL = /embedding|image|imagen|nano-banana|omni|tts|audio|live|transcribe|aqa|veo|lyria|genie|robotics|computer-use/i;
+const MODEL_ID = /^[A-Za-z0-9_.:/@+-]{1,120}$/;
+
+// Only public HTTPS, or localhost for a local model server; the server fetches this URL with the user's key.
+export function normalizeBaseUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return DEFAULT_BASE;
+  if (raw.length > 300) throw new Error('That API address is too long.');
+  let u;
+  try { u = new URL(raw); } catch { throw new Error('That API address is not a valid URL.'); }
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) throw new Error('The API address must be an https:// URL (http:// is allowed only for localhost).');
+  if (u.username || u.password || u.search || u.hash) throw new Error('The API address must be a clean base URL without credentials, query or fragment.');
+  if (!u.pathname || u.pathname === '/') throw new Error('Include the /v1 path in the API address (for example https://api.example.com/v1).');
+  // Reject private/link-local IP literals (reusing fetchdoc's blocklist), but don't check DNS results:
+  // local proxies and VPNs commonly resolve public hostnames to fake-IP ranges like 198.18.x.x.
+  if (!local && net.isIP(host) && !publicAddress(host)) throw new Error('The API address must be a public https:// address (or http://localhost for a local server).');
+  return u.href.replace(/\/+$/, '');
+}
+// Manual model names: comma or newline separated; they are used verbatim as the model id in /chat/completions.
+export function parseModels(value) {
+  const parts = Array.isArray(value) ? value : String(value || '').split(/[,\n]+/);
+  const out = [];
+  for (const raw of parts) {
+    const m = String(raw || '').trim();
+    if (!m) continue;
+    if (!MODEL_ID.test(m)) throw new Error('A model name contains unsupported characters: ' + m.slice(0, 40));
+    if (!out.includes(m)) out.push(m);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+const headers = (key, sessionId) => ({
+  'content-type': 'application/json',
+  authorization: 'Bearer ' + key,
+  'user-agent': 'digress/1.0',
+  'x-session-id': sessionId,
+});
+// A stable session id for routing and prompt caching: one conversation over its replies, including tool rounds.
+const sessionId = (payload) => 'ses_' + String(payload.sessionKey || 'default').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'ses_default';
+
+// ---- models ----------------------------------------------------------------------------------
+const windows = new Map();   // model id -> context window
+let cache = null;
+export const resetModels = () => { cache = null; };
+export async function listModels(key, baseUrl, manual = []) {
+  let base;
+  try { base = normalizeBaseUrl(baseUrl); } catch { return manual.map((m) => [m, m]); }
+  const ck = `${base}|${key}|${manual.join(',')}`;
+  if (cache && cache.ck === ck && Date.now() - cache.at < 10 * 60 * 1000) return cache.list;
+  const list = [], seen = new Set();
+  if (key) {
+    try {
+      const r = await fetch(base + '/models', { headers: headers(key, 'ses_digress_models'), redirect: 'error', signal: AbortSignal.timeout(LOOKUP_MS) });
+      if (r.ok) {
+        const data = (await r.json()).data || [];
+        for (const m of data) {
+          if (!m || typeof m.id !== 'string' || (m.type !== undefined && m.type !== 'chat') || SPECIAL.test(m.id) || seen.has(m.id)) continue;
+          seen.add(m.id);
+          list.push([m.id, m.name || m.display_name || m.id]);
+          const w = m.context && m.context.context !== undefined ? m.context.context : (m.context_window ?? m.max_input_tokens);
+          if (Number.isFinite(w)) windows.set(m.id, w);
+        }
+      }
+    } catch (e) { console.warn('OpenAI-compatible model list failed:', e.message); }
+  }
+  // Manually named models work even without a /models directory, or to add models it doesn't list.
+  for (const m of manual) if (!seen.has(m)) { seen.add(m); list.push([m, m]); }
+  if (!list.length && process.env.DEFAULT_MODEL) list.push([process.env.DEFAULT_MODEL, process.env.DEFAULT_MODEL]);
+  cache = { ck, at: Date.now(), list };
+  return list;
+}
+export function defaultModel(list, chosen) {
+  if (chosen && chosen !== 'auto' && list.some(([id]) => id === chosen)) return chosen;
+  return list.length ? list[0][0] : null;
+}
+export async function checkKey(key, baseUrl) {
+  let base;
+  try { base = normalizeBaseUrl(baseUrl); } catch (e) { return { error: e.message }; }
+  try {
+    const r = await fetch(base + '/models', { headers: headers(key, 'ses_digress_check'), redirect: 'error', signal: AbortSignal.timeout(LOOKUP_MS) });
+    if (r.status === 401) return { error: 'The API rejected that key.' };
+    // A service without a /models directory may answer 404; the key wasn't rejected, so accept it.
+    return { ok: true };
+  } catch (e) {
+    if (e && e.name === 'TimeoutError') return { error: `Could not reach the API within ${LOOKUP_MS / 1000} seconds. Check the Base URL or try again.` };
+    return { error: 'Could not reach the API: ' + e.message };
+  }
+}
+
+// ---- conversions -----------------------------------------------------------------------------
+// payload.messages is already normalized by server/content.mjs
+export const toChatCompletions = (msgs) => msgs.map((m) => {
+  const parts = m.parts.filter((p) => p.type !== 'text' || p.text !== '');
+  const plain = parts.length === 1 && parts[0].type === 'text';
+  return {
+    role: m.role,
+    content: plain ? parts[0].text : parts.map((p) => (p.type === 'text'
+      ? { type: 'text', text: p.text }
+      : { type: 'image_url', image_url: { url: `data:${p.mediaType};base64,${p.data}` } })),
+  };
+}).filter((m) => m.content.length);
+
+const toolsForChatCompletions = (s) => s.tools.map((t) => ({
+  type: 'function', function: { name: t.name, description: t.description, parameters: t.schema, strict: false },
+}));
+// OpenAI function results have no error flag, so an error says so in the text
+function resultForChatCompletions(r, callId) {
+  const content = r.parts.map((p, i) => (p.type === 'text'
+    ? { type: 'text', text: (r.error && i === 0 ? 'Error: ' : '') + (p.text || '(empty)') }
+    : { type: 'image_url', image_url: { url: `data:${p.mediaType};base64,${p.data}` } }));
+  return { role: 'tool', tool_call_id: callId, content: content.length === 1 && content[0].type === 'text' ? content[0].text : content };
+}
+const requestBody = ({ messages, model, effort, session, final }, withEffort) => {
+  const body = { model, stream: true, messages };
+  if (withEffort && EFFORT[effort]) body.reasoning_effort = EFFORT[effort];
+  const tools = session ? toolsForChatCompletions(session) : [];
+  if (tools.length) { body.tools = tools; if (final) body.tool_choice = 'none'; }
+  return body;
+};
+function errorText(txt, status) {
+  let msg = '';
+  try { const j = JSON.parse(txt); msg = (j.error && (j.error.message || j.error)) || (j.message || ''); } catch { /* not JSON */ }
+  if (typeof msg === 'object') msg = '';
+  if (status === 401) return 'The OpenAI-compatible API key was rejected. Check it in Connections (or OPENAI_COMPAT_API_KEY in .env).';
+  return msg ? 'The model request failed (' + status + '): ' + msg : 'The model request failed (' + status + ').';
+}
+
+// ---- the reply ----------------------------------------------------------------------------------
+// h = {startStream, fail} from server.mjs. The reply is written as NDJSON lines into the run (res).
+export async function chat(payload, res, h) {
+  let base;
+  try { base = normalizeBaseUrl(payload.baseUrl); } catch (e) { return h.fail(res, 400, e.message); }
+  const ctrl = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) ctrl.abort(); });
+  const sid = sessionId(payload);
+  const send = (body) => fetch(base + '/chat/completions', {
+    method: 'POST', signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(CONNECT_MS)]), redirect: 'error',
+    headers: headers(payload.key, sid), body: JSON.stringify(body),
+  });
+  let messages = [{ role: 'system', content: payload.system || '' }, ...toChatCompletions(payload.messages)];
+  let withEffort = true, final = false, upstream;
+  try {
+    upstream = await send(requestBody({ ...payload, messages, final }, withEffort));
+    if (upstream.status === 400 && EFFORT[payload.effort]) {
+      const txt = await upstream.text();
+      if (/effort|reasoning/i.test(txt)) { withEffort = false; upstream = await send(requestBody({ ...payload, messages, final }, false)); }
+      else return h.fail(res, 400, errorText(txt, 400));
+    }
+  } catch (e) {
+    if (ctrl.signal.aborted) return;
+    if (e && e.name === 'TimeoutError') return h.fail(res, 504, `Could not reach the API within ${CONNECT_MS / 1000} seconds. Check the Base URL or try again.`);
+    return h.fail(res, 502, 'Could not reach the API: ' + e.message);
+  }
+  if (!upstream.ok) return h.fail(res, upstream.status === 401 ? 502 : upstream.status, errorText(await upstream.text(), upstream.status));
+
+  const out = h.startStream(res);
+  if (payload.session) payload.session.out = out;
+  const st = { model: null, any: false, hasText: false, truncated: false, usage: null, lastUsage: null, error: null };
+  const dec = new TextDecoder();
+  const readRound = async (up) => {
+    const calls = new Map();
+    let text = '', finish = null, complete = false;
+    try {
+      let buf = '';
+      for await (const chunk of up.body) {
+        buf += dec.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (data === '[DONE]') return { calls, text, finish, complete: true };
+          let ev; try { ev = JSON.parse(data); } catch { continue; }
+          if (ev.error) { st.error = errorText(JSON.stringify(ev.error), 500); return { calls, text, finish, complete: true }; }
+          if (ev.model) st.model = ev.model;
+          if (ev.usage) st.lastUsage = ev.usage;
+          const ch = (ev.choices || [])[0];
+          if (!ch) continue;
+          if (ch.finish_reason) { finish = ch.finish_reason; complete = true; }
+          const delta = ch.delta || {};
+          if (typeof delta.content === 'string' && delta.content) {
+            st.any = true; st.hasText = true; text += delta.content; out({ d: delta.content });
+          }
+          for (const tc of delta.tool_calls || []) {
+            const at = tc.index === undefined ? calls.size : tc.index;
+            const c = calls.get(at) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+            if (tc.id) c.id = tc.id;
+            if (tc.function && tc.function.name && !c.function.name) c.function.name = tc.function.name;
+            if (tc.function && tc.function.arguments) c.function.arguments += tc.function.arguments;
+            calls.set(at, c);
+          }
+        }
+      }
+    } catch (e) {
+      if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+    }
+    return { calls, text, finish, complete };
+  };
+  try {
+    for (let round = 0; ; round++) {
+      const { calls, text, finish, complete } = await readRound(upstream);
+      if (finish === 'length') st.truncated = true;
+      if (st.lastUsage) {
+        const u = st.lastUsage, g = st.usage || (st.usage = { ctx: 0, cached: 0, out: 0, rounds: 0 });
+        g.rounds++; g.ctx = u.prompt_tokens || 0; g.cached = (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0;
+        g.out += u.completion_tokens || 0;
+        st.lastUsage = null;
+      }
+      if (!st.error && !complete && !ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+      if (st.error) break;
+      const list = [...calls.values()].filter((c) => c.function.name);
+      if (list.length && payload.session && !final) {
+        const results = [];
+        let anyErr = false;
+        for (const c of list) {
+          let input = {};
+          try { input = JSON.parse(c.function.arguments || '{}'); } catch { /* bad arguments: let the tool report it */ }
+          const r = await payload.session.call(c.function.name, input);
+          if (r.error) anyErr = true;
+          results.push(resultForChatCompletions(r, c.id));
+        }
+        if (ctrl.signal.aborted) break;
+        if (st.hasText && !anyErr && list.every((c) => isSilentTool(c.function.name))) break;
+        messages = [...messages, { role: 'assistant', content: text || '', tool_calls: list }, ...results];
+        if (round + 1 >= MAX_TOOL_ROUNDS) final = true;
+        try { upstream = await send(requestBody({ ...payload, messages, final }, withEffort)); }
+        catch (e) { if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.'; break; }
+        if (!upstream.ok) { st.error = errorText(await upstream.text(), upstream.status); break; }
+        continue;
+      }
+      if (!st.any && finish && finish !== 'stop') st.error = `stopped: ${finish}`;
+      break;
+    }
+  } catch (e) {
+    if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+  }
+  if (st.error) out({ error: st.error });
+  else {
+    const w = windows.get(payload.model);
+    out({ done: true, model: st.model || payload.model, truncated: st.truncated, ...(st.usage ? { usage: { ...st.usage, ...(w ? { window: w } : {}) } } : {}) });
+  }
+  res.end();
+}

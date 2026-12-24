@@ -12,9 +12,9 @@ Settings go in a `.env` file in the repo folder (copy [`.env.example`](../.env.e
 
 ## Model connections
 
-You need at least one. Claude, ChatGPT and Gemini can be connected at once: the model picker lists all their models, grouped by who makes them, and each reply goes to the connection that owns the model you picked.
+You need at least one. Claude, ChatGPT, Gemini and any OpenAI-compatible API can be connected at once: the model picker lists all their models, grouped by who makes them, and each reply goes to the connection that owns the model you picked.
 
-**Connections** (at the bottom of the model picker's menu) shows each one and whether it's on. API keys (Anthropic, Google Gemini) can be added and removed there instead of in `.env`: a key is checked with its provider, kept on this computer's Digress server in `data/keys.json` (readable only by the user running it), and never shown or sent back to the browser, only "key ending …1234". A key in `.env` takes precedence and is changed there. The server has no login, so anyone who can reach it (this machine, or your Tailscale devices) can see the providers and add or remove keys, just as they can already use the models through it.
+**Connections** (at the bottom of the model picker's menu) shows each one and whether it's on. API keys (Anthropic, Google Gemini, OpenAI-compatible APIs) can be added and removed there instead of in `.env`: a key is checked with its provider, kept on this computer's Digress server in `data/keys.json` (readable only by the user running it), and never shown or sent back to the browser, only "key ending …1234". A key in `.env` takes precedence and is changed there. The server has no login, so anyone who can reach it (this machine, or your Tailscale devices) can see the providers and add or remove keys, just as they can already use the models through it.
 
 ### ChatGPT, with your ChatGPT plan
 
@@ -84,11 +84,25 @@ Before using a free key, know Google's terms ([Gemini API Additional Terms](http
 
 Gemini only sees what you use it for: the conversation (and branch) you picked it in, the same as any model. Nothing else goes to it unless you choose it, for example as the ☆ default or as **Describe it instead**'s model.
 
+### OpenAI-compatible API (Chat Completions)
+
+For any service that speaks the standard OpenAI Chat Completions API (streaming `/v1/chat/completions`): OpenAI, OpenRouter, DeepSeek, Ollama, LM Studio, a relay of your own, or a subscription gateway. Open **Connections** (at the bottom of the model picker's menu) and fill in the **OpenAI-compatible API** row:
+
+1. **Base URL** — the `/v1` base of the service, without `/models` or `/chat/completions` (for example `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, or `http://localhost:11434/v1` for Ollama). Only `https://` is allowed for remote addresses; `http://` is allowed for localhost.
+2. **Extra model names** (optional) — comma-separated model IDs to add to or use instead of the service's `/v1/models` list. Useful when a relay has no model directory or offers models it doesn't list.
+3. **API key** — checked with the service before it is saved in `data/keys.json` (0600). Models from `/v1/models` (chat models only) plus any extra names you entered appear in the picker at once. You can update the address or model names later without re-entering the key.
+
+For a headless server or automated setup, `.env` can supply `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` instead: those take precedence and show as read-only in Connections (as with Anthropic and Gemini). Set `LLM_PROVIDER=openai-compat` if you want one of these models as the default.
+
+- Requests carry `Authorization: Bearer <key>`, Digress's own `user-agent`, and a stable `x-session-id` per conversation for routing and prompt caching. You don't need to configure headers.
+- Document tools work through standard function calling. **Web** search is off for this connection: Chat Completions has no single standard for hosted search.
+- `reasoning_effort` is sent when you pick an effort, and dropped automatically if the service rejects it.
+
 ### Which model is the default
 
 Each thread keeps the model and effort it started with: main's first question saves the actual model for the conversation (even when the picker said Default), and a branch's first question saves its own. A branch that hasn't asked anything yet uses the model of the thread it came from. The picker shows and changes the model of the thread you're in (the pane you last clicked, typed in or scrolled; on the canvas, the selected card), so opening a conversation again, after a reload or on another device, puts it back to that thread's model. Changing the picker or the effort changes only that thread's, from then on. A new conversation starts at Default. If a thread's model isn't available here (say you signed out of ChatGPT, or the conversation came from someone else's `.digress` file), it says so and uses the newest model of the same kind (another Opus for an Opus), else one of the same family (Claude or ChatGPT), else the default, until it's available again, without forgetting it. Web search is never kept: it's off until you turn it on.
 
-The ☆ changes what a new conversation starts with. Pick a model and click the ☆ beside the picker, and it becomes the default on all your devices (kept in `data/prefs.json`). Without that, when the picker says **Default**, Digress uses `DEFAULT_MODEL` if it's set (`claude-opus-5-5` out of the box), otherwise the first model of the default connection. `LLM_PROVIDER` picks that connection: `claude-code`, `anthropic` or `chatgpt`. It defaults to `anthropic` when there's an API key and `claude-code` otherwise.
+The ☆ changes what a new conversation starts with. Pick a model and click the ☆ beside the picker, and it becomes the default on all your devices (kept in `data/prefs.json`). Without that, when the picker says **Default**, Digress uses `DEFAULT_MODEL` if it's set (`claude-opus-5-5` out of the box), otherwise the first model of the default connection. `LLM_PROVIDER` picks that connection: `claude-code`, `anthropic`, `chatgpt` or `openai-compat`. It defaults to `anthropic` when there's an API key and `claude-code` otherwise.
 
 ### Which model does what
 
@@ -173,7 +187,7 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 
 | Setting | Default | What it does |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` with a key, else `claude-code` | Default connection: `claude-code`, `anthropic` or `chatgpt` |
+| `LLM_PROVIDER` | `anthropic` with a key, else `claude-code` | Default connection: `claude-code`, `anthropic`, `chatgpt` or `openai-compat` |
 | `DEFAULT_MODEL` | `claude-opus-5-5` | Model used when the picker says Default, unless you chose one with the ☆ in the app |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
 | `AGY_BIN` | `agy` | Path to the Antigravity CLI (Google subscription via `agy acp`) |
@@ -182,6 +196,8 @@ If Digress is stopped, copying the whole `data/` folder is enough. The folder is
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | API address |
 | `GEMINI_API_KEY` | | Use Google's Gemini API (or add the key in Connections); `GOOGLE_API_KEY` works too |
 | `GEMINI_API_BASE` | `https://generativelanguage.googleapis.com/v1beta` | Gemini API address |
+| `OPENAI_COMPAT_API_KEY` | | Key for an OpenAI Chat Completions API (or add it in Connections) |
+| `OPENAI_COMPAT_BASE_URL` | `https://api.openai.com/v1` | Base address for OpenAI-compatible `/v1/models` and `/v1/chat/completions` |
 | `MAX_TOKENS` | `16000` | Longest reply on the API path |
 | `CHATGPT_AUTH_FILE` | `~/.config/digress/chatgpt.json` | Where the ChatGPT sign-in is kept |
 | `CHATGPT_LOGIN_PORT` | `1457` | Port for the one-time sign-in callback |
