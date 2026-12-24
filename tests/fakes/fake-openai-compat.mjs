@@ -47,8 +47,12 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const chunk = (o) => res.write('data: ' + JSON.stringify({ id: 'cmpl_1', object: 'chat.completion.chunk', created: 1, model: j.model + '-2026', ...o }) + '\n\n');
     const textOnly = (s) => { for (const part of String(s).match(/[\s\S]{1,10}/g) || []) chunk({ choices: [{ index: 0, delta: { content: part }, finish_reason: null }] }); };
-    const text = (s, finish = null, usage = null) => {
-      textOnly(s);
+    const slow = /SLOWSTREAM/.test(JSON.stringify(j.messages));
+    const text = async (s, finish = null, usage = null) => {
+      for (const part of String(s).match(/[\s\S]{1,10}/g) || []) {
+        chunk({ choices: [{ index: 0, delta: { content: part }, finish_reason: null }] });
+        if (slow) await new Promise((r) => setTimeout(r, 6500));
+      }
       chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], ...(usage ? { usage } : {}) });
       res.write('data: [DONE]\n\n'); res.end();
     };
@@ -103,6 +107,8 @@ http.createServer((req, res) => {
       });
       return text(answer(results), 'stop', usage);
     }
-    return text(`compat reply effort=${j.reasoning_effort || 'none'} tools=${(j.tools || []).length} n=${j.messages.length}`, asked.includes('TRUNCATE') ? 'length' : 'stop', usage);
+    return text(slow ? 'SLOWSTREAM complete reply after a long reasoning effort'
+      : `compat reply effort=${j.reasoning_effort || 'none'} tools=${(j.tools || []).length} n=${j.messages.length}`,
+      asked.includes('TRUNCATE') ? 'length' : 'stop', usage);
   });
 }).listen(port, '127.0.0.1', () => console.log('fake openai-compat on', port));

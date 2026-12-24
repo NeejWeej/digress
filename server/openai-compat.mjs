@@ -13,7 +13,7 @@ export const DEFAULT_BASE = 'https://api.openai.com/v1';
 export const WHY = 'The server has no OpenAI-compatible API key. Add a base URL, model names and a key in Connections (or OPENAI_COMPAT_API_KEY in .env).';
 const EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' };
 const LOOKUP_MS = 15000;   // /models must not hang Connections' "Checking…" forever
-const CONNECT_MS = 30000;  // opening a reply (including tool rounds), not the whole stream
+const CONNECT_MS = 30000;  // waiting for response headers only; a long reply stream is not capped
 const SPECIAL = /embedding|image|imagen|nano-banana|omni|tts|audio|live|transcribe|aqa|veo|lyria|genie|robotics|computer-use/i;
 const MODEL_ID = /^[A-Za-z0-9_.:/@+-]{1,120}$/;
 
@@ -151,11 +151,18 @@ export async function chat(payload, res, h) {
   try { base = normalizeBaseUrl(payload.baseUrl); } catch (e) { return h.fail(res, 400, e.message); }
   const ctrl = new AbortController();
   res.on('close', () => { if (!res.writableFinished) ctrl.abort(); });
+  const connectTimedOut = () => ctrl.signal.aborted && ctrl.signal.reason && ctrl.signal.reason.message === 'connect timeout';
+  const slowConnect = () => `The model did not start replying within ${CONNECT_MS / 1000} seconds.`;
   const sid = sessionId(payload);
-  const send = (body) => fetch(base + '/chat/completions', {
-    method: 'POST', signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(CONNECT_MS)]), redirect: 'error',
-    headers: headers(payload.key, sid), body: JSON.stringify(body),
-  });
+  // Only cap the wait for response headers: a signal passed to fetch also aborts the body stream, so a
+  // stream-wide timeout would cut off long reasoning replies. Clear the timer as soon as headers arrive.
+  const send = (body) => {
+    const timer = setTimeout(() => ctrl.abort(new Error('connect timeout')), CONNECT_MS);
+    return fetch(base + '/chat/completions', {
+      method: 'POST', signal: ctrl.signal, redirect: 'error',
+      headers: headers(payload.key, sid), body: JSON.stringify(body),
+    }).finally(() => clearTimeout(timer));
+  };
   let messages = [{ role: 'system', content: payload.system || '' }, ...toChatCompletions(payload.messages)];
   let withEffort = true, final = false, upstream;
   try {
@@ -166,8 +173,7 @@ export async function chat(payload, res, h) {
       else return h.fail(res, 400, errorText(txt, 400));
     }
   } catch (e) {
-    if (ctrl.signal.aborted) return;
-    if (e && e.name === 'TimeoutError') return h.fail(res, 504, `Could not reach the API within ${CONNECT_MS / 1000} seconds. Check the Base URL or try again.`);
+    if (ctrl.signal.aborted) return connectTimedOut() ? h.fail(res, 504, slowConnect()) : undefined;
     return h.fail(res, 502, 'Could not reach the API: ' + e.message);
   }
   if (!upstream.ok) return h.fail(res, upstream.status === 401 ? 502 : upstream.status, errorText(await upstream.text(), upstream.status));
@@ -211,7 +217,8 @@ export async function chat(payload, res, h) {
         }
       }
     } catch (e) {
-      if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+      if (connectTimedOut()) st.error = slowConnect();
+      else if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
     }
     return { calls, text, finish, complete };
   };
@@ -243,7 +250,11 @@ export async function chat(payload, res, h) {
         messages = [...messages, { role: 'assistant', content: text || '', tool_calls: list }, ...results];
         if (round + 1 >= MAX_TOOL_ROUNDS) final = true;
         try { upstream = await send(requestBody({ ...payload, messages, final }, withEffort)); }
-        catch (e) { if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.'; break; }
+        catch (e) {
+          if (connectTimedOut()) st.error = slowConnect();
+          else if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+          break;
+        }
         if (!upstream.ok) { st.error = errorText(await upstream.text(), upstream.status); break; }
         continue;
       }
@@ -251,7 +262,8 @@ export async function chat(payload, res, h) {
       break;
     }
   } catch (e) {
-    if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
+    if (connectTimedOut()) st.error = slowConnect();
+    else if (!ctrl.signal.aborted) st.error = 'The connection to the model was interrupted.';
   }
   if (st.error) out({ error: st.error });
   else {

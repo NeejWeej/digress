@@ -137,6 +137,11 @@ def main():
         st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'TRUNCATE'}], 'model': 'compat-chat-1'})
         check(st == 200 and lines[-1].get('done') and lines[-1].get('truncated'), 'finish_reason:length sets truncated', lines)
 
+        # A reply lasting longer than the 30s connect timeout must not be cut off mid-stream
+        st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'SLOWSTREAM'}], 'model': 'compat-chat-1'})
+        check(st == 200 and 'SLOWSTREAM complete reply' in text and lines[-1].get('done'),
+              'a long streaming reply is not cut off by the connect timeout', [st, text[:200], lines[-1:]])
+
         st, body = req(base, 'DELETE', '/api/connections/openai-compat')
         check(st == 200 and not conns()['openai-compat']['on'], 'removing the key turns it off', [st, body])
         check(not json.load(open(kf)).get('openai-compat') and not json.load(open(pf)).get('openaiCompat'),
