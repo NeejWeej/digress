@@ -408,7 +408,10 @@ function findModel(){
   const ids=io.llm?io.llm.models().map(x=>x[0]):[];
   if(settings.findModel&&ids.includes(settings.findModel))return settings.findModel;
   const f=fastModel();if(app.MODEL_FAM(f)!=='google')return f;
-  return ids.find(x=>/haiku/i.test(x))||ids.find(x=>/terra/i.test(x))||ids.find(x=>/mini|luna/i.test(x))||f;
+  const native=ids.filter(x=>!/^compat:/i.test(x));
+  return native.find(x=>app.MODEL_FAM(x)==='claude'&&/haiku/i.test(x))
+    ||native.find(x=>app.MODEL_FAM(x)==='gpt'&&/terra/i.test(x))
+    ||native.find(x=>app.MODEL_FAM(x)==='gpt'&&/mini|luna/i.test(x))||f;
 }
 function scopeTitles(){
   if(PAL.scope==='thread'&&state.conv){if(PAL.stid==='doc')return [state.conv.doc?state.conv.doc.name:'The document'];return [state.conv.title,...ancestors(PAL.stid).filter(id=>id!=='main').map(id=>T(id).title)].filter(Boolean)}   // its path: the conversation, then each thread down to this one

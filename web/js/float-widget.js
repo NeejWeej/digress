@@ -594,7 +594,9 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
       const hasMsgs = !!(state.conv && state.conv.msgs && Object.keys(state.conv.msgs).length);
       const hasDoc = !!(state.conv && state.conv.doc);
       const hasWiki = !!(state.conv && state.conv.wiki && state.conv.wiki.pages && Object.keys(state.conv.wiki.pages).length);
-      const hasWeb = !!(settings.web && io.llm && io.llm.supportsWeb);
+      const tid = app.pickerTid ? app.pickerTid() : 'main';
+      const wModel = app.modelFor ? app.modelFor(tid) : settings.model;
+      const hasWeb = !!(settings.web && io.llm && (io.llm.supportsWebFor ? io.llm.supportsWebFor(wModel) : io.llm.supportsWeb));
       caps.textContent = [
         hasMsgs ? 'Chat access on' : 'No chat messages yet',
         hasDoc ? 'Document on' : null,
@@ -735,7 +737,9 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
             return await app.runWikiReadTool(name, input, c0);
           },
         } : undefined;
-        const web = !!(settings.web && io.llm.supportsWeb);
+        const tid = app.pickerTid ? app.pickerTid() : 'main';
+        const wModel = app.modelFor(tid);
+        const web = !!(settings.web && (io.llm.supportsWebFor ? io.llm.supportsWebFor(wModel) : io.llm.supportsWeb));
         const onTool = (call) => {
           status.textContent = call.name === 'search' ? 'Searching document…'
             : call.name === 'read_pages' ? 'Reading document pages…'
@@ -748,8 +752,7 @@ export function createFloatDrawer({ mountFloating, mountPreview, sweep, setEnv, 
             : 'Using tool…';
         };
         const onSearch = (x) => { if (x && x.searches && x.searches.length) status.textContent = `Searching web: “${x.searches[x.searches.length - 1]}”…`; };
-        const tid = app.pickerTid ? app.pickerTid() : 'main';
-        const result = await io.llm.complete({ system, messages, model: app.modelFor(tid), web, tools, onTool, onSearch, signal: controller.signal, run });
+        const result = await io.llm.complete({ system, messages, model: wModel, web, tools, onTool, onSearch, signal: controller.signal, run });
         run = null;
         if (!panel.isConnected) return;
         const parsed = JSON.parse((result.text || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));

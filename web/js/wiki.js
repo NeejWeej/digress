@@ -2185,7 +2185,8 @@ export function createWiki() {
     const ctx = { conv: c, snapshotted: false, mutated: false, readThreads: new Set(), touchedPages: [] };
     const toolNames = [...WIKI_TOOL_NAMES, ...(c.doc ? DOC_TOOL_NAMES : [])];
     const system = PROMPTS.wiki.system(c.title, !!c.doc, c.doc && c.doc.name);
-    const web = !!(settings.web && io.llm && io.llm.supportsWeb);
+    const model = modelFor('main', c) || resolvedModel();
+    const web = !!(settings.web && io.llm && (io.llm.supportsWebFor ? io.llm.supportsWebFor(model) : io.llm.supportsWeb));
     const promptWithWeb = web ? promptText + PROMPTS.webOn : promptText;
     // Build multi-turn messages from the active persistent editor session (last 16 messages)
     const history = chat.msgs.filter((m) => m !== a && !m.error).slice(-16).map((m, idx, arr) => ({
@@ -2193,7 +2194,6 @@ export function createWiki() {
       content: (idx === arr.length - 1 && m.role === 'user') ? promptWithWeb : m.content,
     }));
 
-    const model = modelFor('main', c) || resolvedModel();
     const effort = settings.effort || 'auto';
     let raf = 0;
     const redrawSoon = () => {

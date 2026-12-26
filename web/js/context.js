@@ -289,11 +289,15 @@ export function buildContext(env, tid, excludeMid, opts) {
   // Everything added to a question is worked out from what's saved with it (its reply's Web, the page it was asked
   // on), never from how things are now, so earlier questions read the same in every request: the prompt cache
   // depends on it. The question being answered (its reply is excludeMid) gets Web as it is now, as generate does.
+  const webAllowed = (io && io.llm)
+    ? (opts && 'web' in opts ? !!opts.web
+      : (typeof io.llm.supportsWebFor === 'function' && opts && opts.model ? io.llm.supportsWebFor(opts.model) : !!io.llm.supportsWeb))
+    : false;
   const webFor = (i) => {
     for (let j = i + 1; j < seq.length; j++) {
       const r = seq[j][0];
       if (r.role === 'user') return false;
-      if (r.role === 'assistant') return r.id === excludeMid ? !!(settings && settings.web && io && io.llm && io.llm.supportsWeb) : !!r.web;
+      if (r.role === 'assistant') return r.id === excludeMid ? !!(settings && settings.web && webAllowed) : !!r.web;
     }
     return false;
   };

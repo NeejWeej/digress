@@ -260,17 +260,6 @@ function normalizeKeys(raw) {
   }
   const compat = compatRecord(raw.openaiCompat);
   if (compat) out.openaiCompat = compat;
-  else {
-    // Migrate a pre-review setup: key in keys.json + baseUrl/models in prefs.json.
-    const legacy = (Array.isArray(raw.keys && raw.keys['openai-compat']) && (raw.keys['openai-compat'].find((x) => x && x.key) || {}).key)
-      || (typeof raw['openai-compat'] === 'string' && raw['openai-compat'].trim());
-    if (legacy) {
-      let p = {};
-      try { p = JSON.parse(readFileSync(PREFS_FILE, 'utf8')) || {}; } catch { /* none */ }
-      const saved = p.openaiCompat || {};
-      out.openaiCompat = { baseUrl: saved.baseUrl || openaiCompat.DEFAULT_BASE, models: Array.isArray(saved.models) ? saved.models : [], key: String(legacy).trim() };
-    }
-  }
   return out;
 }
 try { appKeys = normalizeKeys(JSON.parse(readFileSync(KEYS_FILE, 'utf8'))); } catch { /* none yet */ }
@@ -292,7 +281,7 @@ async function addAppKey(k, key, name) {
     const cleanName = String(name || '').trim().slice(0, 40) || (list.length ? `Key ${list.length + 1}` : 'Default');
     const id = 'k_' + crypto.randomBytes(6).toString('hex');
     list.push({ id, name: cleanName, key });
-    const next = { keys: { ...appKeys.keys, [k]: list }, active: { ...appKeys.active, [k]: id } };
+    const next = { keys: { ...appKeys.keys, [k]: list }, active: { ...appKeys.active, [k]: id }, ...(appKeys.openaiCompat ? { openaiCompat: appKeys.openaiCompat } : {}) };
     await writeKeys(next);
     return id;
   });
@@ -308,7 +297,7 @@ async function removeAppKey(k, keyId) {
       delete keys[k];
       delete active[k];
     }
-    await writeKeys({ keys, active });
+    await writeKeys({ keys, active, ...(appKeys.openaiCompat ? { openaiCompat: appKeys.openaiCompat } : {}) });
   });
 }
 async function updateAppKey(k, keyId, { name, active } = {}) {
@@ -319,7 +308,22 @@ async function updateAppKey(k, keyId, { name, active } = {}) {
     if (typeof name === 'string') item.name = name.trim().slice(0, 40) || item.name;
     const act = { ...appKeys.active };
     if (active) act[k] = keyId;
-    await writeKeys({ keys: { ...appKeys.keys, [k]: list }, active: act });
+    await writeKeys({ keys: { ...appKeys.keys, [k]: list }, active: act, ...(appKeys.openaiCompat ? { openaiCompat: appKeys.openaiCompat } : {}) });
+    return true;
+  });
+}
+async function setCompatConn(rec, expectedPrev) {
+  return withLock(KEYS_FILE, async () => {
+    if (expectedPrev !== undefined) {
+      const live = appKeys.openaiCompat || null;
+      const same = (live === null && expectedPrev === null)
+        || (live && expectedPrev && live.baseUrl === expectedPrev.baseUrl
+          && (live.key || '') === (expectedPrev.key || '') && !!live.keyless === !!expectedPrev.keyless);
+      if (!same) return false;
+    }
+    const next = { keys: { ...appKeys.keys }, active: { ...appKeys.active } };
+    if (rec) next.openaiCompat = rec;
+    await writeKeys(next);
     return true;
   });
 }
@@ -592,8 +596,12 @@ const CC_MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonne
 // all models from every available provider, remembering which provider each belongs to
 const owner = new Map();
 async function listModels() {
+  const ks = enabled();
+  const lists = await Promise.all(ks.map((k) => PROVIDERS[k].models()));
   const all = [];
-  for (const k of enabled()) for (const m of await PROVIDERS[k].models()) { owner.set(m[0], k); all.push(m); }
+  for (let i = 0; i < ks.length; i++) {
+    for (const m of lists[i]) { owner.set(m[0], ks[i]); all.push(m); }
+  }
   return all;
 }
 function modelEfforts(models) {
@@ -619,24 +627,28 @@ async function setPrefs(patch) {
 }
 // "Default" means: the default chosen in the app (if a connected provider still offers it), else DEFAULT_MODEL
 // if set, else the default provider's first choice
-async function defaultModel() {
+async function defaultModel(preloaded = null) {
   const chosen = (await getPrefs()).defaultModel;
   if (chosen) {
-    const ids = (await listModels()).map((m) => m[0]);
+    const ids = (preloaded || await listModels()).map((m) => m[0]);
     if (ids.includes(chosen)) return chosen;
-    // A starred compat model saved before compat IDs were namespaced: migrate it once.
-    const namespaced = openaiCompat.internalId(openaiCompat.wireId(chosen));
-    if (ids.includes(namespaced)) { await setPrefs({ defaultModel: namespaced }); return namespaced; }
   }
-  return builtinDefault();
+  return builtinDefault(preloaded);
 }
-async function builtinDefault() {
-  if (primary() === 'openai-compat') {
-    if (!enabled().includes('openai-compat')) return null;
-    if (process.env.DEFAULT_MODEL) return openaiCompat.internalId(openaiCompat.wireId(process.env.DEFAULT_MODEL));
+async function builtinDefault(preloaded = null) {
+  const compatFirst = async () => {
+    if (preloaded) {
+      const hit = preloaded.find(([id]) => owner.get(id) === 'openai-compat');
+      return hit ? hit[0] : null;
+    }
     const c = compatConfig();
     const m = await openaiCompat.listModels(c.key, c.baseUrl, c.models, c.keyless);
     return m.length ? m[0][0] : null;
+  };
+  if (primary() === 'openai-compat') {
+    if (!enabled().includes('openai-compat')) return null;
+    if (process.env.DEFAULT_MODEL) return openaiCompat.internalId(openaiCompat.wireId(process.env.DEFAULT_MODEL));
+    return compatFirst();
   }
   if (process.env.DEFAULT_MODEL) return process.env.DEFAULT_MODEL;
   const k = enabled()[0];
@@ -644,12 +656,13 @@ async function builtinDefault() {
   if (k === 'gemini') { const m = gemini.defaultModel(await gemini.listModels(apiKey('gemini'))); if (m) return m; }
   if (k === 'antigravity') { const m = antigravity.defaultModel(await antigravity.listModels()); if (m) return m; }
   if (k === 'anthropic') { const m = await anthropicModels(); if (m.length) return m[0][0]; }
+  if (k === 'openai-compat') return compatFirst();
   return DEFAULT_MODEL;
 }
-async function providerFor(model) {
+async function providerFor(model, { refresh = true } = {}) {
   const on = enabled();
   if (String(model).startsWith(openaiCompat.MODEL_PREFIX)) return on.includes('openai-compat') ? 'openai-compat' : null;
-  if (!owner.has(model)) await listModels();
+  if (refresh && !owner.has(model)) await listModels();
   const k = owner.get(model);
   if (k && on.includes(k)) return k;
   // Known model families only route to their own provider; never silently send one provider's model to another.
@@ -670,12 +683,14 @@ const KEY_CHECKS = {
   'openai-compat': (key, baseUrl, opts) => openaiCompat.checkKey(key, baseUrl || compatConfig().baseUrl, opts),
 };
 function resetModelLists() { anthropicCache = null; apiEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); openaiCompat.resetModels(); owner.clear(); }
+const safeLast4 = (v) => (typeof v === 'string' && v.length >= 8 ? v.slice(-4) : '');
 const keyInfo = (k) => {
   const v = apiKey(k);
   const envOnly = !!ENV_KEYS[k];
   const act = activeAppKeyEntry(k);
-  const keys = envOnly ? [] : appKeyList(k).map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: !!(act && x.id === act.id) }));
-  return v ? { from: envOnly ? 'env' : 'app', last4: v.slice(-4), keyName: envOnly ? '.env' : (act ? act.name : 'Default'), keys } : { from: null, keys: [] };
+  const keys = envOnly ? [] : appKeyList(k).map((x) => ({ id: x.id, name: x.name, ...(safeLast4(x.key) ? { last4: safeLast4(x.key) } : {}), active: !!(act && x.id === act.id) }));
+  const l4 = safeLast4(v);
+  return v ? { from: envOnly ? 'env' : 'app', ...(l4 ? { last4: l4 } : {}), keyName: envOnly ? '.env' : (act ? act.name : 'Default'), keys } : { from: null, keys: [] };
 };
 function routeOptions() {
   const mkKeyOpts = (p) => {
@@ -754,6 +769,7 @@ async function handleChat(req, res) {
   // checked here, once, for every provider: anything not understood is refused, never silently dropped
   try { payload.messages = normalizeMessages(payload.messages); } catch (e) { return fail(res, e.status || 400, e.message); }
   payload.model = !payload.model || payload.model === 'auto' ? await defaultModel() : String(payload.model);
+  if (!payload.model) return fail(res, 400, 'No model is available from any connected provider.');
   const k = await providerFor(payload.model);
   if (!k) return fail(res, 400, `Model "${payload.model}" is not available from any connected provider.`);
   payload.web = payload.web === true && webOk(k); // the one place web access gets switched on, for every provider
@@ -1361,9 +1377,10 @@ async function route(req, res) {
     return send(res, 200, { ok: true });
   }
   if (parts[1] === 'models' && req.method === 'GET') {
-    const models = await listModels(), def = await defaultModel();
+    const models = await listModels(), def = await defaultModel(models);
     const d = models.find((m) => m[0] === def);
     const webModels = models.filter(([id]) => webOk(owner.get(id))).map(([id]) => id);
+    if (def && !webModels.includes(def) && webOk(await providerFor(def, { refresh: false }))) webModels.push(def);
     return send(res, 200, { models, efforts: modelEfforts(models), defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions(), webModels });
   }
   // GET /api/guide: Digress's own documentation, for "Ask about Digress" (the page puts it in a one-off chat's
@@ -1466,7 +1483,7 @@ async function fetchClaudeLimits() {
     if (req.method === 'DELETE') {
       if (ENV_KEYS[k] || (k === 'openai-compat' && COMPAT_ENV_BASE)) return fail(res, 409, 'This key is set in .env. Remove it there (and restart) to disconnect.');
       const keyId = url.searchParams.get('keyId') || '';
-      if (k === 'openai-compat') await writeKeys({ ...appKeys, openaiCompat: null });
+      if (k === 'openai-compat') await setCompatConn(null);
       else await removeAppKey(k, keyId || null);
       resetModelLists();
       return send(res, 200, { providers: await connections(), routes: routeOptions() });
@@ -1493,23 +1510,26 @@ async function fetchClaudeLimits() {
       if (k === 'openai-compat') {
         if (COMPAT_ENV_BASE) return fail(res, 409, 'A base URL for this is already set in .env, which takes precedence.');
         const cur = compatConfig();
+        const prevRec = appKeys.openaiCompat ? { ...appKeys.openaiCompat } : null;
         let baseUrl, models, keyless = p && p.keyless === true;
         try {
-          baseUrl = p.baseUrl !== undefined ? openaiCompat.normalizeBaseUrl(p.baseUrl) : cur.baseUrl;
+          baseUrl = openaiCompat.normalizeBaseUrl(p.baseUrl !== undefined ? p.baseUrl : cur.baseUrl);
           models = p.models !== undefined ? openaiCompat.parseModels(p.models) : cur.models;
         } catch (e) { return fail(res, 400, e.message); }
         if (keyless && !openaiCompat.isLocalBase(baseUrl)) return fail(res, 400, 'A keyless connection is only allowed for localhost.');
         if (keyless && key) return fail(res, 400, 'Use either an API key or keyless localhost, not both.');
         const endpointChanged = baseUrl !== cur.baseUrl;
         if (!keyless && !key && (endpointChanged || !cur.key)) return fail(res, 400, 'Re-enter the API key when the API address changes.');
-        if (key && !/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
+        if (key && (key.length > 400 || /[\s\x00-\x1f]/.test(key))) return fail(res, 400, 'That doesn’t look like an API key.');
         const savedKey = keyless ? '' : (key || cur.key);
+        const inherited = (!keyless && !key) || p.baseUrl === undefined;
         if (endpointChanged || key || keyless) {
           const ok = await openaiCompat.checkKey(savedKey, baseUrl, { keyless, manual: models });
           if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
         }
-        // One atomic write keeps the endpoint and its credential (or keyless flag) together.
-        await writeKeys({ ...appKeys, openaiCompat: { baseUrl, models, ...(keyless ? { keyless: true } : { key: savedKey }) } });
+        // One atomic write keeps the endpoint and its credential (or keyless flag) together; reject stale partial updates.
+        const saved = await setCompatConn({ baseUrl, models, ...(keyless ? { keyless: true } : { key: savedKey }) }, inherited ? prevRec : undefined);
+        if (!saved) return fail(res, 409, 'That connection changed while saving; reload Connections and try again.');
         resetModelLists();
         return send(res, 200, { providers: await connections(), routes: routeOptions() });
       }

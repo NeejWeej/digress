@@ -49,9 +49,12 @@ export function createGeneration() {
   const updateComposer = (...a) => app.updateComposer(...a);
   const updateHeader = (...a) => app.updateHeader(...a);
 /* ---------- context for the model (pure logic lives in ./context.js) ---------- */
+const resolveModelId=(id)=>(!id||id==='auto')?((io.llm&&io.llm.defaultModel)||'auto'):id;
 const ctxEnv=()=>({conv:state.conv,docState:state.docState,docView:app.docView,custom:CUSTOM,prompts:PROMPTS,threadOps:ThreadOps,settings,io});
 function buildContext(tid,excludeMid,opts){
-  const res=buildContextPure(ctxEnv(),tid,excludeMid,{captureSources:true,...opts});
+  const raw=(opts&&opts.model)||(app.modelFor?app.modelFor(tid):settings.model);
+  const model=resolveModelId(raw);
+  const res=buildContextPure(ctxEnv(),tid,excludeMid,{captureSources:true,...opts,model});
   app.DOC_MOD.lastDocSeen=res.docSeen;
   return res;
 }
@@ -114,7 +117,7 @@ async function send(tid,text,imgs,onAccepted,rawRefs){
   if(state.conv.ui.view==='canvas'){invalidate('canvas');const f=document.querySelector(`#cv .cnode[data-ctid="${tid}"] .cfull`);if(f)f.scrollTop=f.scrollHeight}
   await docReady();
   if(state.conv!==c0||!c0.threads[tid])return;
-  await generate(am,buildContext(tid,am.id),tid);
+  await generate(am,(model)=>buildContext(tid,am.id,{model}),tid);
 }
 // Writes reply m. The reply runs on the server as run m.run (server/runs.mjs), saved with the message while
 // it's being written, so it survives this page losing its connection, switching conversation or reloading
@@ -132,11 +135,13 @@ async function generate(m,ctx,lockTid,o={}){
     let web=!!m.web,sendModel=settings.model,sendEffort=settings.effort;
     const targetConvId=st.conv.id;
     if(!o.resume){
-      web=!!(settings.web&&io.llm.supportsWeb);if(web)m.web=true;else delete m.web;delete m.searches;delete m.sources;delete m.reads;delete m.toolNow;delete m.cut;
       applyConvLlm(m.thread,true);   // the model this thread asks with (the picker follows it)
-      sendModel=settings.model;sendEffort=settings.effort;   // capture before async save / context prep
+      sendModel=resolveModelId(settings.model);sendEffort=settings.effort;   // capture concrete model once before context, Web, save, and dispatch
+      if(typeof ctx==='function')ctx=ctx(sendModel);
+      const canWeb=io.llm.supportsWebFor?io.llm.supportsWebFor(sendModel):!!io.llm.supportsWeb;
+      web=!!(settings.web&&canWeb);if(web)m.web=true;else delete m.web;delete m.searches;delete m.sources;delete m.reads;delete m.toolNow;delete m.cut;
       if(io.llm.supportsEffort)m.effort=sendEffort;else delete m.effort;
-      stickLlm(m.thread,false);   // a thread keeps the model it started with
+      stickLlm(m.thread,false,sendModel);   // a thread keeps the concrete model it started with
       if(ctx.docSeen)m.docSeen=ctx.docSeen;else delete m.docSeen;
       if(ctx.sourceLists?.length)m.runSourceIds=ctx.sourceLists.map(s=>s.id);
       else delete m.runSourceIds;
@@ -232,8 +237,12 @@ const MODEL_FAM=(id)=>/^compat:/i.test(id||'')?'openai-compat':/claude|haiku|son
 // the fast model of the family this conversation uses (Haiku or Terra): the one family its replies came from, else its
 // kept model's, else the reply's; with only one provider connected, that one
 function titleModel(c,hint){
-  const ids=io.llm.models().map(x=>x[0]),fast={claude:ids.find(x=>/haiku/i.test(x)),gpt:ids.find(x=>/terra/i.test(x))||ids.find(x=>/mini|luna/i.test(x)),google:ids.find(x=>/^gemini.*flash-lite/i.test(x))||ids.find(x=>/^gemini.*flash/i.test(x))};
-  if(hint&&!ids.includes(hint)&&ids.includes('compat:'+hint))hint='compat:'+hint;
+  const ids=io.llm.models().map(x=>x[0]),native=ids.filter(x=>!/^compat:/i.test(x));
+  const fast={
+    claude:native.find(x=>MODEL_FAM(x)==='claude'&&/haiku/i.test(x)),
+    gpt:native.find(x=>MODEL_FAM(x)==='gpt'&&/terra/i.test(x))||native.find(x=>MODEL_FAM(x)==='gpt'&&/mini|luna/i.test(x)),
+    google:native.find(x=>MODEL_FAM(x)==='google'&&/flash-lite/i.test(x))||native.find(x=>MODEL_FAM(x)==='google'&&/flash/i.test(x)),
+  };
   const avail=Object.keys(fast).filter(k=>fast[k]);
   // Bind to the provider of the triggering reply/selection; never route content across providers.
   const hf=MODEL_FAM(hint);
@@ -294,16 +303,18 @@ async function continueReply(mid){
   if(retryBlock(mid)){const q=questionOf(mid);if(q)newVersion(q.id,q.content);return}
   const before=m.content||'';delete m.cut;delete m.error;m.pending=true;m.runFrom=before.length;m.ver++;renderPane(m.thread);
   await docReady();
-  const ctx=buildContext(m.thread,m.id);
-  ctx.messages.push({role:'assistant',content:before},{role:'user',content:PROMPTS.continueCut});
-  await generate(m,ctx,m.thread,{prefix:before});
+  await generate(m,(model)=>{
+    const ctx=buildContext(m.thread,m.id,{model});
+    ctx.messages.push({role:'assistant',content:before},{role:'user',content:PROMPTS.continueCut});
+    return ctx;
+  },m.thread,{prefix:before});
 }
 function retry(mid){
   const m=state.conv.msgs[mid];if(!m||streaming.has(m.thread))return;
   // a reply the conversation went on from (or that has branches or cards) isn't replaced: ask again as another version
   if(m.role==='assistant'&&retryBlock(mid)){const q=questionOf(mid);if(q)newVersion(q.id,q.content);return}
   if(m.role==='note'){m.thread&&delete state.conv.msgs[mid];state.conv.order[m.thread]=state.conv.order[m.thread].filter(x=>x!==mid);bringBack(m.fromThread,m.focus||'');return}
-  m.content='';delete m.error;m.pending=true;m.ver++;renderPane(m.thread);generate(m,buildContext(m.thread,m.id),m.thread);
+  m.content='';delete m.error;m.pending=true;m.ver++;renderPane(m.thread);generate(m,(model)=>buildContext(m.thread,m.id,{model}),m.thread);
 }
 /* Redo and Edit (the simple case): replace the latest reply in a thread, or change the question before it,
    only while nothing depends on that reply: it's the thread's last message, no branch starts from it and no
@@ -378,7 +389,7 @@ async function newVersion(qid,text){
   q.ver++;renderPane(q.thread);openThread(x.id,q.thread);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(x.id))S.open.push(x.id);invalidate('canvas');focusCard(x.id)}
   await docReady();
-  await generate(am,buildContext(x.id,am.id),x.id);
+  await generate(am,(model)=>buildContext(x.id,am.id,{model}),x.id);
 }
 // Helper classifiers for alt threads & inline version pills
 const normPrompt = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -494,7 +505,7 @@ async function redo(mid){
   m.content='';for(const k of ['error','model','effort','usage','docSeen','reads','searches','sources','web'])delete m[k];
   m.pending=true;m.ver++;renderPane(m.thread);invalidate('map');
   await docReady();
-  await generate(m,buildContext(m.thread,m.id),m.thread);
+  await generate(m,(model)=>buildContext(m.thread,m.id,{model}),m.thread);
 }
 /* Start main over (document conversations): main's messages move into another version of it (ThreadOps.split
    before its first message: an 'alt' thread from START), so main is empty and the next question starts from just
@@ -632,7 +643,7 @@ async function saveEdit(qid,text){
   if(tid==='main'&&!state.conv.titleKept&&state.conv.order.main.find(id=>state.conv.msgs[id].role==='user')===qid&&state.conv.title===trunc(old||'Question about an image',120)){state.conv.title=trunc(text||'Question about an image',120);invalidate('title')}
   if(t.parent&&state.conv.order[tid].find(id=>state.conv.msgs[id].role==='user')===qid&&t.title===trunc(old||'About an image',48)){t.title=trunc(text||'About an image',48);refreshAnchorsFor(tid);updateHeader(tid)}
   let r=replyTo(qid);
-  if(!r){r=addMsg(tid,'assistant','');r.pending=true;renderPane(tid);save();await docReady();await generate(r,buildContext(tid,r.id),tid);return true}
+  if(!r){r=addMsg(tid,'assistant','');r.pending=true;renderPane(tid);save();await docReady();await generate(r,(model)=>buildContext(tid,r.id,{model}),tid);return true}
   await redo(r.id);return true;
 }
 function startEdit(el,qid){
@@ -690,15 +701,17 @@ async function bringBack(tid,focus){
   const parent=t.parent;
   if(streaming.has(parent)){toast('Wait for the parent thread to finish replying');return}
   await docReady();
-  const ctx=buildContext(tid);
   const ask=PROMPTS.takeawayAsk(focus);
-  const msgs=ctx.messages,last=msgs[msgs.length-1];if(last&&last.role==='user')appendText(last,'\n\n'+ask);else msgs.push({role:'user',content:ask});
   const upTo=(state.conv.order[tid]||[]).filter(id=>state.conv.msgs[id]).at(-1);   // the last message this takeaway sees (takeawayCut)
   const note=addMsg(parent,'note','',{fromThread:tid,focus,upTo});note.pending=true;
   if(!state.conv.ui.open.includes(parent))openThread(parent);
   state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==parent);invalidate('panes');
   renderPane(parent,true);revealPane(parent);
-  await generate(note,ctx,parent);
+  await generate(note,(model)=>{
+    const ctx=buildContext(tid,note.id,{model});
+    const msgs=ctx.messages,last=msgs[msgs.length-1];if(last&&last.role==='user')appendText(last,'\n\n'+ask);else msgs.push({role:'user',content:ask});
+    return ctx;
+  },parent);
 }
 
 /* A PDF passage selected across a page break. The browser's range follows the text layer's order, which isn't always

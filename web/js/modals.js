@@ -472,8 +472,10 @@ function showModelView(tid){
   const msgText=(c)=>typeof c==='string'?c:c.map(p=>p.type==='text'?p.text:`[image: ${p.label||'an image'}]`).join('');
   const t=T(tid),name=tid==='main'?'the main thread':`“${t.title||'a branch'}”`;
   const msgs=ctx.messages.map((m,i)=>`<details class="mvp"${i>=ctx.messages.length-2?' open':''}><summary>${i+1}. ${m.role==='user'?'User':'Assistant'} <small>${n(msgText(m.content))}</small></summary><pre>${esc(msgText(m.content))}</pre></details>`).join('');
+  const tModel=app.modelFor?app.modelFor(tid):settings.model;
+  const tWeb=!!(settings.web&&io.llm&&(io.llm.supportsWebFor?io.llm.supportsWebFor(tModel):io.llm.supportsWeb));
   askConfirm('What the model sees here',`<div class="mview"><p class="ppnote">The request the next question in ${esc(name)} sends, before your question is added: exactly what the model gets, nothing else. Thread names and labels on screen aren’t sent.</p>
-    <h3>Tools</h3><p class="ppnote">${ctx.tools?ctx.tools.map(x=>`<code>${esc(x)}</code>`).join(', '):'None'}${settings.web&&io.llm&&io.llm.supportsWeb?', and web search (Web is on)':''}.</p>
+    <h3>Tools</h3><p class="ppnote">${ctx.tools?ctx.tools.map(x=>`<code>${esc(x)}</code>`).join(', '):'None'}${tWeb?', and web search (Web is on)':''}.</p>
     <h3>System prompt</h3>${part(ownSys(state.conv)?'This conversation’s own prompt':'Your default prompt',own,true)}${part('How Digress works (fixed)',PROMPTS.howDigress)}${part('Skills',sk.trim())}${part(`Folder background (“${state.conv.folder||''}”)`,fp.trim())}${part('Folder sources instructions',fSrc.trim())}${part('The document',rest)}
     <h3>Messages, oldest first</h3>${msgs||'<p class="ppnote">None yet.</p>'}</div>`,
     ()=>{copyText(JSON.stringify(ctx,null,2)).then(()=>toast('Copied the request as JSON.'),()=>toast('It couldn’t be copied.'))},
@@ -1521,7 +1523,8 @@ function renderConnections(list,err){
     const state=row.querySelector('.cnstate'),note=row.querySelector('.cnnote');
     if(p.kind==='key'){
       const keys=Array.isArray(p.keys)?p.keys:[];
-      state.textContent=p.error?'Not connected':p.from==='keyless'?'Connected · no API key (localhost)':p.from?`Connected · key ending …${p.last4}${p.from==='env'?' (from .env)':p.keyName&&keys.length>1?` (${p.keyName})`:''}`:'Not connected';
+      const keyDesc=p.last4?`key ending …${p.last4}`:'key saved';
+      state.textContent=p.error?'Not connected':p.from==='keyless'?'Connected · no API key (localhost)':p.from?`Connected · ${keyDesc}${p.from==='env'?' (from .env)':p.keyName&&keys.length>1?` (${p.keyName})`:''}`:'Not connected';
       note.textContent=CONN_NOTES[p.id]||'';
       if(p.id!=='openai-compat'&&p.from==='app'&&keys.length){
         const kl=document.createElement('div');kl.className='cnkeys';
@@ -1539,8 +1542,12 @@ function renderConnections(list,err){
       }
       const act=document.createElement('div');act.className='cnact';
       if(p.id==='openai-compat'){
-        if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.${p.baseUrlFromEnv&&p.baseUrl?' Base URL: '+esc(p.baseUrl):''}</span>`;
-        else act.innerHTML=`<input type="text" class="cnkey cnurl" placeholder="Base URL (e.g. https://api.example.com/v1)" value="${esc(p.baseUrl||'')}" autocomplete="off" spellcheck="false" aria-label="API base URL"${p.baseUrlFromEnv?' readonly':''}><input type="text" class="cnkey cnmodels" placeholder="Extra model names (comma separated, optional)" value="${esc((p.models||[]).join(', '))}" autocomplete="off" spellcheck="false" aria-label="Extra model names"><label class="cnkeyless"><input type="checkbox" class="cnkeylessbox"${p.from==='keyless'?' checked':''}> No API key (localhost)</label><input type="password" class="cnkey cnpass" placeholder="${p.from==='app'?'Leave blank to keep current key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${p.from==='app'||p.from==='keyless'?'Save':'Connect'}</button>`+(p.from==='app'||p.from==='keyless'?'<button class="mbtn" data-cx="remove" data-cid="openai-compat">Remove</button>':'');
+        if(p.from==='env'||p.baseUrlFromEnv)act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.${p.baseUrlFromEnv&&p.baseUrl?' Base URL: '+esc(p.baseUrl):''}</span>`;
+        else{
+          act.innerHTML=`<input type="text" class="cnkey cnurl" placeholder="Base URL (e.g. https://api.example.com/v1)" autocomplete="off" spellcheck="false" aria-label="API base URL"><input type="text" class="cnkey cnmodels" placeholder="Extra model names (comma separated, optional)" autocomplete="off" spellcheck="false" aria-label="Extra model names"><label class="cnkeyless"><input type="checkbox" class="cnkeylessbox"${p.from==='keyless'?' checked':''}> No API key (localhost)</label><input type="password" class="cnkey cnpass" placeholder="${p.from==='app'?'Leave blank to keep current key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${p.from==='app'||p.from==='keyless'?'Save':'Connect'}</button>`+(p.from==='app'||p.from==='keyless'?'<button class="mbtn" data-cx="remove" data-cid="openai-compat">Remove</button>':'');
+          act.querySelector('.cnurl').value=p.baseUrl||'';
+          act.querySelector('.cnmodels').value=(p.models||[]).join(', ');
+        }
       }else if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.</span>`;
       else if(p.from==='app'&&!keys.length)act.innerHTML=`<button class="mbtn" data-cx="remove" data-cid="${p.id}">Remove key</button>`;
       else act.innerHTML=`<input type="text" class="cnname" placeholder="Label (optional)" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} key label"><input type="password" class="cnkey" placeholder="${keys.length?'Add another API key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${keys.length?'Add key':'Connect'}</button>`+(CONN_HELP[p.id]?`<a class="cnget" href="${CONN_HELP[p.id]}" target="_blank" rel="noopener noreferrer">Get a key</a>`:'');
@@ -1597,7 +1604,7 @@ connModal.addEventListener('click',async e=>{
   }catch(err){let list;try{list=(await io.llm.connections()).providers}catch(_){list=[]}renderConnections(list,{id,message:(err&&err.message)||'That didn’t work.'})}
 });
 connModal.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('cnkey')){e.preventDefault();e.target.closest('.cnrow').querySelector('[data-cx=add]').click()}if(e.key==='Escape'){e.stopPropagation();closeConnections()}});
-function closeConnections(){connModal.classList.remove('show');connModal.querySelectorAll('.cnkey').forEach(i=>{i.value=''})}
+function closeConnections(){connModal.classList.remove('show');connModal.querySelectorAll('input[type=password]').forEach(i=>{i.value=''})}
 /* The model picker: a button that opens a menu of the models grouped by who makes them (Anthropic, OpenAI), each
    group folding like Appearance's sections: opened, the group with the current model is unfolded and the others
    folded, so a long list (OpenAI's) is out of the way. With one family, it's a plain list. The <select> (#mSel)
