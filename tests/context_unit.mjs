@@ -562,4 +562,34 @@ test('cross-conversation @ references unlock unified source tools without mutati
   assert.ok(sameCtx.messages.at(-1).content.includes('<referenced-source source="c_cur"'));
 });
 
+test('buildContext checks per-model supportsWebFor(opts.model) instead of live picker supportsWeb', () => {
+  const conv = {
+    id: 'c_web',
+    title: 'Web test',
+    threads: { main: { id: 'main', parent: null, title: 'Main' } },
+    order: { main: ['u1', 'a1'] },
+    msgs: {
+      u1: { id: 'u1', thread: 'main', role: 'user', content: 'Latest news?' },
+      a1: { id: 'a1', thread: 'main', role: 'assistant', content: '', pending: true },
+    },
+  };
+  const env = makeEnv({
+    conv,
+    settings: { web: true },
+    io: {
+      llm: {
+        supportsTools: true,
+        supportsWeb: true, // e.g., picker is currently on Claude
+        supportsWebFor: (id) => !String(id || '').startsWith('compat:'),
+      },
+    },
+  });
+  const compatCtx = buildContext(env, 'main', 'a1', { model: 'compat:llama3.2' });
+  assert.ok(!compatCtx.messages[0].content.includes(PROMPTS.webOn), 'compat model omits webOn even when picker supportsWeb is true');
+
+  env.io.llm.supportsWeb = false; // e.g., picker is currently on compat
+  const nativeCtx = buildContext(env, 'main', 'a1', { model: 'claude-opus-5-5' });
+  assert.ok(nativeCtx.messages[0].content.includes(PROMPTS.webOn), 'native model keeps webOn even when picker supportsWeb is false');
+});
+
 console.log(`\nall passed (${passed} tests)`);

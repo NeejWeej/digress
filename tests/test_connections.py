@@ -90,9 +90,73 @@ async def main():
               await soon(pg, "()=>/Re-enter/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat] .cnerr')||{}).textContent||'')"))
         await compat.locator('.cnurl').fill('https://example.com/v1')
         await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
+        await pg.locator('#mPick').click(); await frames(pg)
         check('manually named models join the picker with compat: IDs in their own group',
               await pg.evaluate("[...document.querySelectorAll('#mSel option')].some(o=>o.value==='compat:my-custom-model')")
-              and await pg.locator('.mmenu .thgrp[data-g=openai-compat]').count() >= 0)
+              and await pg.locator('.mmenu .thgrp[data-g=openai-compat]').count() == 1)
+        # Switching to a compat model crosses out #webT with an explanation; switching back to Claude re-enables it
+        if not await pg.locator('.mmenu button[data-model="compat:my-custom-model"]').is_visible():
+            await pg.locator('.mmenu .thgrp[data-g=openai-compat]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-model="compat:my-custom-model"]').click(); await frames(pg)
+        web_compat = await pg.evaluate("""(() => {
+          const b = document.getElementById('webT');
+          return { vis: getComputedStyle(b).display !== 'none', off: b.classList.contains('off'),
+                   dis: b.getAttribute('aria-disabled'), tip: b.dataset.tip || '', icon: b.dataset.wicon || '' };
+        })()""")
+        check('picking a compat model shows Web crossed out with a tooltip explaining why',
+              web_compat['vis'] and web_compat['off'] and web_compat['dis'] == 'true'
+              and web_compat['icon'] == 'globeoff' and 'OpenAI-compatible' in web_compat['tip'], web_compat)
+        await pg.locator('#webT').click(force=True); await frames(pg)
+        check('clicking the disabled Web toggle does not turn it on and shows the reason',
+              await pg.evaluate("!document.getElementById('webT').classList.contains('on') && document.getElementById('webT').getAttribute('aria-pressed') === 'false' && /OpenAI-compatible/.test(document.getElementById('toast').textContent || '')"))
+        await pg.locator('#mPick').click(); await frames(pg)
+        if not await pg.locator('.mmenu button[data-model="claude-opus-5-5"]').is_visible():
+            await pg.locator('.mmenu .thgrp[data-g=claude]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-model="claude-opus-5-5"]').click(); await frames(pg)
+        web_native = await pg.evaluate("""(() => {
+          const b = document.getElementById('webT');
+          return { vis: getComputedStyle(b).display !== 'none', off: b.classList.contains('off'),
+                   dis: b.getAttribute('aria-disabled'), icon: b.dataset.wicon || '' };
+        })()""")
+        check('switching back to a Web-capable model re-enables the Web toggle immediately',
+              web_native['vis'] and not web_native['off'] and web_native['dis'] is None and web_native['icon'] == 'globe', web_native)
+        # Discriminating fast-model isolation test: with native Opus + native Terra (NO native Haiku) + compat:claude-3-5-haiku + Gemini,
+        # Describe-it-instead on Gemini must pick native Terra (never compat:claude-3-5-haiku), and auto-title for a long Opus reply must stay on Opus.
+        await pg.evaluate("window.fakeModels = [['claude-opus-5-5', 'Opus 5.5'], ['gpt-5-terra', 'GPT-5 Terra']]")
+        await pg.locator('#mPick').click(); await frames(pg)
+        await pg.locator('.mmenu .mconn').click()
+        await compat.wait_for(); await frames(pg)
+        await compat.locator('.cnmodels').fill('my-custom-model, claude-3-5-haiku, gpt-4o-mini')
+        await compat.locator('[data-cx=add]').click()
+        await soon(pg, "()=>(window.__fakeConn.compat&&window.__fakeConn.compat.models||[]).includes('gpt-4o-mini')")
+        await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
+        await pg.locator('#mPick').click(); await frames(pg)
+        if not await pg.locator('.mmenu button[data-model="gemini-3.8-flash"]').is_visible():
+            await pg.locator('.mmenu .thgrp[data-g=google]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-model="gemini-3.8-flash"]').click(); await frames(pg)
+        await pg.keyboard.press('ControlOrMeta+k'); await pg.locator('#palIn').fill('that thing about gradients disappearing')
+        await pg.wait_for_selector('#palRes .pr.pai .paimodel')
+        find_label = await pg.locator('#palRes .pr.pai .paimodel').first.inner_text()
+        check('Describe it instead avoids Gemini using native Terra, never compat:claude-3-5-haiku or compat:gpt-4o-mini',
+              'GPT-5 Terra' in find_label and 'claude-3-5-haiku' not in find_label and 'gpt-4o-mini' not in find_label, find_label)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        # Auto-title on a long first native Opus question must stay on claude-opus-5-5, never compat:claude-3-5-haiku
+        await pg.locator('#newConv').click(); await frames(pg)
+        await pg.locator('#mPick').click(); await frames(pg)
+        if not await pg.locator('.mmenu button[data-model="claude-opus-5-5"]').is_visible():
+            await pg.locator('.mmenu .thgrp[data-g=claude]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-model="claude-opus-5-5"]').click(); await frames(pg)
+        await pg.evaluate("window.__chatBodies = []")
+        ta = pg.locator('.pane[data-tid=main] textarea')
+        await ta.fill('Can you explain in detail how residual connections help very deep neural networks avoid vanishing gradients during training?')
+        await ta.press('Enter')
+        await soon(pg, "()=>(window.__chatBodies||[]).some(b=>/^You name notes/.test(b.system||''))")
+        title_req = await pg.evaluate("(window.__chatBodies||[]).find(b=>/^You name notes/.test(b.system||''))")
+        check('auto-title for a native Opus reply stays on claude-opus-5-5 when no native Haiku exists (never compat:claude-3-5-haiku)',
+              title_req and title_req.get('model') == 'claude-opus-5-5', title_req and title_req.get('model'))
+        await pg.locator('.citem[data-conv="cc"]').click()
+        await pg.wait_for_function("__digress.conv && __digress.conv.id === 'cc'")
+        await pg.evaluate("delete window.fakeModels")
         await pg.locator('#mPick').click(); await frames(pg)
         await pg.locator('.mmenu .mconn').click()
         await pg.locator('#connModal .cnrow[data-cid=openai-compat] [data-cx=remove]').click()

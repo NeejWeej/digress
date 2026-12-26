@@ -78,23 +78,32 @@ export async function listModels(key, baseUrl, manual = [], keyless = false) {
   const ck = `${base}|${keyless ? '' : key}|${keyless}|${manual.join(',')}`;
   if (cache && cache.ck === ck && Date.now() - cache.at < 10 * 60 * 1000) return cache.list;
   const list = [], seen = new Set();
+  let cacheable = false;
   try {
     const r = await fetch(base + '/models', { headers: headers(key, 'ses_digress_models', keyless), redirect: 'error', signal: AbortSignal.timeout(LOOKUP_MS) });
     if (r.ok) {
-      const data = (await r.json()).data || [];
-      for (const m of data) {
-        if (!m || typeof m.id !== 'string' || (m.type !== undefined && m.type !== 'chat') || SPECIAL.test(m.id) || seen.has(m.id)) continue;
-        seen.add(m.id);
-        const id = internalId(m.id);
-        list.push([id, m.name || m.display_name || m.id]);
-        const w = m.context && m.context.context !== undefined ? m.context.context : (m.context_window ?? m.max_input_tokens);
-        if (Number.isFinite(w)) windows.set(id, w);
+      const body = await r.json();
+      if (body && Array.isArray(body.data)) {
+        for (const m of body.data) {
+          if (!m || typeof m.id !== 'string' || (m.type !== undefined && m.type !== 'chat') || SPECIAL.test(m.id) || seen.has(m.id)) continue;
+          seen.add(m.id);
+          const id = internalId(m.id);
+          list.push([id, m.name || m.display_name || m.id]);
+          const w = m.context && m.context.context !== undefined ? m.context.context : (m.context_window ?? m.max_input_tokens);
+          if (Number.isFinite(w)) windows.set(id, w);
+        }
+        cacheable = true;
+      } else {
+        console.warn('OpenAI-compatible model list returned unexpected payload');
       }
+    } else {
+      await r.body?.cancel();
+      if ((r.status === 404 || r.status === 405) && manual.length) cacheable = true;
     }
   } catch (e) { console.warn('OpenAI-compatible model list failed:', e.message); }
   // Manually named models work even without a /models directory, or to add models it doesn't list.
   for (const m of manual) if (!seen.has(m)) { seen.add(m); list.push([internalId(m), m]); }
-  cache = { ck, at: Date.now(), list };
+  if (cacheable) cache = { ck, at: Date.now(), list };
   return list;
 }
 export function defaultModel(list, chosen) {
@@ -186,19 +195,19 @@ export async function chat(payload, res, h) {
   let withEffort = true, withUsage = true, final = false, upstream;
   try {
     upstream = await send(requestBody({ ...payload, messages, final }, withEffort, withUsage));
-    if (upstream.status === 400) {
-      let txt = await upstream.text();
+    for (let tries = 0; tries < 2 && upstream.status === 400; tries++) {
+      const txt = await upstream.text();
       if (withEffort && EFFORT[payload.effort] && /effort|reasoning/i.test(txt)) {
         withEffort = false;
-        upstream = await send(requestBody({ ...payload, messages, final }, false, withUsage));
-        txt = upstream.status === 400 ? await upstream.text() : '';
+        upstream = await send(requestBody({ ...payload, messages, final }, withEffort, withUsage));
+        continue;
       }
-      if (txt && withUsage && /stream_options|include_usage/i.test(txt)) {
+      if (withUsage && /stream_options|include_usage/i.test(txt)) {
         withUsage = false;
-        upstream = await send(requestBody({ ...payload, messages, final }, withEffort, false));
-        txt = '';
+        upstream = await send(requestBody({ ...payload, messages, final }, withEffort, withUsage));
+        continue;
       }
-      if (txt) return h.fail(res, 400, errorText(txt, 400));
+      return h.fail(res, 400, errorText(txt, 400));
     }
   } catch (e) {
     if (ctrl.signal.aborted) return connectTimedOut() ? h.fail(res, 504, slowConnect()) : undefined;

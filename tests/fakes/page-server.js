@@ -216,7 +216,7 @@
       const manual = c && Array.isArray(c.models) ? c.models.map((m) => ['compat:' + m, m]) : [];
       const native = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];   // a test can list others (window.fakeModels)
       const models = [...native, ...(c ? [...compatModels, ...manual] : [])];
-      const defaultEff = (id) => (/opus|^gpt-/i.test(id) ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high']);
+      const defaultEff = (id) => (!/^compat:/i.test(id) && /opus|^gpt-/i.test(id) ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high']);
       const efforts = Object.fromEntries(models.map(([id]) => [id, (window.fakeEfforts && Array.isArray(window.fakeEfforts[id])) ? window.fakeEfforts[id] : defaultEff(id)]));
       const chosen = prefs().defaultModel || null, d = models.find((m) => m[0] === chosen);
       return json({ models, efforts, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes(), webModels: native.map((m) => m[0]) });

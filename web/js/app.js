@@ -1692,13 +1692,32 @@ $('#newConv').innerHTML=ic('plus')+'New chat';$('#libraryBtn').innerHTML=ic('lib
 $('#status').classList.add('clickable');$('#status').title='App & data: offline storage and sync';$('#status').onclick=()=>openSettingsPage('storage');
 ['cols','canvas'].forEach(v=>{document.querySelector(`[data-v="${v}"] span`).outerHTML=ic(v)});
 const mSel=$('#mSel'),eSel=$('#eSel'),webT=$('#webT');
+const WEB_TIP=webT.getAttribute('title')||'Web search: let new replies look things up online. Only search queries leave; your chats and documents stay on this server. You can switch this any time.';
 MODELS.forEach(([v,l])=>mSel.add(new Option(l,v)));EFFORTS.forEach(([v,l])=>eSel.add(new Option(l,v)));
+function webWhyOff(){
+  const id=resolvedModel();
+  if(/^compat:/i.test(id||''))return 'Web search is disabled for this model — OpenAI-compatible endpoints use the generic Chat Completions API without a built-in web search tool.';
+  return 'Web search isn’t enabled for this model or server.';
+}
+function syncWebBtn(){
+  const hasLlm=!!(io.llm&&io.llm.kind!=='none'&&resolvedModel()!=='demo');
+  webT.style.display=hasLlm?'':'none';
+  if(!hasLlm)return;
+  const can=!!io.llm.supportsWeb;
+  webT.classList.toggle('off',!can);
+  if(can)webT.removeAttribute('aria-disabled');else webT.setAttribute('aria-disabled','true');
+  const iconName=can?'globe':'globeoff';
+  const cur=webT.querySelector('svg.i,.wi');
+  if(cur&&webT.dataset.wicon!==iconName){cur.outerHTML=ic(iconName);webT.dataset.wicon=iconName}
+  webT.removeAttribute('title');webT.dataset.tip=can?WEB_TIP:webWhyOff();
+  showWeb();
+}
 function fillModelPicker(){
   const list=io.llm?io.llm.models():MODELS;mSel.replaceChildren();list.forEach(([v,l])=>mSel.add(new Option(l,v)));
   applyConvLlm();syncPick();
-  webT.style.display=io.llm&&io.llm.supportsWeb?'':'none';
+  syncWebBtn();
 }
-webT.querySelector('.wi').outerHTML=ic('globe');
+webT.querySelector('.wi').outerHTML=ic('globe');webT.dataset.wicon='globe';
 /* theme menu: hovering a theme previews it, clicking keeps it (the menu stays open to try others) */
 // Zen (per window, kept across reloads in sessionStorage): only the panes. Selecting, branching and Back work as
 // usual; the tab at the top of the screen (#zenX), the Zen button or ⌘/Ctrl+. switch it.
@@ -2066,9 +2085,16 @@ document.addEventListener('click',e=>{if(moreMenu.classList.contains('open')&&!m
 addEventListener('keydown',e=>{if(e.key==='Escape'&&moreMenu.classList.contains('open')&&!themeMenu.classList.contains('open')){closeMore()}});
 new ResizeObserver(()=>fitTop()).observe(topBar);
 const topObs=new MutationObserver(()=>fitTop());topObs.observe(topBar,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class'],characterData:true});
-function showWeb(){webT.setAttribute('aria-pressed',settings.web?'true':'false');webT.classList.toggle('on',!!settings.web)}
+function showWeb(){
+  const on=!webT.classList.contains('off')&&!!settings.web;
+  webT.setAttribute('aria-pressed',on?'true':'false');
+  webT.classList.toggle('on',on);
+}
 showWeb();
-webT.onclick=()=>{settings.web=!settings.web;saveSettings();showWeb();setStatus(settings.web?'Web search on for new replies':'Web search off')};
+webT.onclick=()=>{
+  if(webT.classList.contains('off')){toast(webWhyOff());return}
+  settings.web=!settings.web;saveSettings();showWeb();setStatus(settings.web?'Web search on for new replies':'Web search off');
+};
 mSel.value=settings.model;eSel.value=settings.effort;if(!mSel.value)mSel.value=settings.model='auto';if(!eSel.value)eSel.value=settings.effort='auto';
 /* Each conversation keeps its model and effort (conv.llm = [model, effort], synced; an array so a merge takes one
    side's pair whole). It's the actual model, never "Default", so changing the default later doesn't switch old
@@ -2101,8 +2127,6 @@ const pickerTid=()=>!conv?'main':llmTid(conv.ui.view==='canvas'?cvState().sel:cu
 // another GPT Sol), else the same family (Claude or GPT), else Default
 const modelTier=(id)=>String(id||'').toLowerCase().replace(/[\d.]+/g,'').replace(/-+/g,'-').replace(/^-|-$/g,'');
 function closestModel(id,ids){const tier=modelTier(id),fam=MODEL_FAM(id);return ids.find(x=>modelTier(x)===tier)||(fam&&ids.find(x=>MODEL_FAM(x)===fam))||null}
-// Conversations saved before compat models got namespaced stored the bare wire ID; map it back to the same connection.
-const resolveCompat=(id,ids)=>(id&&!ids.includes(id)&&ids.includes('compat:'+id))?'compat:'+id:id;
 function clampEffort(effort,modelId){
   if(!effort||effort==='auto')return 'auto';
   const lvls=io.llm&&io.llm.effortsFor?io.llm.effortsFor(modelId):null;
@@ -2116,8 +2140,7 @@ function clampEffort(effort,modelId){
 }
 function applyConvLlm(tid,quiet){
   if(!conv)return;tid=llmTid(tid||pickerTid());pickerFor=conv.id+'|'+tid;
-  let want=threadLlm(tid);const ids=io.llm?io.llm.models().map(x=>x[0]):[];
-  if(want){const id=resolveCompat(want[0],ids);if(id!==want[0])want=[id,want[1]]}
+  const want=threadLlm(tid),ids=io.llm?io.llm.models().map(x=>x[0]):[];
   let model='auto',effort='auto';llmMissing=null;llmSub=null;
   if(want){
     if(ids.includes(want[0]))model=want[0];
@@ -2126,7 +2149,7 @@ function applyConvLlm(tid,quiet){
   }
   if(!llmMissing)effort=clampEffort(effort,model);
   settings.model=model;settings.effort=effort;mSel.value=model;if(!mSel.value)mSel.value=settings.model='auto';eSel.value=effort;
-  syncDefStar();syncPick();
+  syncDefStar();syncPick();syncWebBtn();
   const lbl=mSel.closest('.sel');if(lbl)lbl.title=`Which model answers in ${tid==='main'?'the main thread':'this branch'}. A new branch starts with the model of the one it came from; each reply shows the model that answered.`;
   const said=conv.id+'|'+llmMissing;
   if(llmMissing&&llmMissSaid!==said&&!quiet){llmMissSaid=said;
@@ -2134,12 +2157,12 @@ function applyConvLlm(tid,quiet){
 }
 // the pane or card you're in changed: the picker shows its model
 // the model to call for a thread's own work (cards, fixes): its model if offered here, else the closest one, else the picker's
-function modelFor(tid,c=conv){const w=threadLlm(tid,c),ids=io.llm?io.llm.models().map(x=>x[0]):[],fallback=c===conv?settings.model:'auto';const id=resolveCompat(w&&w[0],ids);if(!id)return fallback;return ids.includes(id)?id:closestModel(id,ids)||fallback}
+function modelFor(tid,c=conv){const w=threadLlm(tid,c),ids=io.llm?io.llm.models().map(x=>x[0]):[],fallback=c===conv?settings.model:'auto';if(!w||!w[0])return fallback;return ids.includes(w[0])?w[0]:closestModel(w[0],ids)||fallback}
 function syncPicker(){if(!conv||!io.llm)return;const k=conv.id+'|'+pickerTid();if(k!==pickerFor)applyConvLlm()}
 // the picker changed (force), or a thread's first question is being sent: the thread keeps what the picker says
-function stickLlm(tid,force=true){
+function stickLlm(tid,force=true,concrete){
   tid=llmTid(tid||pickerTid());if(!force&&Array.isArray(ownLlm(tid)))return false;
-  const model=llmMissing&&(settings.model==='auto'||settings.model===llmSub)?llmMissing:resolvedModel();
+  const model=llmMissing&&(settings.model==='auto'||settings.model===llmSub)?llmMissing:(concrete||resolvedModel());
   if(model==='auto')return false;
   const next=[model,settings.effort];if(JSON.stringify(ownLlm(tid))===JSON.stringify(next))return false;
   if(tid==='main')conv.llm=next;else T(tid).llm=next;return true;
@@ -2148,7 +2171,7 @@ const hasMsgs=()=>Object.keys(conv.msgs).length>0;
 mSel.onchange=()=>{settings.model=mSel.value;llmMissing=null;llmSub=null;
   const prevEff=settings.effort,nextEff=clampEffort(prevEff,settings.model);
   if(nextEff!==prevEff){settings.effort=eSel.value=nextEff}
-  syncDefStar();syncPick();const tid=pickerTid();
+  syncDefStar();syncPick();syncWebBtn();const tid=pickerTid();
   if(stickLlm(tid)&&hasMsgs())save();
   const adj=nextEff!==prevEff?` (effort adjusted to ${nextEff==='auto'?'Auto':(EFFORTS.find(x=>x[0]===nextEff)||[0,nextEff])[1]})`:'';
   setStatus((tid==='main'?'The main thread':'This branch')+' now uses '+modelLabel(resolvedModel())+adj)};

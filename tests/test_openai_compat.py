@@ -8,9 +8,11 @@
     standard function calls (view_page images go in a following role:'user' message), and requests carry
     Authorization: Bearer (unless keyless), Digress's own user-agent and a stable x-session-id across tool rounds.
 Asserts and exits non-zero."""
-import json, os, shutil, stat, subprocess, sys, tempfile, time
+import asyncio, json, os, shutil, stat, subprocess, sys, tempfile, time
+from playwright.async_api import async_playwright
 sys.path.insert(0, os.path.dirname(__file__))
-from test_server import start, req, chat, chat_with_tools, free_port, wait_port, FAKES
+from common import launch_args, booted, answered, saved, BOOT_WATCH, CORS
+from test_server import start, req, chat, chat_with_tools, free_port, wait_port, CDN, FAKES
 
 fails = []
 def check(ok, what, detail=''):
@@ -78,6 +80,14 @@ def main():
               and not any(x in ids for x in ('compat:compat-decision-1', 'compat:compat-embedding-1', 'compat:dall-e-compat')),
               'fetched chat models get compat: IDs, merged with manual ones, deduped, without special models', ids)
 
+        # Sole-provider Connections-only setup (LLM_PROVIDER unset/claude-code unavailable): Default must route to compat, not claude-opus-5-5
+        m_sole = json.loads(req(base, 'GET', '/api/models')[1])
+        check(m_sole['default'] == 'compat:compat-chat-1' and m_sole['defaultLabel'] == 'Compat Chat 1',
+              'sole-provider Connections setup defaults to the first compat model even without LLM_PROVIDER=openai-compat', m_sole)
+        st, text, lines = chat(base, {'system': 'Be brief.', 'messages': [{'role': 'user', 'content': 'Hello'}], 'model': 'auto'})
+        check(st == 200 and 'compat reply' in text and lines[-1].get('model') == 'compat:compat-chat-1',
+              'chat with model=auto works when openai-compat is the only available provider', [st, text, lines[-1:]])
+
         st, text, lines = chat(base, {'system': 'Be brief.', 'messages': [{'role': 'user', 'content': 'Hello'}],
                                       'model': 'compat:my-extra-model', 'effort': 'high', 'web': False})
         check(st == 200 and 'compat reply effort=high' in text and lines[-1].get('done')
@@ -134,6 +144,10 @@ def main():
               and entries()[-2]['model'] == 'compat-no-usage' and entries()[-2].get('stream_options') == {'include_usage': True}
               and 'stream_options' not in entries()[-1],
               'an unsupported stream_options error is retried without streamed usage', [st, text, lines])
+        st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'Hello'}],
+                                      'model': 'compat:compat-no-usage-no-effort', 'effort': 'high'})
+        check(st == 200 and 'effort=none' in text and not lines[-1].get('usage'),
+              'rejecting stream_options first and reasoning_effort second retries both in order', [st, text, lines])
 
         n0 = len(entries())
         st, text, lines = chat_with_tools(base, {'system': 'Be brief.', 'model': 'compat:compat-chat-1', 'effort': 'high',
@@ -197,9 +211,66 @@ def main():
         check(st == 200 and 'compat reply' in text and entries()[-1]['auth'] is None,
               'keyless chat omits the Authorization header', [st, text, entries()[-1:]])
 
+        # Short compat tokens are accepted and never expose last4
+        short_base = f'http://127.0.0.1:{port}/shortkey/v1'
+        st, body = req(base, 'PUT', '/api/connections/openai-compat', {'baseUrl': short_base, 'key': 'tok123'})
+        sg = conns()['openai-compat'] if st == 200 else {}
+        check(st == 200 and sg.get('on') and sg.get('from') == 'app' and 'last4' not in sg and 'tok123' not in body.decode(),
+              'short compat tokens connect without exposing last4', [st, sg])
+        st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'Hello'}], 'model': 'compat:compat-chat-1'})
+        check(st == 200 and entries()[-1]['auth'] == 'Bearer tok123', 'short compat token sends Bearer auth', [st, entries()[-1:]])
+
+        # Transient /models 500 is NOT cached for 10 minutes: next lookup recovers immediately
+        flaky_base = f'http://127.0.0.1:{port}/flaky/v1'
+        st, body = req(base, 'PUT', '/api/connections/openai-compat', {'baseUrl': flaky_base, 'key': KEY})
+        check(st == 200, 'flaky endpoint connects when /models succeeds on checkKey', [st, body])
+        ids_fail = models()
+        ids_rec = models()
+        check(ids_fail == [] and 'compat:compat-chat-1' in ids_rec,
+              'a transient /models failure is not cached for 10 minutes', [ids_fail, ids_rec])
+
+        # HTTP 200 with truncated JSON or malformed data is NOT cached for 10 minutes either
+        broken200_base = f'http://127.0.0.1:{port}/broken200/v1'
+        st, body = req(base, 'PUT', '/api/connections/openai-compat', {'baseUrl': broken200_base, 'key': KEY})
+        check(st == 200, 'broken200 endpoint connects when checkKey succeeds', [st, body])
+        ids_trunc = models()
+        ids_bad = models()
+        ids_ok = models()
+        check(ids_trunc == [] and ids_bad == [] and 'compat:compat-chat-1' in ids_ok,
+              'a 200 /models with truncated JSON or non-array data is not cached', [ids_trunc, ids_bad, ids_ok])
+
         st, body = req(base, 'DELETE', '/api/connections/openai-compat')
         check(st == 200 and not conns()['openai-compat']['on'] and not json.load(open(kf)).get('openaiCompat'),
               'removing the connection clears the single record', [st, body])
+
+        # Adding/renaming/routing/removing a Gemini key must NOT wipe the saved openaiCompat record (including across restart)
+        gport = free_port()
+        procs.append(subprocess.Popen(['node', os.path.join(FAKES, 'fake-gemini.mjs'), str(gport)], stdout=subprocess.PIPE))
+        wait_port(gport)
+        kdata = os.path.join(tmp, 'data_keys')
+        proc_k, base_k = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': '/nonexistent/claude',
+                                'DATA_DIR': kdata, 'GEMINI_API_BASE': f'http://127.0.0.1:{gport}/v1beta'})
+        procs.append(proc_k)
+        st, _ = req(base_k, 'PUT', '/api/connections/openai-compat', {'key': KEY, 'baseUrl': base_url, 'models': 'keep-me'})
+        check(st == 200, 'compat saved alongside multi-key store', st)
+        st, gbody = req(base_k, 'PUT', '/api/connections/gemini', {'key': 'gemini-test-key-0000000000', 'name': 'G1'})
+        gkid = json.loads(gbody)['providers'][-2]['keys'][0]['id'] if st == 200 else ''
+        check(st == 200 and conns(base_k)['openai-compat']['on'] and conns(base_k)['openai-compat']['models'] == ['keep-me'],
+              'adding a Gemini key preserves openaiCompat', conns(base_k)['openai-compat'])
+        st, _ = req(base_k, 'PATCH', '/api/connections/gemini', {'keyId': gkid, 'name': 'G1-renamed', 'active': True})
+        check(st == 200 and conns(base_k)['openai-compat']['on'], 'updating a Gemini key preserves openaiCompat', conns(base_k)['openai-compat'])
+        st, _ = req(base_k, 'PUT', '/api/prefs', {'routes': {'google': f'gemini:{gkid}'}})
+        check(st == 200 and conns(base_k)['openai-compat']['on'], 'switching routes via /api/prefs preserves openaiCompat', conns(base_k)['openai-compat'])
+        st, _ = req(base_k, 'DELETE', f'/api/connections/gemini?keyId={gkid}')
+        check(st == 200 and conns(base_k)['openai-compat']['on'] and not conns(base_k)['gemini']['on'],
+              'removing a Gemini key preserves openaiCompat without resurrecting Gemini', [conns(base_k)['openai-compat'], conns(base_k)['gemini']])
+        proc_k.terminate(); proc_k.wait(timeout=5)
+        proc_k2, base_k2 = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': '/nonexistent/claude',
+                                  'DATA_DIR': kdata, 'GEMINI_API_BASE': f'http://127.0.0.1:{gport}/v1beta'})
+        procs.append(proc_k2)
+        ck2 = conns(base_k2)
+        check(ck2['openai-compat']['on'] and ck2['openai-compat']['baseUrl'] == base_url and not ck2['gemini']['on'],
+              'openaiCompat survives server restart after Gemini key add/route/remove', ck2)
 
         # .env overrides both the key and the base URL, and cannot be removed from the app
         proc2, base2 = start({'LLM_PROVIDER': 'openai-compat', 'CLAUDE_BIN': '/nonexistent/claude',
@@ -261,6 +332,17 @@ def main():
                                        'model': 'claude-opus-5-5'})
         check(st == 200 and len(entries()) == n0,
               'a native Claude model still goes to Claude Code, not the compat endpoint', [st, text, lines[-1:]])
+        # A starred native model (gpt-4o) whose provider is signed out must NEVER silently migrate to compat:gpt-4o
+        with open(os.path.join(tmp, 'data6', 'prefs.json'), 'w') as pf6:
+            json.dump({'defaultModel': 'gpt-4o'}, pf6)
+        proc6.terminate(); proc6.wait(timeout=5)
+        proc6b, base6b = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': os.path.join(FAKES, 'fake-claude.mjs'),
+                                'DATA_DIR': os.path.join(tmp, 'data6')})
+        procs.append(proc6b)
+        m6b = json.loads(req(base6b, 'GET', '/api/models')[1])
+        prefs6b = json.load(open(os.path.join(tmp, 'data6', 'prefs.json')))
+        check(m6b['default'] == 'claude-opus-5-5' and prefs6b.get('defaultModel') == 'gpt-4o',
+              'a missing starred native model is not silently migrated to compat:<same-id>', [m6b['default'], prefs6b])
 
         hang_base = f'http://127.0.0.1:{port}/hang/v1'
         proc7, base7 = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': os.path.join(FAKES, 'fake-claude.mjs'),
@@ -274,6 +356,48 @@ def main():
                                        'model': 'claude-opus-5-5'})
         check('claude-opus-5-5' in [m[0] for m in m7['models']] and elapsed < 15 and st == 200,
               'a hanging compat /models lookup still leaves native models and replies usable', [elapsed, st, m7['default']])
+
+        # Picker/dispatch agreement: with a starred compat model whose initial /models fails 500 while Claude is up,
+        # the first send must dispatch to the displayed Claude default (never silently switch to compat if /models recovers).
+        data8 = os.path.join(tmp, 'data8'); os.makedirs(data8, exist_ok=True)
+        with open(os.path.join(data8, 'prefs.json'), 'w') as pf8:
+            json.dump({'defaultModel': 'compat:compat-chat-1'}, pf8)
+        claude_log = os.path.join(tmp, 'claude8.log'); open(claude_log, 'w').close()
+        flaky_star_base = f'http://127.0.0.1:{port}/flaky-star/v1'
+        proc8, base8 = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': os.path.join(FAKES, 'fake-claude.mjs'),
+                              'DATA_DIR': data8, 'FAKE_LOG': claude_log,
+                              'OPENAI_COMPAT_API_KEY': KEY, 'OPENAI_COMPAT_BASE_URL': flaky_star_base})
+        procs.append(proc8)
+        async def check_picker_dispatch():
+            async with async_playwright() as p:
+                b = await p.chromium.launch(**launch_args()); errs = []
+                ctx = await b.new_context(viewport={'width': 1400, 'height': 850}); pg = await ctx.new_page()
+                pg.on('pageerror', lambda e: errs.append(str(e)))
+                async def route(r):
+                    u = r.request.url
+                    for k, v in CDN.items():
+                        if u.endswith(k): return await r.fulfill(path=v, content_type='application/javascript', headers=CORS)
+                    if 'fonts.g' in u: return await r.fulfill(body='', content_type='text/css')
+                    await r.continue_()
+                await pg.route('**/*', route); await pg.add_init_script(BOOT_WATCH); await pg.goto(base8 + '/'); await booted(pg)
+                await pg.wait_for_function("document.querySelector('#mSel option[value=auto]')?.textContent.includes('Opus')")
+                await pg.locator('#webT').click()
+                compat_n0 = len(entries())
+                ta = pg.locator('.pane[data-tid=main] textarea')
+                await ta.fill('Check concrete default dispatch'); await answered(pg, ta.press('Enter')); await saved(pg)
+                conv_llm = await pg.evaluate("__digress.conv.llm || null")
+                claude_calls = [json.loads(x) for x in open(claude_log).read().splitlines() if x.startswith('{') and '"model"' in x]
+                compat_n1 = len(entries())
+                m8_after = json.loads(req(base8, 'GET', '/api/models')[1])
+                check(conv_llm == ['claude-opus-5-5', 'auto']
+                      and claude_calls and claude_calls[-1]['model'] == 'claude-opus-5-5'
+                      and compat_n1 == compat_n0
+                      and m8_after['default'] == 'compat:compat-chat-1'
+                      and not errs,
+                      'first send dispatches to the concrete displayed default rather than re-resolving auto on the server',
+                      [conv_llm, claude_calls[-1:], compat_n0, compat_n1, m8_after['default'], errs[:2]])
+                await b.close()
+        asyncio.run(check_picker_dispatch())
     finally:
         for p in procs:
             try: p.terminate()

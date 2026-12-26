@@ -399,23 +399,30 @@ function waitReconnect(ms, signal) {
 
 export function serverLlm(info) {
   let models = [['auto', 'Default']], webModels = null;
-  // Web capability belongs to the selected model's connection, not to every provider on the server.
+  // Web capability belongs to the model's connection, not to every provider on the server.
+  const resolveModelId = (id) => {
+    if (id && id !== 'auto') return id;
+    return llm.defaultModel || (models.find(([x]) => x !== 'auto') || [null])[0];
+  };
   const selectedModel = () => {
     const sel = typeof document !== 'undefined' && document.getElementById('mSel');
-    const v = sel && sel.value;
-    if (v && v !== 'auto') return v;
-    return llm.defaultModel || (models.find(([id]) => id !== 'auto') || [null])[0];
+    return resolveModelId(sel && sel.value);
   };
   let modelEfforts = null;
   const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
   const llm = {
     kind: 'server',
     supportsEffort: true,
+    supportsWebFor(id) {
+      if (!info.llm) return false;
+      if (webModels) {
+        const m = resolveModelId(id);
+        return !!m && webModels.includes(m);
+      }
+      return !!info.web;
+    },
     get supportsWeb() {
-      if (!(info.llm && info.web)) return false;
-      if (!webModels) return true;
-      const m = selectedModel();
-      return !m || webModels.includes(m);
+      return llm.supportsWebFor(selectedModel());
     },
     supportsImages: true,
     supportsTools: !!(info.llm && info.tools),
@@ -547,7 +554,7 @@ export function serverLlm(info) {
           r = await fetch('api/chat', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWeb), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) }),
+            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWebFor(model)), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) }),
             signal,
           });
         } catch (e) { if (signal && signal.aborted) throw e; }

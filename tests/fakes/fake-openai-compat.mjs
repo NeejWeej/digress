@@ -5,13 +5,14 @@
 // other fakes; TRUNCATE sets finish_reason:length; DROP ends mid-stream; LIMIT sends an SSE error event.
 // /keyless/v1/* accepts requests with no Authorization header; /nomodels/v1/models answers 404; /hang/v1/models hangs.
 import http from 'node:http';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { scriptFor, INTRO, answer } from './doc-script.mjs';
 
 const port = Number(process.argv[2] || 8799);
 const BASE = `http://127.0.0.1:${port}`;
 const KEY = 'compat-test-key-0000000000';
+const SHORT_KEY = 'tok123';
+let flakyCalls = 0, broken200Calls = 0, flakyStarCalls = 0;
 const log = (o) => process.env.FAKE_LOG && fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\n');
 
 const MODELS = [
@@ -32,20 +33,43 @@ http.createServer((req, res) => {
     const json = (status, o) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
     const hdrs = req.headers;
     const keyless = u.pathname.startsWith('/keyless/v1');
-    if (!keyless && hdrs.authorization !== 'Bearer ' + KEY) return json(401, { error: { message: 'Invalid credential' } });
+    const shortKey = u.pathname.startsWith('/shortkey/v1');
+    const wantKey = shortKey ? SHORT_KEY : KEY;
+    if (!keyless && hdrs.authorization !== 'Bearer ' + wantKey) return json(401, { error: { message: 'Invalid credential' } });
     if (keyless && hdrs.authorization) return json(400, { error: { message: 'No Authorization expected' } });
     if (!/^ses_[A-Za-z0-9_-]+$/.test(hdrs['x-session-id'] || '')) return json(400, { error: { message: 'Request is missing x-opencode-session' } });
     if (!(hdrs['user-agent'] || '').startsWith('digress/')) return json(400, { error: { message: 'Generic user-agent is not allowed' } });
-    if (u.pathname === '/v1/models' || u.pathname === '/keyless/v1/models') return json(200, { object: 'list', data: MODELS });
+    if (u.pathname === '/v1/models' || u.pathname === '/keyless/v1/models' || u.pathname === '/shortkey/v1/models') return json(200, { object: 'list', data: MODELS });
+    if (u.pathname === '/flaky/v1/models') {
+      flakyCalls++;
+      // Fail on the first models fetch (after checkKey) to test that transient errors aren't cached for 10 min
+      if (flakyCalls === 1) return json(200, { object: 'list', data: MODELS });
+      if (flakyCalls === 2) return json(500, { error: { message: 'Transient upstream error' } });
+      return json(200, { object: 'list', data: MODELS });
+    }
+    if (u.pathname === '/broken200/v1/models') {
+      broken200Calls++;
+      if (broken200Calls === 1) return json(200, { object: 'list', data: MODELS });
+      if (broken200Calls === 2) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"compat-chat-1"'); }
+      if (broken200Calls === 3) return json(200, { object: 'list', data: 'not-an-array' });
+      return json(200, { object: 'list', data: MODELS });
+    }
+    if (u.pathname === '/flaky-star/v1/models') {
+      flakyStarCalls++;
+      if (flakyStarCalls === 1) return json(500, { error: { message: 'Transient boot error' } });
+      return json(200, { object: 'list', data: MODELS });
+    }
     if (u.pathname === '/nomodels/v1/models') return json(404, { error: { message: 'No model directory' } });
     if (u.pathname === '/forbidden/v1/models') return json(403, { error: { message: 'Forbidden' } });
     if (u.pathname === '/broken/v1/models') return json(500, { error: { message: 'Server error' } });
     if (u.pathname === '/hang/v1/models') return;   // never answers: exercises lookup timeouts
-    if (!['/v1/chat/completions', '/nomodels/v1/chat/completions', '/keyless/v1/chat/completions'].includes(u.pathname) || req.method !== 'POST') return json(404, { error: { message: 'Not found' } });
+    if (!['/v1/chat/completions', '/nomodels/v1/chat/completions', '/keyless/v1/chat/completions', '/shortkey/v1/chat/completions', '/flaky/v1/chat/completions', '/broken200/v1/chat/completions', '/flaky-star/v1/chat/completions'].includes(u.pathname) || req.method !== 'POST') return json(404, { error: { message: 'Not found' } });
 
     const j = JSON.parse(body);
     log({ session: hdrs['x-session-id'], ua: hdrs['user-agent'], auth: hdrs.authorization || null, ...j });
     if (j.stream !== true) return json(400, { error: { message: 'stream must be true' } });
+    if (j.model === 'compat-no-usage-no-effort' && j.stream_options) return json(400, { error: { message: "Unsupported parameter: 'stream_options'" } });
+    if (j.model === 'compat-no-usage-no-effort' && j.reasoning_effort) return json(400, { error: { message: "Unsupported parameter: 'reasoning_effort'" } });
     if (j.model === 'compat-no-effort' && j.reasoning_effort) return json(400, { error: { message: "Unsupported parameter: 'reasoning_effort'" } });
     if (j.model === 'compat-no-usage' && j.stream_options) return json(400, { error: { message: "Unsupported parameter: 'stream_options'" } });
     if ((j.tools || []).some((t) => t.type !== 'function' || !t.function || !t.function.name)) return json(400, { error: { message: 'bad tools' } });
@@ -59,7 +83,8 @@ http.createServer((req, res) => {
         chunk({ choices: [{ index: 0, delta: { content: part }, finish_reason: null }] });
         if (slow) await new Promise((r) => setTimeout(r, 6500));
       }
-      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], ...(usage ? { usage } : {}) });
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] });
+      if (usage) chunk({ choices: [], usage });
       res.write('data: [DONE]\n\n'); res.end();
     };
     // OpenAI only emits streamed usage when stream_options.include_usage was requested.
@@ -72,7 +97,8 @@ http.createServer((req, res) => {
         chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: i, id, type: 'function', function: { name, arguments: args.slice(0, 3) } }] }, finish_reason: null }] });
         chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: i, function: { arguments: args.slice(3) } }] }, finish_reason: null }] });
       });
-      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], ...(usage ? { usage } : {}) });
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] });
+      if (usage) chunk({ choices: [], usage });
       res.write('data: [DONE]\n\n'); res.end();
     };
 

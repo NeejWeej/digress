@@ -43,9 +43,9 @@ globalThis.digressContract = async (opts) => {
     need(typeof m.json.defaultLabel === 'string', m.text);
     modelId = m.json.models[0][0];
   });
-  run('GET models: default, chosen, and efforts map are present', async () => {
+  run('GET models: default, chosen, efforts, and webModels are present', async () => {
     const m = await call('GET', 'models');
-    need('default' in m.json && 'chosen' in m.json && obj(m.json.efforts), m.text);
+    need('default' in m.json && 'chosen' in m.json && obj(m.json.efforts) && Array.isArray(m.json.webModels), m.text);
     need(m.json.models.every(([id]) => Array.isArray(m.json.efforts[id]) && m.json.efforts[id].every((e) => typeof e === 'string')), m.text);
   });
   run('GET connections: providers are described without ever returning a key', async () => {
