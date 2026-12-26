@@ -717,6 +717,8 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .cnode .cthumb img{width:100%;display:block}
 .cnode .cthumb::after{content:"";position:absolute;inset:auto 0 0 0;height:28px;background:linear-gradient(transparent,var(--panel))}
 .ph-origin .docsrc{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.ph-origin .docnotext{border-bottom:1px dotted var(--faint);cursor:help}
+.ph-origin .docnotext:hover{color:var(--ink);border-bottom-color:var(--ink)}
 .ph-origin .crumb:hover,.ph-origin .oqt:hover{text-decoration:underline;color:var(--ink)}
 .ph-origin button.crumb:focus-visible,.ph-origin .oqt:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px;border-radius:3px}
 .ph-act{display:flex;gap:0;flex-wrap:wrap;justify-content:flex-end;align-items:center}

@@ -7,9 +7,33 @@
     (clears on Esc or clicking in .docpane); a non-matching quote falls back cleanly to a plain page jump.
   - Clicking [earlier] walks the ancestor chain, highlights the earlier message, and pushes onto the Back chip.
 Asserts and exits non-zero."""
-import asyncio, sys
+import asyncio, os, sys, tempfile
 from playwright.async_api import async_playwright
 from common import FIX, launch_args, goto_app, booted, soon, frames, settle, pdf_drawn
+
+def make_mixed_scan_pdf(path):
+    """2-page PDF: p. 1 has a digital text layer; p. 2 is drawn without any text layer (like a scanned page)."""
+    p1 = b'BT /F1 14 Tf 72 700 Td (Cover page digital text here) Tj ET'
+    p2 = b'0.9 g 72 100 468 600 re f'
+    objs = {
+        1: b'<< /Type /Catalog /Pages 2 0 R >>',
+        2: b'<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
+        4: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>',
+        5: b'<< /Length %d >>\nstream\n' % len(p1) + p1 + b'\nendstream',
+        6: b'<< /Length %d >>\nstream\n' % len(p2) + p2 + b'\nendstream',
+        7: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    }
+    out = b'%PDF-1.4\n'
+    offs = {}
+    for n in sorted(objs):
+        offs[n] = len(out)
+        out += b'%d 0 obj\n' % n + objs[n] + b'\nendobj\n'
+    x = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1) + b''.join(b'%010d 00000 n \n' % offs[n] for n in sorted(objs))
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, x)
+    with open(path, 'wb') as f:
+        f.write(out)
 
 fails = []
 def check(name, ok, detail=''):
@@ -23,6 +47,8 @@ FAKE_LLM = """window.fakeLLM = {
     let reply = 'Default reply.';
     if (txt.includes('CITE_PDF')) {
       reply = 'Exact [p. 1 "differentiable dictionary lookup"] and missing [p. 1 "nonexistent phantom phrase"].';
+    } else if (txt.includes('CITE_SCAN')) {
+      reply = 'Digital cover [p. 1 "Cover page digital text"] and scanned [p. 2 "scanned passage read visually"].';
     } else if (txt.includes('CITE_MD')) {
       reply = 'See the mechanism [part 2 "quantum tunnel barrier"] here. General context [part 2]. Two claims [part 2 "use the **same order** each time"] [part 2 "the verdict can flip as $T$ grows"]. Loss [part 2 "The loss function $\\\\ell$ used to pretrain language models is **cross-entropy**"].';
     } else if (txt.includes('CITE_DUP')) {
@@ -296,6 +322,40 @@ async def main():
         await pg.locator('#backChip').click(); await frames(pg)
         check('clicking Back chip clears highlight and returns',
               not await pg.evaluate("CSS.highlights.has('digress-hit')"))
+
+        # 5. Scanned (textless) PDF page: inline header indicator + honest toast on quoted citation jump
+        with tempfile.TemporaryDirectory() as td:
+            scan_pdf = os.path.join(td, 'mixed-scan.pdf')
+            make_mixed_scan_pdf(scan_pdf)
+            await pg.locator('#newDoc').click()
+            await pg.set_input_files('#docFile', scan_pdf)
+            await pg.locator('#docGo').click()
+            await soon(pg, "() => !!__digress.docState?.loaded && !!document.querySelector('.docpane .dpage[data-page=\"1\"] .textLayer span') && document.querySelectorAll('.docpane .dpage').length === 2")
+            await settle(pg)
+            check('PDF page with text does not show no-text-layer tag',
+                  await pg.locator('.docpane .ph-origin .docnotext').count() == 0)
+            await pg.locator('.pane[data-tid="main"] textarea').fill('CITE_SCAN')
+            await pg.locator('.pane[data-tid="main"] textarea').press('Enter')
+            await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .msg.assistant a.pref').length === 2")
+            # Hovering the scanned-page citation still shows the quote in #citepop
+            await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(1).hover()
+            await soon(pg, "() => document.querySelector('#citepop.show')")
+            scan_pop = await pg.evaluate("() => ({ loc: document.querySelector('#citepop .cp-loc')?.textContent || '', quote: document.querySelector('#citepop .cp-quote')?.textContent || '' })")
+            check('scanned-page citation hover card still shows page and quote',
+                  scan_pop['loc'] == 'p. 2' and 'scanned passage read visually' in scan_pop['quote'], scan_pop)
+            await pg.keyboard.press('Escape'); await frames(pg)
+            # Clicking the scanned-page citation jumps cleanly, toasts honestly, and shows inline header tag
+            await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(1).click()
+            await soon(pg, "() => (document.querySelector('#toast')?.textContent || '').includes('Jumped to p. 2 — this page has no text layer to highlight.')")
+            await soon(pg, "() => !!document.querySelector('.docpane .ph-origin .docnotext')")
+            await settle(pg)
+            tag_info = await pg.evaluate("() => { const el = document.querySelector('.docpane .ph-origin .docnotext'); return el ? { text: el.textContent, tip: el.getAttribute('title') || el.getAttribute('data-tip') || '' } : null; }")
+            check('scanned PDF page shows inline no-text-layer tag with tooltip and no fake highlight',
+                  tag_info and tag_info['text'] == 'no text layer' and 'Snip' in tag_info['tip'] and not await pg.evaluate("CSS.highlights.has('digress-hit')"), tag_info)
+            # Jumping back to p. 1 highlights normally and clears the no-text-layer tag
+            await pg.locator('.pane[data-tid="main"] .msg.assistant a.pref').nth(0).click()
+            await soon(pg, "() => CSS.highlights.has('digress-hit') && !document.querySelector('.docpane .ph-origin .docnotext')")
+            check('jumping back to text page highlights quote and clears no-text-layer tag', True)
 
         check('no page errors', not errs, '; '.join(errs[:3]))
         await b.close()
