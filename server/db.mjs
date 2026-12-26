@@ -683,10 +683,11 @@ export function openDb(dataDir, opts = {}) {
     const words = raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
     if (!words.length) return [];
 
-    const scope = opts.scope === 'conv' || opts.scope === 'thread' || opts.scope === 'folder' ? opts.scope : 'all';
+    const scope = opts.scope === 'conv' || opts.scope === 'thread' || opts.scope === 'folder' || opts.scope === 'cids' ? opts.scope : 'all';
     const cid = String(opts.cid || '');
     const tid = String(opts.tid || '');
     const folder = String(opts.folder || '');
+    const cids = Array.isArray(opts.cids) ? [...new Set(opts.cids.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 200) : [];
     const limit = Math.min(Math.max(Number(opts.limit) || 120, 1), 300);
 
     const qTok = (w, prefix) => {
@@ -697,7 +698,11 @@ export function openDb(dataDir, opts = {}) {
 
     let stmt = stSearchAll;
     const baseParams = [];
-    if (scope === 'folder' && folder) {
+    if (scope === 'cids') {
+      if (!cids.length) return [];
+      stmt = searchSql(` AND p.cid IN (${cids.map(() => '?').join(',')})`);
+      baseParams.push(...cids);
+    } else if (scope === 'folder' && folder) {
       stmt = stSearchFolder;
       baseParams.push(folder);
     } else if (scope === 'conv' && cid) {

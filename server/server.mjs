@@ -1429,8 +1429,10 @@ async function fetchClaudeLimits() {
     const cid = url.searchParams.get('cid') || '';
     const tid = url.searchParams.get('tid') || '';
     const folder = url.searchParams.get('folder') || '';
+    const rawCids = url.searchParams.get('cids') || '';
+    const cids = rawCids ? rawCids.split(',').map((s) => s.trim()).filter((s) => s && validId(s)).slice(0, 200) : [];
     const limit = Number(url.searchParams.get('limit') || 120);
-    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, folder, limit }) });
+    return sendJson(req, res, 200, { results: db.searchPassages(q, { scope, cid, tid, folder, cids, limit }) });
   }
   if (parts[1] === 'doc-pages' && req.method === 'GET' && parts.length === 3) {
     const id = parts[2];

@@ -201,6 +201,38 @@ function threadTitle(cid,tid,r){
   if(r&&r.bt)return r.bt;
   const p=(IDX.map.get(cid)||{e:[]}).e.find(e=>e.k==='bt'&&e.tid===tid);return p?p.x:(tid==='main'?'Main thread':'')
 }
+async function searchSources(cids,q,{limit=40}={}){
+  const list=[...new Set((cids||[]).map(x=>String(x||'').trim()).filter(Boolean))];
+  if(!list.length||!q||!q.trim())return [];
+  if(io.index&&io.index.search){
+    return await io.index.search(q,{scope:'cids',cids:list,limit});
+  }
+  await idxLoadAll();
+  const allowed=new Set(list);
+  let res=searchMini(await idxEngine(),q).filter(r=>allowed.has(r.cid));
+  const seen=new Set();
+  res=res.filter(r=>{const k=resultKey(r);if(seen.has(k))return false;seen.add(k);return true});
+  return res.slice(0,limit).map(r=>{
+    if(r.tid&&r.tid!=='main'&&r.k!=='d'&&r.k!=='ct'&&!r.bt){const bt=threadTitle(r.cid,r.tid,r);if(bt)return {...r,bt}}
+    return r;
+  });
+}
+async function searchAllForRefs(q,excludeCid,{limit=18}={}){
+  if(!q||!q.trim())return [];
+  if(io.index&&io.index.search){
+    const rows=await io.index.search(q,{scope:'all',limit:limit+8});
+    return (rows||[]).filter(r=>r&&r.cid&&(!excludeCid||r.cid!==excludeCid)).slice(0,limit);
+  }
+  await idxLoadAll();
+  const trashed=new Set(state.convList.filter(c=>c.trashed).map(c=>c.id));
+  let res=searchMini(await idxEngine(),q).filter(r=>r&&r.cid&&(!excludeCid||r.cid!==excludeCid)&&!trashed.has(r.cid));
+  const seen=new Set();
+  res=res.filter(r=>{const k=resultKey(r);if(seen.has(k))return false;seen.add(k);return true});
+  return res.slice(0,limit).map(r=>{
+    if(r.tid&&r.tid!=='main'&&r.k!=='d'&&r.k!=='ct'&&!r.bt){const bt=threadTitle(r.cid,r.tid,r);if(bt)return {...r,bt}}
+    return r;
+  });
+}
 async function searchFolder(folder,q,{limit=40}={}){
   if(!folder||!q||!q.trim())return [];
   if(io.index&&io.index.search){
@@ -240,6 +272,18 @@ async function openFolderHit(ref){
   if(!ref||!ref.cid)return;
   markBack();
   PAL.marked=true;
+  if(ref.wiki){
+    if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+    if(state.conv&&state.conv.id===ref.cid){app.openWikiPane();if(ref.wiki&&ref.wiki!=='list')app.selectWikiPage(ref.wiki)}
+    PAL.marked=false;
+    return;
+  }
+  if(ref.kind==='doc'&&!ref.p&&!ref.tid){
+    if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+    if(state.conv&&state.conv.id===ref.cid&&state.conv.doc)app.openDocPane();
+    PAL.marked=false;
+    return;
+  }
   const r=ref.p?{cid:ref.cid,k:'d',p:ref.p,q:ref.q||''}:ref.tid?{cid:ref.cid,k:'a',tid:ref.tid,mid:ref.mid||'',q:ref.q||''}:{cid:ref.cid,k:'ct',tid:'main',jump:true};
   await openResult(r,true);
   PAL.marked=false;
@@ -576,6 +620,6 @@ async function goBack(){
 
   return {
     IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP, clearHit, BACK, markBack, renderBack, goBack,
-    searchFolder, getIndexedDocPages, openFolderHit,
+    searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
   };
 }
