@@ -419,6 +419,7 @@ const KEYS=[
   ['Anywhere',[
     [['Mod+K'],'Search',['Mod+KeyK']],
     [['Mod+Shift+K'],'Branches popup',['Mod+Shift+KeyK']],
+    [['Mod+Shift+L'],'Library',['Mod+Shift+KeyL']],
     [['Mod+B'],'Show or hide the sidebar',['Mod+KeyB']],
     [['Mod+U'],'Plan limits popup',['Mod+KeyU']],
     [[IS_IPAD?'Ctrl+.':'Mod+.'],'Zen: just the panes'+(IS_IPAD?' (on an iPad, ⌘. is taken by iPadOS)':''),['Mod+Period']],
@@ -1228,6 +1229,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if(closeFolderMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
+    if(document.querySelector('.lightbox'))return;
     if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}

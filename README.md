@@ -90,6 +90,7 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 | --- | --- |
 | <kbd>⌘K</kbd> | Search (in search: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> open a result, <kbd>⌘Enter</kbd> opens it and keeps searching, <kbd>Tab</kbd> switches everywhere / this conversation / this pane) |
 | <kbd>⌘⇧K</kbd> | Branches popup (filter and jump to any branch in this conversation) |
+| <kbd>⌘⇧L</kbd> | Library (browse folders, documents, Wikis, pins, and saved marks in full screen) |
 | <kbd>⌘B</kbd> | Show or hide the sidebar (in Zen too, over the panes) |
 | <kbd>⌘U</kbd> | Plan limits popup (5-hour and weekly quota remaining, with auto-refresh) |
 | <kbd>⌘.</kbd> | Zen |

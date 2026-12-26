@@ -1,9 +1,10 @@
 // Full-screen Library view: browse folders, documents, and conversations in a calm, spacious layout.
 // Structured with type filters and grouped sections so future item types (e.g. Wikis) slot in cleanly.
-import { esc, trunc, plain, mathPlain, clipBodyText, extractConvMarks } from './text.js';
+import { esc, trunc, plain, mathPlain, clipBodyText, extractConvMarks, extractMarkdownSection } from './text.js';
 import {
   state, app, io, PALETTE, $, ic, newConv, modelLabel,
 } from './state.js';
+import { imageURL } from './media.js';
 
 export function createLibrary() {
   const addFilesToFolder = (...a) => app.addFilesToFolder(...a);
@@ -45,6 +46,8 @@ export function createLibrary() {
   const LS_VIEW = 'digress:libview';
   const LS_SORT = 'digress:libsort';
   const LS_GRP = 'digress:libgrp';
+  const LS_PREV = 'digress:libprev';
+  const LS_PREV_IMGS = 'digress:previmgs';
 
   const LIB = {
     scope: 'all',      // 'all' | 'pinned' | 'saved' | 'unfiled' | 'archive' | 'trash' | 'folder:<name>'
@@ -53,11 +56,22 @@ export function createLibrary() {
     sort: 'recent',    // 'recent' | 'created' | 'title'
     view: 'grid',      // 'grid' | 'list'
     grouped: true,
+    prevPref: null,    // null (auto: on >=960px) | boolean
+    tempPeek: false,   // narrow/off-mode slide-over peek open
+    selKey: '',        // stable key of selected card for seamless preview
     built: false,
-    peek: null,        // { cid, tid } | null
+    peek: null,        // { cid, tid, mark? } | null
     peekToken: 0,
+    peekTimer: 0,
+    peekImgTimer: 0,
+    peekImgs: [],
   };
   let savedMarkLookup = new Map();
+  const isWide = () => innerWidth >= 960;
+  const prevEnabled = () => (LIB.prevPref === null ? isWide() : LIB.prevPref);
+  const autoImgsOn = () => { try { return localStorage.getItem(LS_PREV_IMGS) === '1'; } catch (_) { return false; } };
+  const setAutoImgs = (on) => { try { localStorage.setItem(LS_PREV_IMGS, on ? '1' : '0'); } catch (_) {} };
+  const stableMarkKey = (cid, m) => `m:${cid}|${m.kind || ''}|${m.tid || ''}|${m.mid || ''}|${m.key || ''}`;
   try {
     const v = localStorage.getItem(LS_VIEW);
     if (v === 'grid' || v === 'list') LIB.view = v;
@@ -65,6 +79,8 @@ export function createLibrary() {
     if (s === 'recent' || s === 'created' || s === 'title') LIB.sort = s;
     const g = localStorage.getItem(LS_GRP);
     if (g === '0' || g === '1') LIB.grouped = g === '1';
+    const p = localStorage.getItem(LS_PREV);
+    if (p === '0' || p === '1') LIB.prevPref = p === '1';
   } catch (e) {}
 
   // Extensible type definitions: Wikis, Documents, and Chats can be filtered and grouped cleanly apart.
@@ -204,6 +220,7 @@ export function createLibrary() {
                 <button type="button" class="lib-sclear" data-lact="clearq" aria-label="Clear filter" hidden>${ic('x')}</button>
               </label>
               <button type="button" class="lib-pill" id="libGroupBtn" data-lact="togglegroup" title="Separate documents and chats into their own sections">Grouped</button>
+              <button type="button" class="lib-pill lib-prevbtn" id="libPrevBtn" data-lact="toggleprev" title="Show live preview pane beside cards">${ic('eye')}<span>Preview</span></button>
               <label class="lib-sortw" title="Sort order">
                 <select id="libSort" aria-label="Sort items">
                   <option value="recent">Recent</option>
@@ -231,6 +248,22 @@ export function createLibrary() {
       renderBody();
     });
     searchEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const cards = visibleCards();
+        if (!cards.length) return;
+        e.preventDefault();
+        stepSelection(e.key === 'ArrowDown' ? 1 : -1, { openPreview: true });
+        return;
+      }
+      if (e.key === 'Enter') {
+        const cards = visibleCards();
+        const cur = cards.find((c) => cardKeyOf(c) === LIB.selKey) || cards[0];
+        if (cur) {
+          e.preventDefault();
+          openCardDirectly(cur);
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (LIB.q) {
@@ -252,6 +285,21 @@ export function createLibrary() {
     });
 
     root.addEventListener('click', onLibraryClick);
+    root.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.lib-cacts,button,a,.lib-peek')) return;
+      const card = e.target.closest('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]');
+      if (!card) return;
+      e.preventDefault();
+      openCardDirectly(card);
+    });
+    root.addEventListener('change', (e) => {
+      const auto = e.target.closest('[data-lpk-autoimgs]');
+      if (!auto) return;
+      setAutoImgs(auto.checked);
+      if (auto.checked && LIB.peekImgs.length && $('#libPeek [data-lpk-loadimgs]', root)) {
+        loadPeekImages(LIB.peekToken, LIB.peekImgs);
+      }
+    });
     root.addEventListener('auxclick', (e) => {
       if (e.button !== 1) return;
       const card = e.target.closest('[data-lconv]');
@@ -330,6 +378,13 @@ export function createLibrary() {
         renderBody();
         return;
       }
+      if (act === 'toggleprev') {
+        LIB.prevPref = !prevEnabled();
+        LIB.tempPeek = false;
+        try { localStorage.setItem(LS_PREV, LIB.prevPref ? '1' : '0'); } catch (err) {}
+        syncPreviewPane({ debounce: false });
+        return;
+      }
       if (act === 'newfolder') {
         newFolderDialog(state.conv && !isBlank(state.conv) && !state.conv.folder ? [state.conv.id] : []);
         return;
@@ -392,8 +447,32 @@ export function createLibrary() {
       return;
     }
 
-    if (e.target.closest('#libPeekScrim') || e.target.closest('[data-lpeek-close]')) {
+    if (e.target.closest('#libPeekScrim')) {
       closeLibraryPeek();
+      return;
+    }
+
+    if (e.target.closest('[data-lpeek-close]')) {
+      if (isWide() && prevEnabled() && !LIB.tempPeek) {
+        LIB.prevPref = false;
+        try { localStorage.setItem(LS_PREV, '0'); } catch (_) {}
+        syncPreviewPane({ debounce: false });
+      } else {
+        closeLibraryPeek();
+      }
+      return;
+    }
+
+    const zm = e.target.closest('[data-lpk-zoom]');
+    if (zm) {
+      e.stopPropagation();
+      if (app.lightbox) app.lightbox({ url: zm.dataset.lpkZoom });
+      return;
+    }
+
+    if (e.target.closest('[data-lpk-loadimgs]')) {
+      e.stopPropagation();
+      loadPeekImages(LIB.peekToken, LIB.peekImgs);
       return;
     }
 
@@ -401,13 +480,34 @@ export function createLibrary() {
     if (peekBtn) {
       e.stopPropagation();
       const [cid, tid] = peekBtn.dataset.lpeek.split('|');
-      openLibraryPeek(cid, tid || '');
+      const card = peekBtn.closest('.lib-card');
+      if (card) LIB.selKey = cardKeyOf(card);
+      if (isWide()) {
+        if (!prevEnabled()) {
+          LIB.prevPref = true;
+          try { localStorage.setItem(LS_PREV, '1'); } catch (_) {}
+        }
+        LIB.tempPeek = false;
+        syncPreviewShell();
+        paintSelectedCard();
+        openLibraryPeek(cid, tid || '', { mark: card && card.dataset.lmark ? savedMarkLookup.get(card.dataset.lmark)?.mark : null });
+      } else {
+        LIB.tempPeek = true;
+        openLibraryPeek(cid, tid || '', { mark: card && card.dataset.lmark ? savedMarkLookup.get(card.dataset.lmark)?.mark : null });
+      }
       return;
     }
+
+    // Inside the preview pane, clicking Open / branch / mark / wiki always jumps immediately.
+    const inPeek = !!e.target.closest('#libPeek');
 
     const markCard = e.target.closest('[data-lmark]');
     if (markCard && !e.target.closest('.lib-cacts,[data-lgofolder],[data-lpeek]')) {
       e.stopPropagation();
+      if (!inPeek && prevEnabled() && isWide() && cardKeyOf(markCard) !== LIB.selKey) {
+        selectCard(markCard, { debounce: false });
+        return;
+      }
       const rec = savedMarkLookup.get(markCard.dataset.lmark);
       if (rec) {
         closeLibrary();
@@ -419,6 +519,10 @@ export function createLibrary() {
     const pbr = e.target.closest('[data-lpinb]');
     if (pbr) {
       e.stopPropagation();
+      if (!inPeek && pbr.classList.contains('lib-card') && prevEnabled() && isWide() && cardKeyOf(pbr) !== LIB.selKey) {
+        selectCard(pbr, { debounce: false });
+        return;
+      }
       const [cid, tid] = pbr.dataset.lpinb.split('|');
       closeLibrary();
       openPinnedBranch(cid, tid);
@@ -517,6 +621,10 @@ export function createLibrary() {
       const id = card.dataset.lconv;
       if (e.metaKey || e.ctrlKey) {
         openWindow(id);
+        return;
+      }
+      if (!inPeek && card.classList.contains('lib-card') && prevEnabled() && isWide() && cardKeyOf(card) !== LIB.selKey) {
+        selectCard(card, { debounce: false });
         return;
       }
       closeLibrary();
@@ -673,20 +781,227 @@ export function createLibrary() {
     </article>`;
   }
 
+  function visibleCards() {
+    const root = pageEl();
+    if (!root) return [];
+    return [...root.querySelectorAll('#libBody .lib-card[data-lconv],#libBody .lib-card[data-lpinb],#libBody .lib-card[data-lmark]')];
+  }
+
+  function cardKeyOf(el) {
+    if (!el) return '';
+    if (el.dataset.lconv) return 'c:' + el.dataset.lconv;
+    if (el.dataset.lpinb) return 'p:' + el.dataset.lpinb;
+    if (el.dataset.lmark) {
+      const rec = savedMarkLookup.get(el.dataset.lmark);
+      if (rec) return stableMarkKey(rec.conv.id, rec.mark);
+      return 'm:' + el.dataset.lmark;
+    }
+    return '';
+  }
+
+  function paintSelectedCard(scroll = false) {
+    const cards = visibleCards();
+    const showSel = prevEnabled() && isWide();
+    let selEl = null;
+    for (const c of cards) {
+      const on = showSel && cardKeyOf(c) === LIB.selKey;
+      c.classList.toggle('is-sel', on);
+      if (on) selEl = c;
+    }
+    if (scroll && selEl) selEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return selEl;
+  }
+
+  function selectCard(card, opts = {}) {
+    if (!card) return;
+    LIB.selKey = cardKeyOf(card);
+    paintSelectedCard(!!opts.scroll);
+    if (card.dataset.lconv) {
+      openLibraryPeek(card.dataset.lconv, '', { debounce: !!opts.debounce });
+    } else if (card.dataset.lpinb) {
+      const [cid, tid] = card.dataset.lpinb.split('|');
+      openLibraryPeek(cid, tid || '', { debounce: !!opts.debounce });
+    } else if (card.dataset.lmark) {
+      const rec = savedMarkLookup.get(card.dataset.lmark);
+      if (rec) openLibraryPeek(rec.conv.id, rec.mark.tid || '', { mark: rec.mark, debounce: !!opts.debounce });
+    }
+  }
+
+  async function openCardDirectly(card) {
+    if (!card) return;
+    if (card.dataset.lmark) {
+      const rec = savedMarkLookup.get(card.dataset.lmark);
+      if (rec) { closeLibrary(); openSavedMark(rec.conv.id, rec.mark); }
+      return;
+    }
+    if (card.dataset.lpinb) {
+      const [cid, tid] = card.dataset.lpinb.split('|');
+      closeLibrary();
+      openPinnedBranch(cid, tid);
+      return;
+    }
+    if (card.dataset.lconv) {
+      const id = card.dataset.lconv;
+      closeLibrary();
+      app.BACK.length = 0;
+      renderBack();
+      await openConv(id);
+      if (innerWidth < 760) $('#app').classList.remove('sideopen');
+      $('#app').classList.remove('zenside');
+    }
+  }
+
+  function stepSelection(delta, opts = {}) {
+    const cards = visibleCards();
+    if (!cards.length) return;
+    let idx = cards.findIndex((c) => cardKeyOf(c) === LIB.selKey);
+    if (idx < 0) idx = delta > 0 ? 0 : cards.length - 1;
+    else idx = (idx + delta + cards.length) % cards.length;
+    if (opts.openPreview && isWide() && !prevEnabled()) {
+      LIB.prevPref = true;
+      try { localStorage.setItem(LS_PREV, '1'); } catch (_) {}
+      syncPreviewShell();
+    }
+    selectCard(cards[idx], { scroll: true, debounce: true });
+  }
+
+  function syncPreviewShell() {
+    const root = pageEl();
+    if (!root || !LIB.built) return;
+    const shell = root.querySelector('.lib-shell');
+    const peek = $('#libPeek', root);
+    const scrim = $('#libPeekScrim', root);
+    const btn = $('#libPrevBtn', root);
+    const docked = prevEnabled() && isWide();
+    const showing = docked || LIB.tempPeek;
+    if (btn) {
+      const on = prevEnabled();
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+    if (shell) shell.classList.toggle('with-peek', docked);
+    root.classList.toggle('has-peek', showing);
+    if (peek) {
+      peek.hidden = !showing;
+      peek.classList.toggle('show', showing);
+      peek.classList.toggle('docked', docked);
+    }
+    if (scrim) scrim.hidden = !(LIB.tempPeek && !docked);
+  }
+
+  function syncPreviewPane(opts = {}) {
+    syncPreviewShell();
+    const docked = prevEnabled() && isWide();
+    if (!docked) {
+      paintSelectedCard(false);
+      if (!LIB.tempPeek) {
+        clearTimeout(LIB.peekTimer);
+        clearTimeout(LIB.peekImgTimer);
+        LIB.peek = null;
+        LIB.peekToken++;
+        LIB.peekImgs = [];
+      }
+      return;
+    }
+    const cards = visibleCards();
+    if (!cards.length) {
+      LIB.selKey = '';
+      LIB.peek = null;
+      LIB.peekImgs = [];
+      const peek = $('#libPeek', pageEl());
+      if (peek) peek.innerHTML = '<div class="lib-pk-empty">Nothing here to preview.</div>';
+      return;
+    }
+    const cur = cards.find((c) => cardKeyOf(c) === LIB.selKey) || cards[0];
+    selectCard(cur, { debounce: !!opts.debounce });
+  }
+
   function closeLibraryPeek() {
     const root = pageEl();
     const peek = root && $('#libPeek', root);
     const scrim = root && $('#libPeekScrim', root);
-    if (!LIB.peek && (!peek || peek.hidden)) return false;
+    const docked = prevEnabled() && isWide();
+    // On wide docked mode, Esc closes Library cleanly in one press; on narrow/overlay mode, Esc closes Peek first.
+    if (docked && !LIB.tempPeek) return false;
+    if (!LIB.tempPeek && (!peek || peek.hidden)) return false;
+    LIB.tempPeek = false;
     LIB.peek = null;
     LIB.peekToken++;
-    if (peek) { peek.hidden = true; peek.classList.remove('show'); peek.innerHTML = ''; }
+    clearTimeout(LIB.peekTimer);
+    clearTimeout(LIB.peekImgTimer);
+    LIB.peekImgs = [];
+    if (peek) { peek.hidden = true; peek.classList.remove('show', 'docked'); peek.innerHTML = ''; }
     if (scrim) scrim.hidden = true;
     if (root) root.classList.remove('has-peek');
     return true;
   }
 
-  function renderPeekBody(meta, fullConv, tid, statusMsg) {
+  function collectPeekImages(fullConv, focusThread) {
+    if (!fullConv) return [];
+    const out = [];
+    const seen = new Set();
+    const add = (im) => {
+      if (!im || (!im.asset && !im.data)) return;
+      const k = im.asset ? 'a:' + im.asset : 'd:' + String(im.data).slice(0, 64) + ':' + String(im.data).length;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(im);
+    };
+    const scanThread = (t) => {
+      if (!t) return;
+      if (Array.isArray(t.anchorImages)) for (const im of t.anchorImages) add(im);
+      if (t.anchorShot) add(t.anchorShot);
+      const ord = (fullConv.order && fullConv.order[t.id]) || [];
+      for (const mid of ord) {
+        const m = fullConv.msgs && fullConv.msgs[mid];
+        if (m && Array.isArray(m.images)) for (const im of m.images) add(im);
+      }
+    };
+    if (focusThread) {
+      scanThread(focusThread);
+    } else {
+      scanThread(fullConv.threads && fullConv.threads.main);
+      const branches = Object.values(fullConv.threads || {})
+        .filter((t) => t && t.parent && !t.hidden)
+        .sort((a, b) => (b.created || 0) - (a.created || 0));
+      for (const b of branches.slice(0, 12)) {
+        scanThread(b);
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  }
+
+  async function loadPeekImages(token, imgs) {
+    const root = pageEl();
+    const box = root && root.querySelector('#libPeek [data-lpk-imgs]');
+    if (!box || token !== LIB.peekToken || !isOpen()) return;
+    const btn = box.querySelector('[data-lpk-loadimgs]');
+    if (btn) { btn.disabled = true; btn.querySelector('span').textContent = 'Loading…'; }
+    const rendered = [];
+    let skippedOffline = 0;
+    for (const rec of imgs.slice(0, 6)) {
+      if (token !== LIB.peekToken) return;
+      if (rec.asset && io.offline && io.files && io.files.isCached && !io.files.isCached(rec.asset)) {
+        skippedOffline++;
+        continue;
+      }
+      try {
+        const url = await imageURL(rec);
+        if (url) rendered.push(`<button type="button" class="lib-pk-thumbbtn" data-lpk-zoom="${esc(url)}" title="Click to view full size"><img class="lib-pk-thumb" src="${esc(url)}" alt=""></button>`);
+      } catch (_) {}
+    }
+    if (token !== LIB.peekToken || !box.isConnected) return;
+    const autoImgs = autoImgsOn();
+    const autoHtml = `<label class="lib-pk-imgauto" title="Automatically load images in previews"><input type="checkbox" data-lpk-autoimgs${autoImgs ? ' checked' : ''}><span>Auto</span></label>`;
+    if (rendered.length) {
+      box.innerHTML = `<div class="lib-pk-thumbs">${rendered.join('')}${imgs.length > 6 ? `<span class="lib-pk-note">+${imgs.length - 6} more</span>` : ''}</div><div class="lib-pk-imgbar">${skippedOffline ? `<span class="lib-pk-note">${skippedOffline} not cached offline</span>` : ''}${autoHtml}</div>`;
+    } else {
+      box.innerHTML = `<div class="lib-pk-imgbar"><span class="lib-pk-note">${skippedOffline ? 'Images not cached offline.' : 'Could not load images.'}</span>${autoHtml}</div>`;
+    }
+  }
+
+  function renderPeekBody(meta, fullConv, tid, statusMsg, focusMark = null) {
     const title = meta ? (meta.title || 'New conversation') : (fullConv && fullConv.title) || 'Conversation';
     const folder = (fullConv && fullConv.folder) || (meta && meta.folder) || '';
     const docName = (fullConv && fullConv.doc && fullConv.doc.name) || (meta && meta.docName) || '';
@@ -695,14 +1010,45 @@ export function createLibrary() {
       ? Object.values(fullConv.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx }))
       : (meta && meta.pins) || [];
     const focusThread = tid && fullConv && fullConv.threads && fullConv.threads[tid] ? fullConv.threads[tid] : null;
-    const headTitle = focusThread ? (focusThread.title || 'Branch') : title;
-    const openBtnAttr = focusThread
-      ? `data-lpinb="${esc(meta.id + '|' + focusThread.id)}"`
-      : `data-lconv="${esc(meta.id)}"`;
-    const openBtnLbl = focusThread ? 'Open branch' : 'Open';
+    const imgs = collectPeekImages(fullConv, focusThread);
+    LIB.peekImgs = imgs;
+    const autoImgs = autoImgsOn();
+    const imgSecHtml = imgs.length
+      ? `<div class="lib-pk-sec"><div class="lib-pk-lbl">Images (${imgs.length})</div><div class="lib-pk-imgs" data-lpk-imgs><div class="lib-pk-imgbar"><button type="button" class="lib-pk-imgbtn" data-lpk-loadimgs>${ic('img')}<span>Load ${imgs.length} image${imgs.length === 1 ? '' : 's'}</span></button><label class="lib-pk-imgauto" title="Automatically load images in previews"><input type="checkbox" data-lpk-autoimgs${autoImgs ? ' checked' : ''}><span>Auto</span></label></div></div></div>`
+      : '';
+
+    let openBtnAttr = `data-lconv="${esc(meta.id)}"`;
+    let openBtnLbl = 'Open';
+    let headTitle = title;
+    if (focusMark) {
+      const mkId = 'm' + savedMarkLookup.size;
+      savedMarkLookup.set(mkId, { conv: meta, mark: focusMark });
+      openBtnAttr = `data-lmark="${mkId}"`;
+      openBtnLbl = 'Jump to mark';
+      headTitle = focusMark.label || 'Saved mark';
+    } else if (focusThread) {
+      openBtnAttr = `data-lpinb="${esc(meta.id + '|' + focusThread.id)}"`;
+      openBtnLbl = 'Open branch';
+      headTitle = focusThread.title || 'Branch';
+    }
 
     let sectionsHtml = '';
-    if (focusThread) {
+    if (focusMark && focusMark.kind !== 'branch') {
+      let bodyTxt = '';
+      if (fullConv && focusMark.mid && fullConv.msgs && fullConv.msgs[focusMark.mid]) {
+        const m = fullConv.msgs[focusMark.mid];
+        if (focusMark.kind === 'sec' && /^\d+$/.test(String(focusMark.key))) {
+          bodyTxt = extractMarkdownSection(m.content || '', Number(focusMark.key)) || mathPlain(plain(m.content || ''));
+        } else {
+          bodyTxt = mathPlain(plain(m.content || ''));
+        }
+      }
+      sectionsHtml += `<div class="lib-pk-sec">
+        <div class="lib-pk-lbl">${esc(markKindLabel(focusMark.kind))}${focusMark.pos ? ' · ' + esc(focusMark.pos) : focusMark.threadTitle ? ' · ' + esc(focusMark.threadTitle) : ''}</div>
+        ${bodyTxt ? `<div class="lib-pk-quote">${esc(trunc(bodyTxt, 2000))}</div>` : focusMark.snip ? `<div class="lib-pk-quote">${esc(focusMark.snip)}</div>` : `<div class="lib-pk-note">Saved place in ${esc(title)}.</div>`}
+      </div>`;
+      if (imgSecHtml) sectionsHtml += imgSecHtml;
+    } else if (focusThread) {
       const isClip = focusThread.anchorMsg === 'CLIP';
       const anchorBody = focusThread.anchorText
         ? (isClip ? clipBodyText(focusThread.anchorText, focusThread.title) : mathPlain(plain(focusThread.anchorText)))
@@ -710,10 +1056,11 @@ export function createLibrary() {
       if (anchorBody) {
         sectionsHtml += `<div class="lib-pk-sec">
           <div class="lib-pk-lbl">${isClip ? 'Clipped passage' : 'Highlighted passage'}</div>
-          <div class="lib-pk-quote">${esc(trunc(anchorBody, 1400))}</div>
+          <div class="lib-pk-quote">${esc(trunc(anchorBody, 1600))}</div>
           ${focusThread.anchorUrl ? `<a class="lib-pk-url" href="${esc(focusThread.anchorUrl)}" target="_blank" rel="noopener noreferrer">${esc(focusThread.anchorUrl)}</a>` : ''}
         </div>`;
       }
+      if (imgSecHtml) sectionsHtml += imgSecHtml;
       const ord = (fullConv.order && fullConv.order[focusThread.id]) || [];
       const msgs = ord.map((id) => fullConv.msgs && fullConv.msgs[id]).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && !m.pending);
       if (msgs.length) {
@@ -733,6 +1080,7 @@ export function createLibrary() {
       if (!fullConv && meta && meta.snippet) {
         sectionsHtml += `<div class="lib-pk-sec"><div class="lib-pk-lbl">Overview</div><p class="lib-pk-snip">${esc(meta.snippet)}</p></div>`;
       }
+      if (imgSecHtml) sectionsHtml += imgSecHtml;
       if (marks.length) {
         sectionsHtml += `<div class="lib-pk-sec">
           <div class="lib-pk-lbl">Saved marks (${marks.length})</div>
@@ -797,44 +1145,52 @@ export function createLibrary() {
     }
     if (statusMsg) sectionsHtml += `<div class="lib-pk-note">${esc(statusMsg)}</div>`;
 
+    const closeTip = (prevEnabled() && isWide() && !LIB.tempPeek) ? 'Hide preview pane' : 'Close peek (Esc)';
     return `
       <header class="lib-pk-head">
         <div class="lib-pk-ht">
           <h2>${esc(headTitle)}</h2>
           <div class="lib-pk-meta">
-            ${focusThread ? `<span>From ${esc(title)}</span>` : ''}
+            ${focusThread || focusMark ? `<span>From ${esc(title)}</span>` : ''}
             ${folder ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(folder)}">${ic('folder')}<span>${esc(folder)}</span></button>` : ''}
             ${meta && (meta.updated || meta.created) ? `<span>${esc(relTime(meta.updated || meta.created))}</span>` : ''}
           </div>
         </div>
         <div class="lib-pk-hacts">
           <button type="button" class="mbtn primary lib-pk-open" ${openBtnAttr}>${esc(openBtnLbl)}</button>
-          <button type="button" class="ib" data-lpeek-close aria-label="Close peek" title="Close peek (Esc)">${ic('x')}</button>
+          <button type="button" class="ib" data-lpeek-close aria-label="${esc(closeTip)}" title="${esc(closeTip)}">${ic('x')}</button>
         </div>
       </header>
       <div class="lib-pk-body">${sectionsHtml || '<div class="lib-pk-note">Empty conversation.</div>'}</div>
     `;
   }
 
-  async function openLibraryPeek(cid, tid = '') {
+  function maybeAutoLoadPeekImgs(token) {
+    clearTimeout(LIB.peekImgTimer);
+    if (LIB.peekImgs.length && autoImgsOn()) {
+      LIB.peekImgTimer = setTimeout(() => loadPeekImages(token, LIB.peekImgs), 140);
+    }
+  }
+
+  async function openLibraryPeek(cid, tid = '', opts = {}) {
     const root = pageEl();
     if (!root || !LIB.built) return;
     const peek = $('#libPeek', root);
-    const scrim = $('#libPeekScrim', root);
     if (!peek) return;
     const meta = allItems().find((c) => c.id === cid);
     if (!meta) return;
 
+    clearTimeout(LIB.peekTimer);
+    clearTimeout(LIB.peekImgTimer);
     const token = ++LIB.peekToken;
-    LIB.peek = { cid, tid };
-    root.classList.add('has-peek');
-    peek.hidden = false;
-    peek.classList.add('show');
-    if (scrim) scrim.hidden = false;
+    const mark = opts.mark || null;
+    LIB.peek = { cid, tid, mark };
+    syncPreviewShell();
 
     // Tier 0: instant, 0 network — use in-memory active conversation if it matches, else metadata.
     if (state.conv && state.conv.id === cid) {
-      peek.innerHTML = renderPeekBody(meta, state.conv, tid, '');
+      peek.innerHTML = renderPeekBody(meta, state.conv, tid, '', mark);
+      maybeAutoLoadPeekImgs(token);
       return;
     }
     const uncachedOffline = !!(io.offline && io.store && io.store.isCached && !io.store.isCached(cid));
@@ -842,20 +1198,30 @@ export function createLibrary() {
       meta,
       null,
       tid,
-      uncachedOffline ? 'Not cached offline — open when back online to see all branches and messages.' : 'Loading branches & messages…'
+      uncachedOffline ? 'Not cached offline — open when back online to see all branches and messages.' : 'Loading branches & messages…',
+      mark
     );
     if (uncachedOffline) return;
 
-    // Tier 1: cache-first single fetch (checks IndexedDB localcache before network; never fetches PDFs/blobs).
-    try {
-      const full = await io.store.get(cid);
+    const hydrate = async () => {
       if (token !== LIB.peekToken || !isOpen()) return;
-      if (full) peek.innerHTML = renderPeekBody(meta, full, tid, '');
-      else peek.innerHTML = renderPeekBody(meta, null, tid, 'Could not load full details.');
-    } catch (err) {
-      if (token !== LIB.peekToken || !isOpen()) return;
-      peek.innerHTML = renderPeekBody(meta, null, tid, io.offline ? 'Not cached offline.' : 'Could not load preview right now.');
-    }
+      try {
+        const full = await io.store.get(cid);
+        if (token !== LIB.peekToken || !isOpen()) return;
+        if (full) {
+          peek.innerHTML = renderPeekBody(meta, full, tid, '', mark);
+          maybeAutoLoadPeekImgs(token);
+        } else {
+          peek.innerHTML = renderPeekBody(meta, null, tid, 'Could not load full details.', mark);
+        }
+      } catch (err) {
+        if (token !== LIB.peekToken || !isOpen()) return;
+        peek.innerHTML = renderPeekBody(meta, null, tid, io.offline ? 'Not cached offline.' : 'Could not load preview right now.', mark);
+      }
+    };
+    // Debounce slightly when rapidly arrowing through cards so shaky connections aren't flooded.
+    if (opts.debounce) LIB.peekTimer = setTimeout(hydrate, 120);
+    else hydrate();
   }
 
   function renderSection(title, iconName, items, kc, opts, extraCards = []) {
@@ -1061,6 +1427,7 @@ export function createLibrary() {
         <p>${esc(emptyMsg)}</p>
         ${q ? `<button type="button" class="mbtn" data-lact="clearq">Clear filter</button>` : ''}
       </div>`;
+      syncPreviewPane({ debounce: false });
       return;
     }
 
@@ -1078,6 +1445,7 @@ export function createLibrary() {
         const cls = LIB.view === 'list' ? 'lib-list' : 'lib-grid';
         bodyEl.innerHTML = `<div class="${cls}">${shownSaved.map((e) => renderSavedMarkCard(e.conv, e.mark, opts)).join('')}</div>`;
       }
+      syncPreviewPane({ debounce: true });
       return;
     }
 
@@ -1116,6 +1484,7 @@ export function createLibrary() {
       const pbCards = shownPinBranches.map(({ conv: c, pin: b }) => renderPinnedBranchCard(c, b));
       bodyEl.innerHTML = `<div class="${cls}">${shown.map((c) => renderCard(c, kc, opts)).join('')}${pbCards.join('')}</div>`;
     }
+    syncPreviewPane({ debounce: true });
   }
 
   function renderLibrary() {
@@ -1217,13 +1586,26 @@ export function createLibrary() {
   function closeLibrary() {
     const root = pageEl();
     if (!root || !root.classList.contains('show')) return;
-    closeLibraryPeek();
+    LIB.tempPeek = false;
+    clearTimeout(LIB.peekTimer);
+    clearTimeout(LIB.peekImgTimer);
+    LIB.peekToken++;
     root.classList.remove('show');
   }
 
-  // Keyboard shortcuts while Library is open: `/` focuses filter, Space peeks focused card, Enter opens it.
+  addEventListener('resize', () => { if (isOpen()) syncPreviewPane({ debounce: false }); });
+
+  // Global Mod+Shift+L toggles Library; inside Library, `/` focuses filter, arrows browse seamlessly,
+  // Space peeks/toggles preview, and Enter opens the selected or focused card.
   document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      if (isOpen()) closeLibrary();
+      else openLibrary();
+      return;
+    }
     if (!isOpen()) return;
+    if (document.querySelector('.lightbox')) return;
     if ($('#modal').classList.contains('show') || $('#docModal').classList.contains('show') || $('#pal').classList.contains('show')) return;
     const tag = document.activeElement && document.activeElement.tagName;
     const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable);
@@ -1233,18 +1615,39 @@ export function createLibrary() {
       if (inp) { inp.focus(); inp.select(); }
       return;
     }
+    if (!inField && (e.key === 'ArrowDown' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      stepSelection(1, { openPreview: true });
+      return;
+    }
+    if (!inField && (e.key === 'ArrowUp' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      stepSelection(-1, { openPreview: true });
+      return;
+    }
     if (e.key === ' ' && !inField && document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]')) {
       e.preventDefault();
-      const pk = document.activeElement.querySelector('[data-lpeek]');
-      if (pk) {
-        const [cid, tid] = pk.dataset.lpeek.split('|');
-        openLibraryPeek(cid, tid || '');
+      if (isWide()) {
+        if (!prevEnabled()) {
+          LIB.prevPref = true;
+          try { localStorage.setItem(LS_PREV, '1'); } catch (_) {}
+          syncPreviewShell();
+        }
+        selectCard(document.activeElement, { debounce: false });
+      } else {
+        LIB.tempPeek = true;
+        selectCard(document.activeElement, { debounce: false });
       }
       return;
     }
-    if (e.key === 'Enter' && !inField && document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]')) {
-      e.preventDefault();
-      document.activeElement.click();
+    if (e.key === 'Enter' && !inField) {
+      const focused = document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]')
+        ? document.activeElement
+        : visibleCards().find((c) => cardKeyOf(c) === LIB.selKey);
+      if (focused) {
+        e.preventDefault();
+        openCardDirectly(focused);
+      }
     }
   });
 

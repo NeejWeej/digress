@@ -7,6 +7,7 @@ import {
 } from './state.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { collectThreadMarks, countThreadMarks, countConvMarks, toggleMark, jumpToMark } from './sections.js';
+import { imageURL } from './media.js';
 
 export function createSidebar() {
   // the parts of the page this module draws, for invalidate('…') from the others (web/js/redraw.js)
@@ -330,7 +331,9 @@ function writingBranchIds(){
 }
 let brPalPrevPref=null;try{const v=localStorage.getItem('digress:brprev');if(v==='0'||v==='1')brPalPrevPref=v==='1'}catch(_){}
 const brPalPrevEnabled=()=>brPalPrevPref===null?innerWidth>=760:brPalPrevPref;
-let brPalPrevToken=0,brPalPrevImgTimer=0;
+const prevAutoImgsOn=()=>{try{return localStorage.getItem('digress:previmgs')==='1'}catch(_){return false}};
+const setPrevAutoImgs=(on)=>{try{localStorage.setItem('digress:previmgs',on?'1':'0')}catch(_){}};
+let brPalPrevToken=0,brPalPrevImgTimer=0,brPalCurImgs=[];
 function syncBrPalPrevLayout(){
   const pal=$('#brPal'),prev=$('#brPalPrev'),tog=$('#brPalPrevTog');
   if(!pal||!prev)return;
@@ -419,13 +422,21 @@ function renderBrPalPreview(){
     :isWiki&&t.anchorWikiSnap?String(t.anchorWikiSnap).trim()
     :(t.anchorText||t.regionText||'').trim();
   const anchorDisplay=anchorRaw?(isClip?anchorRaw.replace(/\*\*([^*]+)\*\*/g,'$1'):mathPlain(plain(anchorRaw))):'';
-  const imgs=Array.isArray(t.anchorImages)?t.anchorImages:(t.anchorShot?[t.anchorShot]:[]);
+  const imgs=[];
+  if(Array.isArray(t.anchorImages))for(const im of t.anchorImages)if(im&&(im.asset||im.data))imgs.push(im);
+  if(t.anchorShot&&(t.anchorShot.asset||t.anchorShot.data))imgs.push(t.anchorShot);
+  for(const m of msgs)if(Array.isArray(m.images))for(const im of m.images)if(im&&(im.asset||im.data))imgs.push(im);
+  brPalCurImgs=imgs;
+  const autoImgs=prevAutoImgsOn();
+  const imgControlsHtml=imgs.length
+    ?`<div class="brp-imgs" data-brp-imgs><div class="brp-imgbar"><button type="button" class="brp-imgbtn" data-brp-loadimgs>${ic('img')}<span>Load ${imgs.length} image${imgs.length===1?'':'s'}</span></button><label class="brp-imgauto" title="Automatically load images in previews"><input type="checkbox" data-brp-autoimgs${autoImgs?' checked':''}><span>Auto</span></label></div></div>`
+    :'';
 
   let bodyHtml='';
   if(anchorDisplay){
-    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">${isClip?'Clipped text':isWiki?'Wiki excerpt':'Anchor passage'}</div><div class="brp-quote">${esc(trunc(anchorDisplay,2400))}</div>${linkUrl?`<a class="brp-url" href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkUrl)}</a>`:''}${imgs.length?`<div class="brp-imgs" data-brp-imgs><span class="brp-imgnote">${imgs.length} image${imgs.length===1?'':'s'}</span></div>`:''}</div>`;
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">${isClip?'Clipped text':isWiki?'Wiki excerpt':'Anchor passage'}</div><div class="brp-quote">${esc(trunc(anchorDisplay,2400))}</div>${linkUrl?`<a class="brp-url" href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkUrl)}</a>`:''}${imgControlsHtml}</div>`;
   }else if(imgs.length){
-    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Visual snip</div><div class="brp-imgs" data-brp-imgs><span class="brp-imgnote">${imgs.length} image${imgs.length===1?'':'s'}</span></div></div>`;
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Images (${imgs.length})</div>${imgControlsHtml}</div>`;
   }
   if(marks.length){
     bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Saved marks (${marks.length})</div><ul class="brp-list">${marks.slice(0,6).map(mk=>`<li><strong>${esc(mk.label)}</strong><span>${mk.isQ?'Question':'Section'}</span></li>`).join('')}</ul></div>`;
@@ -441,26 +452,34 @@ function renderBrPalPreview(){
     :`<button type="button" class="ib${t.marked?' marked':''}" data-brp-mark="${esc(tid)}" title="${t.marked?'Remove branch mark':'Mark this branch'}">${ic('mark')}</button><button type="button" class="ib${t.pinned?' pinned':''}" data-brp-pin="${esc(tid)}" title="${t.pinned?'Unpin branch':'Pin branch'}">${ic('pin')}</button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button>`;
   prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(fromLbl)}</span>${mod?`<span class="brp-mod">${esc(mod)}</span>`:''}</div><h3>${esc(tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${bodyHtml}</div>`;
 
-  // Debounced, cache-first clipped image preview (never prefetches other branches; skipped if offline & uncached).
-  if(imgs.length){
-    brPalPrevImgTimer=setTimeout(async()=>{
-      if(tok!==brPalPrevToken||prev.hidden)return;
-      const box=prev.querySelector('[data-brp-imgs]');
-      if(!box)return;
-      const rendered=[];
-      for(const rec of imgs.slice(0,3)){
-        if(tok!==brPalPrevToken)return;
-        let src='';
-        if(rec&&rec.data){src=rec.data}
-        else if(rec&&rec.asset&&io.files){
-          if(io.offline&&io.files.isCached&&!io.files.isCached(rec.asset))continue;
-          try{const url=await io.files.url(rec.asset);if(url)src=url}catch(_){}
-        }
-        if(src)rendered.push(`<img class="brp-thumb" src="${esc(src)}" alt="">`);
-      }
-      if(tok!==brPalPrevToken||!rendered.length)return;
-      box.innerHTML=rendered.join('')+(imgs.length>3?`<span class="brp-imgnote">+${imgs.length-3} more</span>`:'');
-    },180);
+  // Images stay zero-network by default until user clicks "Load images" or opts into Auto.
+  if(imgs.length&&autoImgs){
+    brPalPrevImgTimer=setTimeout(()=>loadBrPalImages(tok,imgs),160);
+  }
+}
+async function loadBrPalImages(tok,imgs){
+  const prev=$('#brPalPrev');
+  const box=prev&&prev.querySelector('[data-brp-imgs]');
+  if(!box||tok!==brPalPrevToken||prev.hidden)return;
+  const btn=box.querySelector('[data-brp-loadimgs]');
+  if(btn){btn.disabled=true;btn.querySelector('span').textContent='Loading…'}
+  const rendered=[];
+  let skippedOffline=0;
+  for(const rec of imgs.slice(0,6)){
+    if(tok!==brPalPrevToken)return;
+    if(rec.asset&&io.offline&&io.files&&io.files.isCached&&!io.files.isCached(rec.asset)){skippedOffline++;continue}
+    try{
+      const url=await imageURL(rec);
+      if(url)rendered.push(`<button type="button" class="brp-thumbbtn" data-brp-zoom="${esc(url)}" title="Click to view full size"><img class="brp-thumb" src="${esc(url)}" alt=""></button>`);
+    }catch(_){}
+  }
+  if(tok!==brPalPrevToken||!box.isConnected)return;
+  const autoImgs=prevAutoImgsOn();
+  const autoHtml=`<label class="brp-imgauto" title="Automatically load images in previews"><input type="checkbox" data-brp-autoimgs${autoImgs?' checked':''}><span>Auto</span></label>`;
+  if(rendered.length){
+    box.innerHTML=`<div class="brp-thumbs">${rendered.join('')}${imgs.length>6?`<span class="brp-imgnote">+${imgs.length-6} more</span>`:''}</div><div class="brp-imgbar">${skippedOffline?`<span class="brp-imgnote">${skippedOffline} not cached offline</span>`:''}${autoHtml}</div>`;
+  }else{
+    box.innerHTML=`<div class="brp-imgbar"><span class="brp-imgnote">${skippedOffline?'Images not cached offline.':'Could not load images.'}</span>${autoHtml}</div>`;
   }
 }
 function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain')]}
@@ -826,6 +845,9 @@ function closeBranchesPop(){
   const prev=$('#brPalPrev');
   if(prev){
     prev.addEventListener('click',e=>{
+      const zm=e.target.closest('[data-brp-zoom]');
+      if(zm){e.stopPropagation();if(app.lightbox)app.lightbox({url:zm.dataset.brpZoom});return}
+      if(e.target.closest('[data-brp-loadimgs]')){e.stopPropagation();loadBrPalImages(brPalPrevToken,brPalCurImgs);return}
       const mk=e.target.closest('[data-brp-mark]');
       if(mk){e.stopPropagation();if(app.toggleBranchMark)app.toggleBranchMark(mk.dataset.brpMark);renderBrPalPreview();return}
       const pn=e.target.closest('[data-brp-pin]');
@@ -835,6 +857,12 @@ function closeBranchesPop(){
         const rows=brPalRows(),r=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
         if(r){r.dataset.brpForceOpen='1';r.click()}
       }
+    });
+    prev.addEventListener('change',e=>{
+      const auto=e.target.closest('[data-brp-autoimgs]');
+      if(!auto)return;
+      setPrevAutoImgs(auto.checked);
+      if(auto.checked&&brPalCurImgs.length&&prev.querySelector('[data-brp-loadimgs]'))loadBrPalImages(brPalPrevToken,brPalCurImgs);
     });
   }
   const list=$('#brPalList');
@@ -938,6 +966,7 @@ function closeBranchesPop(){
       return;
     }
     if(!pal.classList.contains('show'))return;
+    if(document.querySelector('.lightbox'))return;
     if(e.target&&e.target.closest&&e.target.closest('.dm-ren-in'))return;
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeBranchesPop();return}
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){

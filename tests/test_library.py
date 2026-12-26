@@ -19,13 +19,15 @@ def check(name, ok, detail=''):
 now = int(time.time() * 1000)
 DAY = 86400000
 
+TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+
 def make_conv(cid, title, *, folder='', doc_name=None, pinned=False, archived=False, trashed=0, updated=now, pins=None,
-              first_q=None, first_a=None, model='claude-opus-5-5', extra_turns=0, marked_branch=None, mark_sec=False, doc_mark=None):
+              first_q=None, first_a=None, model='claude-opus-5-5', extra_turns=0, marked_branch=None, mark_sec=False, doc_mark=None, with_img=False):
     threads = {'main': {'id': 'main', 'parent': None, 'title': 'Main', 'colorIdx': 0}}
     q0 = first_q or f'Walk me through {title} and the key invariants.'
     a0 = first_a or f'Here is the core mental model behind {title} and why it holds up.'
     msgs = {
-        'q0': {'id': 'q0', 'thread': 'main', 'role': 'user', 'content': q0, 'ts': updated - 4000},
+        'q0': {'id': 'q0', 'thread': 'main', 'role': 'user', 'content': q0, 'ts': updated - 4000, **({'images': [{'data': TINY_PNG, 'type': 'image/png'}]} if with_img else {})},
         'a0': {'id': 'a0', 'thread': 'main', 'role': 'assistant', 'content': a0, 'ts': updated - 3000, 'model': model},
     }
     if mark_sec:
@@ -70,7 +72,7 @@ CONVS = [
               doc_mark='Safety Proof Lemma'),
     make_conv('c2', 'Paxos vs Raft Intuition', folder='Distributed Systems', updated=now - 7200000,
               pins=['Split-Brain Quorum Proof'], model='claude-sonnet-5-5', extra_turns=1,
-              marked_branch='Quorum Overlap Proof',
+              marked_branch='Quorum Overlap Proof', with_img=True,
               first_q='Why did Ongaro and Ousterhout split consensus into leader election and log replication?'),
     make_conv('c3', 'Attention Is All You Need', folder='ML Papers', doc_name='attention.pdf', updated=now - 2 * DAY,
               model='claude-opus-5-5', mark_sec=True,
@@ -118,9 +120,23 @@ async def main():
             return b.width > 0 && Math.abs(a.top - b.top) < 4 && a.right <= b.left + 1;
         })()""")
         check('Library and Review sit side by side on the same row', same_row)
+        # Mod+Shift+L toggles Library open and closed
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyL')
+        await pg.locator('#libraryPage.show').wait_for()
+        check('Mod+Shift+L opens Library', await pg.locator('#libraryPage.show').count() == 1)
+        await pg.keyboard.press('ControlOrMeta+Shift+KeyL')
+        await frames(pg)
+        check('Mod+Shift+L again closes Library', await pg.locator('#libraryPage.show').count() == 0)
+
         await pg.locator('#libraryBtn').click()
         await pg.locator('#libraryPage.show').wait_for()
         await frames(pg, 3)
+
+        # Docked Split Preview is ON by default on wide screens (no scrim blocking cards)
+        check('wide Library shows docked Split Preview pane by default without scrim',
+              await pg.locator('#libraryPage .lib-shell.with-peek').count() == 1
+              and await pg.locator('#libPeek.docked.show').count() == 1
+              and await pg.locator('#libPeekScrim').is_hidden())
 
         # Rail shows All, Pinned, Saved, Unfiled, Folders, Archive, Trash
         rail_txt = await pg.locator('#libraryPage .lib-rail').inner_text()
@@ -149,36 +165,44 @@ async def main():
               and 'Quorum Overlap Proof' in await pg.locator('#libBody').inner_text(),
               folder_secs)
 
-        # Quick Peek drawer opens from card Peek button, loads branches/marks without leaving Library, and Esc closes Peek first
+        # Docked Split Preview: clicking a card switches preview seamlessly in place (no close/reopen), Load images works on demand
         await pg.locator('#libraryPage .lib-rail [data-lscope="all"]').click(); await frames(pg)
         c2_card = pg.locator('#libraryPage .lib-card[data-lconv="c2"]')
-        await c2_card.hover()
-        await c2_card.locator('.lib-cacts [data-lpeek="c2"]').click()
-        await pg.locator('#libPeek.show').wait_for()
+        await c2_card.click()
         await pg.wait_for_function("document.querySelector('#libPeek')?.textContent.includes('Quorum Overlap Proof')")
         peek_txt = await pg.locator('#libPeek').inner_text()
-        check('Quick Peek drawer shows conversation branches, marks, and messages without closing Library',
+        check('clicking a card updates docked Split Preview in place with branches, marks, and messages',
               await pg.locator('#libraryPage.show').count() == 1
+              and await c2_card.evaluate('e => e.classList.contains("is-sel")')
               and 'Paxos vs Raft Intuition' in peek_txt
               and 'Split-Brain Quorum Proof' in peek_txt
               and 'Quorum Overlap Proof' in peek_txt,
               peek_txt[:240])
+        # Images stay unloaded until explicitly requested via Load images
+        check('Library preview shows Load images button without auto-loading images',
+              await pg.locator('#libPeek [data-lpk-loadimgs]').count() == 1
+              and await pg.locator('#libPeek .lib-pk-thumb').count() == 0)
+        await pg.locator('#libPeek [data-lpk-loadimgs]').click()
+        await pg.locator('#libPeek .lib-pk-thumb').first.wait_for()
+        check('clicking Load images renders thumbnail in Library preview',
+              await pg.locator('#libPeek .lib-pk-thumb').count() == 1)
+        await pg.locator('#libPeek .lib-pk-thumbbtn').first.click()
+        await pg.locator('.lightbox').wait_for()
         await pg.keyboard.press('Escape'); await frames(pg)
-        check('first Esc closes Quick Peek drawer while keeping Library open',
-              await pg.locator('#libPeek.show').count() == 0 and await pg.locator('#libraryPage.show').count() == 1)
+        check('clicking preview thumbnail opens lightbox and Esc closes lightbox without closing Library',
+              await pg.locator('.lightbox').count() == 0 and await pg.locator('#libraryPage.show').count() == 1)
 
-        # Space on a focused card also opens Quick Peek
-        await c2_card.focus()
-        await pg.keyboard.press('Space')
-        await pg.locator('#libPeek.show').wait_for()
-        check('Space on focused Library card opens Quick Peek', await pg.locator('#libPeek.show').count() == 1)
-        await pg.locator('#libPeek [data-lpeek-close]').click(); await frames(pg)
-        check('Peek close button dismisses drawer cleanly', await pg.locator('#libPeek.show').count() == 0)
+        # Clicking another card seamlessly switches preview without closing anything
+        await pg.locator('#libraryPage .lib-card[data-lconv="c4"]').click()
+        await pg.wait_for_function("document.querySelector('#libPeek')?.textContent.includes('Quick TypeScript Generics Chat')")
+        check('clicking a different card switches docked preview seamlessly',
+              'Quick TypeScript Generics Chat' in await pg.locator('#libPeek').inner_text())
 
-        # Clicking a Saved mark card in Library jumps straight to that conversation and branch
+        # Clicking a Saved mark card in Library: 1st click previews it, 2nd click (or Jump to mark) opens that conversation & branch
         await pg.locator('#libraryPage .lib-rail [data-lscope="saved"]').click(); await frames(pg)
-        await pg.locator('#libraryPage .lib-card.is-mark', has_text='Quorum Overlap Proof').click(); await frames(pg, 3)
-        check('clicking a Saved marked branch in Library opens that conversation and branch',
+        mk_card = pg.locator('#libraryPage .lib-card.is-mark', has_text='Quorum Overlap Proof')
+        await mk_card.dblclick(); await frames(pg, 3)
+        check('double-clicking a Saved marked branch in Library opens that conversation and branch',
               await pg.locator('#libraryPage.show').count() == 0
               and await pg.locator('#cTitle').inner_text() == 'Paxos vs Raft Intuition'
               and await pg.evaluate("__digress.conv.ui.open.includes('bm')"))
@@ -293,9 +317,12 @@ async def main():
         await pg.screenshot(path=OUT + '/library_reading_room.png', animations='disabled')
         await pg.evaluate("applyTheme('light')")
 
-        # Clicking a card opens that conversation and closes Library
+        # Toggling Preview OFF via #libPrevBtn restores direct 1-click open on cards
+        await pg.locator('#libPrevBtn').click(); await frames(pg)
+        check('toggling Preview off hides docked #libPeek',
+              await pg.locator('#libPeek').is_hidden() and await pg.locator('#libraryPage .lib-shell.with-peek').count() == 0)
         await pg.locator('#libraryPage .lib-card[data-lconv="c2"]').click(); await frames(pg, 3)
-        check('clicking a card closes Library and opens that conversation',
+        check('with Preview off, single-clicking a card closes Library and opens that conversation',
               await pg.locator('#libraryPage.show').count() == 0 and await pg.locator('#cTitle').inner_text() == 'Paxos vs Raft Intuition')
 
         # Folders header expand button also opens Library; Esc closes it

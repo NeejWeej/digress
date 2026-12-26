@@ -606,10 +606,13 @@ async def main():
         await pg.set_viewport_size({'width': 1400, 'height': 820})
         await pg.evaluate("""() => {
           const c = __digress.conv;
+          const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
           c.threads.xclip = {
             id: 'xclip', parent: 'main', anchorMsg: 'CLIP', title: '@Plinz on X', colorIdx: 4,
             anchorText: '**Joscha Bach** (@Plinz)\\n\\nThree of the more outrageous things Ed Fredkin told me about physics.',
-            anchorUrl: 'https://x.com/Plinz/status/12345', created: Date.now() + 99999
+            anchorUrl: 'https://x.com/Plinz/status/12345',
+            anchorImages: [{ data: png, type: 'image/png' }],
+            created: Date.now() + 99999
           };
           c.order.xclip = [];
           __digress.refresh();
@@ -630,6 +633,19 @@ async def main():
               and 'https://x.com/Plinz/status/12345' in prev_txt
               and await pg.evaluate("!__digress.conv.ui.open.includes('xclip')"),
               prev_txt[:240])
+        # Images stay unloaded by default until user clicks Load images, then open lightbox cleanly
+        check('#brPalPrev offers Load images button without auto-loading',
+              await pg.locator('#brPalPrev [data-brp-loadimgs]').count() == 1
+              and await pg.locator('#brPalPrev .brp-thumb').count() == 0)
+        await pg.locator('#brPalPrev [data-brp-loadimgs]').click()
+        await pg.locator('#brPalPrev .brp-thumb').first.wait_for()
+        check('clicking Load images renders clipped thumbnail in #brPalPrev',
+              await pg.locator('#brPalPrev .brp-thumb').count() == 1)
+        await pg.locator('#brPalPrev .brp-thumbbtn').first.click()
+        await pg.locator('.lightbox').wait_for()
+        await pg.keyboard.press('Escape'); await frames(pg)
+        check('Esc closes preview lightbox without closing #brPal',
+              await pg.locator('.lightbox').count() == 0 and await pg.locator('#brPal.show').count() == 1)
         # Mark button inside #brPalPrev toggles t.marked directly
         await pg.locator('#brPalPrev [data-brp-mark="xclip"]').click(); await frames(pg)
         check('Mark button inside #brPalPrev marks the previewed branch',
