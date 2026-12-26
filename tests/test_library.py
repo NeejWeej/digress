@@ -144,13 +144,22 @@ async def main():
               all(w in rail_txt for w in ['All items', 'Pinned', 'Marked', 'Unfiled', 'Distributed Systems', 'ML Papers', 'Archive', 'Trash']),
               rail_txt)
 
-        # Collapsible Library left sidebar (button + Mod+B)
-        await pg.locator('#libNavTog').click(); await frames(pg)
-        check('Library sidebar toggle collapses left rail cleanly',
+        # Collapsible Library left sidebar: close button lives on the rail, reopen "Shelves" pill appears only when collapsed, plus Mod+B
+        check('rail close button is visible inside .lib-rail while reopen Shelves button is hidden',
+              await pg.locator('#libNavClose').is_visible() and not await pg.locator('#libNavTog').is_visible())
+        await pg.locator('#libNavClose').click(); await frames(pg)
+        check('clicking #libNavClose collapses left rail and reveals Shelves reopen button',
               await pg.locator('#libraryPage .lib-shell.nav-off').count() == 1
-              and not await pg.locator('#libraryPage .lib-rail').is_visible())
+              and not await pg.locator('#libraryPage .lib-rail').is_visible()
+              and await pg.locator('#libNavTog').is_visible())
+        await pg.locator('#libNavTog').click(); await frames(pg)
+        check('clicking #libNavTog restores left rail',
+              await pg.locator('#libraryPage .lib-shell.nav-off').count() == 0
+              and await pg.locator('#libraryPage .lib-rail').is_visible()
+              and not await pg.locator('#libNavTog').is_visible())
         await pg.keyboard.press('ControlOrMeta+KeyB'); await frames(pg)
-        check('Mod+B inside Library restores Library sidebar without hiding main sidebar',
+        await pg.keyboard.press('ControlOrMeta+KeyB'); await frames(pg)
+        check('Mod+B inside Library toggles Library sidebar without hiding main sidebar',
               await pg.locator('#libraryPage .lib-shell.nav-off').count() == 0
               and await pg.locator('#libraryPage .lib-rail').is_visible()
               and await pg.locator('#app.noside').count() == 0)
@@ -165,11 +174,13 @@ async def main():
         check('clicking the section header again expands its group',
               await pg.locator('#libraryPage .lib-card[data-lconv="c3"]').is_visible())
 
-        # Whole-conversation Mark: mark c4 and verify it appears under Marked conversations in Marked shelf
+        # Whole-conversation Mark via single ⋯ menu: mark c4 and verify it appears under Marked conversations in Marked shelf
         c4_card = pg.locator('#libraryPage .lib-card[data-lconv="c4"]')
-        await c4_card.hover()
-        await c4_card.locator('[data-lmarkconv="c4"]').click(); await frames(pg, 2)
-        check('marking a conversation adds marked badge on its card',
+        await c4_card.locator('[data-lmenu="conv:c4"]').click(); await frames(pg)
+        check('clicking card ⋯ opens #libRowMenu above Library',
+              await pg.locator('#libRowMenu.open').count() == 1)
+        await pg.locator('#libRowMenu [data-lm="mark"]').click(); await frames(pg, 2)
+        check('marking a conversation via ⋯ menu adds marked badge on its card',
               await pg.locator('#libraryPage .lib-card[data-lconv="c4"].is-marked .lib-markbadge').count() == 1)
 
         # Marked shelf shows marked conversations + all 3 global marks grouped cleanly and filters live
@@ -309,10 +320,14 @@ async def main():
         check('Esc in non-empty search clears search without closing Library',
               await pg.locator('#libraryPage.show').count() == 1 and await pg.locator('#libSearch').input_value() == '')
 
-        # Move-to-folder menu opens visibly above #libraryPage (z-index check)
+        # Move-to-folder via ⋯ menu opens #folderMenu visibly above #libraryPage (z-index check)
         card = pg.locator('#libraryPage .lib-card[data-lconv="c4"]')
-        await card.hover()
-        await card.locator('[data-lfolder="c4"]').click(); await frames(pg)
+        await card.locator('[data-lmenu="conv:c4"]').click(); await frames(pg)
+        await pg.keyboard.press('Escape'); await frames(pg)
+        check('Esc closes #libRowMenu before closing Library',
+              await pg.locator('#libRowMenu.open').count() == 0 and await pg.locator('#libraryPage.show').count() == 1)
+        await card.locator('[data-lmenu="conv:c4"]').click(); await frames(pg)
+        await pg.locator('#libRowMenu [data-lm="folder"]').click(); await frames(pg)
         fm_ok = await pg.evaluate("""(() => {
             const m = document.getElementById('folderMenu');
             const l = document.getElementById('libraryPage');
@@ -324,15 +339,43 @@ async def main():
         check('Esc closes folder menu before closing Library',
               await pg.locator('#folderMenu.open').count() == 0 and await pg.locator('#libraryPage.show').count() == 1)
 
-        # List view toggle
+        # List view toggle: title-first 2-tier rows keep full readable title width even on iPad-sized screens with Preview open
         await pg.locator('#libraryPage [data-lview="list"]').click(); await frames(pg)
         check('list view renders .lib-list layout', await pg.locator('#libraryPage .lib-list').count() >= 1)
+        await pg.set_viewport_size({'width': 1100, 'height': 820}); await frames(pg, 2)
+        list_geo = await pg.evaluate("""(() => {
+            const c = document.querySelector('#libraryPage .lib-list .lib-card[data-lconv="c1"]');
+            const t = c && c.querySelector('.lib-ctitle');
+            const h1 = document.getElementById('libTitle');
+            const acts = c ? c.querySelectorAll('.lib-cacts button').length : 0;
+            return {
+              cw: c ? Math.round(c.getBoundingClientRect().width) : 0,
+              tw: t ? Math.round(t.getBoundingClientRect().width) : 0,
+              h1h: h1 ? Math.round(h1.getBoundingClientRect().height) : 0,
+              acts
+            };
+        })()""")
+        check('list row with docked Preview gives title generous width, single ⋯ button, and unbroken Library heading',
+              list_geo['acts'] == 1 and list_geo['tw'] >= 200 and list_geo['tw'] >= list_geo['cw'] * 0.5 and list_geo['h1h'] <= 48, list_geo)
+        await pg.screenshot(path=OUT + '/library_list_ipad.png', animations='disabled')
+        await pg.locator('#libNavClose').click(); await frames(pg)
+        list_geo_wide = await pg.evaluate("""(() => {
+            const c = document.querySelector('#libraryPage .lib-list .lib-card[data-lconv="c1"]');
+            const t = c && c.querySelector('.lib-ctitle');
+            return { cw: c ? Math.round(c.getBoundingClientRect().width) : 0, tw: t ? Math.round(t.getBoundingClientRect().width) : 0 };
+        })()""")
+        check('with rail collapsed and Preview open, list title gets full wide room',
+              list_geo_wide['tw'] >= 360, list_geo_wide)
+        await pg.screenshot(path=OUT + '/library_list_ipad_navoff.png', animations='disabled')
+        await pg.locator('#libNavTog').click(); await frames(pg)
+        await pg.set_viewport_size({'width': 1360, 'height': 900}); await frames(pg)
         await pg.locator('#libraryPage [data-lview="grid"]').click(); await frames(pg)
 
-        # Trash shelf shows trashed item and Restore brings it back
+        # Trash shelf shows trashed item and Restore via ⋯ menu brings it back
         await pg.locator('#libraryPage .lib-rail [data-lscope="trash"]').click(); await frames(pg)
         check('Trash shelf shows trashed conversation', 'Trashed Draft' in await pg.locator('#libBody').inner_text())
-        await pg.locator('#libraryPage [data-lrestore="c6"]').click(); await frames(pg, 2)
+        await pg.locator('#libraryPage [data-lmenu="trash:c6"]').click(); await frames(pg)
+        await pg.locator('#libRowMenu [data-lm="restore"]').click(); await frames(pg, 2)
         check('restoring last trashed item returns cleanly to All with updated count',
               'Trashed Draft' in await pg.locator('#libBody').inner_text() and await pg.locator('#libraryPage .lib-rail [data-lscope="trash"]').count() == 0)
 

@@ -71,6 +71,9 @@ export function createLibrary() {
     peekImgs: [],
   };
   let savedMarkLookup = new Map();
+  let rowMenuAnchor = null;
+  let rowMenuSpec = '';
+  let rowMenuScrollTop = 0;
   const isWide = () => innerWidth >= 960;
   const prevEnabled = () => (LIB.prevPref === null ? isWide() : LIB.prevPref);
   const autoImgsOn = () => { try { return localStorage.getItem(LS_PREV_IMGS) === '1'; } catch (_) { return false; } };
@@ -200,6 +203,7 @@ export function createLibrary() {
           <div class="lib-brand">
             <span class="lib-bico">${ic('library')}</span>
             <span class="lib-btxt">Library</span>
+            <button type="button" class="ib lib-rail-close" id="libNavClose" data-lact="togglenav" aria-label="Hide Library sidebar" title="Hide sidebar (⌘B / Ctrl+B)">${ic('side')}</button>
           </div>
           <nav class="lib-nav" id="libNav"></nav>
           <button type="button" class="lib-newfold" data-lact="newfolder">${ic('plus')}<span>New folder</span></button>
@@ -208,7 +212,7 @@ export function createLibrary() {
         <div class="lib-main">
           <header class="lib-head">
             <div class="lib-hleft">
-              <button type="button" class="ib lib-navtog" id="libNavTog" data-lact="togglenav" aria-label="Toggle Library sidebar" title="Hide sidebar (⌘B / Ctrl+B)">${ic('side')}</button>
+              <button type="button" class="lib-navtog" id="libNavTog" data-lact="togglenav" aria-label="Show shelves sidebar" title="Show shelves sidebar (⌘B / Ctrl+B)">${ic('side')}<span>Shelves</span></button>
               <div class="lib-htitle">
                 <h1 id="libTitle">Library</h1>
                 <p class="lib-sub" id="libSub"></p>
@@ -277,6 +281,7 @@ export function createLibrary() {
       }
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (closeLibraryMenu()) return;
         if (LIB.q) {
           LIB.q = '';
           searchEl.value = '';
@@ -296,6 +301,10 @@ export function createLibrary() {
     });
 
     root.addEventListener('click', onLibraryClick);
+    const mainEl = $('.lib-main', root);
+    if (mainEl) mainEl.addEventListener('scroll', () => {
+      if (rowMenuSpec && Math.abs(mainEl.scrollTop - rowMenuScrollTop) > 8) closeLibraryMenu();
+    }, { passive: true });
     root.addEventListener('dblclick', (e) => {
       if (e.target.closest('.lib-cacts,button,a,.lib-peek')) return;
       const card = e.target.closest('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]');
@@ -506,6 +515,13 @@ export function createLibrary() {
       return;
     }
 
+    const menuBtn = e.target.closest('[data-lmenu]');
+    if (menuBtn) {
+      e.stopPropagation();
+      openRowMenu(menuBtn, menuBtn.dataset.lmenu);
+      return;
+    }
+
     const peekBtn = e.target.closest('[data-lpeek]');
     if (peekBtn) {
       e.stopPropagation();
@@ -559,14 +575,6 @@ export function createLibrary() {
       return;
     }
 
-    const upb = e.target.closest('[data-lunpinb]');
-    if (upb) {
-      e.stopPropagation();
-      const [cid, tid] = upb.dataset.lunpinb.split('|');
-      unpinRemoteBranch(cid, tid);
-      return;
-    }
-
     const wkbtn = e.target.closest('[data-lwiki]');
     if (wkbtn) {
       e.stopPropagation();
@@ -613,48 +621,6 @@ export function createLibrary() {
       return;
     }
 
-    const foldBtn = e.target.closest('[data-lfolder]');
-    if (foldBtn) {
-      e.stopPropagation();
-      openFolderMenu(foldBtn, foldBtn.dataset.lfolder);
-      return;
-    }
-
-    const expBtn = e.target.closest('[data-lexp]');
-    if (expBtn) {
-      e.stopPropagation();
-      openExport(expBtn.dataset.lexp);
-      return;
-    }
-
-    const archBtn = e.target.closest('[data-larch]');
-    if (archBtn) {
-      e.stopPropagation();
-      archiveConv(archBtn.dataset.larch);
-      return;
-    }
-
-    const delBtn = e.target.closest('[data-ldel]');
-    if (delBtn) {
-      e.stopPropagation();
-      trashConv(delBtn.dataset.ldel);
-      return;
-    }
-
-    const resBtn = e.target.closest('[data-lrestore]');
-    if (resBtn) {
-      e.stopPropagation();
-      restoreConv(resBtn.dataset.lrestore);
-      return;
-    }
-
-    const delNowBtn = e.target.closest('[data-ldelnow]');
-    if (delNowBtn) {
-      e.stopPropagation();
-      confirmDeleteConvNow(delNowBtn.dataset.ldelnow);
-      return;
-    }
-
     const card = e.target.closest('[data-lconv]');
     if (card) {
       const id = card.dataset.lconv;
@@ -675,6 +641,161 @@ export function createLibrary() {
     }
   }
 
+  function closeLibraryMenu() {
+    const menu = $('#libRowMenu');
+    if (rowMenuAnchor) {
+      rowMenuAnchor.classList.remove('open');
+      rowMenuAnchor.setAttribute('aria-expanded', 'false');
+      rowMenuAnchor = null;
+    }
+    rowMenuSpec = '';
+    if (menu && menu.classList.contains('open')) {
+      menu.classList.remove('open');
+      return true;
+    }
+    return false;
+  }
+
+  function triggerPreviewForCard(card, cid, tid = '', mark = null) {
+    if (card) LIB.selKey = cardKeyOf(card);
+    if (isWide()) {
+      if (!prevEnabled()) {
+        LIB.prevPref = true;
+        try { localStorage.setItem(LS_PREV, '1'); } catch (_) {}
+      }
+      LIB.tempPeek = false;
+      syncPreviewShell();
+      paintSelectedCard();
+      openLibraryPeek(cid, tid, { mark });
+    } else {
+      LIB.tempPeek = true;
+      openLibraryPeek(cid, tid, { mark });
+    }
+  }
+
+  function openRowMenu(btn, spec) {
+    let menu = $('#libRowMenu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.className = 'thmenu lib-rowmenu';
+      menu.id = 'libRowMenu';
+      menu.setAttribute('role', 'menu');
+      document.body.appendChild(menu);
+      document.addEventListener('pointerdown', (ev) => {
+        if (menu.classList.contains('open') && !menu.contains(ev.target) && !ev.target.closest('[data-lmenu]')) {
+          closeLibraryMenu();
+        }
+      }, true);
+      menu.onclick = async (ev) => {
+        const b = ev.target.closest('[data-lm]');
+        if (!b) return;
+        const act = b.dataset.lm;
+        const anchor = rowMenuAnchor;
+        const card = anchor && anchor.closest('.lib-card');
+        const kind = menu.dataset.kind || '';
+        const val = menu.dataset.val || '';
+        closeLibraryMenu();
+        if (kind === 'conv') {
+          const m = allItems().find((x) => x.id === val);
+          if (!m) return;
+          if (act === 'preview') { triggerPreviewForCard(card, val, ''); return; }
+          if (act === 'pin') { setConvFlag(val, { pinned: !m.pinned }); return; }
+          if (act === 'mark') { setConvFlag(val, { marked: !m.marked }); return; }
+          if (act === 'folder') { if (anchor) openFolderMenu(anchor, val); return; }
+          if (act === 'export') { openExport(val); return; }
+          if (act === 'newwin') { openWindow(val); return; }
+          if (act === 'archive') { archiveConv(val); return; }
+          if (act === 'trash') { trashConv(val); return; }
+        } else if (kind === 'trash') {
+          if (act === 'restore') { restoreConv(val); return; }
+          if (act === 'delnow') { confirmDeleteConvNow(val); return; }
+        } else if (kind === 'pinb') {
+          const [cid, tid] = val.split('|');
+          if (act === 'preview') { triggerPreviewForCard(card, cid, tid || ''); return; }
+          if (act === 'openpinb') { closeLibrary(); openPinnedBranch(cid, tid); return; }
+          if (act === 'unpinb') { unpinRemoteBranch(cid, tid); return; }
+        } else if (kind === 'mark') {
+          const rec = savedMarkLookup.get(val);
+          if (!rec) return;
+          const tid = rec.mark.tid && rec.mark.tid !== 'main' ? rec.mark.tid : '';
+          if (act === 'preview') { triggerPreviewForCard(card, rec.conv.id, tid, rec.mark); return; }
+          if (act === 'openmark') { closeLibrary(); openSavedMark(rec.conv.id, rec.mark); return; }
+          if (act === 'openconv') {
+            closeLibrary();
+            app.BACK.length = 0;
+            renderBack();
+            await openConv(rec.conv.id);
+            if (innerWidth < 760) $('#app').classList.remove('sideopen');
+            $('#app').classList.remove('zenside');
+          }
+        }
+      };
+    }
+
+    if (menu.classList.contains('open') && rowMenuSpec === spec) {
+      closeLibraryMenu();
+      btn.focus();
+      return;
+    }
+    closeLibraryMenu();
+
+    const sep = spec.indexOf(':');
+    const kind = sep > 0 ? spec.slice(0, sep) : '';
+    const val = sep > 0 ? spec.slice(sep + 1) : '';
+    const docked = prevEnabled() && isWide();
+    const rows = [];
+
+    if (kind === 'conv') {
+      const c = allItems().find((x) => x.id === val);
+      if (!c) return;
+      if (!docked) rows.push(`<button type="button" data-lm="preview">${ic('eye')}Preview</button>`);
+      if (c.archived) {
+        rows.push(`<button type="button" data-lm="archive">${ic('archive')}Restore from archive</button>`);
+      } else {
+        rows.push(`<button type="button" data-lm="pin" class="${c.pinned ? 'fmcur' : ''}">${ic('pin')}${c.pinned ? 'Unpin' : 'Pin to sidebar'}</button>`);
+        rows.push(`<button type="button" data-lm="mark" class="${c.marked ? 'fmcur' : ''}">${ic('mark')}${c.marked ? 'Remove mark' : 'Mark conversation'}</button>`);
+        rows.push(`<button type="button" data-lm="folder">${ic('folder')}${c.folder ? `Move from “${esc(trunc(c.folder, 22))}”…` : 'Move to folder / Archive…'}</button>`);
+      }
+      rows.push(`<button type="button" data-lm="export">${ic('download')}Export or share</button>`);
+      rows.push(`<button type="button" data-lm="newwin">${ic('ext')}Open in new window</button>`);
+      rows.push('<div class="fmsep"></div>');
+      rows.push(`<button type="button" data-lm="trash" class="dz">${ic('trash')}Move to trash</button>`);
+    } else if (kind === 'trash') {
+      rows.push(`<button type="button" data-lm="restore">${ic('back')}Restore from trash</button>`);
+      rows.push('<div class="fmsep"></div>');
+      rows.push(`<button type="button" data-lm="delnow" class="dz">${ic('trash')}Delete permanently</button>`);
+    } else if (kind === 'pinb') {
+      if (!docked) rows.push(`<button type="button" data-lm="preview">${ic('eye')}Preview</button>`);
+      rows.push(`<button type="button" data-lm="openpinb">${ic('branch')}Open branch</button>`);
+      rows.push(`<button type="button" data-lm="unpinb" class="fmcur">${ic('pin')}Unpin branch</button>`);
+    } else if (kind === 'mark') {
+      if (!docked) rows.push(`<button type="button" data-lm="preview">${ic('eye')}Preview</button>`);
+      rows.push(`<button type="button" data-lm="openmark">${ic('mark')}Jump to mark</button>`);
+      rows.push(`<button type="button" data-lm="openconv">${ic('ext')}Open conversation</button>`);
+    } else {
+      return;
+    }
+
+    menu.dataset.kind = kind;
+    menu.dataset.val = val;
+    menu.innerHTML = rows.join('');
+    menu.classList.add('open');
+    rowMenuAnchor = btn;
+    rowMenuSpec = spec;
+    const mainEl = $('.lib-main', pageEl());
+    rowMenuScrollTop = mainEl ? mainEl.scrollTop : 0;
+    btn.classList.add('open');
+    btn.setAttribute('aria-expanded', 'true');
+
+    const r = btn.getBoundingClientRect();
+    const mw = menu.offsetWidth || 200;
+    const mh = menu.offsetHeight || 160;
+    menu.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+    menu.style.top = (r.bottom + 4 + mh <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - mh)) + 'px';
+    const first = menu.querySelector('button');
+    if (first) first.focus({ preventScroll: true });
+  }
+
   function renderCard(c, kc, opts) {
     const { inTrash, inFolder } = opts;
     const isCur = !!(state.conv && c.id === state.conv.id);
@@ -690,6 +811,41 @@ export function createLibrary() {
     const modLbl = c.model ? modelLabel(c.model) : '';
     const when = inTrash ? `${trashLeft(c) <= 1 ? 'Deletes today' : `${trashLeft(c)}d left in trash`}` : relTime(c.updated || c.created);
     const cardTip = k ? `Flashcards: ${k.n} total${k.due ? `, ${k.due} due` : ''}${k.inbox ? `, ${k.inbox} in inbox` : ''}` : '';
+    const menuSpec = `${inTrash ? 'trash' : 'conv'}:${c.id}`;
+    const actsHtml = `<div class="lib-cacts"><button type="button" class="ib lib-more" data-lmenu="${esc(menuSpec)}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">${ic('dots')}</button></div>`;
+    const folderTag = c.folder && !inFolder && !inTrash
+      ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : '';
+    const wikiTag = wikiN && !inTrash
+      ? `<button type="button" class="lib-wbadge" data-lwiki="${esc(c.id)}" title="Open this conversation’s living Wiki (${wikiN} page${wikiN === 1 ? '' : 's'})">${ic('wiki')}<span>Wiki · ${wikiN}p</span></button>` : '';
+    const marksTag = !inTrash && c.marks && c.marks.length
+      ? `<button type="button" class="lib-mbadge" data-lpeek="${esc(c.id)}" title="${c.marks.length} saved mark${c.marks.length === 1 ? '' : 's'} — click to peek">${ic('mark')}<span>${c.marks.length}</span></button>` : '';
+    const cardsTag = k && !inTrash
+      ? `<button type="button" class="lib-kbadge${k.due ? ' due' : ''}" data-lcards="${esc(c.id)}" title="${esc(cardTip)}">${ic('cards')}<span>${k.due ? `${k.due} due` : `${k.n} card${k.n === 1 ? '' : 's'}`}</span></button>` : '';
+
+    if (LIB.view === 'list') {
+      const subParts = [];
+      if (showDocSub) subParts.push(`<span class="lib-cdoc">${ic('doc')}<span>${esc(c.docName)}</span></span>`);
+      if (msgN) subParts.push(`<span class="lib-stat" title="${msgN} message${msgN === 1 ? '' : 's'}">${ic('chat')}<span>${msgN} ${msgN === 1 ? 'msg' : 'msgs'}</span></span>`);
+      if (brN) subParts.push(`<span class="lib-stat" title="${brN} branch${brN === 1 ? '' : 'es'}">${ic('branch')}<span>${brN}</span></span>`);
+      if (folderTag) subParts.push(folderTag);
+      if (wikiTag) subParts.push(wikiTag);
+      if (marksTag) subParts.push(marksTag);
+      if (cardsTag) subParts.push(cardsTag);
+      return `<article class="lib-card is-row${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${c.marked ? ' is-marked' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
+        <div class="lib-rmain">
+          <span class="lib-kind${c.doc ? ' doc' : ' chat'}" title="${esc(kind)}">${ic(c.doc ? 'doc' : 'branch')}</span>
+          <div class="lib-ctitle">${esc(title)}</div>
+          <div class="lib-rright">
+            ${isCur ? '<span class="lib-open">Open</span>' : ''}
+            ${c.pinned && !inTrash ? `<span class="lib-pinmark" title="Pinned">${ic('pin')}</span>` : ''}
+            ${c.marked && !inTrash ? `<span class="lib-markbadge" title="Marked">${ic('mark')}</span>` : ''}
+            <span class="lib-when">${esc(when)}</span>
+            ${actsHtml}
+          </div>
+        </div>
+        ${subParts.length ? `<div class="lib-rsub">${subParts.join('')}</div>` : ''}
+      </article>`;
+    }
 
     const statBits = [];
     if (msgN) statBits.push(`<span class="lib-stat" title="${msgN} message${msgN === 1 ? '' : 's'}">${ic('chat')}<span>${msgN} ${msgN === 1 ? 'msg' : 'msgs'}</span></span>`);
@@ -703,21 +859,6 @@ export function createLibrary() {
           `<button type="button" class="lib-pchip" data-lpinb="${esc(c.id + '|' + p.tid)}" style="--pc:${PALETTE[(p.ci || 0) % PALETTE.length]}" title="Open pinned branch: ${esc(p.title)}"><i></i><span>${esc(p.title)}</span></button>`
         ).join('')}${c.pins.length > 2 ? `<span class="lib-pmore">+${c.pins.length - 2}</span>` : ''}</div>`
       : '';
-
-    const actsHtml = inTrash
-      ? `<div class="lib-cacts">
-          <button type="button" class="ib" data-lrestore="${esc(c.id)}" title="Restore from trash">${ic('back')}</button>
-          <button type="button" class="ib dz" data-ldelnow="${esc(c.id)}" title="Delete permanently">${ic('trash')}</button>
-        </div>`
-      : `<div class="lib-cacts">
-          <button type="button" class="ib" data-lpeek="${esc(c.id)}" title="Quick peek (Space)">${ic('eye')}</button>
-          ${c.archived ? '' : `<button type="button" class="ib${c.pinned ? ' pinned' : ''}" data-lpin="${esc(c.id)}" title="${c.pinned ? 'Unpin' : 'Pin to sidebar'}">${ic('pin')}</button>`}
-          ${c.archived ? '' : `<button type="button" class="ib${c.marked ? ' marked' : ''}" data-lmarkconv="${esc(c.id)}" title="${c.marked ? 'Remove mark' : 'Mark conversation (Library → Marked)'}">${ic('mark')}</button>`}
-          ${c.archived ? '' : `<button type="button" class="ib" data-lfolder="${esc(c.id)}" title="${esc(c.folder ? `Move to… (in “${c.folder}”)` : 'Move to folder or archive')}">${ic('folder')}</button>`}
-          <button type="button" class="ib" data-lexp="${esc(c.id)}" title="Export or share">${ic('download')}</button>
-          ${c.archived ? `<button type="button" class="ib" data-larch="${esc(c.id)}" title="Restore from archive">${ic('archive')}</button>` : ''}
-          <button type="button" class="ib dz" data-ldel="${esc(c.id)}" title="Move to trash">${ic('trash')}</button>
-        </div>`;
 
     return `<article class="lib-card${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${c.marked ? ' is-marked' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
       <div class="lib-ctop">
@@ -733,10 +874,10 @@ export function createLibrary() {
       ${pinsHtml}
       ${statsHtml}
       <div class="lib-cfoot">
-        ${c.folder && !inFolder && !inTrash ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
-        ${wikiN && !inTrash ? `<button type="button" class="lib-wbadge" data-lwiki="${esc(c.id)}" title="Open this conversation’s living Wiki (${wikiN} page${wikiN === 1 ? '' : 's'})">${ic('wiki')}<span>Wiki · ${wikiN}p</span></button>` : ''}
-        ${!inTrash && c.marks && c.marks.length ? `<button type="button" class="lib-mbadge" data-lpeek="${esc(c.id)}" title="${c.marks.length} saved mark${c.marks.length === 1 ? '' : 's'} — click to peek">${ic('mark')}<span>${c.marks.length}</span></button>` : ''}
-        ${k && !inTrash ? `<button type="button" class="lib-kbadge${k.due ? ' due' : ''}" data-lcards="${esc(c.id)}" title="${esc(cardTip)}">${ic('cards')}<span>${k.due ? `${k.due} due` : `${k.n} card${k.n === 1 ? '' : 's'}`}</span></button>` : ''}
+        ${folderTag}
+        ${wikiTag}
+        ${marksTag}
+        ${cardsTag}
         <span class="sp"></span>
         <span class="lib-when">${esc(when)}</span>
       </div>
@@ -757,20 +898,38 @@ export function createLibrary() {
     const title = b.title || 'Pinned branch';
     const from = c.title || 'New conversation';
     const key = c.id + '|' + b.tid;
+    const when = relTime(c.updated || c.created);
+    const actsHtml = `<div class="lib-cacts"><button type="button" class="ib lib-more" data-lmenu="${esc('pinb:' + key)}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">${ic('dots')}</button></div>`;
+    const folderTag = c.folder
+      ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : '';
+    if (LIB.view === 'list') {
+      return `<article class="lib-card is-row is-pbranch" data-lpinb="${esc(key)}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(title)}">
+        <div class="lib-rmain">
+          <span class="lib-kind pbranch" title="Pinned branch"><i class="lib-pdot"></i></span>
+          <div class="lib-ctitle">${esc(title)}</div>
+          <div class="lib-rright">
+            <span class="lib-pinmark" title="Pinned">${ic('pin')}</span>
+            <span class="lib-when">${esc(when)}</span>
+            ${actsHtml}
+          </div>
+        </div>
+        <div class="lib-rsub">
+          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>From ${esc(from)}</span></span>
+          ${folderTag}
+        </div>
+      </article>`;
+    }
     return `<article class="lib-card is-pbranch" data-lpinb="${esc(key)}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(title)}">
       <div class="lib-ctop">
         <span class="lib-kind pbranch"><i class="lib-pdot"></i><span>Pinned branch</span></span>
       </div>
-      <div class="lib-cacts">
-        <button type="button" class="ib" data-lpeek="${esc(key)}" title="Quick peek (Space)">${ic('eye')}</button>
-        <button type="button" class="ib pinned" data-lunpinb="${esc(key)}" title="Unpin this branch">${ic('pin')}</button>
-      </div>
+      ${actsHtml}
       <div class="lib-ctitle">${esc(title)}</div>
       <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>From ${esc(from)}</span></div>
       <div class="lib-cfoot">
-        ${c.folder ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
+        ${folderTag}
         <span class="sp"></span>
-        <span class="lib-when">${esc(relTime(c.updated || c.created))}</span>
+        <span class="lib-when">${esc(when)}</span>
       </div>
     </article>`;
   }
@@ -803,21 +962,38 @@ export function createLibrary() {
       : (m.kind === 'branch' || !m.threadTitle || m.threadTitle === 'Main thread')
         ? fromConv
         : `${fromConv} › ${m.threadTitle}`;
-    const peekTarget = m.tid && m.tid !== 'main' ? `${c.id}|${m.tid}` : c.id;
+    const when = relTime(c.updated || c.created);
+    const actsHtml = `<div class="lib-cacts"><button type="button" class="ib lib-more" data-lmenu="${esc('mark:' + mkId)}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">${ic('dots')}</button></div>`;
+    const folderTag = c.folder && !opts.inFolder
+      ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : '';
+    if (LIB.view === 'list') {
+      return `<article class="lib-card is-row is-mark" data-lmark="${mkId}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(m.label || 'Saved mark')}">
+        <div class="lib-rmain">
+          <span class="lib-kind mark" title="${esc(markKindLabel(m.kind))}">${ic('mark')}</span>
+          <div class="lib-ctitle">${esc(m.label || 'Saved mark')}</div>
+          <div class="lib-rright">
+            <span class="lib-when">${esc(when)}</span>
+            ${actsHtml}
+          </div>
+        </div>
+        <div class="lib-rsub">
+          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(subWhere)}</span></span>
+          ${folderTag}
+        </div>
+      </article>`;
+    }
     return `<article class="lib-card is-mark" data-lmark="${mkId}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(m.label || 'Saved mark')}">
       <div class="lib-ctop">
         <span class="lib-kind mark">${ic('mark')}<span>${esc(markKindLabel(m.kind))}</span></span>
       </div>
-      <div class="lib-cacts">
-        <button type="button" class="ib" data-lpeek="${esc(peekTarget)}" title="Quick peek (Space)">${ic('eye')}</button>
-      </div>
+      ${actsHtml}
       <div class="lib-ctitle">${esc(m.label || 'Saved mark')}</div>
       ${m.snip ? `<p class="lib-csnip">${esc(m.snip)}</p>` : ''}
       <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(subWhere)}</span></div>
       <div class="lib-cfoot">
-        ${c.folder && !opts.inFolder ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
+        ${folderTag}
         <span class="sp"></span>
-        <span class="lib-when">${esc(relTime(c.updated || c.created))}</span>
+        <span class="lib-when">${esc(when)}</span>
       </div>
     </article>`;
   }
@@ -1272,12 +1448,10 @@ export function createLibrary() {
     if (!root || !LIB.built) return;
     const shell = root.querySelector('.lib-shell');
     if (shell) shell.classList.toggle('nav-off', LIB.navHidden);
-    const btn = $('#libNavTog', root);
-    if (btn) {
-      btn.setAttribute('aria-pressed', String(!LIB.navHidden));
-      btn.classList.toggle('on', !LIB.navHidden);
-      btn.title = LIB.navHidden ? 'Show sidebar (⌘B / Ctrl+B)' : 'Hide sidebar (⌘B / Ctrl+B)';
-    }
+    const openBtn = $('#libNavTog', root);
+    if (openBtn) openBtn.setAttribute('aria-expanded', String(!LIB.navHidden));
+    const closeBtn = $('#libNavClose', root);
+    if (closeBtn) closeBtn.setAttribute('aria-expanded', String(!LIB.navHidden));
   }
 
   function toggleNavRail() {
@@ -1339,6 +1513,7 @@ export function createLibrary() {
   function renderBody() {
     const root = pageEl();
     if (!root || !LIB.built) return;
+    closeLibraryMenu();
     savedMarkLookup = new Map();
     const items = allItems();
     const { active, folders, pinBranches, markedConvs, saved, pool } = getScopedPool(items);
@@ -1655,6 +1830,7 @@ export function createLibrary() {
   function closeLibrary() {
     const root = pageEl();
     if (!root || !root.classList.contains('show')) return;
+    closeLibraryMenu();
     LIB.tempPeek = false;
     clearTimeout(LIB.peekTimer);
     clearTimeout(LIB.peekImgTimer);
@@ -1733,6 +1909,7 @@ export function createLibrary() {
     openLibrary,
     closeLibrary,
     closeLibraryPeek,
+    closeLibraryMenu,
     renderLibrary,
     syncLibraryUI,
   };

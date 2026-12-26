@@ -2717,10 +2717,13 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-shell.nav-off.with-peek{grid-template-columns:minmax(0,1fr) min(440px,42vw)}
 .lib-shell.nav-off .lib-rail{display:none}
 .lib-rail{display:flex;flex-direction:column;gap:8px;padding:22px 14px 18px;background:color-mix(in srgb,var(--panel-2) 92%,transparent);backdrop-filter:blur(10px);border-right:var(--side-edge,1px solid var(--line));overflow-y:auto;overscroll-behavior:contain}
-.lib-brand{display:flex;align-items:center;gap:9px;padding:2px 8px 12px}
+.lib-brand{display:flex;align-items:center;gap:9px;padding:2px 4px 12px 8px}
 .lib-bico{width:28px;height:28px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 13%,var(--panel));color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line))}
 .lib-bico .i{width:16px;height:16px}
 .lib-btxt{font:600 18px var(--uiserif);letter-spacing:-.01em;color:var(--ink)}
+.lib-rail-close{margin-left:auto;width:30px;height:30px;border-radius:8px;color:var(--muted);flex:none}
+.lib-rail-close:hover{color:var(--ink);background:var(--user-bg)}
+.lib-rail-close .i{width:15px;height:15px}
 .lib-nav{display:flex;flex-direction:column;gap:4px}
 .lib-rgrp{display:flex;flex-direction:column;gap:2px}
 .lib-rsec{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);padding:14px 10px 4px}
@@ -2741,12 +2744,14 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-rail-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
 .lib-rail-foot[hidden]{display:none}
 .lib-main{overflow-y:auto;overscroll-behavior:contain;padding:28px clamp(18px,4vw,48px) 72px}
+.lib-shell.with-peek .lib-main{padding:24px clamp(16px,2.4vw,32px) 72px}
 .lib-head,.lib-mobile-shelves,.lib-fbanner,.lib-bar,.lib-body{max-width:1120px;margin-inline:auto}
-.lib-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
-.lib-hleft{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
-.lib-navtog{width:34px;height:34px;flex:none;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);margin-top:2px}
+.lib-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin-bottom:20px}
+.lib-hleft{display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1 1 180px}
+.lib-navtog{display:none;align-items:center;gap:6px;height:34px;padding:0 11px;flex:none;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font:500 13px var(--sans);cursor:pointer;margin-top:2px;transition:color .12s,border-color .12s,background .12s}
+.lib-navtog .i{width:15px;height:15px;flex:none}
 .lib-navtog:hover{color:var(--ink);border-color:var(--line2);background:var(--user-bg)}
-.lib-navtog.on{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 34%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+.lib-shell.nav-off .lib-navtog{display:inline-flex}
 .lib-htitle{min-width:0;padding:8px 14px;margin:-8px -14px;border-radius:13px;background:var(--pane-head,transparent)}
 .lib-htitle h1{font:600 clamp(24px,3vw,32px)/1.16 var(--uiserif);letter-spacing:-.015em;margin:0;color:var(--ink);overflow-wrap:anywhere}
 .lib-sub{margin:5px 0 0;font-size:13.5px;color:var(--muted)}
@@ -2847,14 +2852,18 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-open{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 .lib-pinmark{display:inline-flex;color:var(--accent);opacity:.85}.lib-pinmark .i{width:12px;height:12px}
 .lib-markbadge{display:inline-flex;color:var(--accent);opacity:.9}.lib-markbadge .i{width:12px;height:12px}.lib-markbadge .i path{fill:currentColor}
-.lib-cacts{position:absolute;top:11px;right:12px;display:inline-flex;align-items:center;gap:2px;padding:1px;border-radius:8px;background:var(--panel);opacity:0;transition:opacity .12s}
-.lib-card:hover .lib-cacts,.lib-card:focus-within .lib-cacts{opacity:1}
-.lib-cacts .ib{width:26px;height:26px;border-radius:7px;color:var(--muted)}
-.lib-cacts .ib:hover{color:var(--ink);background:var(--user-bg)}
-.lib-cacts .ib.pinned,.lib-cacts .ib.marked,.lib-pk-hacts .ib.pinned,.lib-pk-hacts .ib.marked{color:var(--accent)}
-.lib-cacts .ib.marked .i path,.lib-pk-hacts .ib.marked .i path{fill:currentColor}
-.lib-cacts .ib.dz:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
-.lib-cacts .i{width:13.5px;height:13.5px}
+.lib-cacts{position:absolute;top:10px;right:10px;display:inline-flex;align-items:center;gap:2px;opacity:.55;transition:opacity .12s}
+.lib-card:hover .lib-cacts,.lib-card:focus-within .lib-cacts,.lib-card .lib-more.open{opacity:1}
+.lib-cacts .ib{width:28px;height:28px;border-radius:8px;color:var(--muted)}
+.lib-cacts .ib:hover,.lib-cacts .ib.open{color:var(--ink);background:var(--user-bg)}
+.lib-pk-hacts .ib.pinned,.lib-pk-hacts .ib.marked{color:var(--accent)}
+.lib-pk-hacts .ib.marked .i path{fill:currentColor}
+.lib-cacts .i{width:15px;height:15px}
+.lib-rowmenu{z-index:87;min-width:196px}
+.lib-rowmenu .fmcur{color:var(--accent)}
+.lib-rowmenu .fmsep{height:1px;background:var(--line);margin:4px 0}
+.lib-rowmenu button.dz{color:var(--danger)}
+.lib-rowmenu button.dz:hover{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
 .lib-ctitle{font:600 16.5px/1.34 var(--uiserif);color:var(--ink);letter-spacing:-.006em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .lib-cdoc{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);min-width:0}
 .lib-cdoc .i{width:12px;height:12px;flex:none;color:var(--faint)}
@@ -2882,22 +2891,22 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-wbadge:hover{border-color:color-mix(in srgb,var(--ht) 50%,var(--line2));color:var(--ink)}
 .lib-when{font-size:11.5px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
 
-/* Compact list layout inside Library */
+/* Compact list layout inside Library (title-first 2-tier row) */
 .lib-list{display:flex;flex-direction:column;gap:6px}
-.lib-list .lib-card{flex-direction:row;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;background-image:none;box-shadow:none}
-.lib-list .lib-card::before{display:none}
-.lib-list .lib-card.is-doc,.lib-list .lib-card.is-pbranch,.lib-list .lib-card.is-mark{padding-left:14px;background-color:var(--panel)}
-.lib-list .lib-card:hover,.lib-list .lib-card:focus-visible{transform:none;box-shadow:0 3px 10px color-mix(in srgb,var(--ink) 6%,transparent)}
-.lib-list .lib-ctop{order:1;min-height:0;gap:6px;flex:none}
-.lib-list .lib-ctitle{order:2;flex:1 1 200px;min-width:0;font-size:14.5px;-webkit-line-clamp:1}
-.lib-list .lib-cdoc{order:3;max-width:190px}
-.lib-list .lib-csnip{display:none}
-.lib-list .lib-pins{display:none}
-.lib-list .lib-cstats{order:4;margin-top:0;flex:none;flex-wrap:nowrap}
-.lib-list .lib-cstats .lib-model{margin-left:0}
-.lib-list .lib-cfoot{order:5;margin-top:0;padding-top:0;border-top:0;flex:none;flex-wrap:nowrap}
-.lib-list .lib-cfoot .sp{display:none}
-.lib-list .lib-cacts{position:static;order:6;flex:none;background:none;padding:0}
+.lib-list .lib-card.is-row{display:flex;flex-direction:column;gap:5px;padding:10px 12px 10px 14px;border-radius:12px;background-image:none;box-shadow:none}
+.lib-list .lib-card.is-row::before{display:none}
+.lib-list .lib-card.is-row.is-doc,.lib-list .lib-card.is-row.is-pbranch,.lib-list .lib-card.is-row.is-mark{padding-left:14px;background-color:var(--panel)}
+.lib-list .lib-card.is-row:hover,.lib-list .lib-card.is-row:focus-visible{transform:none;box-shadow:0 3px 10px color-mix(in srgb,var(--ink) 6%,transparent)}
+.lib-rmain{display:flex;align-items:center;gap:10px;min-width:0;width:100%}
+.lib-list .lib-kind{width:24px;height:24px;padding:0;border-radius:7px;justify-content:center;flex:none}
+.lib-list .lib-kind .i{width:13.5px;height:13.5px}
+.lib-list .lib-ctitle{flex:1 1 0;min-width:0;font-size:15px;line-height:1.32;-webkit-line-clamp:1;white-space:nowrap;display:block;text-overflow:ellipsis;overflow:hidden}
+.lib-rright{display:flex;align-items:center;gap:7px;flex:none;margin-left:4px}
+.lib-list .lib-cacts{position:static;opacity:.65}
+.lib-list .lib-card:hover .lib-cacts,.lib-list .lib-card:focus-within .lib-cacts{opacity:1}
+.lib-rsub{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding-left:34px;font-size:11.5px;color:var(--faint);min-width:0}
+.lib-rsub .lib-cdoc{max-width:260px;font-size:11.5px;color:var(--muted)}
+.lib-rsub .lib-ftag,.lib-rsub .lib-kbadge,.lib-rsub .lib-wbadge,.lib-rsub .lib-mbadge{padding:1px 6px;font-size:11px;border-radius:6px}
 .lib-empty{text-align:center;padding:56px 20px;border-radius:16px;border:1px dashed var(--line2);background:color-mix(in srgb,var(--panel) 55%,transparent);color:var(--muted)}
 .lib-eico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent);margin-bottom:10px}
 .lib-eico .i{width:22px;height:22px}
@@ -2945,10 +2954,10 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-pk-msg p{margin:0;font:13.5px/1.52 var(--serif);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .lib-pk-note{font:12.5px/1.45 var(--sans);color:var(--faint);font-style:italic}
 
-@media (hover:none){.lib-cacts{opacity:1}}
+@media (hover:none){.lib-cacts,.lib-list .lib-cacts{opacity:.9}}
 @media (max-width:860px){
   .lib-shell{grid-template-columns:1fr}
-  .lib-rail,.lib-navtog{display:none}
+  .lib-rail,.lib-navtog,.lib-shell.nav-off .lib-navtog,.lib-rail-close{display:none}
   .lib-mobile-shelves{display:flex}
   .lib-main{padding:18px 16px 56px}
 }
@@ -2959,7 +2968,7 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
   .lib-bar-right{width:100%;justify-content:space-between}
   .lib-search{flex:1 1 100%;max-width:none}
   .lib-grid{grid-template-columns:1fr}
-  .lib-list .lib-cdoc{display:none}
+  .lib-rsub{padding-left:0}
 }
 
 /* ---------- Living Wiki pane ---------- */

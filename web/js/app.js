@@ -237,7 +237,7 @@ const {
 
 /* ---------- full-screen library (web/js/library.js) ---------- */
 const {
-  openLibrary, closeLibrary, closeLibraryPeek, renderLibrary, syncLibraryUI,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI,
 } = createLibrary();
 
 /* ---------- living Wiki (web/js/wiki.js) ---------- */
@@ -1228,6 +1228,7 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){
     if(closeFolderMenu())return;
+    if(closeLibraryMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
     if(document.querySelector('.lightbox'))return;
     if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return}
@@ -1395,7 +1396,6 @@ document.addEventListener('click',e=>{
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
-  const mkc=e.target.closest('[data-markconv]');if(mkc){e.stopPropagation();const id=mkc.dataset.markconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{marked:!m.marked});return}
   const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}BACK.length=0;renderBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
@@ -1743,6 +1743,7 @@ function closeTopmost(){
   if(closeMarkMenu())return true;
   if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
+  if(closeLibraryMenu())return true;
   if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
@@ -2178,7 +2179,7 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, closeLibraryPeek, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,

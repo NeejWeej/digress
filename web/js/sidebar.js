@@ -1029,8 +1029,7 @@ function renderConvList(){
       (k?`<span class="cbadge${k.due?' due':''}" title="${esc(kt)}">${ic('cards')}${k.due||''}</span>`:'')+`<span class="acts">`+
       (k?`<button class="ib${k.due?' kdue':''}" data-cardsconv="${esc(c.id)}" title="${esc(kt+'. Click to review them.')}">${ic('cards')}</button>`:'')+
       (c.archived?'':`<button class="ib${c.pinned?' pinned':''}" data-pinconv="${esc(c.id)}" title="${c.pinned?'Unpin':'Pin to the top of the sidebar'}">${ic('pin')}</button>`)+
-      (c.archived?'':`<button class="ib${c.marked?' marked':''}" data-markconv="${esc(c.id)}" title="${c.marked?'Remove mark':'Mark conversation (Library → Marked)'}">${ic('mark')}</button>`)+
-      (c.archived||(state.conv&&c.id===state.conv.id&&isBlank(state.conv))?'':`<button class="ib" data-folderconv="${esc(c.id)}" title="${esc(c.folder?`Move to…: in “${c.folder}” now; another folder, out of it, or the archive`:'Move to…: a folder, a new one, or the archive')}">${ic('folder')}</button>`)+
+      (c.archived||(state.conv&&c.id===state.conv.id&&isBlank(state.conv))?'':`<button class="ib" data-folderconv="${esc(c.id)}" title="${esc(c.folder?`Move to…: in “${c.folder}” now; another folder, out of it, mark, or archive`:'Move to…: a folder, a new one, mark, or archive')}">${ic('folder')}</button>`)+
       `<button class="ib" data-expconv="${esc(c.id)}" title="Export: a .digress file to share or keep, Markdown, or flashcards for Anki">${ic('download')}</button>`+
       (c.archived?`<button class="ib" data-archconv="${esc(c.id)}" title="Move back to your conversations">${ic('archive')}</button>`:'')+
       `<button class="ib dz" data-del="${esc(c.id)}" title="Move to the trash (deleted for good after ${TRASH_DAYS} days; restore it from Trash before then)">${ic('trash')}</button></span>`;
@@ -1266,12 +1265,13 @@ function openFolderMenu(btn,id){
   let menu=$('#folderMenu');if(!menu){menu=document.createElement('div');menu.className='thmenu';menu.id='folderMenu';menu.setAttribute('role','menu');document.body.appendChild(menu);
     document.addEventListener('pointerdown',e=>{if(menu.classList.contains('open')&&!menu.contains(e.target)&&!e.target.closest('[data-folderconv],[data-lfolder]'))menu.classList.remove('open')},true);
     menu.onclick=(e)=>{const b=e.target.closest('[data-fm]');if(!b)return;const cid=menu.dataset.cid,a=b.dataset.fm;menu.classList.remove('open');
-      if(a==='new')newFolderDialog([cid]);else if(a==='out')setFolder(cid,'');else if(a==='arch')archiveConv(cid);else setFolder(cid,a.slice(2))}}
+      if(a==='new')newFolderDialog([cid]);else if(a==='out')setFolder(cid,'');else if(a==='mark'){const m=allConvMeta().find(c=>c.id===cid)||{};setConvFlag(cid,{marked:!m.marked});setStatus(m.marked?'Removed mark':'Marked (Library → Marked)')}else if(a==='arch')archiveConv(cid);else setFolder(cid,a.slice(2))}}
   if(menu.classList.contains('open')&&menu.dataset.cid===id){menu.classList.remove('open');return}
-  const items=allConvMeta(),cur=(items.find(c=>c.id===id)||{}).folder||'';menu.dataset.cid=id;
+  const items=allConvMeta(),curObj=items.find(c=>c.id===id)||{},cur=curObj.folder||'',isMarked=!!curObj.marked;menu.dataset.cid=id;
   const names=shownFolders();
   menu.innerHTML=names.map(n=>`<button data-fm="f:${esc(n)}" class="${n===cur?'fmcur':''}" ${n===cur?'aria-current="true"':''}>${ic(n===cur?'check':'folder')}<span></span></button>`).join('')+
     `<button data-fm="new">${ic('plus')}New folder…</button><div class="fmsep"></div>`+(cur?`<button data-fm="out">${ic('x')}Take out of “<span></span>”</button>`:'')+
+    `<button data-fm="mark" class="${isMarked?'fmcur':''}" title="Keep in Library → Marked for long-term reference">${ic('mark')}${isMarked?'Remove mark':'Mark conversation'}</button>`+
     `<button data-fm="arch" title="Out of the way, without deleting: it moves to Archive at the bottom of the sidebar">${ic('archive')}Archive</button>`;
   const spans=menu.querySelectorAll('button[data-fm^="f:"] span');names.forEach((n,i)=>spans[i].textContent=n);if(cur)menu.querySelector('[data-fm=out] span').textContent=cur;
   menu.classList.add('open');const r=btn.getBoundingClientRect();
