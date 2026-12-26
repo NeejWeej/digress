@@ -237,7 +237,7 @@ const {
 
 /* ---------- full-screen library (web/js/library.js) ---------- */
 const {
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI,
 } = createLibrary();
 
 /* ---------- living Wiki (web/js/wiki.js) ---------- */
@@ -419,6 +419,7 @@ const KEYS=[
   ['Anywhere',[
     [['Mod+K'],'Search',['Mod+KeyK']],
     [['Mod+Shift+K'],'Branches popup',['Mod+Shift+KeyK']],
+    [['Mod+Shift+L'],'Library',['Mod+Shift+KeyL']],
     [['Mod+B'],'Show or hide the sidebar',['Mod+KeyB']],
     [['Mod+U'],'Plan limits popup',['Mod+KeyU']],
     [[IS_IPAD?'Ctrl+.':'Mod+.'],'Zen: just the panes'+(IS_IPAD?' (on an iPad, ⌘. is taken by iPadOS)':''),['Mod+Period']],
@@ -504,7 +505,7 @@ const {
   folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
-  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch, openSavedMark,
 } = SIDEBAR_MOD;
 
 /* ---------- persistence, and the same conversation on several devices ----------
@@ -1227,8 +1228,10 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){
     if(closeFolderMenu())return;
+    if(closeLibraryMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
-    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){closeLibrary();return}
+    if(document.querySelector('.lightbox'))return;
+    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}
     if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
@@ -1393,6 +1396,7 @@ document.addEventListener('click',e=>{
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
+  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}BACK.length=0;renderBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
   const fch=e.target.closest('[data-fchat]');if(fch){e.stopPropagation();newChatIn(fch.closest('.fgrp').dataset.folder);return}
@@ -1627,11 +1631,43 @@ $('#treePop').innerHTML=ic('expand');
 $('#treePop').title=`Open branches popup (${keyLabel('Mod+Shift+K')})`;
 $('#treePop').onclick=openBranchesPop;
 $('#newFolder').innerHTML=ic('plus')+'<span>New folder</span>';$('#newFolder').onclick=(e)=>{e.stopPropagation();newFolderDialog(conv&&!isBlank(conv)&&!conv.folder?[conv.id]:[])};
-// Pinned / Conversations fold (this device remembers which)
+// Pinned / Folders / Conversations / Branches fold (this device remembers which) + resizable Branches dock
 let sideFold={};try{sideFold=JSON.parse(localStorage.getItem('sq:fold')||'{}')||{}}catch(e){}
+const sideEl=$('#side'),sideSplit=$('#sideSplit');
+const syncBranchSplit=()=>{if(sideSplit)sideSplit.hidden=!!sideFold.branches};
 for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.querySelector('.sfold');
   b.querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;w.classList.toggle('folded',!!sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));
-  b.onclick=()=>{sideFold[k]=!sideFold[k];w.classList.toggle('folded',sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));try{localStorage.setItem('sq:fold',JSON.stringify(sideFold))}catch(e){}}}
+  b.onclick=()=>{sideFold[k]=!sideFold[k];w.classList.toggle('folded',sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));if(k==='branches')syncBranchSplit();try{localStorage.setItem('sq:fold',JSON.stringify(sideFold))}catch(e){}}}
+syncBranchSplit();
+if(sideEl&&sideSplit){
+  const LS_BRH='digress:sidebrh';
+  const clampBrH=(px)=>{
+    const topH=(sideEl.querySelector('.side-top')?.offsetHeight||0);
+    const helpH=($('#help')?.offsetHeight||0);
+    const avail=Math.max(220,sideEl.clientHeight-topH-helpH-12);
+    return Math.round(Math.min(Math.max(112,px),Math.max(150,avail*0.72)));
+  };
+  const applyBrH=(px)=>{if(px)sideEl.style.setProperty('--side-br-h',clampBrH(px)+'px');else sideEl.style.removeProperty('--side-br-h')};
+  try{const savedH=+localStorage.getItem(LS_BRH);if(savedH>=80)sideEl.style.setProperty('--side-br-h',Math.round(savedH)+'px')}catch(e){}
+  let sdrag=null;
+  sideSplit.addEventListener('pointerdown',e=>{
+    const bw=$('#branchWrap');if(!bw||bw.classList.contains('folded'))return;
+    sdrag={y:e.clientY,h:bw.getBoundingClientRect().height};
+    sideSplit.classList.add('on');
+    try{sideSplit.setPointerCapture(e.pointerId)}catch(_){}
+    e.preventDefault();
+  });
+  sideSplit.addEventListener('pointermove',e=>{if(sdrag)applyBrH(sdrag.h+(sdrag.y-e.clientY))});
+  const endBrDrag=()=>{
+    if(!sdrag)return;
+    sdrag=null;sideSplit.classList.remove('on');
+    const bw=$('#branchWrap');
+    if(bw)try{localStorage.setItem(LS_BRH,String(Math.round(bw.getBoundingClientRect().height)))}catch(e){}
+  };
+  sideSplit.addEventListener('pointerup',endBrDrag);
+  sideSplit.addEventListener('pointercancel',endBrDrag);
+  sideSplit.addEventListener('dblclick',()=>{applyBrH(0);try{localStorage.removeItem(LS_BRH)}catch(e){}});
+}
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
@@ -1664,7 +1700,7 @@ zenB.onclick=()=>setZen(!zen);
 $('#zenX').onclick=()=>setZen(false);
 $('#zenS').innerHTML=ic('side');$('#zenS').onclick=()=>$('#app').classList.add('zenside');
 const zenSideAway=()=>$('#app').classList.remove('zenside');
-document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS'))zenSideAway()},true);
+document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS,#sgrip'))zenSideAway()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&zen&&$('#app').classList.contains('zenside'))zenSideAway()});
 /* ---------- installed as an app (Install app on Android; manifest.webmanifest) ---------- */
 // installed: opened from the home screen in its own window, not in a browser tab
@@ -1707,6 +1743,7 @@ function closeTopmost(){
   if(closeMarkMenu())return true;
   if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
+  if(closeLibraryMenu())return true;
   if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
@@ -1715,7 +1752,7 @@ function closeTopmost(){
   if($('#promptsPage').classList.contains('show')){closePrompts();return true}
   if($('#settingsPage').classList.contains('show')){closeSettingsPage();return true}
   if($('#activity').classList.contains('show')){closeActivity();return true}
-  if($('#libraryPage').classList.contains('show')){closeLibrary();return true}
+  if($('#libraryPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
   if(closeFloatPeek())return true;
@@ -1970,6 +2007,7 @@ function runConvAct(actName){
     case 'export':openExport(conv.id,undefined);return true;
     case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
     case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
+    case 'mark':setConvFlag(conv.id,{marked:!conv.marked});return true;
     case 'delconv':conv.trashed?confirmDeleteConvNow(conv.id):trashConv(conv.id);return true;
     default:return false;
   }
@@ -2141,11 +2179,11 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
-  setConvFlag, openPinnedBranch, unpinRemoteBranch,
+  setConvFlag, openPinnedBranch, openSavedMark, unpinRemoteBranch, toggleBranchMark,
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
   syncWikiTopBtn, syncWikiTheme, keepWikiZoom, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,

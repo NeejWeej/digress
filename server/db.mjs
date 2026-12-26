@@ -8,7 +8,7 @@ import path from 'node:path';
 
 // the ranking rules (and the boost per kind of entry) are shared with the page's search, which can't import from here
 import { KIND, rankHits } from '../web/js/searchrank.js';
-import { convPreviewStats } from '../web/js/text.js';
+import { convPreviewStats, extractConvMarks, extractConvPins } from '../web/js/text.js';
 
 // Bounded Damerau-Levenshtein distance (returns > maxD early when strings can't match).
 function editDistBounded(a, b, maxD) {
@@ -54,6 +54,7 @@ function extractConvMeta(id, c) {
     updated: Number(c.updated || 0),
     created: Number(c.created || 0),
     pinned: c.pinned ? 1 : 0,
+    marked: c.marked ? 1 : 0,
     archived: c.archived ? 1 : 0,
     trashed: Number(c.trashed || 0),
     drop_cards: c.dropCards ? 1 : 0,
@@ -62,11 +63,8 @@ function extractConvMeta(id, c) {
     doc_name: c.doc ? String(c.doc.name || '') : '',
     asset: (c.doc && c.doc.assetId) ? String(c.doc.assetId) : '',
     system_text: typeof c.system === 'string' ? c.system : '',
-    pins_json: JSON.stringify(
-      Object.values(c.threads || {})
-        .filter((t) => t && t.pinned)
-        .map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx }))
-    ),
+    pins_json: JSON.stringify(extractConvPins(c)),
+    marks_json: JSON.stringify(extractConvMarks(c)),
     msg_count: stats.msgCount,
     branch_count: stats.branchCount,
     wiki_pages: stats.wikiPages,
@@ -78,6 +76,8 @@ function extractConvMeta(id, c) {
 function rowToMeta(r) {
   let pins = [];
   try { pins = JSON.parse(r.pins_json || '[]'); } catch { /* ignore */ }
+  let marks = [];
+  try { marks = JSON.parse(r.marks_json || '[]'); } catch { /* ignore */ }
   return {
     _meta: true,
     dropCards: !!r.drop_cards,
@@ -86,6 +86,7 @@ function rowToMeta(r) {
     updated: r.updated,
     created: r.created,
     pinned: !!r.pinned,
+    marked: !!r.marked,
     archived: !!r.archived,
     trashed: r.trashed || 0,
     folder: r.folder || '',
@@ -94,6 +95,7 @@ function rowToMeta(r) {
     docName: r.doc_name || '',
     asset: r.asset || '',
     pins,
+    marks,
     msgCount: Number(r.msg_count || 0),
     branchCount: Number(r.branch_count || 0),
     wikiPages: Number(r.wiki_pages || 0),
@@ -122,6 +124,7 @@ export function openDb(dataDir, opts = {}) {
       created INTEGER NOT NULL DEFAULT 0,
       title TEXT NOT NULL DEFAULT '',
       pinned INTEGER NOT NULL DEFAULT 0,
+      marked INTEGER NOT NULL DEFAULT 0,
       archived INTEGER NOT NULL DEFAULT 0,
       trashed INTEGER NOT NULL DEFAULT 0,
       drop_cards INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +134,7 @@ export function openDb(dataDir, opts = {}) {
       asset TEXT NOT NULL DEFAULT '',
       system_text TEXT NOT NULL DEFAULT '',
       pins_json TEXT NOT NULL DEFAULT '[]',
+      marks_json TEXT NOT NULL DEFAULT '[]',
       msg_count INTEGER NOT NULL DEFAULT 0,
       branch_count INTEGER NOT NULL DEFAULT 0,
       wiki_pages INTEGER NOT NULL DEFAULT 0,
@@ -239,18 +243,58 @@ export function openDb(dataDir, opts = {}) {
         throw e;
       }
     }
+    if (!convCols.has('marks_json')) {
+      db.exec("ALTER TABLE convs ADD COLUMN marks_json TEXT NOT NULL DEFAULT '[]'");
+      const stBackfillM = db.prepare('UPDATE convs SET marks_json=? WHERE id=?');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of db.prepare('SELECT id, data FROM convs').all()) {
+          let parsed = null;
+          try { parsed = JSON.parse(r.data); } catch { /* ignore */ }
+          if (!parsed || typeof parsed !== 'object') continue;
+          const mks = extractConvMarks(parsed);
+          if (mks.length) stBackfillM.run(JSON.stringify(mks), r.id);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw e;
+      }
+    }
+    if (!convCols.has('marked')) {
+      db.exec("ALTER TABLE convs ADD COLUMN marked INTEGER NOT NULL DEFAULT 0");
+      const stBackfillMk = db.prepare('UPDATE convs SET marked=?, pins_json=? WHERE id=?');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of db.prepare('SELECT id, pins_json, data FROM convs').all()) {
+          let parsed = null;
+          try { parsed = JSON.parse(r.data); } catch { /* ignore */ }
+          if (!parsed || typeof parsed !== 'object') continue;
+          const mk = parsed.marked ? 1 : 0;
+          const nextPins = JSON.stringify(extractConvPins(parsed));
+          if (mk || nextPins !== r.pins_json) stBackfillMk.run(mk, nextPins, r.id);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw e;
+      }
+    }
   }
 
   // Prepared statements
-  const hasStatsCols = db.prepare('PRAGMA table_info(convs)').all().some((c) => c.name === 'wiki_pages');
+  const convColNames = new Set(db.prepare('PRAGMA table_info(convs)').all().map((c) => c.name));
+  const hasStatsCols = convColNames.has('wiki_pages');
+  const hasMarksCol = convColNames.has('marks_json');
+  const hasMarkedCol = convColNames.has('marked');
   const stListMeta = db.prepare(hasStatsCols ? `
-    SELECT id, title, updated, created, pinned, archived, trashed, drop_cards,
-           folder, has_doc, doc_name, asset, system_text, pins_json,
+    SELECT id, title, updated, created, pinned${hasMarkedCol ? ', marked' : ''}, archived, trashed, drop_cards,
+           folder, has_doc, doc_name, asset, system_text, pins_json${hasMarksCol ? ', marks_json' : ''},
            msg_count, branch_count, wiki_pages, model_id, snippet
     FROM convs
   ` : `
-    SELECT id, title, updated, created, pinned, archived, trashed, drop_cards,
-           folder, has_doc, doc_name, asset, system_text, pins_json
+    SELECT id, title, updated, created, pinned${hasMarkedCol ? ', marked' : ''}, archived, trashed, drop_cards,
+           folder, has_doc, doc_name, asset, system_text, pins_json${hasMarksCol ? ', marks_json' : ''}
     FROM convs
   `);
   const stListConvs = db.prepare('SELECT id, data FROM convs');
@@ -258,16 +302,16 @@ export function openDb(dataDir, opts = {}) {
   const stGetConvRev = db.prepare('SELECT rev FROM convs WHERE id = ?');
   const stHasConv = db.prepare('SELECT 1 AS ok FROM convs WHERE id = ?');
   const stUpsertConv = db.prepare(`
-    INSERT INTO convs (id, rev, updated, created, title, pinned, archived, trashed, drop_cards,
-                       folder, has_doc, doc_name, asset, system_text, pins_json,
+    INSERT INTO convs (id, rev, updated, created, title, pinned, marked, archived, trashed, drop_cards,
+                       folder, has_doc, doc_name, asset, system_text, pins_json, marks_json,
                        msg_count, branch_count, wiki_pages, model_id, snippet, data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       rev=excluded.rev, updated=excluded.updated, created=excluded.created, title=excluded.title,
-      pinned=excluded.pinned, archived=excluded.archived, trashed=excluded.trashed,
+      pinned=excluded.pinned, marked=excluded.marked, archived=excluded.archived, trashed=excluded.trashed,
       drop_cards=excluded.drop_cards, folder=excluded.folder, has_doc=excluded.has_doc,
       doc_name=excluded.doc_name, asset=excluded.asset, system_text=excluded.system_text,
-      pins_json=excluded.pins_json, msg_count=excluded.msg_count, branch_count=excluded.branch_count,
+      pins_json=excluded.pins_json, marks_json=excluded.marks_json, msg_count=excluded.msg_count, branch_count=excluded.branch_count,
       wiki_pages=excluded.wiki_pages, model_id=excluded.model_id, snippet=excluded.snippet, data=excluded.data
   `);
   const stDeleteConv = db.prepare('DELETE FROM convs WHERE id = ?');
@@ -340,8 +384,8 @@ export function openDb(dataDir, opts = {}) {
   function writeConvRow(id, d) {
     const m = extractConvMeta(id, d);
     stUpsertConv.run(
-      id, m.rev, m.updated, m.created, m.title, m.pinned, m.archived, m.trashed, m.drop_cards,
-      m.folder, m.has_doc, m.doc_name, m.asset, m.system_text, m.pins_json,
+      id, m.rev, m.updated, m.created, m.title, m.pinned, m.marked, m.archived, m.trashed, m.drop_cards,
+      m.folder, m.has_doc, m.doc_name, m.asset, m.system_text, m.pins_json, m.marks_json,
       m.msg_count, m.branch_count, m.wiki_pages, m.model_id, m.snippet, JSON.stringify(d)
     );
   }

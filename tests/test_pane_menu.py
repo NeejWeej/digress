@@ -263,7 +263,7 @@ async def main():
         await pg.wait_for_selector('.pane[data-tid=doc]')
         await pg.wait_for_selector('.pane[data-tid=wiki]')
         await soon(pg, "!document.querySelector('#convMenu [data-act=checkupdate]').classList.contains('off')")
-        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin', 'delconv'}
+        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin', 'mark', 'delconv'}
         # pane menus on main, doc, and wiki hold only their own pane-specific actions
         for tid, expected in (('main', ['restart', 'swap']), ('doc', ['newfromdoc']), ('wiki', ['askwiki', 'catchup', 'newwin', 'delpage', 'delwiki'])):
             await pane_menu(pg, tid)
@@ -275,7 +275,7 @@ async def main():
         await conv_menu(pg)
         top_rows = await pg.evaluate(ROWS, 'top')
         top_acts = [r['act'] for r in top_rows if r['tag'] == 'BUTTON']
-        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin', 'delconv'], top_acts)
+        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin', 'mark', 'delconv'], top_acts)
         check('…every row has a title, description and tooltip', all(r['b'] and r['small'] and r['title'] for r in top_rows if r['tag'] == 'BUTTON'), top_rows)
         await pg.keyboard.press('Escape')
         check('Esc closes #convMenu and returns focus to #convMore', await soon(pg, "!document.querySelector('#convMenu.open')") and await pg.evaluate("document.activeElement && document.activeElement.id") == 'convMore')
@@ -288,6 +288,15 @@ async def main():
         await pg.locator('#convMenu [data-act=pin]').click()
         check('Unpin from #convMenu unpins the conversation', await soon(pg, "!__digress.conv.pinned"))
         check('…and flips its label back to Pin conversation', await pg.evaluate("document.querySelector('#convMenu [data-act=pin] b')?.textContent") == 'Pin conversation')
+        # marking & unmarking from #convMenu updates conv.marked and flips the label
+        await conv_menu(pg)
+        await pg.locator('#convMenu [data-act=mark]').click()
+        check('Mark from #convMenu marks the conversation', await soon(pg, "!!__digress.conv.marked"))
+        check('…and updates its label to Remove mark', await pg.evaluate("document.querySelector('#convMenu [data-act=mark] b')?.textContent") == 'Remove mark')
+        await conv_menu(pg)
+        await pg.locator('#convMenu [data-act=mark]').click()
+        check('Remove mark from #convMenu unmarks the conversation', await soon(pg, "!__digress.conv.marked"))
+        check('…and flips its label back to Mark conversation', await pg.evaluate("document.querySelector('#convMenu [data-act=mark] b')?.textContent") == 'Mark conversation')
         # max-height cap + scroll on a short viewport so tall menus never clip inside the pane
         await pg.set_viewport_size({'width': 1280, 'height': 260}); await frames(pg, 3)
         await pane_menu(pg, 'wiki')

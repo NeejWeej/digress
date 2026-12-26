@@ -166,36 +166,78 @@ async def main():
         print('stacking remembered:', int(await pg.locator(f'.cnode[data-ctid="{ids[1]}"]').evaluate('e=>e.style.zIndex')) > int(await pg.locator(f'.cnode[data-ctid="{ids[0]}"]').evaluate('e=>e.style.zIndex')))
         await pg.screenshot(path=OUT + '/z1.png')
 
-        # --- the pinned section's order: a pinned conversation's pinned branches come right after its row (indented, no
-        # "· title"); pinned branches of conversations that aren't pinned stay at the end, with the conversation's name
+        # --- the pinned section's order: a pinned conversation's pinned branches come right after its row (indented),
+        # then a divider and pinned branches of unpinned conversations grouped under a muted parent header (no pin icon).
         await pg.locator('[data-v=cols]').click(); await calm(pg)
         await new_conv(pg)
         tb = pg.locator('.pane[data-tid="main"] textarea'); await tb.fill('Third topic'); await answered(pg, tb.press('Enter')); await saved(pg)
         await pg.evaluate(SEL, ['.pane[data-tid=main] .msg.assistant .body', 'soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup again?'); await answered(pg, pg.locator('#popIn').press('Enter'))
         await pane_menu(pg, pg.locator('.pane').nth(1)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
-        ROWS = """[...document.querySelectorAll('#plist .citem')].map(c=>({cls:c.className.replace(/ ?cur/,''),t:c.querySelector('.t').firstChild.textContent.trim(),small:c.querySelector('small')?c.querySelector('small').textContent:null}))"""
+        # Branch off the branch to verify nested pinned branch indentation & ↳ parent cue
+        await pg.evaluate(SEL, ['.pane:nth-of-type(2) .msg.assistant .body', 'soft dictionary lookup'])
+        await pg.locator('#popIn').fill('Deep sub-question?'); await answered(pg, pg.locator('#popIn').press('Enter'))
+        await pane_menu(pg, pg.locator('.pane').nth(2)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(2).locator('[data-act=pin]').click())
+        # Verify loud pinned badge in #tree for pinned branches
+        tree_pins = await pg.evaluate("""(() => [...document.querySelectorAll('#tree .mnode.is-pinned .mpin')].map(el => ({
+          w: el.getBoundingClientRect().width,
+          bg: getComputedStyle(el).backgroundColor
+        })))()""")
+        check('pinned branches show a prominent accent pin badge in the branch tree',
+              len(tree_pins) == 2 and all(x['w'] >= 16 and x['bg'] != 'rgba(0, 0, 0, 0)' for x in tree_pins),
+              tree_pins)
+        ROWS = """[...document.querySelectorAll('#plist .citem')].map(c=>({cls:c.className.replace(/ ?cur/,''),t:c.querySelector('.t').firstChild.textContent.trim(),grp:c.closest('.pgrp')?.querySelector('.pgrp-t')?.textContent?.trim()||null,pd:c.style.getPropertyValue('--pd')||'',via:c.querySelector('.pb-vt')?.textContent?.trim()||null}))"""
         rows = await pg.evaluate(ROWS)
         print('pinned rows:', rows)
-        want = [('citem', 'Explain self-attention', None), ('citem pb psub', 'Why lookup?', None), ('citem pb', 'Why lookup again?', '· Third topic')]
-        check('a pinned conversation, then its pinned branches (no title), then branches of unpinned conversations (with title)',
-              [(r['cls'], r['t'], r['small']) for r in rows] == want, rows)
-        # pin the third conversation too: its branch moves up under it, ahead of nothing left at the end
+        want = [
+            ('citem', 'Explain self-attention', None, ''),
+            ('citem pb psub', 'Why lookup?', None, ''),
+            ('citem pb psub ploose', 'Why lookup again?', 'Third topic', ''),
+            ('citem pb psub ploose', 'Deep sub-question?', 'Third topic', '1'),
+        ]
+        check('unpinned conversation pinned branches group under one muted parent header with nested indentation',
+              [(r['cls'], r['t'], r['grp'], r['pd']) for r in rows] == want
+              and await pg.locator('#plist .psep').count() == 1
+              and await pg.locator('#plist .pgrp').count() == 1
+              and await pg.locator('#plist .pgrp-hd .pmark').count() == 0, rows)
+        # Unpin parent branch while child remains pinned: child stays under group with ↳ parent cue
+        await pg.locator('#plist .pgrp .citem[data-pinb]').first.hover()
+        await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('#plist .pgrp [data-unpinb]').first.click())
+        rows_via = await pg.evaluate(ROWS)
+        check('unpinning parent branch leaves pinned child with ↳ parent cue under the conversation group',
+              rows_via[-1]['t'] == 'Deep sub-question?' and rows_via[-1]['via'] == 'Why lookup again?' and rows_via[-1]['pd'] == '',
+              rows_via)
+        # Re-pin parent branch
+        await pane_menu(pg, pg.locator('.pane').nth(1)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
+        # pin the third conversation too: its branches move up under it, ahead of nothing left at the end
         third = pg.locator('#clist .citem', has_text='Third topic'); await third.hover()
         await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.className)", third.locator('[data-pinconv]').click())
         rows = await pg.evaluate(ROWS)
-        check('both conversations pinned: each is followed by its own branch, all indented, none with a title',
-              [r['cls'] for r in rows] == ['citem', 'citem pb psub', 'citem', 'citem pb psub'],
+        check('both conversations pinned: each is followed by its own branches in tree order, no divider or loose group',
+              [r['cls'] for r in rows] == ['citem', 'citem pb psub', 'citem pb psub', 'citem', 'citem pb psub']
+              and await pg.locator('#plist .psep').count() == 0
+              and await pg.locator('#plist .pgrp').count() == 0,
               rows)
-        check('…and no branch row names its conversation', all(r['small'] is None for r in rows), rows)
         names = [r['t'] for r in rows]
-        check('…each branch directly after its own conversation', names.index('Why lookup?') == names.index('Explain self-attention') + 1 and names.index('Why lookup again?') == names.index('Third topic') + 1, names)
-        # unpin the first conversation: its branch drops to the end with the title again
+        check('…each branch directly after its own conversation', names.index('Why lookup?') == names.index('Explain self-attention') + 1 and names.index('Why lookup again?') == names.index('Third topic') + 1 and names.index('Deep sub-question?') == names.index('Why lookup again?') + 1, names)
+        # unpin the first conversation: its branch drops to the end inside a muted parent group
         first = pg.locator('#plist .citem:not(.pb)', has_text='Explain self-attention'); await first.hover()
         await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.className)", first.locator('[data-pinconv]').click())
         rows = await pg.evaluate(ROWS)
-        check('unpinning a conversation sends its pinned branch to the end, titled again',
-              [(r['cls'], r['t']) for r in rows] == [('citem', 'Third topic'), ('citem pb psub', 'Why lookup again?'), ('citem pb', 'Why lookup?')] and rows[-1]['small'] == '· Explain self-attention', rows)
+        check('unpinning a conversation sends its pinned branch to the grouped Pinned branches section',
+              [(r['cls'], r['t']) for r in rows] == [('citem', 'Third topic'), ('citem pb psub', 'Why lookup again?'), ('citem pb psub', 'Deep sub-question?'), ('citem pb psub ploose', 'Why lookup?')]
+              and rows[-1]['grp'] == 'Explain self-attention'
+              and await pg.locator('#plist .psep').count() == 1, rows)
+        # Clicking the muted parent group header opens that unpinned conversation
+        await pg.locator('#plist .pgrp-hd').first.click()
+        await pg.wait_for_function("__digress.conv.title === 'Explain self-attention'")
+        check('clicking the muted parent header opens that conversation', await pg.locator('#cTitle').text_content() == 'Explain self-attention')
+        # Regression check: pinned branch rows keep full height inside #sideGlobal when overflowing
+        pbranch_h = await pg.evaluate("""(() => {
+          const r = document.querySelector('#plist .citem.ploose');
+          return r ? r.getBoundingClientRect().height : 0;
+        })()""")
+        check('grouped pinned branch row keeps comfortable clickable height', pbranch_h >= 24, pbranch_h)
 
         # --- touch screens: only the pin button shows on a pinned row (the "pinned" mark beside the title is hidden there)
         tctx = await b.new_context(viewport={'width': 412, 'height': 860}, has_touch=True, is_mobile=True)

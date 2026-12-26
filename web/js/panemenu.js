@@ -20,6 +20,7 @@ export function convMenuItems() {
     + pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)')
     + pmi('data-act="checkupdate"', 'versions', 'Check for updates', 'Pull updates from the shared link', 'Check whether the shared link for this conversation has newer updates', 'off')
     + '<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
+    + '<button type="button" class="pmi" role="menuitem" data-act="mark"></button>'
     + pmSep
     + '<button type="button" class="pmi dz" role="menuitem" data-act="delconv"></button>';
 }
@@ -54,6 +55,14 @@ export function syncConvMenu(root, { conv, shareSync, cardCount = 0 } = {}) {
       pinned ? 'Take it off the top of the sidebar' : 'Keep it at the top of the sidebar');
     pb.classList.toggle('pinned', pinned);
     pb.title = pinned ? 'Unpin this conversation' : 'Pin this conversation to the top of the sidebar';
+  }
+  const mb = menu.querySelector('[data-act="mark"]');
+  if (mb) {
+    const marked = !!conv.marked;
+    mb.innerHTML = pmiBody('mark', `${marked ? 'Remove mark' : 'Mark conversation'}`,
+      marked ? 'Remove from Library → Marked' : 'Save for long-term reference in Library → Marked');
+    mb.classList.toggle('marked', marked);
+    mb.title = marked ? 'Remove mark from this conversation' : 'Mark this conversation for long-term reference (Library → Marked)';
   }
   const db = menu.querySelector('[data-act="delconv"]');
   if (db) {

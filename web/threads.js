@@ -29,6 +29,7 @@
 // @property {{on:boolean, auto?:boolean, suggest?:boolean, done?:Object<string,string>}} [cards]
 // @property {string} [folder]
 // @property {boolean} [pinned]
+// @property {boolean} [marked]
 // @property {boolean} [archived]
 // @property {number} [trashed]                 // ms timestamp when trashed; 0/absent otherwise
 // @property {Object} [views]                   // saved canvas views {vid:{name,cv,cam,at}}

@@ -58,7 +58,7 @@
 
   // ---- small metadata projections (updated in the same transaction as convs/ and file/) ----
   // Keeps sidebar ?meta, startup trash expiry, and file cleanup from loading full conversations or file bytes.
-  const META_V = 4;
+  const META_V = 6;
   const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
   const byteEnc = new TextEncoder();
   const assetRefs = (d) => [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
@@ -96,6 +96,105 @@
     } else if (firstAsst) snippet = cleanSnip(firstAsst.content);
     return { msgCount, branchCount, wikiPages, model, snippet };
   }
+  function extractMarks(c) {
+    if (!c || typeof c !== 'object') return [];
+    const threads = c.threads || {}, msgs = c.msgs || {}, order = c.order || {};
+    const cut = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; };
+    const stripMd = (s) => cleanSnip(String(s || ''));
+    const mdHeadings = (md) => {
+      if (!md || typeof md !== 'string') return [];
+      const out = []; let fence = '', dDepth = 0;
+      for (const raw of md.split(/\r?\n/)) {
+        const l = raw.trim(), fm = l.match(/^(`{3,}|~{3,})/);
+        if (fm) { if (!fence) fence = fm[1][0].repeat(fm[1].length); else if (l.startsWith(fence) && !l.slice(fence.length).trim()) fence = ''; continue; }
+        if (fence) continue;
+        const op = (l.match(/<details\b/gi) || []).length, cl = (l.match(/<\/details>/gi) || []).length;
+        if (op) dDepth += op;
+        if (dDepth > 0) { if (cl) dDepth = Math.max(0, dDepth - cl); continue; }
+        const hm = raw.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
+        if (hm) out.push(cut(stripMd(hm[2]), 120) || `Section ${out.length + 1}`);
+      }
+      return out;
+    };
+    const isHid = (tid) => {
+      const seen = new Set(); let cur = threads[tid];
+      while (cur && !seen.has(cur.id)) { seen.add(cur.id); if (cur.hidden) return true; cur = cur.parent ? threads[cur.parent] : null; }
+      return false;
+    };
+    const out = [];
+    if (c.doc && typeof c.doc === 'object') {
+      const validPos = (at) => Array.isArray(at) && ((at[0] === 'p' && Number.isInteger(at[1]) && at[1] >= 1 && Number.isFinite(+at[2])) || (at[0] === 't' && Number.isFinite(+at[1]) && +at[1] >= 0));
+      const dms = [];
+      if (c.doc.marks && typeof c.doc.marks === 'object' && !Array.isArray(c.doc.marks)) {
+        for (const [id, rec] of Object.entries(c.doc.marks)) if (rec && typeof rec === 'object' && validPos(rec.at)) dms.push({ id, at: rec.at, auto: rec.auto || '', label: rec.label || '', pct: Number.isFinite(rec.pct) ? rec.pct : null, created: Number(rec.created || 0) });
+      }
+      if (!dms.length && validPos(c.doc.mark)) dms.push({ id: 'dm0', at: c.doc.mark, auto: '', label: '', pct: null, created: 0 });
+      for (const dm of dms) {
+        const pos = dm.at[0] === 'p' ? `p. ${dm.at[1]} · ${Math.min(100, Math.max(0, Math.round((+dm.at[2] || 0) * 100)))}%` : (Number.isFinite(dm.pct) ? `${Math.min(100, Math.max(0, Math.round(dm.pct)))}% in` : 'in the text');
+        const label = cut((dm.label || '').trim() || (dm.auto || '').trim() || pos || 'Document mark', 120);
+        out.push({ kind: 'doc', key: dm.id, label, pos: label === pos ? '' : pos });
+      }
+    }
+    const tids = Object.keys(threads).sort((a, b) => (a === 'main' ? -1 : b === 'main' ? 1 : (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b)));
+    for (const tid of tids) {
+      const t = threads[tid]; if (!t || isHid(tid)) continue;
+      const threadTitle = tid === 'main' ? 'Main thread' : cut(t.title || 'Branch', 90), ci = Number(t.colorIdx || 0);
+      if (t.parent && t.marked) out.push({ kind: 'branch', tid, label: cut(t.title || 'Branch', 110), ci, snip: cut(stripMd(t.anchorText || ''), 140) });
+      let lastQ = '';
+      for (const mid of (Array.isArray(order[tid]) ? order[tid] : [])) {
+        const m = msgs[mid]; if (!m) continue;
+        if (m.role === 'user') { lastQ = cut(stripMd(m.content), 90); if (m.marks && m.marks.q) out.push({ kind: 'q', tid, mid, key: 'q', label: cut(stripMd(m.content), 120) || 'Question', threadTitle, ci }); continue; }
+        if (m.role === 'note') { lastQ = ''; continue; }
+        if (m.role !== 'assistant' || m.pending) continue;
+        const prevQ = lastQ; lastQ = '';
+        if (!m.marks || typeof m.marks !== 'object') continue;
+        const keys = Object.keys(m.marks).filter((k) => m.marks[k]).sort((a, b) => (a === 'reply' ? -1 : b === 'reply' ? 1 : Number(a) - Number(b)));
+        let hs = null;
+        for (const k of keys) {
+          if (k === 'reply') out.push({ kind: 'reply', tid, mid, key: 'reply', label: cut(stripMd(m.content), 120) || prevQ || 'Marked reply', threadTitle, ci, snip: prevQ });
+          else if (/^\d+$/.test(k)) { if (!hs) hs = mdHeadings(m.content || ''); out.push({ kind: 'sec', tid, mid, key: k, label: cut(hs[Number(k)] || `Section ${Number(k) + 1}`, 120), threadTitle, ci, snip: prevQ }); }
+        }
+      }
+    }
+    return out;
+  }
+  function extractPins(c) {
+    if (!c || typeof c !== 'object') return [];
+    const threads = c.threads || {};
+    const pinnedIds = new Set();
+    for (const [id, t] of Object.entries(threads)) if (t && t.pinned && id !== 'main') pinnedIds.add(id);
+    if (!pinnedIds.size) return [];
+    const kids = new Map(), roots = [];
+    const sortIds = (arr) => arr.sort((a, b) => (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b));
+    for (const [id, t] of Object.entries(threads)) {
+      if (!t) continue;
+      const p = t.parent;
+      if (!p || !threads[p] || p === id) roots.push(id);
+      else { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(id); }
+    }
+    sortIds(roots);
+    if (roots.includes('main')) { roots.splice(roots.indexOf('main'), 1); roots.unshift('main'); }
+    for (const list of kids.values()) sortIds(list);
+    const out = [], visited = new Set();
+    const walk = (id, nearestPinned) => {
+      if (visited.has(id)) return;
+      visited.add(id);
+      const t = threads[id];
+      let nextPinned = nearestPinned;
+      if (t && pinnedIds.has(id)) {
+        const rec = { tid: id, title: t.title || '', ci: Number(t.colorIdx || 0) };
+        const pt = t.parent && t.parent !== 'main' && t.parent !== 'doc' ? threads[t.parent] : null;
+        if (pt) { rec.p = pt.id; rec.pt = cut(pt.title || 'Branch', 60); }
+        if (nearestPinned) rec.pa = nearestPinned;
+        out.push(rec);
+        nextPinned = id;
+      }
+      for (const cid of (kids.get(id) || [])) walk(cid, nextPinned);
+    };
+    for (const r of roots) walk(r, '');
+    for (const id of sortIds([...pinnedIds])) if (!visited.has(id)) walk(id, '');
+    return out;
+  }
   function convSummary(id, c) {
     const st = previewStats(c);
     return {
@@ -106,6 +205,7 @@
       updated: c.updated,
       created: c.created,
       pinned: !!c.pinned,
+      marked: !!c.marked,
       archived: !!c.archived,
       trashed: c.trashed || 0,
       folder: c.folder || '',
@@ -113,7 +213,8 @@
       doc: !!c.doc,
       docName: c.doc ? c.doc.name || '' : '',
       asset: (c.doc && c.doc.assetId) || '',
-      pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })),
+      pins: extractPins(c),
+      marks: extractMarks(c),
       msgCount: st.msgCount,
       branchCount: st.branchCount,
       wikiPages: st.wikiPages,

@@ -728,4 +728,69 @@ rl.on('line', (line) => {
   }
 });
 
+test('db: marks_json extraction on save and backfill migration on legacy DBs', () => {
+  const dir = makeTempDir();
+  try {
+    const db = openDb(dir);
+    const conv = {
+      id: 'cm1', title: 'Systems', created: 1000, updated: 2000,
+      doc: { kind: 'pdf', name: 'paper.pdf', marks: { dm1: { at: ['p', 3, 0.4], label: 'Key lemma', created: 10 } } },
+      threads: {
+        main: { id: 'main', parent: null, title: 'Main', colorIdx: 0 },
+        b1: { id: 'b1', parent: 'main', title: 'Quorums', colorIdx: 2, marked: true, anchorText: 'quorum overlap' },
+        bhid: { id: 'bhid', parent: 'main', title: 'Hidden', colorIdx: 3, marked: true, hidden: true },
+      },
+      msgs: {
+        q1: { id: 'q1', role: 'user', content: 'Explain safety', marks: { q: true } },
+        a1: { id: 'a1', role: 'assistant', content: '## Intro\n\nHi\n\n## Proof\n\nDetails\n\n## Summary\n\nDone', marks: { '1': true } },
+      },
+      order: { main: ['q1', 'a1'], b1: [], bhid: [] },
+    };
+    db.saveConv('cm1', conv, null);
+    const meta = db.listConvMeta().find((r) => r.id === 'cm1');
+    assert.ok(meta && Array.isArray(meta.data.marks));
+    const kinds = meta.data.marks.map((m) => [m.kind, m.label]);
+    assert.deepStrictEqual(kinds, [
+      ['doc', 'Key lemma'],
+      ['q', 'Explain safety'],
+      ['sec', 'Proof'],
+      ['branch', 'Quorums'],
+    ]);
+    db.close();
+
+    // Simulate a pre-marks_json database by recreating convs without marks_json, then reopening via openDb.
+    const legacyDir = makeTempDir();
+    try {
+      const legacy = new DatabaseSync(path.join(legacyDir, 'digress.db'));
+      legacy.exec(`
+        CREATE TABLE convs (
+          id TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0,
+          created INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, drop_cards INTEGER NOT NULL DEFAULT 0,
+          folder TEXT NOT NULL DEFAULT '', has_doc INTEGER NOT NULL DEFAULT 0, doc_name TEXT NOT NULL DEFAULT '',
+          asset TEXT NOT NULL DEFAULT '', system_text TEXT NOT NULL DEFAULT '', pins_json TEXT NOT NULL DEFAULT '[]',
+          msg_count INTEGER NOT NULL DEFAULT 0, branch_count INTEGER NOT NULL DEFAULT 0,
+          wiki_pages INTEGER NOT NULL DEFAULT 0, model_id TEXT NOT NULL DEFAULT '', snippet TEXT NOT NULL DEFAULT '',
+          data TEXT NOT NULL
+        );
+      `);
+      legacy.prepare('INSERT INTO convs (id, rev, updated, created, title, data) VALUES (?, 1, 2000, 1000, ?, ?)').run('cm1', 'Systems', JSON.stringify(conv));
+      legacy.close();
+      const migrated = openDb(legacyDir);
+      const m2 = migrated.listConvMeta().find((r) => r.id === 'cm1');
+      assert.deepStrictEqual(m2.data.marks.map((m) => [m.kind, m.label]), [
+        ['doc', 'Key lemma'],
+        ['q', 'Explain safety'],
+        ['sec', 'Proof'],
+        ['branch', 'Quorums'],
+      ]);
+      migrated.close();
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 console.log(`server_unit: ${passed} passed`);
