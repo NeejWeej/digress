@@ -1701,7 +1701,20 @@ function fillModelMenu(keepFam){
     }
     return d;
   };
-  if(fams.length<2){const rb=fams.length?routeBar(fams[0][0]):null;if(rb)modelMenu.append(rb);for(const [v,l] of rest)modelMenu.append(item(v,l));if(fams.length&&fams[0][0]==='google')modelMenu.append(geminiNote());tail();return}
+  const appendModels=(box,ms)=>{
+    // the newest of each kind first (another Opus, another GPT Sol); earlier versions fold under Older, opened when
+    // the current model is one of them
+    const newest=new Map();for(const [v] of ms){const t=modelTier(v),n=modelVer(v);if(!newest.has(t)||verCmp(n,newest.get(t))>0)newest.set(t,n)}
+    const old=ms.filter(([v])=>verCmp(modelVer(v),newest.get(modelTier(v)))<0);
+    for(const [v,l] of ms)if(!old.some(o=>o[0]===v))box.append(item(v,l));
+    if(old.length){
+      const ob=document.createElement('button');ob.type='button';ob.className='molder';ob.setAttribute('aria-expanded',old.some(([v])=>v===active)?'true':'false');
+      ob.innerHTML=`<span class="chev">${ic('chev')}</span><span>Older</span><span class="mcount"></span>`;ob.querySelector('.mcount').textContent=old.length;
+      const ol=document.createElement('div');ol.className='molist';ol.setAttribute('role','group');for(const [v,l] of old)ol.append(item(v,l));
+      box.append(ob,ol);
+    }
+  };
+  if(fams.length<2){const rb=fams.length?routeBar(fams[0][0]):null;if(rb)modelMenu.append(rb);if(fams.length&&fams[0][0]==='google')modelMenu.append(geminiNote());appendModels(modelMenu,rest);tail();return}
   let open=keepFam&&fams.some(f=>f[0]===keepFam)?keepFam:famOf(active==='auto'?resolvedModel():active);   // Default: the family of the model it stands for
   if(!fams.some(f=>f[0]===open))open=fams[0][0];   // (not known yet: the first)
   for(const [k,n,ms] of fams){
@@ -1715,17 +1728,7 @@ function fillModelMenu(keepFam){
     const list=document.createElement('div');list.className='thlist';list.setAttribute('role','group');
     const rb=routeBar(k);if(rb)list.append(rb);
     if(k==='google')list.append(geminiNote());
-    // the newest of each kind first (another Opus, another GPT Sol); earlier versions fold under Older, opened when
-    // the current model is one of them
-    const newest=new Map();for(const [v] of ms){const t=modelTier(v),n=modelVer(v);if(!newest.has(t)||verCmp(n,newest.get(t))>0)newest.set(t,n)}
-    const old=ms.filter(([v])=>verCmp(modelVer(v),newest.get(modelTier(v)))<0);
-    for(const [v,l] of ms)if(!old.some(o=>o[0]===v))list.append(item(v,l));
-    if(old.length){
-      const ob=document.createElement('button');ob.type='button';ob.className='molder';ob.setAttribute('aria-expanded',old.some(([v])=>v===active)?'true':'false');
-      ob.innerHTML=`<span class="chev">${ic('chev')}</span><span>Older</span><span class="mcount"></span>`;ob.querySelector('.mcount').textContent=old.length;
-      const ol=document.createElement('div');ol.className='molist';ol.setAttribute('role','group');for(const [v,l] of old)ol.append(item(v,l));
-      list.append(ob,ol);
-    }
+    appendModels(list,ms);
     modelMenu.append(g,list);
   }
   tail();

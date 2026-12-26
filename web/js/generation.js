@@ -233,7 +233,7 @@ async function generate(m,ctx,lockTid,o={}){
 }
 // --- titles: a conversation or branch is named by its first question; a long or vague one gets a short title from
 // a fast model once its first reply ends. Never over a title you set (titleKept) or one that's no longer the question.
-const MODEL_FAM=(id)=>/^compat:/i.test(id||'')?'openai-compat':/claude|haiku|sonnet|opus/i.test(id||'')?'claude':/gpt|^o\d/i.test(id||'')?'gpt':/^gemini/i.test(id||'')?'google':null;
+const MODEL_FAM=(id)=>/^compat:/i.test(id||'')?'openai-compat':/claude|haiku|sonnet|opus|fable/i.test(id||'')?'claude':/gpt|^o\d/i.test(id||'')?'gpt':/^gemini/i.test(id||'')?'google':null;
 // the fast model of the family this conversation uses (Haiku or Terra): the one family its replies came from, else its
 // kept model's, else the reply's; with only one provider connected, that one
 function titleModel(c,hint){

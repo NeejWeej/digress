@@ -596,6 +596,52 @@ def main():
         procs.append(proc3)
         st, text, lines = chat(base3, {'messages': [{'role': 'user', 'content': 'x'}]})
         check(st == 502 and 'invalid' in lines[0]['error'], 'API: bad key reported')
+
+        # Dynamic Claude Code model discovery (including older models, real efforts, fallback, and separate Anthropic API route)
+        cc_models_json = json.dumps([
+            {'value': 'default', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Default (recommended)', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'opus', 'resolvedModel': 'claude-opus-5-6', 'displayName': 'Opus 5.6', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'claude-opus-5-5', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Opus 5.5', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'sonnet', 'resolvedModel': 'claude-sonnet-5-6', 'displayName': 'Sonnet 5.6', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'fable', 'resolvedModel': 'claude-fable-5-2', 'displayName': 'Fable 5.2', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'haiku', 'resolvedModel': 'claude-haiku-5-5', 'displayName': 'Haiku 5.5', 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'xhigh', 'max']},
+            {'value': 'claude-haiku-4-5-20251001', 'resolvedModel': 'claude-haiku-4-5-20251001', 'displayName': 'Haiku 4.5', 'overflow': True},
+            {'value': 'claude-opus-4-6', 'resolvedModel': 'claude-opus-4-6', 'displayName': 'Opus 4.6', 'overflow': True, 'supportsEffort': True, 'supportedEffortLevels': ['low', 'medium', 'high', 'max']},
+        ])
+        proc_cc, base_cc = start({
+            'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': fake_claude, 'FAKE_CLAUDE_MODELS': cc_models_json,
+            'ANTHROPIC_API_KEY': 'test-key', 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{api_port}',
+            'DATA_DIR': os.path.join(tmp, 'data_cc_dyn'),
+        })
+        procs.append(proc_cc)
+        mcc = json.loads(req(base_cc, 'GET', '/api/models')[1])
+        cc_ids = [m[0] for m in mcc['models']]
+        check(cc_ids == ['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001', 'claude-opus-4-6']
+              and mcc['default'] == 'claude-opus-5-6'
+              and mcc['efforts'].get('claude-sonnet-5-6') == ['low', 'medium', 'high', 'xhigh', 'max']
+              and mcc['efforts'].get('claude-haiku-4-5-20251001') == []
+              and mcc['efforts'].get('claude-opus-4-6') == ['low', 'medium', 'high', 'max'],
+              f'Claude Code: dynamic discovery loads latest + older models and per-model efforts: {mcc}')
+        # Switching Claude route to Anthropic API swaps to the API's own model list; switching back restores Claude Code's
+        st, _ = req(base_cc, 'PUT', '/api/prefs', {'routes': {'claude': 'anthropic'}})
+        mapi = json.loads(req(base_cc, 'GET', '/api/models')[1])
+        api_ids = [m[0] for m in mapi['models']]
+        check(st == 200 and 'claude-test-1' in api_ids and 'claude-opus-5-6' not in api_ids,
+              f'Claude route switch to Anthropic API uses API models separately: {api_ids}')
+        st, _ = req(base_cc, 'PUT', '/api/prefs', {'routes': {'claude': 'claude-code'}})
+        mcc2 = json.loads(req(base_cc, 'GET', '/api/models')[1])
+        check(st == 200 and [m[0] for m in mcc2['models']] == cc_ids,
+              f'Claude route switch back to Claude Code restores discovered CLI models: {mcc2["models"]}')
+        # Fallback to CC_MODELS when initialize fails
+        proc_ccf, base_ccf = start({
+            'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': fake_claude, 'FAKE_CLAUDE_INIT_FAIL': '1',
+            'DATA_DIR': os.path.join(tmp, 'data_cc_fail'),
+        })
+        procs.append(proc_ccf)
+        mcf = json.loads(req(base_ccf, 'GET', '/api/models')[1])
+        check([m[0] for m in mcf['models']] == ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] and mcf['default'] == 'claude-opus-5-5',
+              f'Claude Code: initialize failure falls back cleanly to CC_MODELS: {mcf}')
+
         proc4, base4 = start({'LLM_PROVIDER': 'claude-code', 'CLAUDE_BIN': '/nonexistent/claude', 'DATA_DIR': os.path.join(tmp, 'data4')})
         procs.append(proc4)
         h = json.loads(req(base4, 'GET', '/api/health')[1])

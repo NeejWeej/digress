@@ -104,12 +104,33 @@ async def main():
         check('a click elsewhere closes it', not await pg.locator('.mmenu.open').count())
         await pg.close()
 
-        # one family: a plain list
+        # one family: a plain list (and still folds earlier versions under Older when present)
         pg = await b.new_page(viewport={'width': 1440, 'height': 860}); pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.add_init_script(FAKE); await goto_app(pg); await booted(pg)
         await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 2")
         await pg.locator('#mPick').click(); await frames(pg)
         check('with one family, no groups: a plain list', await pg.locator('.mmenu .thgrp').count() == 0 and len(await pg.evaluate(VISIBLE)) >= 3)
+        await pg.close()
+
+        pg = await b.new_page(viewport={'width': 1440, 'height': 860}); pg.on('pageerror', lambda e: errs.append(str(e)))
+        CLAUDE_MANY = [
+            ['claude-opus-5-6', 'Opus 5.6'], ['claude-opus-5-5', 'Opus 5.5'],
+            ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-sonnet-5-5', 'Sonnet 5.5'],
+            ['claude-fable-5-2', 'Fable 5.2'], ['claude-fable-5-1', 'Fable 5.1'],
+            ['claude-haiku-5-5', 'Haiku 5.5'], ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+        ]
+        await pg.add_init_script(FAKE + MODELS_JS % json.dumps(CLAUDE_MANY)); await goto_app(pg); await booted(pg)
+        await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 6")
+        await pg.locator('#mPick').click(); await frames(pg)
+        check('single-family menu shows newest of each Claude tier and folds earlier versions under Older (4)',
+              await pg.locator('.mmenu .thgrp').count() == 0
+              and await pg.evaluate(VISIBLE) == ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-5-5']
+              and (await pg.locator('.mmenu .molder').inner_text()).split() == ['Older', '4'],
+              await pg.evaluate(VISIBLE))
+        await pg.locator('.mmenu .molder').click(); await frames(pg)
+        check('expanding Older in single-family menu reveals Opus 5.5, Sonnet 5.5, Fable 5.1, and Haiku 4.5',
+              'claude-opus-5-5' in await pg.evaluate(VISIBLE) and 'claude-haiku-4-5-20251001' in await pg.evaluate(VISIBLE),
+              await pg.evaluate(VISIBLE))
         # on a phone: unified Model + Effort picker opens on screen, and non-Auto shows ultra-compact L/M/H badge
         await pg.close()
         pg = await b.new_page(viewport={'width': 390, 'height': 800}, has_touch=True, is_mobile=True); pg.on('pageerror', lambda e: errs.append(str(e)))
