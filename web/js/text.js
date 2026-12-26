@@ -372,6 +372,208 @@ export function convPreviewStats(c) {
   return { msgCount, branchCount, wikiPages, model, snippet };
 }
 
+// Parse ATX headings (h1-h4) out of raw Markdown, ignoring fenced code blocks and <details> blocks.
+// Shared between sections.js (unmounted mark labels) and extractConvMarks (global metadata).
+export function markdownHeadingLabels(md) {
+  if (!md || typeof md !== 'string') return [];
+  const out = [];
+  let fence = '';
+  let detailsDepth = 0;
+  for (const rawLine of md.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const fm = line.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fence) fence = fm[1][0].repeat(fm[1].length);
+      else if (line.startsWith(fence) && line.slice(fence.length).trim() === '') fence = '';
+      continue;
+    }
+    if (fence) continue;
+    const opens = (line.match(/<details\b/gi) || []).length;
+    const closes = (line.match(/<\/details>/gi) || []).length;
+    if (opens) detailsDepth += opens;
+    if (detailsDepth > 0) {
+      if (closes) detailsDepth = Math.max(0, detailsDepth - closes);
+      continue;
+    }
+    const hm = rawLine.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (hm) {
+      const txt = mathPlain(plain(hm[2])).replace(/\s+/g, ' ').trim();
+      out.push(txt || `Section ${out.length + 1}`);
+    }
+  }
+  return out;
+}
+
+// Extract the body text of the idx-th ATX heading (h1-h4) up to the next heading of same/higher level.
+export function extractMarkdownSection(md, idx) {
+  if (!md || typeof md !== 'string' || !Number.isInteger(idx) || idx < 0) return '';
+  let fence = '', detailsDepth = 0, curIdx = -1, targetLvl = 0;
+  const collected = [];
+  for (const rawLine of md.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const fm = line.match(/^(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fence) fence = fm[1][0].repeat(fm[1].length);
+      else if (line.startsWith(fence) && line.slice(fence.length).trim() === '') fence = '';
+      if (targetLvl) collected.push(rawLine);
+      continue;
+    }
+    if (fence) { if (targetLvl) collected.push(rawLine); continue; }
+    const opens = (line.match(/<details\b/gi) || []).length;
+    const closes = (line.match(/<\/details>/gi) || []).length;
+    if (opens) detailsDepth += opens;
+    if (detailsDepth > 0) {
+      if (targetLvl) collected.push(rawLine);
+      if (closes) detailsDepth = Math.max(0, detailsDepth - closes);
+      continue;
+    }
+    const hm = rawLine.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (hm) {
+      curIdx++;
+      const lvl = hm[1].length;
+      if (curIdx === idx) { targetLvl = lvl; continue; }
+      if (targetLvl && lvl <= targetLvl) break;
+    }
+    if (targetLvl) collected.push(rawLine);
+  }
+  return mathPlain(plain(collected.join('\n'))).trim();
+}
+
+// Strip redundant leading "**Display Name** (@handle)" / "@handle:" header lines from clipped X/web posts
+// so branch subtitles and previews start with the actual post text instead of repeating the handle.
+export function clipBodyText(anchorText, title = '') {
+  const raw = String(anchorText || '').trim();
+  if (!raw) return '';
+  const lines = raw.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  if (i < lines.length) {
+    const first = lines[i].trim();
+    const looksLikeXAuthor = /^(?:\*\*[^*]{1,80}\*\*\s*)?\(@[A-Za-z0-9_.]{1,40}\)\s*$/.test(first)
+      || /^@[A-Za-z0-9_.]{1,40}\s*:?\s*$/.test(first)
+      || (title && first.toLowerCase() === String(title).trim().toLowerCase());
+    if (looksLikeXAuthor) {
+      i++;
+      while (i < lines.length && !lines[i].trim()) i++;
+    }
+  }
+  const body = lines.slice(i).join('\n').trim() || raw;
+  return mathPlain(plain(body)).replace(/\s+/g, ' ').trim();
+}
+
+// Compact saved-marks projection for metadata lists (Library "Saved" shelf, folder marks, offline cache).
+// Captures marked branches, marked user questions / replies / reply sections, and document marks,
+// omitting hidden branches and subtrees.
+export function extractConvMarks(c) {
+  if (!c || typeof c !== 'object') return [];
+  const threads = c.threads || {};
+  const msgs = c.msgs || {};
+  const order = c.order || {};
+  const hiddenMemo = new Map();
+  const isHid = (tid) => {
+    if (!tid || !threads[tid]) return false;
+    if (hiddenMemo.has(tid)) return hiddenMemo.get(tid);
+    const seen = new Set();
+    let cur = threads[tid], hid = false;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.hidden) { hid = true; break; }
+      cur = cur.parent ? threads[cur.parent] : null;
+    }
+    hiddenMemo.set(tid, hid);
+    return hid;
+  };
+  const out = [];
+  // Document marks (matching readDocMarks in state.js)
+  if (c.doc && typeof c.doc === 'object') {
+    const dmList = [];
+    const validPos = (at) => Array.isArray(at) && (
+      (at[0] === 'p' && Number.isInteger(at[1]) && at[1] >= 1 && Number.isFinite(+at[2]))
+      || (at[0] === 't' && Number.isFinite(+at[1]) && +at[1] >= 0)
+    );
+    if (c.doc.marks && typeof c.doc.marks === 'object' && !Array.isArray(c.doc.marks)) {
+      for (const [id, rec] of Object.entries(c.doc.marks)) {
+        if (!rec || typeof rec !== 'object' || !validPos(rec.at)) continue;
+        dmList.push({ id, at: rec.at, auto: typeof rec.auto === 'string' ? rec.auto : '', label: typeof rec.label === 'string' ? rec.label : '', pct: Number.isFinite(rec.pct) ? rec.pct : null, created: Number.isFinite(rec.created) ? rec.created : 0 });
+      }
+    }
+    if (!dmList.length && validPos(c.doc.mark)) {
+      dmList.push({ id: 'dm0', at: c.doc.mark, auto: '', label: '', pct: null, created: 0 });
+    }
+    dmList.sort((a, b) => {
+      if (a.at[0] === 'p' && b.at[0] === 'p') {
+        if (a.at[1] !== b.at[1]) return a.at[1] - b.at[1];
+        if ((+a.at[2] || 0) !== (+b.at[2] || 0)) return (+a.at[2] || 0) - (+b.at[2] || 0);
+      } else if (a.at[0] === 't' && b.at[0] === 't' && (+a.at[1] || 0) !== (+b.at[1] || 0)) {
+        return (+a.at[1] || 0) - (+b.at[1] || 0);
+      }
+      return (a.created - b.created) || String(a.id).localeCompare(String(b.id));
+    });
+    for (const dm of dmList) {
+      const pos = dm.at[0] === 'p'
+        ? `p. ${dm.at[1]} · ${Math.min(100, Math.max(0, Math.round((+dm.at[2] || 0) * 100)))}%`
+        : (Number.isFinite(dm.pct) ? `${Math.min(100, Math.max(0, Math.round(dm.pct)))}% in` : 'in the text');
+      const label = trunc((dm.label || '').trim() || (dm.auto || '').trim() || pos || 'Document mark', 120);
+      out.push({ kind: 'doc', key: dm.id, label, pos: label === pos ? '' : pos });
+    }
+  }
+  // Threads: marked branches + message marks in order (main first, then branches by creation time)
+  const tids = Object.keys(threads).sort((a, b) => {
+    if (a === 'main') return -1;
+    if (b === 'main') return 1;
+    return (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b);
+  });
+  for (const tid of tids) {
+    const t = threads[tid];
+    if (!t || isHid(tid)) continue;
+    const threadTitle = tid === 'main' ? 'Main thread' : trunc(t.title || 'Branch', 90);
+    const ci = Number(t.colorIdx || 0);
+    if (t.parent && t.marked) {
+      let snip = '';
+      if (t.anchorText) snip = t.anchorMsg === 'CLIP' ? clipBodyText(t.anchorText, t.title) : mathPlain(plain(t.anchorText));
+      if (!snip) {
+        const firstM = (order[tid] || []).map((id) => msgs[id]).find((m) => m && m.role === 'user' && (m.content || '').trim());
+        if (firstM) snip = mathPlain(plain(firstM.content || ''));
+      }
+      out.push({ kind: 'branch', tid, label: trunc(t.title || 'Branch', 110), ci, snip: trunc(snip, 140) });
+    }
+    const ord = Array.isArray(order[tid]) ? order[tid] : [];
+    let lastQ = '';
+    for (const mid of ord) {
+      const m = msgs[mid];
+      if (!m) continue;
+      if (m.role === 'user') {
+        lastQ = trunc(mathPlain(plain(m.content || '')), 90);
+        if (m.marks && typeof m.marks === 'object' && m.marks.q) {
+          out.push({ kind: 'q', tid, mid, key: 'q', label: trunc(mathPlain(plain(m.content || '')), 120) || 'Question', threadTitle, ci });
+        }
+        continue;
+      }
+      if (m.role === 'note') { lastQ = ''; continue; }
+      if (m.role !== 'assistant' || m.pending) continue;
+      const prevQ = lastQ;
+      lastQ = '';
+      if (!m.marks || typeof m.marks !== 'object') continue;
+      const keys = Object.keys(m.marks).filter((k) => m.marks[k]);
+      if (!keys.length) continue;
+      keys.sort((a, b) => (a === 'reply' ? -1 : b === 'reply' ? 1 : Number(a) - Number(b)));
+      let mdHs = null;
+      for (const k of keys) {
+        if (k === 'reply') {
+          const label = trunc(mathPlain(plain(m.content || '')), 120) || prevQ || 'Marked reply';
+          out.push({ kind: 'reply', tid, mid, key: 'reply', label, threadTitle, ci, snip: prevQ });
+        } else if (/^\d+$/.test(k)) {
+          const idx = Number(k);
+          if (!mdHs) mdHs = markdownHeadingLabels(m.content || '');
+          const label = trunc((mdHs[idx] || `Section ${idx + 1}`), 120);
+          out.push({ kind: 'sec', tid, mid, key: k, label, threadTitle, ci, snip: prevQ });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch (_) { return s || ''; } };
 
 // Deep link parser shared by Wiki Markdown/HTML pages and tests:

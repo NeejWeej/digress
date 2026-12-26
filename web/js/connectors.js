@@ -1,6 +1,6 @@
 import { HOSTED_LIMIT, boundedBytes, shareId } from './hosted-share.js';
 import { PUBLIC_DEMO_URL } from './share.js';
-import { convPreviewStats } from './text.js';
+import { convPreviewStats, extractConvMarks } from './text.js';
 
 export function shareConnector(config = {}) {
   const metaHdr = (meta) => (meta && typeof meta === 'object' ? { 'X-Share-Meta': encodeURIComponent(JSON.stringify(meta)) } : {});
@@ -601,6 +601,7 @@ function convMetaLite(id, c) {
     docKind: c.doc && c.doc.kind ? c.doc.kind : '',
     threads: Object.keys(c.threads || {}).length,
     pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title || '', ci: t.colorIdx })),
+    marks: extractConvMarks(c),
     pinnedBranches: Object.values(c.threads || {}).filter((t) => t && t.pinned && !t.hidden).map((t) => ({ id: t.id, title: t.title || '' })),
     msgCount: st.msgCount,
     branchCount: st.branchCount,

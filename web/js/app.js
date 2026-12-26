@@ -237,7 +237,7 @@ const {
 
 /* ---------- full-screen library (web/js/library.js) ---------- */
 const {
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI,
+  openLibrary, closeLibrary, closeLibraryPeek, renderLibrary, syncLibraryUI,
 } = createLibrary();
 
 /* ---------- living Wiki (web/js/wiki.js) ---------- */
@@ -504,7 +504,7 @@ const {
   folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
-  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch, openSavedMark,
 } = SIDEBAR_MOD;
 
 /* ---------- persistence, and the same conversation on several devices ----------
@@ -1228,7 +1228,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if(closeFolderMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
-    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){closeLibrary();return}
+    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}
     if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
@@ -1715,7 +1715,7 @@ function closeTopmost(){
   if($('#promptsPage').classList.contains('show')){closePrompts();return true}
   if($('#settingsPage').classList.contains('show')){closeSettingsPage();return true}
   if($('#activity').classList.contains('show')){closeActivity();return true}
-  if($('#libraryPage').classList.contains('show')){closeLibrary();return true}
+  if($('#libraryPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
   if(closeFloatPeek())return true;
@@ -2141,11 +2141,11 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
+  openLibrary, closeLibrary, closeLibraryPeek, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
-  setConvFlag, openPinnedBranch, unpinRemoteBranch,
+  setConvFlag, openPinnedBranch, openSavedMark, unpinRemoteBranch, toggleBranchMark,
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
   syncWikiTopBtn, syncWikiTheme, keepWikiZoom, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,

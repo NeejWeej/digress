@@ -1,6 +1,6 @@
 // Full-screen Library view: browse folders, documents, and conversations in a calm, spacious layout.
 // Structured with type filters and grouped sections so future item types (e.g. Wikis) slot in cleanly.
-import { esc } from './text.js';
+import { esc, trunc, plain, mathPlain, clipBodyText, extractConvMarks } from './text.js';
 import {
   state, app, io, PALETTE, $, ic, newConv, modelLabel,
 } from './state.js';
@@ -28,6 +28,7 @@ export function createLibrary() {
   const openExport = (...a) => app.openExport(...a);
   const openFolderMenu = (...a) => app.openFolderMenu(...a);
   const openPinnedBranch = (...a) => app.openPinnedBranch(...a);
+  const openSavedMark = (...a) => app.openSavedMark(...a);
   const openWikiPane = (...a) => app.openWikiPane(...a);
   const unpinRemoteBranch = (...a) => app.unpinRemoteBranch(...a);
   const openWindow = (...a) => app.openWindow(...a);
@@ -46,14 +47,17 @@ export function createLibrary() {
   const LS_GRP = 'digress:libgrp';
 
   const LIB = {
-    scope: 'all',      // 'all' | 'pinned' | 'unfiled' | 'archive' | 'trash' | 'folder:<name>'
-    type: 'all',       // 'all' | 'doc' | 'chat' (extensible for 'wiki')
+    scope: 'all',      // 'all' | 'pinned' | 'saved' | 'unfiled' | 'archive' | 'trash' | 'folder:<name>'
+    type: 'all',       // 'all' | 'wiki' | 'doc' | 'chat'
     q: '',
     sort: 'recent',    // 'recent' | 'created' | 'title'
     view: 'grid',      // 'grid' | 'list'
     grouped: true,
     built: false,
+    peek: null,        // { cid, tid } | null
+    peekToken: 0,
   };
+  let savedMarkLookup = new Map();
   try {
     const v = localStorage.getItem(LS_VIEW);
     if (v === 'grid' || v === 'list') LIB.view = v;
@@ -153,6 +157,7 @@ export function createLibrary() {
       c.model || '',
       mod,
       ...(c.pins || []).map((p) => p.title || ''),
+      ...(c.marks || []).flatMap((m) => [m.label || '', m.snip || '', m.threadTitle || '']),
     ].join(' ').toLowerCase();
     return q.split(/\s+/).every((tok) => hay.includes(tok));
   }
@@ -214,6 +219,8 @@ export function createLibrary() {
           </div>
           <div class="lib-body" id="libBody"></div>
         </div>
+        <div class="lib-peek-scrim" id="libPeekScrim" hidden></div>
+        <aside class="lib-peek" id="libPeek" aria-label="Quick peek" hidden></aside>
       </div>
     `;
 
@@ -230,7 +237,7 @@ export function createLibrary() {
           LIB.q = '';
           searchEl.value = '';
           renderBody();
-        } else {
+        } else if (!closeLibraryPeek()) {
           closeLibrary();
         }
       }
@@ -385,6 +392,30 @@ export function createLibrary() {
       return;
     }
 
+    if (e.target.closest('#libPeekScrim') || e.target.closest('[data-lpeek-close]')) {
+      closeLibraryPeek();
+      return;
+    }
+
+    const peekBtn = e.target.closest('[data-lpeek]');
+    if (peekBtn) {
+      e.stopPropagation();
+      const [cid, tid] = peekBtn.dataset.lpeek.split('|');
+      openLibraryPeek(cid, tid || '');
+      return;
+    }
+
+    const markCard = e.target.closest('[data-lmark]');
+    if (markCard && !e.target.closest('.lib-cacts,[data-lgofolder],[data-lpeek]')) {
+      e.stopPropagation();
+      const rec = savedMarkLookup.get(markCard.dataset.lmark);
+      if (rec) {
+        closeLibrary();
+        openSavedMark(rec.conv.id, rec.mark);
+      }
+      return;
+    }
+
     const pbr = e.target.closest('[data-lpinb]');
     if (pbr) {
       e.stopPropagation();
@@ -532,6 +563,7 @@ export function createLibrary() {
           <button type="button" class="ib dz" data-ldelnow="${esc(c.id)}" title="Delete permanently">${ic('trash')}</button>
         </div>`
       : `<div class="lib-cacts">
+          <button type="button" class="ib" data-lpeek="${esc(c.id)}" title="Quick peek (Space)">${ic('eye')}</button>
           ${c.archived ? '' : `<button type="button" class="ib${c.pinned ? ' pinned' : ''}" data-lpin="${esc(c.id)}" title="${c.pinned ? 'Unpin' : 'Pin'}">${ic('pin')}</button>`}
           ${c.archived ? '' : `<button type="button" class="ib" data-lfolder="${esc(c.id)}" title="${esc(c.folder ? `Move to… (in “${c.folder}”)` : 'Move to folder or archive')}">${ic('folder')}</button>`}
           <button type="button" class="ib" data-lexp="${esc(c.id)}" title="Export or share">${ic('download')}</button>
@@ -554,6 +586,7 @@ export function createLibrary() {
       <div class="lib-cfoot">
         ${c.folder && !inFolder && !inTrash ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
         ${wikiN && !inTrash ? `<button type="button" class="lib-wbadge" data-lwiki="${esc(c.id)}" title="Open this conversation’s living Wiki (${wikiN} page${wikiN === 1 ? '' : 's'})">${ic('wiki')}<span>Wiki · ${wikiN}p</span></button>` : ''}
+        ${!inTrash && c.marks && c.marks.length ? `<button type="button" class="lib-mbadge" data-lpeek="${esc(c.id)}" title="${c.marks.length} saved mark${c.marks.length === 1 ? '' : 's'} — click to peek">${ic('mark')}<span>${c.marks.length}</span></button>` : ''}
         ${k && !inTrash ? `<button type="button" class="lib-kbadge${k.due ? ' due' : ''}" data-lcards="${esc(c.id)}" title="${esc(cardTip)}">${ic('cards')}<span>${k.due ? `${k.due} due` : `${k.n} card${k.n === 1 ? '' : 's'}`}</span></button>` : ''}
         <span class="sp"></span>
         <span class="lib-when">${esc(when)}</span>
@@ -580,6 +613,7 @@ export function createLibrary() {
         <span class="lib-kind pbranch"><i class="lib-pdot"></i><span>Pinned branch</span></span>
       </div>
       <div class="lib-cacts">
+        <button type="button" class="ib" data-lpeek="${esc(key)}" title="Quick peek (Space)">${ic('eye')}</button>
         <button type="button" class="ib pinned" data-lunpinb="${esc(key)}" title="Unpin this branch">${ic('pin')}</button>
       </div>
       <div class="lib-ctitle">${esc(title)}</div>
@@ -590,6 +624,238 @@ export function createLibrary() {
         <span class="lib-when">${esc(relTime(c.updated || c.created))}</span>
       </div>
     </article>`;
+  }
+
+  function allSavedMarks(list) {
+    const out = [];
+    for (const c of list) {
+      if (!c.marks || !c.marks.length) continue;
+      for (const m of c.marks) out.push({ conv: c, mark: m });
+    }
+    return out;
+  }
+
+  function markKindLabel(kind) {
+    if (kind === 'branch') return 'Marked branch';
+    if (kind === 'doc') return 'Document mark';
+    if (kind === 'q') return 'Saved question';
+    if (kind === 'reply') return 'Saved reply';
+    return 'Saved section';
+  }
+
+  function renderSavedMarkCard(c, m, opts = {}) {
+    const idx = savedMarkLookup.size;
+    const mkId = 'm' + idx;
+    savedMarkLookup.set(mkId, { conv: c, mark: m });
+    const pc = m.kind === 'doc' ? 'var(--accent)' : PALETTE[(m.ci || 0) % PALETTE.length];
+    const fromConv = c.title || 'New conversation';
+    const subWhere = m.kind === 'doc'
+      ? (m.pos ? `${fromConv} · ${m.pos}` : fromConv)
+      : (m.kind === 'branch' || !m.threadTitle || m.threadTitle === 'Main thread')
+        ? fromConv
+        : `${fromConv} › ${m.threadTitle}`;
+    const peekTarget = m.tid && m.tid !== 'main' ? `${c.id}|${m.tid}` : c.id;
+    return `<article class="lib-card is-mark" data-lmark="${mkId}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(m.label || 'Saved mark')}">
+      <div class="lib-ctop">
+        <span class="lib-kind mark">${ic('mark')}<span>${esc(markKindLabel(m.kind))}</span></span>
+      </div>
+      <div class="lib-cacts">
+        <button type="button" class="ib" data-lpeek="${esc(peekTarget)}" title="Quick peek (Space)">${ic('eye')}</button>
+      </div>
+      <div class="lib-ctitle">${esc(m.label || 'Saved mark')}</div>
+      ${m.snip ? `<p class="lib-csnip">${esc(m.snip)}</p>` : ''}
+      <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(subWhere)}</span></div>
+      <div class="lib-cfoot">
+        ${c.folder && !opts.inFolder ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : ''}
+        <span class="sp"></span>
+        <span class="lib-when">${esc(relTime(c.updated || c.created))}</span>
+      </div>
+    </article>`;
+  }
+
+  function closeLibraryPeek() {
+    const root = pageEl();
+    const peek = root && $('#libPeek', root);
+    const scrim = root && $('#libPeekScrim', root);
+    if (!LIB.peek && (!peek || peek.hidden)) return false;
+    LIB.peek = null;
+    LIB.peekToken++;
+    if (peek) { peek.hidden = true; peek.classList.remove('show'); peek.innerHTML = ''; }
+    if (scrim) scrim.hidden = true;
+    if (root) root.classList.remove('has-peek');
+    return true;
+  }
+
+  function renderPeekBody(meta, fullConv, tid, statusMsg) {
+    const title = meta ? (meta.title || 'New conversation') : (fullConv && fullConv.title) || 'Conversation';
+    const folder = (fullConv && fullConv.folder) || (meta && meta.folder) || '';
+    const docName = (fullConv && fullConv.doc && fullConv.doc.name) || (meta && meta.docName) || '';
+    const marks = fullConv ? extractConvMarks(fullConv) : (meta && meta.marks) || [];
+    const pins = fullConv
+      ? Object.values(fullConv.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx }))
+      : (meta && meta.pins) || [];
+    const focusThread = tid && fullConv && fullConv.threads && fullConv.threads[tid] ? fullConv.threads[tid] : null;
+    const headTitle = focusThread ? (focusThread.title || 'Branch') : title;
+    const openBtnAttr = focusThread
+      ? `data-lpinb="${esc(meta.id + '|' + focusThread.id)}"`
+      : `data-lconv="${esc(meta.id)}"`;
+    const openBtnLbl = focusThread ? 'Open branch' : 'Open';
+
+    let sectionsHtml = '';
+    if (focusThread) {
+      const isClip = focusThread.anchorMsg === 'CLIP';
+      const anchorBody = focusThread.anchorText
+        ? (isClip ? clipBodyText(focusThread.anchorText, focusThread.title) : mathPlain(plain(focusThread.anchorText)))
+        : '';
+      if (anchorBody) {
+        sectionsHtml += `<div class="lib-pk-sec">
+          <div class="lib-pk-lbl">${isClip ? 'Clipped passage' : 'Highlighted passage'}</div>
+          <div class="lib-pk-quote">${esc(trunc(anchorBody, 1400))}</div>
+          ${focusThread.anchorUrl ? `<a class="lib-pk-url" href="${esc(focusThread.anchorUrl)}" target="_blank" rel="noopener noreferrer">${esc(focusThread.anchorUrl)}</a>` : ''}
+        </div>`;
+      }
+      const ord = (fullConv.order && fullConv.order[focusThread.id]) || [];
+      const msgs = ord.map((id) => fullConv.msgs && fullConv.msgs[id]).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && !m.pending);
+      if (msgs.length) {
+        const shown = msgs.slice(0, 6);
+        sectionsHtml += `<div class="lib-pk-sec">
+          <div class="lib-pk-lbl">Messages (${msgs.length})</div>
+          <div class="lib-pk-msgs">${shown.map((m) => `<div class="lib-pk-msg ${m.role}"><b>${m.role === 'user' ? 'You' : 'Reply'}</b><p>${esc(trunc(mathPlain(plain(m.content || '')), 380))}</p></div>`).join('')}</div>
+          ${msgs.length > shown.length ? `<div class="lib-pk-note">+ ${msgs.length - shown.length} more messages in this branch</div>` : ''}
+        </div>`;
+      } else {
+        sectionsHtml += `<div class="lib-pk-note">No messages in this branch yet.</div>`;
+      }
+    } else {
+      if (docName) {
+        sectionsHtml += `<div class="lib-pk-doc">${ic('doc')}<span>${esc(docName)}</span></div>`;
+      }
+      if (!fullConv && meta && meta.snippet) {
+        sectionsHtml += `<div class="lib-pk-sec"><div class="lib-pk-lbl">Overview</div><p class="lib-pk-snip">${esc(meta.snippet)}</p></div>`;
+      }
+      if (marks.length) {
+        sectionsHtml += `<div class="lib-pk-sec">
+          <div class="lib-pk-lbl">Saved marks (${marks.length})</div>
+          <div class="lib-pk-list">${marks.slice(0, 12).map((m) => {
+            const mkId = 'm' + savedMarkLookup.size;
+            savedMarkLookup.set(mkId, { conv: meta, mark: m });
+            const pc = m.kind === 'doc' ? 'var(--accent)' : PALETTE[(m.ci || 0) % PALETTE.length];
+            return `<button type="button" class="lib-pk-row" data-lmark="${mkId}" style="--pc:${pc}">
+              <span class="lib-pk-ico mark">${ic('mark')}</span>
+              <span class="lib-pk-rt"><strong>${esc(m.label || 'Saved mark')}</strong><small>${esc(markKindLabel(m.kind))}${m.threadTitle && m.kind !== 'branch' ? ' · ' + esc(m.threadTitle) : m.pos ? ' · ' + esc(m.pos) : ''}</small></span>
+            </button>`;
+          }).join('')}</div>
+        </div>`;
+      }
+      if (fullConv && fullConv.wiki && fullConv.wiki.pages && Object.keys(fullConv.wiki.pages).length) {
+        const wPages = (fullConv.wiki.order || Object.keys(fullConv.wiki.pages)).map((slug) => fullConv.wiki.pages[slug]).filter(Boolean);
+        sectionsHtml += `<div class="lib-pk-sec">
+          <div class="lib-pk-lbl">Living Wiki (${wPages.length} page${wPages.length === 1 ? '' : 's'})</div>
+          <button type="button" class="lib-pk-row" data-lwiki="${esc(meta.id)}">
+            <span class="lib-pk-ico">${ic('wiki')}</span>
+            <span class="lib-pk-rt"><strong>${esc(fullConv.wiki.title || 'Open Wiki')}</strong><small>${esc(wPages.slice(0, 4).map((p) => p.title || p.slug).join(' · '))}</small></span>
+          </button>
+        </div>`;
+      }
+      if (fullConv) {
+        const branches = Object.values(fullConv.threads || {})
+          .filter((t) => t && t.parent && !t.alt && !t.hidden)
+          .sort((a, b) => (b.created || 0) - (a.created || 0));
+        if (branches.length) {
+          sectionsHtml += `<div class="lib-pk-sec">
+            <div class="lib-pk-lbl">Branches (${branches.length})</div>
+            <div class="lib-pk-list">${branches.slice(0, 24).map((b) => {
+              const pc = PALETTE[(b.colorIdx || 0) % PALETTE.length];
+              const sub = b.anchorText
+                ? (b.anchorMsg === 'CLIP' ? clipBodyText(b.anchorText, b.title) : mathPlain(plain(b.anchorText)))
+                : '';
+              const nq = (fullConv.order && fullConv.order[b.id] || []).filter((id) => fullConv.msgs && fullConv.msgs[id] && fullConv.msgs[id].role === 'user').length;
+              return `<button type="button" class="lib-pk-row" data-lpinb="${esc(meta.id + '|' + b.id)}" style="--pc:${pc}">
+                <span class="lib-pk-dot"></span>
+                <span class="lib-pk-rt"><strong>${esc(b.title || 'Branch')}</strong>${sub ? `<small>${esc(trunc(sub, 95))}</small>` : ''}</span>
+                ${nq ? `<span class="lib-pk-cnt">${nq}</span>` : ''}
+              </button>`;
+            }).join('')}</div>
+            ${branches.length > 24 ? `<div class="lib-pk-note">Showing 24 newest of ${branches.length} branches.</div>` : ''}
+          </div>`;
+        }
+        const mainOrd = (fullConv.order && fullConv.order.main) || [];
+        const mainMsgs = mainOrd.map((id) => fullConv.msgs && fullConv.msgs[id]).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && !m.pending);
+        if (mainMsgs.length) {
+          const shown = mainMsgs.slice(0, 4);
+          sectionsHtml += `<div class="lib-pk-sec">
+            <div class="lib-pk-lbl">Main thread (${mainMsgs.length} message${mainMsgs.length === 1 ? '' : 's'})</div>
+            <div class="lib-pk-msgs">${shown.map((m) => `<div class="lib-pk-msg ${m.role}"><b>${m.role === 'user' ? 'You' : 'Reply'}</b><p>${esc(trunc(mathPlain(plain(m.content || '')), 320))}</p></div>`).join('')}</div>
+          </div>`;
+        }
+      } else if (pins.length) {
+        sectionsHtml += `<div class="lib-pk-sec">
+          <div class="lib-pk-lbl">Pinned branches (${pins.length})</div>
+          <div class="lib-pk-list">${pins.map((p) => `<button type="button" class="lib-pk-row" data-lpinb="${esc(meta.id + '|' + p.tid)}" style="--pc:${PALETTE[(p.ci || 0) % PALETTE.length]}"><span class="lib-pk-dot"></span><span class="lib-pk-rt"><strong>${esc(p.title)}</strong></span></button>`).join('')}</div>
+        </div>`;
+      }
+    }
+    if (statusMsg) sectionsHtml += `<div class="lib-pk-note">${esc(statusMsg)}</div>`;
+
+    return `
+      <header class="lib-pk-head">
+        <div class="lib-pk-ht">
+          <h2>${esc(headTitle)}</h2>
+          <div class="lib-pk-meta">
+            ${focusThread ? `<span>From ${esc(title)}</span>` : ''}
+            ${folder ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(folder)}">${ic('folder')}<span>${esc(folder)}</span></button>` : ''}
+            ${meta && (meta.updated || meta.created) ? `<span>${esc(relTime(meta.updated || meta.created))}</span>` : ''}
+          </div>
+        </div>
+        <div class="lib-pk-hacts">
+          <button type="button" class="mbtn primary lib-pk-open" ${openBtnAttr}>${esc(openBtnLbl)}</button>
+          <button type="button" class="ib" data-lpeek-close aria-label="Close peek" title="Close peek (Esc)">${ic('x')}</button>
+        </div>
+      </header>
+      <div class="lib-pk-body">${sectionsHtml || '<div class="lib-pk-note">Empty conversation.</div>'}</div>
+    `;
+  }
+
+  async function openLibraryPeek(cid, tid = '') {
+    const root = pageEl();
+    if (!root || !LIB.built) return;
+    const peek = $('#libPeek', root);
+    const scrim = $('#libPeekScrim', root);
+    if (!peek) return;
+    const meta = allItems().find((c) => c.id === cid);
+    if (!meta) return;
+
+    const token = ++LIB.peekToken;
+    LIB.peek = { cid, tid };
+    root.classList.add('has-peek');
+    peek.hidden = false;
+    peek.classList.add('show');
+    if (scrim) scrim.hidden = false;
+
+    // Tier 0: instant, 0 network — use in-memory active conversation if it matches, else metadata.
+    if (state.conv && state.conv.id === cid) {
+      peek.innerHTML = renderPeekBody(meta, state.conv, tid, '');
+      return;
+    }
+    const uncachedOffline = !!(io.offline && io.store && io.store.isCached && !io.store.isCached(cid));
+    peek.innerHTML = renderPeekBody(
+      meta,
+      null,
+      tid,
+      uncachedOffline ? 'Not cached offline — open when back online to see all branches and messages.' : 'Loading branches & messages…'
+    );
+    if (uncachedOffline) return;
+
+    // Tier 1: cache-first single fetch (checks IndexedDB localcache before network; never fetches PDFs/blobs).
+    try {
+      const full = await io.store.get(cid);
+      if (token !== LIB.peekToken || !isOpen()) return;
+      if (full) peek.innerHTML = renderPeekBody(meta, full, tid, '');
+      else peek.innerHTML = renderPeekBody(meta, null, tid, 'Could not load full details.');
+    } catch (err) {
+      if (token !== LIB.peekToken || !isOpen()) return;
+      peek.innerHTML = renderPeekBody(meta, null, tid, io.offline ? 'Not cached offline.' : 'Could not load preview right now.');
+    }
   }
 
   function renderSection(title, iconName, items, kc, opts, extraCards = []) {
@@ -613,17 +879,20 @@ export function createLibrary() {
     const trashed = items.filter((c) => c.trashed).sort((a, b) => (b.trashed || 0) - (a.trashed || 0));
     const folders = activeFolders(active);
     const pinBranches = standalonePinnedBranches(active);
+    const saved = allSavedMarks(active);
 
     // If the currently viewed folder disappeared (renamed/removed/emptied), fall back cleanly to All.
     if (LIB.scope.startsWith('folder:') && !folders.some((f) => f.name === scopeFolderName())) {
       LIB.scope = 'all';
     }
     if (LIB.scope === 'pinned' && !active.some((c) => c.pinned) && !pinBranches.length) LIB.scope = 'all';
+    if (LIB.scope === 'saved' && !saved.length) LIB.scope = 'all';
     if (LIB.scope === 'archive' && !archived.length) LIB.scope = 'all';
     if (LIB.scope === 'trash' && !trashed.length) LIB.scope = 'all';
 
     let pool = active;
     if (LIB.scope === 'pinned') pool = active.filter((c) => c.pinned);
+    else if (LIB.scope === 'saved') pool = [];
     else if (LIB.scope === 'unfiled') pool = active.filter((c) => !c.folder);
     else if (LIB.scope === 'archive') pool = archived;
     else if (LIB.scope === 'trash') pool = trashed;
@@ -632,23 +901,31 @@ export function createLibrary() {
       pool = active.filter((c) => c.folder === fn);
     }
 
-    return { active, archived, trashed, folders, pinBranches, pool };
+    return { active, archived, trashed, folders, pinBranches, saved, pool };
   }
 
   function renderBody() {
     const root = pageEl();
     if (!root || !LIB.built) return;
+    savedMarkLookup = new Map();
     const items = allItems();
-    const { active, folders, pinBranches, pool } = getScopedPool(items);
+    const { active, folders, pinBranches, saved, pool } = getScopedPool(items);
     const kc = cardStatsMap();
     const folder = scopeFolderName();
     const inTrash = LIB.scope === 'trash';
     const inPinned = LIB.scope === 'pinned';
+    const inSaved = LIB.scope === 'saved';
     const q = LIB.q.trim().toLowerCase();
 
     const branchMatchesQuery = (entry) => {
       if (!q) return true;
       const hay = [entry.pin.title || '', entry.conv.title || '', entry.conv.folder || '', entry.conv.docName || ''].join(' ').toLowerCase();
+      return q.split(/\s+/).every((tok) => hay.includes(tok));
+    };
+    const markMatchesQuery = (entry) => {
+      if (!q) return true;
+      const m = entry.mark;
+      const hay = [m.label || '', m.snip || '', m.threadTitle || '', m.pos || '', entry.conv.title || '', entry.conv.folder || '', entry.conv.docName || ''].join(' ').toLowerCase();
       return q.split(/\s+/).every((tok) => hay.includes(tok));
     };
 
@@ -663,6 +940,8 @@ export function createLibrary() {
       titleEl.textContent = folder;
     } else if (inPinned) {
       titleEl.textContent = 'Pinned';
+    } else if (inSaved) {
+      titleEl.textContent = 'Saved marks';
     } else if (LIB.scope === 'unfiled') {
       titleEl.textContent = 'Unfiled';
     } else if (LIB.scope === 'archive') {
@@ -676,11 +955,20 @@ export function createLibrary() {
     const nDocs = pool.filter((c) => c.doc).length;
     const nChats = pool.length - nDocs;
     const subParts = [];
-    if (nWikis) subParts.push(`${nWikis} wiki${nWikis === 1 ? '' : 's'}`);
-    if (nDocs) subParts.push(`${nDocs} document${nDocs === 1 ? '' : 's'}`);
-    if (nChats) subParts.push(`${nChats} chat${nChats === 1 ? '' : 's'}`);
-    if (inPinned && pinBranches.length) subParts.push(`${pinBranches.length} pinned branch${pinBranches.length === 1 ? '' : 'es'}`);
-    if (LIB.scope === 'all' && folders.length) subParts.push(`${folders.length} folder${folders.length === 1 ? '' : 's'}`);
+    if (inSaved) {
+      const nBr = saved.filter((e) => e.mark.kind === 'branch').length;
+      const nSec = saved.filter((e) => e.mark.kind !== 'branch' && e.mark.kind !== 'doc').length;
+      const nDoc = saved.filter((e) => e.mark.kind === 'doc').length;
+      if (nBr) subParts.push(`${nBr} marked branch${nBr === 1 ? '' : 'es'}`);
+      if (nSec) subParts.push(`${nSec} saved spot${nSec === 1 ? '' : 's'}`);
+      if (nDoc) subParts.push(`${nDoc} document mark${nDoc === 1 ? '' : 's'}`);
+    } else {
+      if (nWikis) subParts.push(`${nWikis} wiki${nWikis === 1 ? '' : 's'}`);
+      if (nDocs) subParts.push(`${nDocs} document${nDocs === 1 ? '' : 's'}`);
+      if (nChats) subParts.push(`${nChats} chat${nChats === 1 ? '' : 's'}`);
+      if (inPinned && pinBranches.length) subParts.push(`${pinBranches.length} pinned branch${pinBranches.length === 1 ? '' : 'es'}`);
+      if (LIB.scope === 'all' && folders.length) subParts.push(`${folders.length} folder${folders.length === 1 ? '' : 's'}`);
+    }
     subEl.textContent = subParts.length ? subParts.join(' · ') : (inTrash ? 'Trash is empty' : 'Nothing here yet');
 
     // Update top action button labels when inside a folder
@@ -717,11 +1005,14 @@ export function createLibrary() {
     // Filter pool by query first so type counts reflect the search
     const qPool = q ? pool.filter((c) => matchesQuery(c, q)) : pool;
     const qPinBranches = inPinned ? pinBranches.filter(branchMatchesQuery) : [];
+    const qSaved = inSaved ? saved.filter(markMatchesQuery) : [];
 
     // Type filter pills
     const typesEl = $('#libTypes', root);
     typesEl.innerHTML = TYPE_DEFS.map((td) => {
-      const cnt = qPool.filter(td.match).length + (inPinned ? qPinBranches.filter((e) => td.match(e.conv)).length : 0);
+      const cnt = inSaved
+        ? qSaved.filter((e) => td.match(e.conv)).length
+        : qPool.filter(td.match).length + (inPinned ? qPinBranches.filter((e) => td.match(e.conv)).length : 0);
       const on = LIB.type === td.id;
       return `<button type="button" role="tab" aria-selected="${on}" class="lib-type${on ? ' on' : ''}" data-ltype="${td.id}">${td.icon ? ic(td.icon) : ''}<span>${esc(td.label)}</span><b>${cnt}</b></button>`;
     }).join('');
@@ -746,10 +1037,16 @@ export function createLibrary() {
     const typeDef = TYPE_DEFS.find((td) => td.id === LIB.type) || TYPE_DEFS[0];
     const shown = inTrash ? qPool.filter(typeDef.match) : sortItems(qPool.filter(typeDef.match));
     const shownPinBranches = inPinned ? qPinBranches.filter((e) => typeDef.match(e.conv)) : [];
+    const shownSaved = inSaved ? qSaved.filter((e) => typeDef.match(e.conv)) : [];
+    if (shownSaved.length) {
+      if (LIB.sort === 'title') shownSaved.sort((a, b) => (a.mark.label || '').localeCompare(b.mark.label || '', undefined, { sensitivity: 'base', numeric: true }));
+      else if (LIB.sort === 'created') shownSaved.sort((a, b) => (b.conv.created || b.conv.updated || 0) - (a.conv.created || a.conv.updated || 0));
+      else shownSaved.sort((a, b) => (b.conv.updated || b.conv.created || 0) - (a.conv.updated || a.conv.created || 0));
+    }
     const bodyEl = $('#libBody', root);
     const opts = { inTrash, inFolder: !!folder };
 
-    if (!shown.length && !shownPinBranches.length) {
+    if (!shown.length && !shownPinBranches.length && !shownSaved.length) {
       const emptyMsg = q
         ? `Nothing matches “${LIB.q.trim()}” here.`
         : LIB.type === 'doc'
@@ -764,6 +1061,23 @@ export function createLibrary() {
         <p>${esc(emptyMsg)}</p>
         ${q ? `<button type="button" class="mbtn" data-lact="clearq">Clear filter</button>` : ''}
       </div>`;
+      return;
+    }
+
+    if (inSaved) {
+      if (canGroup && LIB.grouped) {
+        const sections = [];
+        const brs = shownSaved.filter((e) => e.mark.kind === 'branch');
+        const spots = shownSaved.filter((e) => e.mark.kind !== 'branch' && e.mark.kind !== 'doc');
+        const docs = shownSaved.filter((e) => e.mark.kind === 'doc');
+        if (brs.length) sections.push(renderSection('Marked branches', 'branch', [], kc, opts, brs.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+        if (spots.length) sections.push(renderSection('Saved questions & sections', 'mark', [], kc, opts, spots.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+        if (docs.length) sections.push(renderSection('Document marks', 'doc', [], kc, opts, docs.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+        bodyEl.innerHTML = sections.join('');
+      } else {
+        const cls = LIB.view === 'list' ? 'lib-list' : 'lib-grid';
+        bodyEl.innerHTML = `<div class="${cls}">${shownSaved.map((e) => renderSavedMarkCard(e.conv, e.mark, opts)).join('')}</div>`;
+      }
       return;
     }
 
@@ -786,6 +1100,12 @@ export function createLibrary() {
       if (wikis.length) sections.push(renderSection('Wikis', 'wiki', wikis, kc, opts));
       if (docs.length) sections.push(renderSection('Documents', 'doc', docs, kc, opts));
       if (chats.length) sections.push(renderSection('Chats', 'branch', chats, kc, opts));
+      if (folder) {
+        const folderMarks = allSavedMarks(shown).filter(markMatchesQuery);
+        if (folderMarks.length) {
+          sections.push(renderSection('Saved marks', 'mark', [], kc, opts, folderMarks.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+        }
+      }
       if (inPinned && shownPinBranches.length) {
         const pbCards = shownPinBranches.map(({ conv: c, pin: b }) => renderPinnedBranchCard(c, b));
         sections.push(renderSection('Pinned branches', 'pin', [], kc, opts, pbCards));
@@ -803,8 +1123,9 @@ export function createLibrary() {
     if (!root) return;
     ensureShell();
     const items = allItems();
-    const { active, archived, trashed, folders, pinBranches } = getScopedPool(items);
+    const { active, archived, trashed, folders, pinBranches, saved } = getScopedPool(items);
     const pinnedCount = active.filter((c) => c.pinned).length + pinBranches.length;
+    const savedCount = saved.length;
     const unfiledCount = active.filter((c) => !c.folder).length;
 
     const shelfBtn = (scope, iconName, label, count, extra = '') => {
@@ -822,6 +1143,7 @@ export function createLibrary() {
     let navHtml = `<div class="lib-rgrp">
       ${shelfBtn('all', 'library', 'All items', active.length)}
       ${pinnedCount ? shelfBtn('pinned', 'pin', 'Pinned', pinnedCount) : ''}
+      ${savedCount ? shelfBtn('saved', 'mark', 'Saved', savedCount) : ''}
       ${folders.length ? shelfBtn('unfiled', 'branch', 'Unfiled', unfiledCount) : ''}
     </div>`;
 
@@ -855,6 +1177,7 @@ export function createLibrary() {
     const mobItems = [
       ['all', 'All', active.length],
       ...(pinnedCount ? [['pinned', 'Pinned', pinnedCount]] : []),
+      ...(savedCount ? [['saved', 'Saved', savedCount]] : []),
       ...folders.map((f) => ['folder:' + f.name, f.name, f.items.length]),
       ...(folders.length && unfiledCount ? [['unfiled', 'Unfiled', unfiledCount]] : []),
       ...(archived.length ? [['archive', 'Archive', archived.length]] : []),
@@ -894,10 +1217,11 @@ export function createLibrary() {
   function closeLibrary() {
     const root = pageEl();
     if (!root || !root.classList.contains('show')) return;
+    closeLibraryPeek();
     root.classList.remove('show');
   }
 
-  // Keyboard shortcuts while Library is open: `/` focuses filter, Enter/Space opens focused card.
+  // Keyboard shortcuts while Library is open: `/` focuses filter, Space peeks focused card, Enter opens it.
   document.addEventListener('keydown', (e) => {
     if (!isOpen()) return;
     if ($('#modal').classList.contains('show') || $('#docModal').classList.contains('show') || $('#pal').classList.contains('show')) return;
@@ -909,7 +1233,16 @@ export function createLibrary() {
       if (inp) { inp.focus(); inp.select(); }
       return;
     }
-    if ((e.key === 'Enter' || e.key === ' ') && !inField && document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb]')) {
+    if (e.key === ' ' && !inField && document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]')) {
+      e.preventDefault();
+      const pk = document.activeElement.querySelector('[data-lpeek]');
+      if (pk) {
+        const [cid, tid] = pk.dataset.lpeek.split('|');
+        openLibraryPeek(cid, tid || '');
+      }
+      return;
+    }
+    if (e.key === 'Enter' && !inField && document.activeElement && document.activeElement.matches('.lib-card[data-lconv],.lib-card[data-lpinb],.lib-card[data-lmark]')) {
       e.preventDefault();
       document.activeElement.click();
     }
@@ -918,6 +1251,7 @@ export function createLibrary() {
   return {
     openLibrary,
     closeLibrary,
+    closeLibraryPeek,
     renderLibrary,
     syncLibraryUI,
   };

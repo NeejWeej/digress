@@ -174,28 +174,32 @@ async def main():
         await pg.evaluate(SEL, ['.pane[data-tid=main] .msg.assistant .body', 'soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup again?'); await answered(pg, pg.locator('#popIn').press('Enter'))
         await pane_menu(pg, pg.locator('.pane').nth(1)); await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.textContent)", pg.locator('.pane').nth(1).locator('[data-act=pin]').click())
-        ROWS = """[...document.querySelectorAll('#plist .citem')].map(c=>({cls:c.className.replace(/ ?cur/,''),t:c.querySelector('.t').firstChild.textContent.trim(),small:c.querySelector('small')?c.querySelector('small').textContent:null}))"""
+        ROWS = """[...document.querySelectorAll('#plist .citem')].map(c=>({cls:c.className.replace(/ ?cur/,''),t:c.querySelector('.t').firstChild.textContent.trim(),from:c.querySelector('.pb-ft')?c.querySelector('.pb-ft').textContent.trim():null}))"""
         rows = await pg.evaluate(ROWS)
         print('pinned rows:', rows)
-        want = [('citem', 'Explain self-attention', None), ('citem pb psub', 'Why lookup?', None), ('citem pb', 'Why lookup again?', '· Third topic')]
-        check('a pinned conversation, then its pinned branches (no title), then branches of unpinned conversations (with title)',
-              [(r['cls'], r['t'], r['small']) for r in rows] == want, rows)
+        want = [('citem', 'Explain self-attention', None), ('citem pb psub', 'Why lookup?', None), ('citem pb ploose', 'Why lookup again?', 'Third topic')]
+        check('a pinned conversation, then its pinned branches (no title), then a divider and 2-line branches of unpinned conversations (with parent title)',
+              [(r['cls'], r['t'], r['from']) for r in rows] == want
+              and await pg.locator('#plist .psep').count() == 1, rows)
         # pin the third conversation too: its branch moves up under it, ahead of nothing left at the end
         third = pg.locator('#clist .citem', has_text='Third topic'); await third.hover()
         await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.className)", third.locator('[data-pinconv]').click())
         rows = await pg.evaluate(ROWS)
-        check('both conversations pinned: each is followed by its own branch, all indented, none with a title',
-              [r['cls'] for r in rows] == ['citem', 'citem pb psub', 'citem', 'citem pb psub'],
+        check('both conversations pinned: each is followed by its own branch, all indented, none with a title or divider',
+              [r['cls'] for r in rows] == ['citem', 'citem pb psub', 'citem', 'citem pb psub']
+              and await pg.locator('#plist .psep').count() == 0,
               rows)
-        check('…and no branch row names its conversation', all(r['small'] is None for r in rows), rows)
+        check('…and no branch row names its conversation', all(r['from'] is None for r in rows), rows)
         names = [r['t'] for r in rows]
         check('…each branch directly after its own conversation', names.index('Why lookup?') == names.index('Explain self-attention') + 1 and names.index('Why lookup again?') == names.index('Third topic') + 1, names)
-        # unpin the first conversation: its branch drops to the end with the title again
+        # unpin the first conversation: its branch drops to the end with the divider and 2-line source title again
         first = pg.locator('#plist .citem:not(.pb)', has_text='Explain self-attention'); await first.hover()
         await changed(pg, "[...document.querySelectorAll('#plist .citem')].map(c=>c.className)", first.locator('[data-pinconv]').click())
         rows = await pg.evaluate(ROWS)
-        check('unpinning a conversation sends its pinned branch to the end, titled again',
-              [(r['cls'], r['t']) for r in rows] == [('citem', 'Third topic'), ('citem pb psub', 'Why lookup again?'), ('citem pb', 'Why lookup?')] and rows[-1]['small'] == '· Explain self-attention', rows)
+        check('unpinning a conversation sends its pinned branch to the end with divider and source title again',
+              [(r['cls'], r['t']) for r in rows] == [('citem', 'Third topic'), ('citem pb psub', 'Why lookup again?'), ('citem pb ploose', 'Why lookup?')]
+              and rows[-1]['from'] == 'Explain self-attention'
+              and await pg.locator('#plist .psep').count() == 1, rows)
 
         # --- touch screens: only the pin button shows on a pinned row (the "pinned" mark beside the title is hidden there)
         tctx = await b.new_context(viewport={'width': 412, 'height': 860}, has_touch=True, is_mobile=True)

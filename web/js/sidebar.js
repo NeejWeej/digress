@@ -1,6 +1,6 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
-import { esc, trunc, mathPlain, convPreviewStats } from './text.js';
-import { isDocBranch, isWikiBranch } from './context.js';
+import { esc, trunc, mathPlain, plain, convPreviewStats, clipBodyText, extractConvMarks, extractMarkdownSection } from './text.js';
+import { isDocBranch, isWikiBranch, isClipBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming, unread,
   PALETTE, $, ic, T, color, ancestors, hiddenNow, isCollapsed, newConv, readDocMarks,
@@ -200,7 +200,8 @@ function mapNode(tid,o){
   const altKids=kids.filter(c=>c.alt&&!isDocMainAlt(c));
   const altKey=`${state.conv.id}|${tid}`,altsOpen=altKids.length>0&&openAlts.has(altKey);
   const mod=threadModel(tid),showMod=mod&&(convHasMultiModels()||t.alt);
-  const sub=t.anchorText?(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(mathPlain(t.anchorText),60)+'”':'';
+  const clipSub=isClipBranch(t)&&t.anchorText?clipBodyText(t.anchorText,t.title):'';
+  const sub=clipSub?trunc(clipSub,96):t.anchorText?(isDocBranch(t)&&state.conv.doc.kind==='pdf'?`${docPagesLabel(t)} · `:'')+'“'+trunc(mathPlain(t.anchorText),60)+'”':'';
   const lead=tid==='main'||isMainAlt?'<span class="dot"></span>'
     :isAlt?'<span class="alt-dot"></span>'
     :statusDot(t);
@@ -327,10 +328,145 @@ function writingBranchIds(){
     return !!(s&&s.conv===state.conv);
   }).map(t=>t.id).sort();
 }
+let brPalPrevPref=null;try{const v=localStorage.getItem('digress:brprev');if(v==='0'||v==='1')brPalPrevPref=v==='1'}catch(_){}
+const brPalPrevEnabled=()=>brPalPrevPref===null?innerWidth>=760:brPalPrevPref;
+let brPalPrevToken=0,brPalPrevImgTimer=0;
+function syncBrPalPrevLayout(){
+  const pal=$('#brPal'),prev=$('#brPalPrev'),tog=$('#brPalPrevTog');
+  if(!pal||!prev)return;
+  const on=brPalPrevEnabled();
+  pal.classList.toggle('with-prev',on);
+  prev.hidden=!on;
+  if(tog){
+    tog.classList.toggle('on',on);
+    tog.setAttribute('aria-pressed',String(on));
+    tog.innerHTML=`${ic('eye')}<span>Preview</span>`;
+  }
+}
+function safeLinkUrl(u){
+  if(!u||typeof u!=='string')return '';
+  try{const p=new URL(u);return p.protocol==='http:'||p.protocol==='https:'?p.href:''}catch(_){return ''}
+}
+function renderBrPalPreview(){
+  const prev=$('#brPalPrev');
+  if(!prev||prev.hidden||!state.conv)return;
+  clearTimeout(brPalPrevImgTimer);
+  const tok=++brPalPrevToken;
+  const rows=brPalRows(),row=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
+  if(!row){prev.innerHTML='<div class="brp-empty">Select a branch or mark to preview it.</div>';return}
+  // 1. Saved message/section mark row
+  if(row.dataset.brJumpTid){
+    const tid=row.dataset.brJumpTid,mid=row.dataset.brJumpMid,key=row.dataset.brJumpKey;
+    const t=T(tid),m=state.conv.msgs&&state.conv.msgs[mid];
+    const lbl=row.querySelector('.mmark-lbl')?.textContent||'Saved mark';
+    const pc=tid==='main'?'var(--accent)':color(t);
+    let bodyTxt='';
+    if(m){
+      if(key==='q')bodyTxt=mathPlain(plain(m.content||''));
+      else if(key==='reply')bodyTxt=mathPlain(plain(m.content||''));
+      else if(/^\d+$/.test(key))bodyTxt=extractMarkdownSection(m.content||'',Number(key))||mathPlain(plain(m.content||''));
+    }
+    const kindLbl=key==='q'?'Saved question':key==='reply'?'Saved reply':'Saved section';
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('mark')}</span><span>${esc(kindLbl)} · ${esc(tid==='main'?'Main thread':(t?.title||'Branch'))}</span></div><h3>${esc(lbl)}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button></div></div><div class="brp-body">${bodyTxt?`<div class="brp-quote">${esc(trunc(bodyTxt,2200))}</div>`:'<div class="brp-empty">No preview text available.</div>'}</div>`;
+    return;
+  }
+  // 2. Document mark row
+  if(row.dataset.brDocmark){
+    const id=row.dataset.brDocmark;
+    const dm=readDocMarks(state.conv.doc).find(x=>x.id===id);
+    const d=dm&&app.docMarkDisplay?app.docMarkDisplay(dm):{title:'Document mark',pos:''};
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('doc')}</span><span>Document mark${d.pos?' · '+esc(d.pos):''}</span></div><h3>${esc(d.title)}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Jump</button></div></div><div class="brp-body"><div class="brp-note">Saved place in ${esc(state.conv.doc?.name||'the document')}.</div></div>`;
+    return;
+  }
+  // 3. Collapsed intermediate chain row
+  if(row.dataset.mkchain){
+    const names=row.querySelector('.mchain-path')?.textContent||'';
+    prev.innerHTML=`<div class="brp-head"><div class="brp-ht"><div class="brp-eyebrow">Intermediate path</div><h3>${esc(names)}</h3></div><div class="brp-acts"><button type="button" class="mbtn brp-open" data-brp-open-sel>Expand</button></div></div><div class="brp-body"><div class="brp-note">Pass-through ancestor branches collapsed to keep marked/unread items compact.</div></div>`;
+    return;
+  }
+  // 4. Document row
+  if(row.dataset.mapdoc){
+    const doc=state.conv.doc;
+    const nBr=docBranches().filter(b=>!hiddenNow(b.id)).length;
+    const dms=readDocMarks(doc);
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('doc')}</span><span>Document${doc?.kind==='pdf'?' · PDF':''}</span></div><h3>${esc(doc?.name||'Document')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button></div></div><div class="brp-body"><div class="brp-stats"><span>${nBr} branch${nBr===1?'':'es'}</span>${dms.length?`<span>${dms.length} reading mark${dms.length===1?'':'s'}</span>`:''}</div>${dms.length?`<div class="brp-sec"><div class="brp-lbl">Reading marks</div><ul class="brp-list">${dms.slice(0,8).map(m=>{const d=app.docMarkDisplay?app.docMarkDisplay(m):{title:'Mark',pos:''};return `<li><strong>${esc(d.title)}</strong>${d.pos?`<span>${esc(d.pos)}</span>`:''}</li>`}).join('')}</ul></div>`:'<div class="brp-note">Click Open to focus the document pane.</div>'}</div>`;
+    return;
+  }
+  // 5. Wiki row
+  if(row.dataset.mapwiki){
+    const w=state.conv.wiki||{};
+    const pages=(w.order||Object.keys(w.pages||{})).map(s=>w.pages&&w.pages[s]).filter(Boolean);
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('wiki')}</span><span>Living Wiki · ${pages.length} page${pages.length===1?'':'s'}</span></div><h3>${esc(w.title||'Wiki')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button></div></div><div class="brp-body">${pages.length?`<div class="brp-sec"><div class="brp-lbl">Pages</div><ul class="brp-list">${pages.slice(0,12).map(p=>`<li><strong>${esc(p.title||p.slug)}</strong><span>${p.kind==='html'?'HTML':'Markdown'}</span></li>`).join('')}</ul></div>`:'<div class="brp-note">No pages yet.</div>'}</div>`;
+    return;
+  }
+  // 6. Thread / Branch row (0 network!)
+  const tid=row.dataset.map,t=tid&&T(tid);
+  if(!t){prev.innerHTML='';return}
+  const pc=tid==='main'?'var(--accent)':color(t);
+  const isClip=isClipBranch(t),isDoc=isDocBranch(t),isWiki=isWikiBranch(t);
+  const ps=ancestors(tid).slice(0,-1);
+  const fromLbl=tid==='main'?'Main thread'
+    :isClip?'Clipped post'
+    :isDoc?(state.conv.doc?.kind==='pdf'?`From Document · ${docPagesLabel(t)}`:'From Document')
+    :isWiki?`From Wiki${t.anchorWikiTitle?' · '+t.anchorWikiTitle:''}`
+    :`From ${ps.length?trunc(ps[ps.length-1]==='main'?'Main':(T(ps[ps.length-1])?.title||'Branch'),36):'Main'}`;
+  const mod=threadModel(tid);
+  const ord=(state.conv.order&&state.conv.order[tid])||[];
+  const msgs=ord.map(id=>state.conv.msgs&&state.conv.msgs[id]).filter(m=>m&&(m.role==='user'||m.role==='assistant'||m.role==='note')&&!m.pending);
+  const marks=collectThreadMarks(tid,paneEls.get(tid));
+  const linkUrl=safeLinkUrl(t.anchorUrl);
+  const anchorRaw=isClip&&t.anchorText?String(t.anchorText).trim()
+    :isWiki&&t.anchorWikiSnap?String(t.anchorWikiSnap).trim()
+    :(t.anchorText||t.regionText||'').trim();
+  const anchorDisplay=anchorRaw?(isClip?anchorRaw.replace(/\*\*([^*]+)\*\*/g,'$1'):mathPlain(plain(anchorRaw))):'';
+  const imgs=Array.isArray(t.anchorImages)?t.anchorImages:(t.anchorShot?[t.anchorShot]:[]);
+
+  let bodyHtml='';
+  if(anchorDisplay){
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">${isClip?'Clipped text':isWiki?'Wiki excerpt':'Anchor passage'}</div><div class="brp-quote">${esc(trunc(anchorDisplay,2400))}</div>${linkUrl?`<a class="brp-url" href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkUrl)}</a>`:''}${imgs.length?`<div class="brp-imgs" data-brp-imgs><span class="brp-imgnote">${imgs.length} image${imgs.length===1?'':'s'}</span></div>`:''}</div>`;
+  }else if(imgs.length){
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Visual snip</div><div class="brp-imgs" data-brp-imgs><span class="brp-imgnote">${imgs.length} image${imgs.length===1?'':'s'}</span></div></div>`;
+  }
+  if(marks.length){
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Saved marks (${marks.length})</div><ul class="brp-list">${marks.slice(0,6).map(mk=>`<li><strong>${esc(mk.label)}</strong><span>${mk.isQ?'Question':'Section'}</span></li>`).join('')}</ul></div>`;
+  }
+  if(msgs.length){
+    const pick=msgs.length<=4?msgs:[msgs[0],msgs[1],{role:'gap',n:msgs.length-4},msgs[msgs.length-2],msgs[msgs.length-1]];
+    bodyHtml+=`<div class="brp-sec"><div class="brp-lbl">Messages (${msgs.length})</div><div class="brp-msgs">${pick.map(m=>m.role==='gap'?`<div class="brp-gap">··· ${m.n} earlier message${m.n===1?'':'s'} ···</div>`:`<div class="brp-msg ${m.role}"><b>${m.role==='user'?'You':m.role==='note'?'Takeaway':'Reply'}</b><p>${esc(trunc(mathPlain(plain(m.content||'')),420))}</p></div>`).join('')}</div></div>`;
+  }else{
+    bodyHtml+=`<div class="brp-note">${isClip?'Clipped — no questions asked yet.':'No messages in this thread yet.'}</div>`;
+  }
+  const actsHtml=tid==='main'
+    ?`<button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button>`
+    :`<button type="button" class="ib${t.marked?' marked':''}" data-brp-mark="${esc(tid)}" title="${t.marked?'Remove branch mark':'Mark this branch'}">${ic('mark')}</button><button type="button" class="ib${t.pinned?' pinned':''}" data-brp-pin="${esc(tid)}" title="${t.pinned?'Unpin branch':'Pin branch'}">${ic('pin')}</button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button>`;
+  prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(fromLbl)}</span>${mod?`<span class="brp-mod">${esc(mod)}</span>`:''}</div><h3>${esc(tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${bodyHtml}</div>`;
+
+  // Debounced, cache-first clipped image preview (never prefetches other branches; skipped if offline & uncached).
+  if(imgs.length){
+    brPalPrevImgTimer=setTimeout(async()=>{
+      if(tok!==brPalPrevToken||prev.hidden)return;
+      const box=prev.querySelector('[data-brp-imgs]');
+      if(!box)return;
+      const rendered=[];
+      for(const rec of imgs.slice(0,3)){
+        if(tok!==brPalPrevToken)return;
+        let src='';
+        if(rec&&rec.data){src=rec.data}
+        else if(rec&&rec.asset&&io.files){
+          if(io.offline&&io.files.isCached&&!io.files.isCached(rec.asset))continue;
+          try{const url=await io.files.url(rec.asset);if(url)src=url}catch(_){}
+        }
+        if(src)rendered.push(`<img class="brp-thumb" src="${esc(src)}" alt="">`);
+      }
+      if(tok!==brPalPrevToken||!rendered.length)return;
+      box.innerHTML=rendered.join('')+(imgs.length>3?`<span class="brp-imgnote">+${imgs.length-3} more</span>`:'');
+    },180);
+  }
+}
 function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain')]}
 function paintBrPalSel(scroll){
   const rows=brPalRows();
-  if(!rows.length){brPalIdx=-1;return}
+  if(!rows.length){brPalIdx=-1;renderBrPalPreview();return}
   if(brPalIdx<0||brPalIdx>=rows.length)brPalIdx=0;
   rows.forEach((r,i)=>r.classList.toggle('sel',i===brPalIdx));
   if(scroll){
@@ -341,6 +477,7 @@ function paintBrPalSel(scroll){
       else if(rr.bottom>br.bottom)box.scrollTop+=(rr.bottom-br.bottom)+4;
     }
   }
+  renderBrPalPreview();
 }
 function updateBrPalFoot(){
   const foot=$('#brPalFoot');if(!foot||!state.conv)return;
@@ -640,6 +777,7 @@ function openBranchesPop(opts={}){
   brPalChainExp.clear();
   brPalEditDocMark=null;
   const pal=$('#brPal'),inp=$('#brPalIn');
+  syncBrPalPrevLayout();
   inp.value='';
   renderBranchesPop(true,true);
   pal.classList.add('show');
@@ -648,9 +786,11 @@ function openBranchesPop(opts={}){
 }
 function closeBranchesPop(){
   const pal=$('#brPal');if(!pal||!pal.classList.contains('show'))return;
+  clearTimeout(brPalPrevImgTimer);brPalPrevToken++;
   brPalEditDocMark=null;
   pal.classList.remove('show');
   const list=$('#brPalList');if(list)list.replaceChildren();
+  const prev=$('#brPalPrev');if(prev)prev.replaceChildren();
   const hid=$('#brPalHid');if(hid)hid.replaceChildren();
 }
 (() => {
@@ -674,8 +814,57 @@ function closeBranchesPop(){
       renderBranchesPop(true);
     });
   }
+  const prevTog=$('#brPalPrevTog');
+  if(prevTog){
+    prevTog.onclick=()=>{
+      brPalPrevPref=!brPalPrevEnabled();
+      try{localStorage.setItem('digress:brprev',brPalPrevPref?'1':'0')}catch(_){}
+      syncBrPalPrevLayout();
+      renderBrPalPreview();
+    };
+  }
+  const prev=$('#brPalPrev');
+  if(prev){
+    prev.addEventListener('click',e=>{
+      const mk=e.target.closest('[data-brp-mark]');
+      if(mk){e.stopPropagation();if(app.toggleBranchMark)app.toggleBranchMark(mk.dataset.brpMark);renderBrPalPreview();return}
+      const pn=e.target.closest('[data-brp-pin]');
+      if(pn){e.stopPropagation();toggleBranchPin(pn.dataset.brpPin);renderBrPalPreview();return}
+      if(e.target.closest('[data-brp-open-sel]')){
+        e.stopPropagation();
+        const rows=brPalRows(),r=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
+        if(r){r.dataset.brpForceOpen='1';r.click()}
+      }
+    });
+  }
   const list=$('#brPalList');
   if(list){
+    // Desktop pointer move updates the live preview without hijacking initial selection on stationary cursors.
+    let lastHoverRow=null;
+    list.addEventListener('pointermove',e=>{
+      if(e.pointerType!=='mouse'||!brPalPrevEnabled())return;
+      const r=e.target.closest('.mnode, .mmark-row, .mchain');
+      if(!r||r===lastHoverRow)return;
+      lastHoverRow=r;
+      const idx=brPalRows().indexOf(r);
+      if(idx>=0&&idx!==brPalIdx){brPalIdx=idx;paintBrPalSel(false)}
+    });
+    // On touch devices with Preview enabled, first tap selects & previews a row; tapping the selected row (or Open) opens it.
+    list.addEventListener('click',e=>{
+      if(brPalPrevEnabled()&&matchMedia('(hover: none)').matches&&!e.target.closest('button,input,a,[data-markbranch]')){
+        const r=e.target.closest('.mnode, .mmark-row');
+        if(r&&!r.dataset.brpForceOpen){
+          const idx=brPalRows().indexOf(r);
+          if(idx>=0&&idx!==brPalIdx){
+            e.stopPropagation();e.preventDefault();
+            brPalIdx=idx;paintBrPalSel(false);
+            return;
+          }
+        }
+      }
+      const rForce=e.target.closest('[data-brp-force-open]');
+      if(rForce)delete rForce.dataset.brpForceOpen;
+    },true);
     list.addEventListener('click',e=>{
       const mf=e.target.closest('[data-mkfold]');
       if(mf){
@@ -781,6 +970,7 @@ function metaOf(c){
   const st=convPreviewStats(c);
   return {dropCards:!!c.dropCards,id:c.id,title:c.title,updated:c.updated,created:c.created,pinned:!!c.pinned,archived:!!c.archived,trashed:c.trashed||0,folder:c.folder||'',system:typeof c.system==='string'?c.system:'',doc:!!c.doc,docName:c.doc?c.doc.name||'':'',asset:(c.doc&&c.doc.assetId)||'',
     pins:Object.values(c.threads||{}).filter(t=>t.pinned).map(t=>({tid:t.id,title:t.title,ci:t.colorIdx})),
+    marks:extractConvMarks(c),
     msgCount:st.msgCount,branchCount:st.branchCount,wikiPages:st.wikiPages,model:st.model,snippet:st.snippet};
 }
 let convFilt='all';try{convFilt=localStorage.getItem('digress:cfilt')||'all'}catch(e){}
@@ -797,7 +987,7 @@ function renderConvList(){
   const shown=c=>filt==='all'||(filt==='doc')===!!c.doc||(state.conv&&c.id===state.conv.id);   // the open one always shows
   // flashcards per conversation: a badge (due count) and, on hover, a button that opens just its cards
   const kc={},now=Date.now();for(const k of app.CARDS.values()){if(k.status==='suspended')continue;const e=kc[k.conv]||(kc[k.conv]={n:0,due:0,inbox:0});e.n++;if(inInbox(k))e.inbox++;else if((k.due||0)<=now&&!k.fix)e.due++}
-  const sig=JSON.stringify([state.conv&&state.conv.id,archOpen,trashOpen,filt,kc,new Date().toDateString(),items.map(c=>[c.id,c.title,c.pinned,c.archived,c.trashed,c.dropCards,c.doc,c.pins,c.folder]),[...folderFolded]]);
+  const sig=JSON.stringify([state.conv&&state.conv.id,archOpen,trashOpen,filt,kc,new Date().toDateString(),items.map(c=>[c.id,c.title,c.pinned,c.archived,c.trashed,c.dropCards,c.doc,c.pins,c.marks,c.folder]),[...folderFolded]]);
   if(sig===convListSig&&$('#clist').childElementCount+$('#plist').childElementCount+$('#flist').childElementCount+$('#alist').childElementCount+$('#xlist').childElementCount)return;
   // two conversations with the same name (say, two on one document) are told apart by the day they started
   const names={};for(const c of items)if(!c.trashed){const n=c.title||'New conversation';names[n]=(names[n]||0)+1}
@@ -821,18 +1011,37 @@ function renderConvList(){
   };
   const trash=items.filter(c=>c.trashed).sort((a,b)=>b.trashed-a.trashed),active=items.filter(c=>!c.archived&&!c.trashed),arch=items.filter(c=>c.archived&&!c.trashed);
   // pinned: whole conversations, each with its own pinned branches under it (indented, no conversation name),
-  // then the pinned branches of conversations that aren't pinned themselves
+  // then a clean visual break and the pinned branches of unpinned conversations (2-line rows showing their source).
   const pl=$('#plist');pl.replaceChildren();
   const pinRow=(c,b,under)=>{
-    const d=document.createElement('div');d.className='citem pb'+(under?' psub':'');d.dataset.pinb=c.id+'|'+b.tid;d.style.setProperty('--c',PALETTE[(b.ci||0)%PALETTE.length]);
-    d.innerHTML=`<span class="bd"></span><span class="t"></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
-    const tt=d.querySelector('.t');tt.textContent=b.title+(under?'':' ');
-    if(!under){const sm=document.createElement('small');sm.textContent='· '+(c.title||'');tt.appendChild(sm)}
-    d.dataset.tip=b.title+' · '+(c.title||'');d.dataset.clip='';
+    const d=document.createElement('div');
+    d.className='citem pb'+(under?' psub':' ploose');
+    d.dataset.pinb=c.id+'|'+b.tid;
+    d.style.setProperty('--c',PALETTE[(b.ci||0)%PALETTE.length]);
+    if(under){
+      d.innerHTML=`<span class="bd"></span><span class="t"></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
+      d.querySelector('.t').textContent=b.title;
+    }else{
+      const fromTitle=c.title||'New conversation';
+      d.innerHTML=`<span class="bd"></span><span class="pb-body"><span class="t"></span><span class="pb-from">${c.doc?ic('doc'):''}<span class="pb-ft"></span></span></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
+      d.querySelector('.t').textContent=b.title;
+      d.querySelector('.pb-ft').textContent=fromTitle;
+    }
+    d.dataset.tip=b.title+' · '+(c.title||'New conversation');d.dataset.clip='';
     return d;
   };
-  for(const c of active.filter(c=>c.pinned)){pl.appendChild(row(c,`<span class="pmark" title="Pinned">${ic('pin')}</span>`));for(const b of (c.pins||[]))pl.appendChild(pinRow(c,b,true))}
-  for(const c of active.filter(c=>!c.pinned))for(const b of (c.pins||[]))pl.appendChild(pinRow(c,b,false));
+  const pinnedConvs=active.filter(c=>c.pinned);
+  for(const c of pinnedConvs){pl.appendChild(row(c,`<span class="pmark" title="Pinned">${ic('pin')}</span>`));for(const b of (c.pins||[]))pl.appendChild(pinRow(c,b,true))}
+  const loosePins=[];
+  for(const c of active.filter(c=>!c.pinned))for(const b of (c.pins||[]))loosePins.push([c,b]);
+  if(loosePins.length){
+    if(pinnedConvs.length){
+      const sep=document.createElement('div');sep.className='psep';sep.setAttribute('aria-hidden','true');
+      sep.innerHTML='<span>Pinned branches</span>';
+      pl.appendChild(sep);
+    }
+    for(const [c,b] of loosePins)pl.appendChild(pinRow(c,b,false));
+  }
   $('#pinWrap').style.display=pl.children.length?'':'none';
   // folders: every conversation filed in one (pinned ones too: a folder shows all of its own), by name
   const fl=$('#flist');fl.replaceChildren();const byF=new Map();
@@ -1180,9 +1389,38 @@ async function openPinnedBranch(cid,tid){
   if(state.conv.ui.view==='canvas'){focusCard(tid);return}
   openThread(tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);
 }
+async function openSavedMark(cid,mark){
+  if(!cid||!mark)return;
+  if(mark.kind==='branch'){await openPinnedBranch(cid,mark.tid);return}
+  markBack();
+  if(!state.conv||state.conv.id!==cid)await openConv(cid);
+  if(!state.conv||state.conv.id!==cid){toast('That conversation could not be opened.');return}
+  if(mark.kind==='doc'){
+    if(!state.conv.doc){toast('That document mark is no longer available.');return}
+    if(app.goToMark)app.goToMark(mark.key);
+    return;
+  }
+  const tid=mark.tid;
+  if(!tid||!T(tid)){toast('That branch no longer exists.');return}
+  if(state.conv.ui.view==='canvas'){
+    focusCard(tid,mark.mid);
+    requestAnimationFrame(()=>{
+      const card=document.querySelector(`#cv .cnode.exp[data-ctid="${CSS.escape(tid)}"]`);
+      if(card&&mark.mid)jumpToMark(card,mark.mid,mark.key);
+    });
+    return;
+  }
+  openThread(tid);
+  state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);
+  invalidate('panes');revealPane(tid);
+  requestAnimationFrame(()=>{
+    const pe=paneEls.get(tid);
+    if(pe&&mark.mid)jumpToMark(pe,mark.mid,mark.key);
+  });
+}
 
 
   return {
-    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, syncBranchesBtn, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+    renderTitle, brCount, get brPop() { return brPop; }, closeBrList, toggleBrList, openBranchesPop, closeBranchesPop, updateBrPalFoot, syncBranchesBtn, renderMap, toggleTreeFold, treeAll, toggleBranchSort, toggleBranchDir, metaOf, get convFilt() { return convFilt; }, set convFilt(v) { convFilt = v; }, get archOpen() { return archOpen; }, set archOpen(v) { archOpen = v; }, get convListSig() { return convListSig; }, set convListSig(v) { convListSig = v; }, renderConvList, toggleFolder, folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, closeFolderMenu, trashLeft, get convListLoaded() { return convListLoaded; }, set convListLoaded(v) { convListLoaded = v; }, get trashOpen() { return trashOpen; }, set trashOpen(v) { trashOpen = v; }, isBlank, openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag, toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch, openSavedMark,
   };
 }

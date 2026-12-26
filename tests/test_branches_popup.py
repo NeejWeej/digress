@@ -592,6 +592,50 @@ async def main():
         await mpg.screenshot(path=OUT + '/brpal_unread_tab.png')
         await mctx.close()
 
+        # Live 0-network split preview pane in #brPal (desktop default ON, arrow navigation, toggle, and clean X-clip preview)
+        await pg.set_viewport_size({'width': 1400, 'height': 820})
+        await pg.evaluate("""() => {
+          const c = __digress.conv;
+          c.threads.xclip = {
+            id: 'xclip', parent: 'main', anchorMsg: 'CLIP', title: '@Plinz on X', colorIdx: 4,
+            anchorText: '**Joscha Bach** (@Plinz)\\n\\nThree of the more outrageous things Ed Fredkin told me about physics.',
+            anchorUrl: 'https://x.com/Plinz/status/12345', created: Date.now() + 99999
+          };
+          c.order.xclip = [];
+          __digress.refresh();
+        }""")
+        await frames(pg)
+        # X-clip row strips redundant "**Name** (@handle)" line in sidebar subtitle
+        xsub = await pg.locator('#tree .mnode[data-map="xclip"] .mas').inner_text()
+        check('X-clip branch row strips redundant author prefix in subtitle',
+              xsub.startswith('Three of the more outrageous') and 'Joscha Bach' not in xsub, xsub)
+
+        await pg.locator('#brBtn').click(); await frames(pg)
+        check('wide #brPal shows live split preview pane by default',
+              await pg.locator('#brPal.with-prev #brPalPrev:not([hidden])').count() == 1)
+        await pg.locator('#brPalIn').fill('Plinz'); await frames(pg)
+        prev_txt = await pg.locator('#brPalPrev').inner_text()
+        check('#brPalPrev displays full clipped text and URL for selected X-clip without opening pane',
+              'Ed Fredkin told me about physics' in prev_txt
+              and 'https://x.com/Plinz/status/12345' in prev_txt
+              and await pg.evaluate("!__digress.conv.ui.open.includes('xclip')"),
+              prev_txt[:240])
+        # Mark button inside #brPalPrev toggles t.marked directly
+        await pg.locator('#brPalPrev [data-brp-mark="xclip"]').click(); await frames(pg)
+        check('Mark button inside #brPalPrev marks the previewed branch',
+              await pg.evaluate("__digress.conv.threads.xclip.marked === true"))
+        # Toggle Preview off and back on
+        await pg.locator('#brPalPrevTog').click(); await frames(pg)
+        check('#brPalPrevTog hides preview pane when toggled off',
+              await pg.locator('#brPalPrev').is_hidden() and await pg.locator('#brPal.with-prev').count() == 0)
+        await pg.locator('#brPalPrevTog').click(); await frames(pg)
+        check('#brPalPrevTog restores preview pane when toggled back on',
+              await pg.locator('#brPalPrev').is_visible() and await pg.locator('#brPal.with-prev').count() == 1)
+        # Open button inside #brPalPrev opens the selected branch and closes #brPal
+        await pg.locator('#brPalPrev [data-brp-open-sel]').click(); await frames(pg)
+        check('Open button inside #brPalPrev opens the branch and closes #brPal',
+              await pg.locator('#brPal.show').count() == 0 and await pg.evaluate("__digress.conv.ui.open.includes('xclip')"))
+
         check('no page errors', not errs, errs[:3])
         await b.close()
 

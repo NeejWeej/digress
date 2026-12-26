@@ -20,7 +20,7 @@ now = int(time.time() * 1000)
 DAY = 86400000
 
 def make_conv(cid, title, *, folder='', doc_name=None, pinned=False, archived=False, trashed=0, updated=now, pins=None,
-              first_q=None, first_a=None, model='claude-opus-5-5', extra_turns=0):
+              first_q=None, first_a=None, model='claude-opus-5-5', extra_turns=0, marked_branch=None, mark_sec=False, doc_mark=None):
     threads = {'main': {'id': 'main', 'parent': None, 'title': 'Main', 'colorIdx': 0}}
     q0 = first_q or f'Walk me through {title} and the key invariants.'
     a0 = first_a or f'Here is the core mental model behind {title} and why it holds up.'
@@ -28,6 +28,8 @@ def make_conv(cid, title, *, folder='', doc_name=None, pinned=False, archived=Fa
         'q0': {'id': 'q0', 'thread': 'main', 'role': 'user', 'content': q0, 'ts': updated - 4000},
         'a0': {'id': 'a0', 'thread': 'main', 'role': 'assistant', 'content': a0, 'ts': updated - 3000, 'model': model},
     }
+    if mark_sec:
+        msgs['a0']['marks'] = {'1': True}
     order = {'main': ['q0', 'a0']}
     for k in range(extra_turns):
         qid, aid = f'qe{k}', f'ae{k}'
@@ -41,6 +43,12 @@ def make_conv(cid, title, *, folder='', doc_name=None, pinned=False, archived=Fa
             'title': ptitle, 'colorIdx': i + 1, 'pinned': True, 'created': updated,
         }
         order[tid] = []
+    if marked_branch:
+        threads['bm'] = {
+            'id': 'bm', 'parent': 'main', 'anchorMsg': 'a0', 'anchorText': 'quorum intersection guarantees safety',
+            'title': marked_branch, 'colorIdx': 2, 'marked': True, 'created': updated + 1,
+        }
+        order['bm'] = []
     c = {
         'id': cid, 'title': title, 'created': updated - 5000, 'updated': updated, 'rev': 1,
         'threads': threads, 'msgs': msgs, 'order': order, 'nextColor': 4, 'llm': [model, 'auto'],
@@ -49,20 +57,25 @@ def make_conv(cid, title, *, folder='', doc_name=None, pinned=False, archived=Fa
     if pinned: c['pinned'] = True
     if archived: c['archived'] = True
     if trashed: c['trashed'] = trashed
-    if doc_name: c['doc'] = {'kind': 'pdf' if doc_name.endswith('.pdf') else 'text', 'name': doc_name, 'text': 'Body text'}
+    if doc_name:
+        c['doc'] = {'kind': 'pdf' if doc_name.endswith('.pdf') else 'text', 'name': doc_name, 'text': 'Body text'}
+        if doc_mark:
+            c['doc']['marks'] = {'dm1': {'at': ['p', 4, 0.25], 'label': doc_mark, 'created': updated}}
     return c
 
 CONVS = [
     make_conv('c1', 'Raft Consensus Deep Dive', folder='Distributed Systems', doc_name='raft-extended.pdf', pinned=True, updated=now - 3600000,
               pins=['Figure 8 Pitfall', 'Leader Election'], model='claude-opus-5-5', extra_turns=3,
-              first_q='How does Raft prevent an old leader from overwriting committed log entries?'),
+              first_q='How does Raft prevent an old leader from overwriting committed log entries?',
+              doc_mark='Safety Proof Lemma'),
     make_conv('c2', 'Paxos vs Raft Intuition', folder='Distributed Systems', updated=now - 7200000,
               pins=['Split-Brain Quorum Proof'], model='claude-sonnet-5-5', extra_turns=1,
+              marked_branch='Quorum Overlap Proof',
               first_q='Why did Ongaro and Ousterhout split consensus into leader election and log replication?'),
     make_conv('c3', 'Attention Is All You Need', folder='ML Papers', doc_name='attention.pdf', updated=now - 2 * DAY,
-              model='claude-opus-5-5',
+              model='claude-opus-5-5', mark_sec=True,
               first_q='Attention Is All You Need',
-              first_a='Scaled dot-product attention lets every token attend directly to every other position in parallel.'),
+              first_a='Scaled dot-product attention lets every token attend directly to every other position in parallel.\n\n## Motivation\n\nRecurrence blocks parallelization.\n\n## Scaled Dot-Product\n\nDividing by sqrt(d_k) keeps softmax gradients healthy.\n\n## Multi-Head\n\nMultiple subspaces attend jointly.'),
     make_conv('c4', 'Quick TypeScript Generics Chat', updated=now - 3 * DAY,
               model='claude-haiku-5-5',
               first_q='When should I use conditional types with infer instead of function overloads?'),
@@ -109,11 +122,69 @@ async def main():
         await pg.locator('#libraryPage.show').wait_for()
         await frames(pg, 3)
 
-        # Rail shows All, Pinned, Unfiled, Folders, Archive, Trash
+        # Rail shows All, Pinned, Saved, Unfiled, Folders, Archive, Trash
         rail_txt = await pg.locator('#libraryPage .lib-rail').inner_text()
-        check('rail lists shelves and folders',
-              all(w in rail_txt for w in ['All items', 'Pinned', 'Unfiled', 'Distributed Systems', 'ML Papers', 'Archive', 'Trash']),
+        check('rail lists shelves and folders including Saved',
+              all(w in rail_txt for w in ['All items', 'Pinned', 'Saved', 'Unfiled', 'Distributed Systems', 'ML Papers', 'Archive', 'Trash']),
               rail_txt)
+
+        # Saved shelf shows all 3 global marks grouped cleanly and filters live
+        await pg.locator('#libraryPage .lib-rail [data-lscope="saved"]').click(); await frames(pg)
+        saved_secs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
+        saved_txt = await pg.locator('#libBody').inner_text()
+        check('Saved shelf groups marked branches, saved sections, and document marks globally',
+              saved_secs == ['Marked branches', 'Saved questions & sections', 'Document marks']
+              and all(lbl in saved_txt for lbl in ['Quorum Overlap Proof', 'Scaled Dot-Product', 'Safety Proof Lemma']),
+              (saved_secs, saved_txt[:200]))
+        await pg.locator('#libSearch').fill('Scaled'); await frames(pg)
+        saved_filt = await pg.locator('#libraryPage .lib-card.is-mark .lib-ctitle').all_inner_texts()
+        check('live search filters global Saved marks', saved_filt == ['Scaled Dot-Product'], saved_filt)
+        await pg.locator('#libSearch').fill(''); await frames(pg)
+
+        # Folder shelf also surfaces Saved marks belonging to conversations in that folder
+        await pg.locator('#libraryPage .lib-rail [data-lscope="folder:Distributed Systems"]').click(); await frames(pg)
+        folder_secs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
+        check('Folder view includes Saved marks section for its conversations',
+              'Saved marks' in folder_secs
+              and 'Quorum Overlap Proof' in await pg.locator('#libBody').inner_text(),
+              folder_secs)
+
+        # Quick Peek drawer opens from card Peek button, loads branches/marks without leaving Library, and Esc closes Peek first
+        await pg.locator('#libraryPage .lib-rail [data-lscope="all"]').click(); await frames(pg)
+        c2_card = pg.locator('#libraryPage .lib-card[data-lconv="c2"]')
+        await c2_card.hover()
+        await c2_card.locator('.lib-cacts [data-lpeek="c2"]').click()
+        await pg.locator('#libPeek.show').wait_for()
+        await pg.wait_for_function("document.querySelector('#libPeek')?.textContent.includes('Quorum Overlap Proof')")
+        peek_txt = await pg.locator('#libPeek').inner_text()
+        check('Quick Peek drawer shows conversation branches, marks, and messages without closing Library',
+              await pg.locator('#libraryPage.show').count() == 1
+              and 'Paxos vs Raft Intuition' in peek_txt
+              and 'Split-Brain Quorum Proof' in peek_txt
+              and 'Quorum Overlap Proof' in peek_txt,
+              peek_txt[:240])
+        await pg.keyboard.press('Escape'); await frames(pg)
+        check('first Esc closes Quick Peek drawer while keeping Library open',
+              await pg.locator('#libPeek.show').count() == 0 and await pg.locator('#libraryPage.show').count() == 1)
+
+        # Space on a focused card also opens Quick Peek
+        await c2_card.focus()
+        await pg.keyboard.press('Space')
+        await pg.locator('#libPeek.show').wait_for()
+        check('Space on focused Library card opens Quick Peek', await pg.locator('#libPeek.show').count() == 1)
+        await pg.locator('#libPeek [data-lpeek-close]').click(); await frames(pg)
+        check('Peek close button dismisses drawer cleanly', await pg.locator('#libPeek.show').count() == 0)
+
+        # Clicking a Saved mark card in Library jumps straight to that conversation and branch
+        await pg.locator('#libraryPage .lib-rail [data-lscope="saved"]').click(); await frames(pg)
+        await pg.locator('#libraryPage .lib-card.is-mark', has_text='Quorum Overlap Proof').click(); await frames(pg, 3)
+        check('clicking a Saved marked branch in Library opens that conversation and branch',
+              await pg.locator('#libraryPage.show').count() == 0
+              and await pg.locator('#cTitle').inner_text() == 'Paxos vs Raft Intuition'
+              and await pg.evaluate("__digress.conv.ui.open.includes('bm')"))
+        await pg.locator('#libraryBtn').click()
+        await pg.locator('#libraryPage.show').wait_for()
+        await pg.locator('#libraryPage .lib-rail [data-lscope="all"]').click(); await frames(pg)
 
         # Default grouped view separates Pinned, Documents, Chats (including pinned branch from unpinned conv)
         secs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
@@ -166,8 +237,8 @@ async def main():
         check('folder banner shows shared background and folder sources pill',
               'consensus algorithms' in banner and 'Folder sources on' in banner, banner)
         fsecs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
-        check('inside a folder, Documents and Chats are separated into sections',
-              fsecs == ['Documents', 'Chats'], fsecs)
+        check('inside a folder, Documents, Chats, and Saved marks are separated into sections',
+              fsecs == ['Documents', 'Chats', 'Saved marks'], fsecs)
         await pg.screenshot(path=OUT + '/library_folder.png')
 
         # Switch back to All and test live filter with `/` and Esc behavior
