@@ -5,7 +5,7 @@
 //   node evals/prompt_eval.mjs --model gpt-6.2-astra            # HEAD's prompts vs the working copy's
 //   node evals/prompt_eval.mjs --model X --before main --only quick-fact,unseen-branch
 //   node evals/prompt_eval.mjs --activity --model gpt-6.2-sol  # compare activity omitted vs included in buildContext
-//   node evals/prompt_eval.mjs --sources --model gpt-6.2-sol   # inline baseline vs list_sources
+//   node evals/prompt_eval.mjs --sources --model gpt-6.2-sol   # inline baseline vs get_web_refs
 //   options: --base http://localhost:8788 (a running Digress server)  --before <git ref> (default HEAD)  --jobs 3
 //
 // Each case is sent as the page would send it with that version's web/prompts.js: the system prompt (system, plus
@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTIVITY_CASES, activityFixture } from './activity_cases.mjs';
 import { SOURCE_CASES, sourceFixture } from './source_cases.mjs';
-import { buildContext, listSources } from '../web/js/context.js';
+import { buildContext, getWebRefs } from '../web/js/context.js';
 import { CASES } from './cases.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,8 +68,8 @@ async function ask({system, messages, tools, sourceLists = []}) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue;
       const o = JSON.parse(line);
       if (o.tool) {
-        if (o.tool.name !== 'list_sources') throw Error('Unexpected eval tool: ' + o.tool.name);
-        const result = listSources(sourceLists, o.tool.input);
+        if (o.tool.name !== 'get_web_refs') throw Error('Unexpected eval tool: ' + o.tool.name);
+        const result = getWebRefs(sourceLists, o.tool.input);
         calls.push({ input: o.tool.input, result: result.error || JSON.parse(result.parts[0].text).reply });
         const ack = await fetch(BASE + '/api/chat/tool', { method:'POST', headers:{'content-type':'application/json'},
           body: JSON.stringify({ chat, id:o.tool.id, ...result }) });

@@ -7,6 +7,7 @@ import {
   resetThreadIdx, noteBranch,
 } from './state.js';
 import { getPending, takePending, renderPending, userMsgBody } from './media.js';
+import { getPendingRefs, takePendingRefs, renderPendingRefs, openRefPopFromButton } from './refs.js';
 import { setupReplySections, isMarked, syncSectionBarsSoon, toggleMark, syncMarksButton, openMarksPop } from './sections.js';
 import { copyText } from './render.js';
 import { invalidate, onRedraw } from './redraw.js';
@@ -207,8 +208,8 @@ function renderCanvas(){
       n.appendChild(cj);
       const ask=document.createElement('div');ask.className='cask';
       const ph=io.offline?'Offline — reconnect to ask…':(t.parent?'Ask a follow-up in this branch…':'Ask anything…');
-      ask.innerHTML=`<textarea rows="1" placeholder="${ph}"></textarea><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
-      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>syncMarksButton(t.id));
+      ask.innerHTML=`<textarea rows="1" placeholder="${ph}"></textarea><button class="ib refb" type="button" data-cact="addref" title="Reference another conversation, branch, or mark (@)">${ic('at')}</button><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
+      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(getPendingRefs(t.id).length)queueMicrotask(()=>renderPendingRefs(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>syncMarksButton(t.id));
       const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}
       const upd=(fromScroll)=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
@@ -629,7 +630,8 @@ function canvasAction(act,tid,btn){
   else if(act==='zin'){setCardZoom(tid,cardZoom(tid)*1.15)}
   else if(act==='zout'){setCardZoom(tid,cardZoom(tid)/1.15)}
   else if(act==='zedit'){editZoom(btn,cardZoom(tid),z=>setCardZoom(tid,z))}
-  else if(act==='ask'){const i=btn.closest('.cnode').querySelector('.cask textarea');const target=app.getBranchTarget(tid);if(target){app.submitAsBranch(tid,target,i,true);return}if(streaming.has(tid))return;const v=i.value.trim();if(!v&&!getPending(tid).length)return;const imgs=takePending(tid);i.value='';autosizeCask(i);setDraft(tid,'');send(tid,v,imgs)}
+  else if(act==='addref'){const i=btn.closest('.cnode').querySelector('.cask textarea');openRefPopFromButton(tid,btn,i)}
+  else if(act==='ask'){const i=btn.closest('.cnode').querySelector('.cask textarea');const target=app.getBranchTarget(tid);if(target){app.submitAsBranch(tid,target,i,true);return}if(streaming.has(tid))return;const v=i.value.trim();if(!v&&!getPending(tid).length&&!getPendingRefs(tid).length)return;const imgs=takePending(tid),refs=takePendingRefs(tid);i.value='';autosizeCask(i);setDraft(tid,'');send(tid,v,imgs,null,refs)}
 }
 (()=>{
   const cv=$('#cv');let pan=null,cd=null;

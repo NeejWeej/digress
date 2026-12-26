@@ -13,7 +13,7 @@ import {
 import { okOrThrow } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, streaming, isDesc, EFFORTS, effortLabel,
-  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble,
+  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble, folderSources,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
 import { copyText } from './render.js';
@@ -464,7 +464,7 @@ function showModelView(tid){
   if(!state.conv)return;tid=tid||pickerTid();if(!T(tid))tid='main';
   const keep=app.DOC_MOD.lastDocSeen;let ctx;try{ctx=buildContext(tid,null,{captureSources:false})}finally{app.DOC_MOD.lastDocSeen=keep}
   const own=sysPrompt(state.conv),sk=skillsPrompt(state.conv),fp=folderPreamble(state.conv);
-  const fSrc=ctx.tools&&ctx.tools.includes('search_folder')&&PROMPTS.folderSources?PROMPTS.folderSources(state.conv.folder):'';
+  const fSrc=folderSources(state.conv)&&ctx.tools&&ctx.tools.includes('search_sources')&&PROMPTS.folderSources?PROMPTS.folderSources(state.conv.folder):'';
   const baseLen=fullSys(state.conv).length+(fSrc?fSrc.length+2:0);
   const rest=ctx.system.slice(baseLen).replace(/^\n\n/,'');
   const n=(x)=>`${x.length.toLocaleString()} characters`;
@@ -566,8 +566,8 @@ async function addSkillFrom(get){
 const TOOL_INFO=[
   ['Web search',null,'Web in the top bar, per question.','The one that reaches outside (your words go to a search engine), so it’s yours to switch. The provider runs it.'],
   ['Reading the document',['search','read_pages','view_page'],'Always, with a document.','Only reads what you opened, in this browser.'],
-  ['Folder sources',['list_folder','search_folder','read_source'],'Folder sources on in this folder’s settings.','Read-only lookup across sibling chats and documents in the same folder.'],
-  ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
+  ['Other Digress sources',['list_sources','search_sources','read_source'],'When you @-reference another conversation, branch, or mark on this thread, or when Folder sources is on.','Read-only lookup across referenced conversations and/or sibling items in the same folder.'],
+  ['Saved web references',['get_web_refs'],'An earlier reply on this path has web references.','Looks up a saved list of web URLs even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
   ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, in branches started from a Wiki page, and when building a floating widget.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
   ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki.'],
@@ -650,7 +650,13 @@ async function digressFile(id,o={}){
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
   for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
   for(const t of Object.values(c.threads)){delete t.pinned;delete t.marked;delete t.resolved}
-  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;if(!withImgs)delete m.images}
+  for(const m of Object.values(c.msgs)){
+    delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;
+    if(!withImgs)delete m.images;
+    if(Array.isArray(m.refs)&&m.refs.length){
+      m.refs=m.refs.map(r=>({kind:r.kind||'conv',title:r.title||'Referenced source',...(r.sub?{sub:r.sub}:{}),...(r.snap?{snap:r.snap}:{})}));
+    }
+  }
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
     delete c.doc.mark;delete c.doc.marks;delete c.doc.unsaved;

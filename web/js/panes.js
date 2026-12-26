@@ -7,6 +7,7 @@ import {
   STARTERS, effortLabel, modelLabel, sysPrompt, quickList, resetThreadIdx,
 } from './state.js';
 import { imageURL, getPending, takePending, userMsgBody, regionRef } from './media.js';
+import { getPendingRefs, takePendingRefs, renderPendingRefs, openRefPopFromButton } from './refs.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { charPos, charAt } from './anchors.js';
 import { paneMenu, paneWin, paneWidth, pmi, pmiBody, pmSep, syncConvMenu } from './panemenu.js';
@@ -330,7 +331,7 @@ function paneEl(tid){
     <div class="pb"><div class="msgs"></div></div>
     <div class="jumpw"><div class="jback"><button class="jb-go" data-act="jback" title="Return to where you were reading before you jumped here">${ic('jprev')}Back to where you were</button><button class="jb-x" data-act="jbackx" title="Dismiss">${ic('x')}</button></div></div>
     ${isMain?'':`<div class="tk"><div class="tkb"><span class="tkl">Takeaway to parent</span><input placeholder="Optional: what to focus on" autocomplete="off"><button class="go" title="Generate 2–4 takeaway bullets and add them to the end of the parent thread">Add</button><button class="ib" data-act="take" title="Cancel">${ic('x')}</button></div></div>`}
-    <form class="composer"><div class="cbox"><textarea rows="1"></textarea><button class="sendb" type="submit"></button></div></form>
+    <form class="composer"><div class="cbox"><textarea rows="1"></textarea><button class="ib refb" type="button" data-act="addref" title="Reference another conversation, branch, or mark (@)">${ic('at')}</button><button class="sendb" type="submit"></button></div></form>
     <div class="rail-label"><span class="dot"></span><span class="rl"></span></div>`;
   const ta=el.querySelector('textarea');
   ta.placeholder=io.offline?'Offline — reconnect to ask…':(isMain?'Ask anything…':'Ask a follow-up in this branch…');
@@ -341,13 +342,15 @@ function paneEl(tid){
     if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key==='Enter'){e.preventDefault();branchKeyAction(tid,ta,false);return}
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit(tid)}
   });
+  el.querySelector('.refb').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();openRefPopFromButton(tid,e.currentTarget,ta)});
   el.querySelector('form').addEventListener('submit',e=>{
     e.preventDefault();
     const target=getBranchTarget(tid);
-    if(target&&(ta.value.trim()||getPending(tid).length)){submit(tid);return}
+    if(target&&(ta.value.trim()||getPending(tid).length||getPendingRefs(tid).length)){submit(tid);return}
     const s=streaming.get(tid);if(s){stopReply(s);return}
     submit(tid);
   });
+  if(getPendingRefs(tid).length)queueMicrotask(()=>renderPendingRefs(tid));
   if(getBranchTarget(tid))queueMicrotask(()=>renderBranchTarget(tid));
   const tk=el.querySelector('.tk');
   // the takeaway bar goes away with its ✕, Esc, or a swipe (sideways or down; not from inside the text field)
@@ -804,17 +807,18 @@ function jumpToBranchTarget(tid){
 function submitAsBranch(tid,mid,ta,fromCanvas){
   const text=ta.value.trim();
   const imgs=takePending(tid);
-  if(!text&&!imgs.length)return false;
+  const refs=takePendingRefs(tid);
+  if(!text&&!imgs.length&&!refs.length)return false;
   ta.value='';
   if(fromCanvas)autosizeCask(ta);else autosize(ta);
   setDraft(tid,'');
   clearBranchTarget(tid);
-  createBranch(mid,'',text,null,null,null,null,imgs);
+  createBranch(mid,'',text,null,null,null,null,imgs,refs);
   return true;
 }
 function branchKeyAction(tid,ta,fromCanvas){
   const existing=getBranchTarget(tid);
-  const hasContent=!!(ta.value.trim()||getPending(tid).length);
+  const hasContent=!!(ta.value.trim()||getPending(tid).length||getPendingRefs(tid).length);
   if(hasContent){
     const mid=existing||(!streaming.has(tid)?lastAssistantMid(tid):null);
     if(mid){submitAsBranch(tid,mid,ta,fromCanvas);return true}
@@ -836,13 +840,14 @@ function submit(tid){
   if(target){submitAsBranch(tid,target,ta,false);return}
   if(streaming.has(tid))return;
   const text=ta.value.trim();
-  if(!text&&!getPending(tid).length)return;
+  if(!text&&!getPending(tid).length&&!getPendingRefs(tid).length)return;
   const imgs=takePending(tid);
+  const refs=takePendingRefs(tid);
   ta.value='';autosize(ta);setDraft(tid,'');
   send(tid,text,imgs,()=>{
     // Attaching images can take time. Keep any newer draft or focus where the reader put it.
     if(form.contains(document.activeElement)&&!ta.value)app.focusReadingPane(el);
-  });
+  },refs);
 }
 /* Unsent text in a thread's message box: kept on this device (localStorage, never saved with the conversation or
    synced: a half-typed question belongs to the screen it was typed on), so a reload or another conversation in
@@ -890,7 +895,7 @@ function setDraft(tid,v,from){
 function updateComposer(tid){
   const el=paneEls.get(tid);if(!el)return;const b=el.querySelector('.sendb');const s=streaming.has(tid);
   const target=getBranchTarget(tid);
-  const hasContent=!!(el.querySelector('textarea').value.trim()||getPending(tid).length);
+  const hasContent=!!(el.querySelector('textarea').value.trim()||getPending(tid).length||getPendingRefs(tid).length);
   if(target&&(hasContent||!s)){b.innerHTML=ic('branch');b.title='Ask side question (Enter)';b.disabled=!hasContent;return}
   b.innerHTML=s?ic('stop'):ic('send');b.title=s?'Stop':'Send';b.disabled=!s&&!hasContent;
 }

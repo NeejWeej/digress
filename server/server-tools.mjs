@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
 import { MAX_IMAGE_BYTES, isImage } from './content.mjs';
-import { cardsSuggest, folderSourcesOf, listSources, resumeSourceLists } from '../web/js/context.js';
+import { cardsSuggest, folderSourcesOf, getWebRefs, pathRefCids, resumeSourceLists } from '../web/js/context.js';
 import {
-  folderPeers, execDocSearch, execReadPages, execFolderTool, execSuggestCard,
+  allowedSources, execDocSearch, execReadPages, execSourceTool, execSuggestCard,
 } from '../web/js/tool-exec.js';
 
 const execFileAsync = promisify(execFile);
@@ -73,7 +73,7 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
     const conv = db.readDoc('convs', convId);
     if (!conv) return null;
 
-    if (name === 'list_sources') {
+    if (name === 'get_web_refs') {
       let lists = Array.isArray(sourceLists) ? sourceLists : null;
       if (!lists) {
         const msg = conv.msgs && conv.msgs[msgId];
@@ -89,7 +89,7 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
         });
         lists = resumeSourceLists(msg.runSourceIds, current);
       }
-      return listSources(lists, input || {});
+      return getWebRefs(lists, input || {});
     }
 
     if (name === 'suggest_card') {
@@ -107,17 +107,22 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
       });
     }
 
-    if (name === 'list_folder' || name === 'search_folder' || name === 'read_source') {
+    if (name === 'list_sources' || name === 'search_sources' || name === 'read_source') {
       const custom = { prompts: db.readDoc('prompts', 'custom') || {} };
-      if (!conv.folder || !folderSourcesOf(conv, custom)) {
-        return { error: 'Folder sources are not enabled for this conversation.' };
+      const msg = conv.msgs && conv.msgs[msgId];
+      const tid = (msg && msg.thread) || 'main';
+      const refCids = pathRefCids(conv, tid, msgId, ThreadOps);
+      const folderOn = folderSourcesOf(conv, custom);
+      if (!folderOn && !refCids.length) {
+        return { error: 'No external sources (Folder sources or @ references) are accessible for this reply.' };
       }
       const trail = [];
-      const peers = folderPeers(conv.folder, conv.id, db.listConvMeta().map((x) => ({ ...x.data, id: x.id })));
-      const res = await execFolderTool(name, input || {}, {
+      const convList = db.listConvMeta().map((x) => ({ ...x.data, id: x.id }));
+      const sources = allowedSources(conv, { folderSourcesOn: folderOn, refCids, convList });
+      const res = await execSourceTool(name, input || {}, {
         conv,
-        peers,
-        searchFolder: (folder, q, o = {}) => db.searchPassages(q, { scope: 'folder', folder, limit: o.limit || 40 }),
+        sources,
+        searchSources: (cids, q, o = {}) => db.searchPassages(q, { scope: 'cids', cids, limit: o.limit || 40 }),
         getDocPages: (cid, from, to) => db.getDocPages(cid, from, to),
         getConv: (id) => db.readDoc('convs', id),
         walk: ThreadOps.walk,

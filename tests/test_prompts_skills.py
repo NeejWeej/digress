@@ -18,7 +18,7 @@ from common import launch_args, goto_app, booted, answered, frames, soon, quiet,
 
 FAKE = r"""window.fakeTools=true;window.__calls=[];window.fakeLLM={use:async(n)=>n!=='sample'?null:async(msgs,opts)=>{
   window.__calls.push(JSON.parse(JSON.stringify(msgs)));
-  if(msgs.at(-1).content==='Check saved references.')window.lookupResult=await opts.callTool('list_sources',{});
+  if(msgs.at(-1).content==='Check saved references.')window.lookupResult=await opts.callTool('get_web_refs',{});
   const out='Reply '+window.__calls.length+'.';opts.onText&&opts.onText({text:out});return {text:out,truncated:false}}};"""
 SKILL = """---
 name: "test-tutor"

@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {
-  DOC_FIRST, DOC_TOOL_NAMES,
-  fullSysOf, buildContext, cardToolOf, cardsAuto, cardsSuggest, listSources, resumeSourceLists, joinParts, appendText, safeDocSource,
+  DOC_FIRST, DOC_TOOL_NAMES, SOURCE_TOOL_NAMES,
+  fullSysOf, buildContext, cardToolOf, cardsAuto, cardsSuggest, getWebRefs, pathRefCids, resumeSourceLists, joinParts, appendText, safeDocSource,
 } from '../web/js/context.js';
 
 // Load real web/prompts.js and web/threads.js (classic browser globals) into a sandboxed VM.
@@ -359,7 +359,7 @@ for (const c of ACTIVITY_CASES) {
       assert.ok(!JSON.stringify(ctx.messages).includes('47'));
     } else {
       const receipt = c.id === 'web-source' ? 'web search returned 1 reference (S1)' : 'viewed an image of p. 47';
-      if (c.id === 'web-source') baseline.tools = ['list_sources'];
+      if (c.id === 'web-source') baseline.tools = ['get_web_refs'];
       const reply = baseline.messages.find(m => m.content === conv.msgs.reply.content);
       reply.content += '\n\n[Digress activity for this reply: ' + receipt + ']';
       assert.deepEqual(ctx, baseline);
@@ -381,7 +381,7 @@ test('activity distinguishes retrieved text, requested pictures, and search hits
   assert.ok(!content.includes('99'));
   assert.ok(!content.includes('https://'));
   assert.ok(content.includes('21 references (S1)'));
-  assert.deepEqual(JSON.parse(listSources(lists).parts[0].text).references, urls);
+  assert.deepEqual(JSON.parse(getWebRefs(lists).parts[0].text).references, urls);
 });
 
 function sourceCase(id) {
@@ -394,7 +394,7 @@ test('source lookup defaults across empty turns, resolves earlier origins, and r
     const env = makeEnv({conv});
     const {sourceLists:lists} = buildContext(env, tid, null, {captureSources:true});
     const ctx = buildContext(env, tid);
-    assert.deepEqual(ctx.tools, ['list_sources']);
+    assert.deepEqual(ctx.tools, ['get_web_refs']);
     // Changing every source title and URL must leave the visible request identical.
     const alternate = structuredClone(conv);
     for (const m of Object.values(alternate.msgs)) {
@@ -402,15 +402,15 @@ test('source lookup defaults across empty turns, resolves earlier origins, and r
     }
     assert.deepEqual(buildContext(makeEnv({conv: alternate}), tid), ctx);
     assert.equal(Object.hasOwn(ctx, 'sourceLists'), false);
-    const first = JSON.parse(listSources(lists, { reply: 'S1' }).parts[0].text);
+    const first = JSON.parse(getWebRefs(lists, { reply: 'S1' }).parts[0].text);
     assert.equal(first.question, 'How was the Larch study organized?');
     assert.equal(first.references.length, 8);
     assert.ok(first.references[2].endsWith('/r7x-p14'));
-    const last = JSON.parse(listSources(lists).parts[0].text);
+    const last = JSON.parse(getWebRefs(lists).parts[0].text);
     assert.equal(last.reply, id === 'source-gap' ? 'S1' : 'S2');
     assert.ok(last.references[2].endsWith(id === 'source-gap' ? '/r7x-p14' : '/j2v-p06'));
     for (const args of [{ reply: 'S3' }, { reply: null }, { reply:'' }, { page:1 }, null]) {
-      assert.ok(listSources(lists, args).error);
+      assert.ok(getWebRefs(lists, args).error);
     }
   }
 });
@@ -420,7 +420,7 @@ test('source lists follow the fork boundary and skip pending and excluded replie
   const env = makeEnv({conv});
   const sibling = buildContext(env, tid, null, {captureSources:true});
   assert.equal(sibling.tools, false);
-  assert.ok(listSources(sibling.sourceLists, {reply:'S1'}).error);
+  assert.ok(getWebRefs(sibling.sourceLists, {reply:'S1'}).error);
   const id = conv.order.left.at(-1);
   conv.threads.child = { id:'child', parent:'left', anchorMsg:id };
   conv.order.child = [];
@@ -442,7 +442,7 @@ test('handles are request scoped, exact URLs survive, and tool-free connections 
   msg.sources = [null, {url:'file:///x'}, {url:'https://'}, {url, title:url}, {url, title:'Methods'}, {url:root+'2'}];
   const {sourceLists:lists} = buildContext(env, tid, null, {captureSources:true});
   msg.sources.splice(0);
-  assert.deepEqual(JSON.parse(listSources(lists).parts[0].text).references, ['Methods — ' + url, root+'2']);
+  assert.deepEqual(JSON.parse(getWebRefs(lists).parts[0].text).references, ['Methods — ' + url, root+'2']);
   msg.sources = [{url}];
   for (const opts of [{tools:false}, {}]) {
     if (!('tools' in opts)) env.io.llm.supportsTools = false;
@@ -458,10 +458,10 @@ test('reconnect keeps original handle order and fails closed when the requested 
   const {sourceLists:lists} = buildContext(makeEnv({conv}), tid, null, {captureSources:true});
   const ids = lists.map(x => x.id);
   const missing = resumeSourceLists(ids, [lists[0]]);
-  assert.ok(listSources(missing).error);
-  assert.ok(listSources(missing, {reply:'S2'}).error);
-  assert.equal(JSON.parse(listSources(missing,{reply:'S1'}).parts[0].text).question, lists[0].question);
-  assert.equal(JSON.parse(listSources(resumeSourceLists(ids,[...lists].reverse())).parts[0].text).question, lists[1].question);
+  assert.ok(getWebRefs(missing).error);
+  assert.ok(getWebRefs(missing, {reply:'S2'}).error);
+  assert.equal(JSON.parse(getWebRefs(missing,{reply:'S1'}).parts[0].text).question, lists[0].question);
+  assert.equal(JSON.parse(getWebRefs(resumeSourceLists(ids,[...lists].reverse())).parts[0].text).question, lists[1].question);
 });
 
 test('whole-Wiki branch gets compact TOC + active page note and read tools without dumping page snapshot; main stays tool-free', () => {
@@ -506,6 +506,60 @@ test('whole-Wiki branch gets compact TOC + active page note and read tools witho
   const passCtx = buildContext(env, 'wPass');
   assert.ok(passCtx.messages[0].content.includes('SECRET_PHONE_BODY'), 'passage branch keeps active page excerpt');
   assert.ok(passCtx.messages[0].content.includes('Other Wiki pages in this conversation:'), 'passage branch also sees other pages list');
+});
+
+test('cross-conversation @ references unlock unified source tools without mutating system prompt and respect branch boundaries', () => {
+  const env = makeEnv({
+    conv: {
+      id: 'c_cur',
+      title: 'Current chat',
+      threads: {
+        main: { id: 'main', parent: null, title: 'Main' },
+        bRef: { id: 'bRef', parent: 'main', anchorMsg: 'a1', anchorText: 'reply', title: 'With ref' },
+        bOther: { id: 'bOther', parent: 'main', anchorMsg: 'a1', anchorText: 'reply', title: 'Sibling without ref' },
+      },
+      order: { main: ['u1', 'a1'], bRef: ['u2'], bOther: ['u3'] },
+      msgs: {
+        u1: { id: 'u1', thread: 'main', role: 'user', content: 'Hello' },
+        a1: { id: 'a1', thread: 'main', role: 'assistant', content: 'Hi there' },
+        u2: {
+          id: 'u2', thread: 'bRef', role: 'user', content: 'Compare with “Trust and Enforcement”',
+          refs: [{ cid: 'c_coase', kind: 'branch', tid: 'b9', title: 'Trust and Enforcement', sub: 'Coase 1937', snap: 'User:\nWhy foundries?\n\nAssistant:\nTransaction costs.' }],
+        },
+        u3: { id: 'u3', thread: 'bOther', role: 'user', content: 'Unrelated follow-up' },
+      },
+    },
+  });
+
+  const mainCtx = buildContext(env, 'main');
+  const refCtx = buildContext(env, 'bRef');
+  const sibCtx = buildContext(env, 'bOther');
+
+  assert.equal(refCtx.system, mainCtx.system, 'system prompt stays cache-identical when @ refs are used');
+  assert.deepEqual(refCtx.tools, SOURCE_TOOL_NAMES, 'unified source tools enabled on ref path');
+  assert.equal(sibCtx.tools, false, 'sibling branch without @ refs does not get source tools');
+  assert.deepEqual(pathRefCids(env.conv, 'bRef', null, ThreadOps), ['c_coase']);
+  assert.deepEqual(pathRefCids(env.conv, 'bOther', null, ThreadOps), []);
+
+  const userTurn = refCtx.messages.at(-1).content;
+  assert.ok(userTurn.includes('<referenced-source source="c_coase"'), 'referenced source block included inline');
+  assert.ok(userTurn.includes('Transaction costs.'), 'frozen snapshot included inline');
+  assert.ok(userTurn.includes('#ref=c/c_coase/t/b9'), 'exact peek link target provided');
+  assert.ok(userTurn.includes('read_source'), 'tool guidance included when tools enabled');
+
+  // Tool-free connection keeps inline snapshot and omits source tools
+  const noToolsCtx = buildContext(env, 'bRef', null, { tools: false });
+  assert.equal(noToolsCtx.tools, false);
+  assert.ok(noToolsCtx.messages.at(-1).content.includes('Transaction costs.'));
+  assert.ok(!noToolsCtx.messages.at(-1).content.includes('read_source'));
+
+  // Same-conversation @ ref (e.g., referencing another branch in this conv) also enables source tools on that path
+  env.conv.msgs.u3.refs = [{ cid: 'c_cur', kind: 'branch', tid: 'bRef', title: 'With ref', sub: 'This conversation', snap: 'User:\nCompare with Coase' }];
+  const sameCtx = buildContext(env, 'bOther');
+  assert.equal(sameCtx.system, mainCtx.system, 'same-conversation @ ref keeps system prompt cache-identical');
+  assert.deepEqual(sameCtx.tools, SOURCE_TOOL_NAMES, 'same-conversation @ ref enables unified source tools');
+  assert.deepEqual(pathRefCids(env.conv, 'bOther', null, ThreadOps), ['c_cur']);
+  assert.ok(sameCtx.messages.at(-1).content.includes('<referenced-source source="c_cur"'));
 });
 
 console.log(`\nall passed (${passed} tests)`);

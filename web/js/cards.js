@@ -2,7 +2,7 @@
 // FSRS-4.5 review panel (Review / Inbox / All), Fix…, quote verification/highlighting, and source jumping.
 import { fsrsNext, ivlText } from './fsrs.js';
 import { esc, trunc, plain, linedText } from './text.js';
-import { listSources, isWholePage, shotRef, appendText, cardsAuto, cardsSuggest } from './context.js';
+import { getWebRefs, isWholePage, shotRef, appendText, cardsAuto, cardsSuggest } from './context.js';
 import { state, app, $, ic, io, paneEls, settings, T, color, isCollapsed, fullSys, rid } from './state.js';
 import { invalidate } from './redraw.js';
 import { pmiBody } from './panemenu.js';
@@ -306,7 +306,7 @@ export function createCards() {
       model,
       effort: 'low',
       web: false,
-      tools: ctxObj.tools ? { names: ctxObj.tools, run: (n, i) => n === 'list_sources' ? listSources(ctxObj.sourceLists, i) : runDocTool(n, i, [], c0.id) } : undefined,
+      tools: ctxObj.tools ? { names: ctxObj.tools, run: (n, i) => n === 'get_web_refs' ? getWebRefs(ctxObj.sourceLists, i) : runDocTool(n, i, [], c0.id, tid) } : undefined,
     });
     let list = [];
     try {
@@ -755,7 +755,7 @@ export function createCards() {
         if (getConv() !== conv || !conv.threads[c.thread]) {
           mine = false;
         } else {
-          req = { system: rc.system, messages: rc.messages, tools: ctxObj.tools ? { names: ctxObj.tools, run: (n, i) => n === 'list_sources' ? listSources(ctxObj.sourceLists, i) : runDocTool(n, i, [], conv.id) } : undefined };
+          req = { system: rc.system, messages: rc.messages, tools: ctxObj.tools ? { names: ctxObj.tools, run: (n, i) => n === 'get_web_refs' ? getWebRefs(ctxObj.sourceLists, i) : runDocTool(n, i, [], conv.id, c.thread) } : undefined };
         }
       }
     }

@@ -28,6 +28,9 @@ import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSec
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
+import {
+  POP_REF_TID, initRefs, hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton, takePendingRefs,
+} from './refs.js';
 import { createSidebar } from './sidebar.js';
 import { createModals } from './modals.js';
 import { createLibrary } from './library.js';
@@ -143,6 +146,7 @@ async function initConnectors(){
         if(o.cid)p.set('cid',o.cid);
         if(o.tid)p.set('tid',o.tid);
         if(o.folder)p.set('folder',o.folder);
+        if(Array.isArray(o.cids)&&o.cids.length)p.set('cids',o.cids.join(','));
         if(o.limit)p.set('limit',String(o.limit));
         const j=await (await okOrThrow(await fetch('api/search?'+p))).json();
         return Array.isArray(j.results)?j.results:[];
@@ -216,8 +220,9 @@ async function offlineMode(){
 function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.storage=null;io.files=noFiles;showBanner(true,NO_SERVER)}
 const NO_SERVER='Digress needs its server: run `npm start` in the digress folder and open the address it prints.';
 
-/* ---------- images (web/js/media.js) ---------- */
+/* ---------- images (web/js/media.js) & @ references (web/js/refs.js) ---------- */
 initMediaListeners();
+initRefs();
 
 /* ---------- flashcards (web/js/cards.js) ---------- */
 const {
@@ -405,7 +410,7 @@ const { openShareClip, closeShareClip } = createShareTarget();
 /* ---------- search (web/js/search.js) ---------- */
 const {
   IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP,
-  clearHit, BACK, markBack, renderBack, goBack, searchFolder, getIndexedDocPages, openFolderHit,
+  clearHit, BACK, markBack, renderBack, goBack, searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
 } = createSearch();
 
 /* ---------- keyboard shortcuts: one list, shown in a small panel in a corner ----------
@@ -996,6 +1001,8 @@ $('#popMode').addEventListener('click',e=>{
 });
 fillPopChips(false);
 $('#popGo').innerHTML=ic('send');
+$('#popRef').innerHTML=ic('at');
+$('#popRef').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();openRefPopFromButton(POP_REF_TID,e.currentTarget,popIn)});
 let cvTook=false;   // the current press was taken by a canvas drag (see cvTake)
 function checkSelection(){
   if(cvTook)return;   // the press was a canvas drag (pan, move, resize): whatever it swept over isn't a highlight
@@ -1132,7 +1139,7 @@ function openDiagramPop(box,button){
   showPopAt(rect);
   if(!matchMedia('(hover:none)').matches)popIn.focus();
 }
-function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
+function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
 async function popSubmit(q,chip){
   if(!popState)return;const st=popState,{mid,text,range,doc,page,region,regionText:rt,image,imgP,shot,near}=st;
   if(st.diagram){
@@ -1144,11 +1151,13 @@ async function popSubmit(q,chip){
       if(st.shot&&!st.shotImg)return;
       const kept=st.shot?(await storeImages([st.shotImg]))[0]:null;
       if(popState!==st||conv?.id!==st.cid||!conv.msgs[mid])return;
-      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,diagramEdits:st.diagramEdits,shot:st.shot?kept:null,regionText:st.regionText});
+      const refs=takePendingRefs(POP_REF_TID);
+      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,diagramEdits:st.diagramEdits,shot:st.shot?kept:null,regionText:st.regionText},null,refs);
     }catch(e){toast('Could not save the diagram snapshot: '+e.message)}finally{st.sending=false}
     return;
   }
   if(imgP){try{await imgP}catch(e){toast('That image couldn’t be loaded, so there’s nothing to ask about yet. '+((e&&e.message)||''));return}}
+  const refs=takePendingRefs(POP_REF_TID);
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
   if(shot){try{[kept]=await storeImages([st.shotImg])}catch(e){toast('The picture couldn’t be saved: '+((e&&e.message)||e));return}}
@@ -1159,10 +1168,10 @@ async function popSubmit(q,chip){
       editWikiPassage(st.wikiPage,text,instr);
       return;
     }
-    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})});
+    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})},null,refs);
     return;
   }
-  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null);
+  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null,null,refs);
 }
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{
@@ -1172,14 +1181,15 @@ popIn.addEventListener('input',()=>{
 });
 $('#popGo').addEventListener('click',()=>popSubmit(popIn.value.trim()));
 $('#popChips').addEventListener('click',e=>{const b=e.target.closest('[data-q]');if(b)popSubmit(b.dataset.q,true)});
-document.addEventListener('mouseup',e=>{if(pop.contains(e.target))return;setTimeout(checkSelection,0)});
+const inRefPop=(t)=>!!(t&&t.closest&&(t.closest('#refPop')||t.closest('.dg-side.dg-peek')));
+document.addEventListener('mouseup',e=>{if(pop.contains(e.target)||inRefPop(e.target))return;setTimeout(checkSelection,0)});
 let mouseHeld=false,selT=0;
 document.addEventListener('mousedown',()=>{mouseHeld=true},true);document.addEventListener('mouseup',()=>{mouseHeld=false},true);
 document.addEventListener('selectionchange',()=>{
-  if(mouseHeld||pop.contains(document.activeElement))return;
+  if(mouseHeld||pop.contains(document.activeElement)||inRefPop(document.activeElement))return;
   clearTimeout(selT);selT=setTimeout(()=>{if(!mouseHeld&&!pop.classList.contains('show'))checkSelection()},450);
 });
-document.addEventListener('mousedown',e=>{if(!pop.contains(e.target))hidePop()});
+document.addEventListener('mousedown',e=>{if(!pop.contains(e.target)&&!inRefPop(e.target))hidePop()});
 // Focus the scrollable body so native reading keys work. focusin updates the current-pane outline.
 function focusReadingPane(pane){
   const body=pane.querySelector(':scope > .pb');
@@ -1245,12 +1255,19 @@ document.addEventListener('click',e=>{
   const brl=e.target.closest('[data-brlist]');if(brl){e.stopPropagation();toggleBrList(brl.dataset.brlist,brl);return}
   const delb=e.target.closest('[data-delb]');
   if(delb){e.stopPropagation();confirmDeleteBranch(delb.dataset.delb);return}
+  const uref=e.target.closest('a.uref');
+  if(uref&&uref.dataset.rcid){
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.button===1)return;
+    e.preventDefault();
+    peekFolderRef({cid:uref.dataset.rcid,kind:uref.dataset.rkind||'',p:+(uref.dataset.rp||0),wiki:uref.dataset.rwiki||'',tid:uref.dataset.rtid||'',mid:uref.dataset.rmid||'',q:uref.dataset.rq||''},uref);
+    return;
+  }
   const pref=e.target.closest('a.pref');
   if(pref){
     if(pref.dataset.fcid){
       if(e.metaKey||e.ctrlKey||e.shiftKey||e.button===1)return;   // let the browser open #c=<id> in a new window
       e.preventDefault();
-      peekFolderRef({cid:pref.dataset.fcid,p:+(pref.dataset.fp||0),tid:pref.dataset.ftid||'',mid:pref.dataset.fmid||'',q:pref.dataset.fq||''},pref);
+      peekFolderRef({cid:pref.dataset.fcid,p:+(pref.dataset.fp||0),wiki:pref.dataset.fwiki||'',tid:pref.dataset.ftid||'',mid:pref.dataset.fmid||'',q:pref.dataset.fq||''},pref);
       return;
     }
     e.preventDefault();
@@ -1744,6 +1761,7 @@ function closeTopmost(){
   if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
   if(closeLibraryMenu())return true;
+  if(closeRefPop({dismiss:true}))return true;
   if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
@@ -2157,7 +2175,8 @@ Object.assign(app, {
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
-  searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
+  searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
+  hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
   setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
