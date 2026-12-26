@@ -208,7 +208,7 @@ async def main():
         await pg.locator('#libraryPage .lib-rail [data-lscope="all"]').click(); await frames(pg)
         c2_card = pg.locator('#libraryPage .lib-card[data-lconv="c2"]')
         await c2_card.click()
-        await pg.wait_for_function("document.querySelector('#libPeek')?.textContent.includes('Quorum Overlap Proof')")
+        await pg.wait_for_function("(() => { const p = document.querySelector('#libPeek'); return p && p.textContent.includes('Quorum Overlap Proof') && p.textContent.includes('Main thread') && !p.textContent.includes('Loading branches'); })()")
         peek_txt = await pg.locator('#libPeek').inner_text()
         check('clicking a card updates docked Split Preview in place with branches, marks, and messages',
               await pg.locator('#libraryPage.show').count() == 1
