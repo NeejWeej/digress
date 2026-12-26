@@ -106,6 +106,18 @@ async def main():
         check('desktop: far left clamps at 200', await pg.evaluate(SIDEW) == 200, await pg.evaluate(SIDEW))
         await dbl(pg)
         check('desktop: double-click resets and removes sq:sidew', await soon(pg, f"{SIDEW} === {d0}") and await pg.evaluate(LS, 'sq:sidew') is None, await pg.evaluate(SIDEW))
+        # Zen mode with sliding sidebar (.zenside): handle stays visible and dragging widens it without dismissing .zenside
+        await pg.locator('#zenB').click(); await frames(pg)
+        await pg.locator('#zenS').click(); await frames(pg)
+        check('zen: handle is visible on sliding sidebar', await pg.locator('#sgrip').is_visible())
+        z0 = await pg.evaluate(SIDEW)
+        await grip_drag(pg, 80)
+        z1 = await pg.evaluate(SIDEW)
+        check('zen: dragging handle widens sidebar without closing .zenside',
+              abs(z1 - z0 - 80) <= 4 and await pg.evaluate("document.querySelector('#app').classList.contains('zenside')"),
+              [z0, z1])
+        await dbl(pg)
+        await pg.locator('#zenX').click(); await frames(pg)
         check('desktop: no page errors', not pg.errs, pg.errs[:3])
         await pg.close()
 

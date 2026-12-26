@@ -151,10 +151,20 @@ async def main():
               and await pg.evaluate("!( __digress.conv.ui.tfold || [] ).includes('main')"))
         await pg.locator('#brPalList [data-mkfold="main"]').click()
         await frames(pg)
-        # 1-click jump straight to the saved section in closed branch b1
+        # With Preview on, first click previews the saved section (locked against hover), second click / Open jumps straight to it
+        await pg.locator('#brPalList .mmark-row').first.click()
+        await frames(pg)
+        check('first click on a saved section in #brPal previews it in #brPalPrev',
+              await pg.locator('#brPal.show').count() == 1
+              and 'Backprop decomposes derivatives' in await pg.locator('#brPalPrev').inner_text())
+        # Hovering another row does not hijack the locked preview
+        await pg.locator(f'#brPalList .mnode[data-map="{b2}"]').hover()
+        await frames(pg)
+        check('moving pointer over another row keeps preview fixed on the selected item',
+              'Backprop decomposes derivatives' in await pg.locator('#brPalPrev').inner_text())
         await pg.locator('#brPalList .mmark-row').first.click()
         await frames(pg, 2)
-        check('clicking a saved section in #brPal opens the closed branch and closes #brPal',
+        check('clicking the selected saved section in #brPal opens the closed branch and closes #brPal',
               await pg.locator('#brPal.show').count() == 0
               and await pg.locator(f'.pane[data-tid="{b1}"]').count() == 1)
         # Re-open #brPal, check always-visible × on section mark + Undo toast, then remove and unmark b2 via .sdot
@@ -370,8 +380,8 @@ async def main():
               await pg.locator(f'#brPalList .mnode.rready[data-map="{b2}"] > .rbadge.ready').count() == 1)
         check('unread state is not saved inside conv or conv.ui',
               'unread' not in await pg.evaluate("JSON.stringify(__digress.conv)"))
-        # Opening the unread branch from #brPal clears its cue
-        await pg.locator(f'#brPalList .mnode[data-map="{b2}"]').click()
+        # Opening the unread branch from #brPal clears its cue (double-click opens directly even when Preview is on)
+        await pg.locator(f'#brPalList .mnode[data-map="{b2}"]').dblclick()
         await frames(pg, 2)
         await pg.keyboard.press('ControlOrMeta+Shift+KeyK')
         await frames(pg)
@@ -432,7 +442,7 @@ async def main():
         await frames(pg)
         check('open pane scrolled off-screen gets unread cue in #brPal',
               await pg.locator(f'#brPalList .mnode.rready[data-map="{b3}"] > .rbadge.ready').count() == 1)
-        await pg.locator(f'#brPalList .mnode[data-map="{b3}"]').click()
+        await pg.locator(f'#brPalList .mnode[data-map="{b3}"]').dblclick()
         await frames(pg, 2)
         check('clicking off-screen unread branch in #brPal clears its badge',
               await pg.locator('#tree .rbadge').count() == 0)

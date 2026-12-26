@@ -839,19 +839,11 @@ function closeBranchesPop(){
   }
   const list=$('#brPalList');
   if(list){
-    // Desktop pointer move updates the live preview without hijacking initial selection on stationary cursors.
-    let lastHoverRow=null;
-    list.addEventListener('pointermove',e=>{
-      if(e.pointerType!=='mouse'||!brPalPrevEnabled())return;
-      const r=e.target.closest('.mnode, .mmark-row, .mchain');
-      if(!r||r===lastHoverRow)return;
-      lastHoverRow=r;
-      const idx=brPalRows().indexOf(r);
-      if(idx>=0&&idx!==brPalIdx){brPalIdx=idx;paintBrPalSel(false)}
-    });
-    // On touch devices with Preview enabled, first tap selects & previews a row; tapping the selected row (or Open) opens it.
+    // Preview stays strictly locked to the selected row (never switches on hover or scroll past).
+    // When Preview is on, clicking an unselected row selects & previews it; clicking the already-selected row,
+    // double-clicking, pressing Enter, or clicking Open in the preview pane opens it.
     list.addEventListener('click',e=>{
-      if(brPalPrevEnabled()&&matchMedia('(hover: none)').matches&&!e.target.closest('button,input,a,[data-markbranch]')){
+      if(brPalPrevEnabled()&&!e.target.closest('button,input,a,[data-markbranch]')){
         const r=e.target.closest('.mnode, .mmark-row');
         if(r&&!r.dataset.brpForceOpen){
           const idx=brPalRows().indexOf(r);
@@ -865,6 +857,13 @@ function closeBranchesPop(){
       const rForce=e.target.closest('[data-brp-force-open]');
       if(rForce)delete rForce.dataset.brpForceOpen;
     },true);
+    list.addEventListener('dblclick',e=>{
+      if(!brPalPrevEnabled()||e.target.closest('button,input,a,[data-markbranch]'))return;
+      const r=e.target.closest('.mnode, .mmark-row');
+      if(!r)return;
+      const idx=brPalRows().indexOf(r);
+      if(idx>=0){brPalIdx=idx;r.dataset.brpForceOpen='1';r.click()}
+    });
     list.addEventListener('click',e=>{
       const mf=e.target.closest('[data-mkfold]');
       if(mf){

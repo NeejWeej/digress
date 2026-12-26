@@ -200,6 +200,19 @@ async def main():
               [(r['cls'], r['t']) for r in rows] == [('citem', 'Third topic'), ('citem pb psub', 'Why lookup again?'), ('citem pb ploose', 'Why lookup?')]
               and rows[-1]['from'] == 'Explain self-attention'
               and await pg.locator('#plist .psep').count() == 1, rows)
+        # Regression check: 2-line loose pinned rows must never flex-shrink flat inside scrolling #plist
+        ploose_h = await pg.evaluate("""(() => {
+          const pl = document.getElementById('plist');
+          const prev = pl.style.maxHeight;
+          pl.style.maxHeight = '64px';
+          const r = pl.querySelector('.citem.ploose');
+          const h = r ? r.getBoundingClientRect().height : 0;
+          const ft = r && r.querySelector('.pb-ft') ? r.querySelector('.pb-ft').getBoundingClientRect().height : 0;
+          pl.style.maxHeight = prev;
+          return { h, ft };
+        })()""")
+        check('loose pinned branch keeps full two-line height when #plist overflows and scrolls',
+              ploose_h['h'] >= 34 and ploose_h['ft'] >= 10, ploose_h)
 
         # --- touch screens: only the pin button shows on a pinned row (the "pinned" mark beside the title is hidden there)
         tctx = await b.new_context(viewport={'width': 412, 'height': 860}, has_touch=True, is_mobile=True)

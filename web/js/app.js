@@ -1664,7 +1664,7 @@ zenB.onclick=()=>setZen(!zen);
 $('#zenX').onclick=()=>setZen(false);
 $('#zenS').innerHTML=ic('side');$('#zenS').onclick=()=>$('#app').classList.add('zenside');
 const zenSideAway=()=>$('#app').classList.remove('zenside');
-document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS'))zenSideAway()},true);
+document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS,#sgrip'))zenSideAway()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&zen&&$('#app').classList.contains('zenside'))zenSideAway()});
 /* ---------- installed as an app (Install app on Android; manifest.webmanifest) ---------- */
 // installed: opened from the home screen in its own window, not in a browser tab
