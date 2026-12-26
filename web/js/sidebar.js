@@ -1,5 +1,5 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
-import { esc, trunc, mathPlain, plain, convPreviewStats, clipBodyText, extractConvMarks, extractMarkdownSection } from './text.js';
+import { esc, trunc, mathPlain, plain, convPreviewStats, clipBodyText, extractConvMarks, extractConvPins, extractMarkdownSection } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming, unread,
@@ -192,7 +192,7 @@ function mapNode(tid,o){
   const kind=altKind(t),isMainAlt=kind==='main-alt',isAlt=!!kind&&!isMainAlt;
   const isCur=tid!=='main'&&state.lastBranch&&state.lastBranch.cid===state.conv.id&&state.lastBranch.tid===tid;
   const n=document.createElement('div');
-  n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(isCur?' cur':'')+(t.marked?' marked':'')+(isMainAlt?' is-main-alt':'')+(isAlt?' is-alt':'');
+  n.className='mnode'+(state.conv.ui.open.includes(tid)&&!isCollapsed(tid)?' open':'')+(isCur?' cur':'')+(t.marked?' marked':'')+(t.pinned?' is-pinned':'')+(isMainAlt?' is-main-alt':'')+(isAlt?' is-alt':'');
   n.dataset.map=tid;n.style.setProperty('--c',tid==='main'||isMainAlt?'var(--faint)':color(t));
   const cnt=(state.conv.order[tid]||[]).filter(id=>state.conv.msgs[id]&&state.conv.msgs[id].role==='user').length;
   const mkCnt=countThreadMarks(tid);
@@ -219,7 +219,7 @@ function mapNode(tid,o){
       return trunc(id==='main'?(isDocBranch(vt)?'Document':isWikiBranch(vt)?'Wiki':'Main'):(T(id)?.title||''),24);
     }).filter(Boolean).join(' › ');
   }
-  n.innerHTML=`${chev(tid,normalKids)}${lead}<div class="mbody"><div class="mt"></div>${crumbPath?'<div class="mpath"></div>':''}${!o.compact&&(sub||showMod||altKids.length)?`<div class="ma">${sub?`<span class="mas"></span>`:''}${showMod?`<span class="mmod"></span>`:''}${altKids.length?`<button type="button" class="malt-pill${altsOpen?' open':''}" title="${altsOpen?'Hide alternate takes':'Show ' + altKids.length + ' additional take' + (altKids.length===1?'':'s') + ' inside this thread'}">${ic('swap')}<span>+${altKids.length} take${altKids.length===1?'':'s'}</span><span class="mpchev">${ic('back')}</span></button>`:''}</div>`:''}</div>${hiddenBadge(tid)}${mkCnt?`<span class="mkm" title="${mkCnt} saved mark${mkCnt===1?'':'s'} in this thread">${ic('mark')}${mkCnt}</span>`:''}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned">${ic('pin')}</span>`:''}${tid==='main'||noActs?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
+  n.innerHTML=`${chev(tid,normalKids)}${lead}<div class="mbody"><div class="mt"></div>${crumbPath?'<div class="mpath"></div>':''}${!o.compact&&(sub||showMod||altKids.length)?`<div class="ma">${sub?`<span class="mas"></span>`:''}${showMod?`<span class="mmod"></span>`:''}${altKids.length?`<button type="button" class="malt-pill${altsOpen?' open':''}" title="${altsOpen?'Hide alternate takes':'Show ' + altKids.length + ' additional take' + (altKids.length===1?'':'s') + ' inside this thread'}">${ic('swap')}<span>+${altKids.length} take${altKids.length===1?'':'s'}</span><span class="mpchev">${ic('back')}</span></button>`:''}</div>`:''}</div>${hiddenBadge(tid)}${mkCnt?`<span class="mkm" title="${mkCnt} saved mark${mkCnt===1?'':'s'} in this thread">${ic('mark')}${mkCnt}</span>`:''}<span class="mc" title="Questions asked in this thread">${cnt||''}</span>${t.pinned?`<span class="mpin" title="Pinned to sidebar">${ic('pin')}</span>`:''}${tid==='main'||noActs?'':`<span class="macts"><button class="ib mp${t.pinned?' pinned':''}" data-pinthread="${esc(tid)}" title="${t.pinned?'Unpin this branch':'Pin this branch to the top of the sidebar'}">${ic('pin')}</button><button class="ib mh" data-hideb="${esc(tid)}" title="${t.hidden?'Show this branch in the tree again':'Hide this branch (and what’s under it) from the tree and canvas; nothing is deleted'}">${ic(t.hidden?'eye':'eyeoff')}</button><button class="ib dz mx" data-delb="${esc(tid)}" title="Delete this branch and everything branched from it">${ic('trash')}</button></span>`}`;
   if(t.hidden)n.classList.add('hiddenb');
   if(o.ctx)n.classList.add('ctx');
   n.title=tid==='main'?'Show the main thread':`Open “${label}”`+(t.anchorText?`, from “${trunc(mathPlain(t.anchorText),240)}”`:'');
@@ -996,8 +996,8 @@ function treeAll(){
 }
 function metaOf(c){
   const st=convPreviewStats(c);
-  return {dropCards:!!c.dropCards,id:c.id,title:c.title,updated:c.updated,created:c.created,pinned:!!c.pinned,archived:!!c.archived,trashed:c.trashed||0,folder:c.folder||'',system:typeof c.system==='string'?c.system:'',doc:!!c.doc,docName:c.doc?c.doc.name||'':'',asset:(c.doc&&c.doc.assetId)||'',
-    pins:Object.values(c.threads||{}).filter(t=>t.pinned).map(t=>({tid:t.id,title:t.title,ci:t.colorIdx})),
+  return {dropCards:!!c.dropCards,id:c.id,title:c.title,updated:c.updated,created:c.created,pinned:!!c.pinned,marked:!!c.marked,archived:!!c.archived,trashed:c.trashed||0,folder:c.folder||'',system:typeof c.system==='string'?c.system:'',doc:!!c.doc,docName:c.doc?c.doc.name||'':'',asset:(c.doc&&c.doc.assetId)||'',
+    pins:extractConvPins(c),
     marks:extractConvMarks(c),
     msgCount:st.msgCount,branchCount:st.branchCount,wikiPages:st.wikiPages,model:st.model,snippet:st.snippet};
 }
@@ -1015,7 +1015,7 @@ function renderConvList(){
   const shown=c=>filt==='all'||(filt==='doc')===!!c.doc||(state.conv&&c.id===state.conv.id);   // the open one always shows
   // flashcards per conversation: a badge (due count) and, on hover, a button that opens just its cards
   const kc={},now=Date.now();for(const k of app.CARDS.values()){if(k.status==='suspended')continue;const e=kc[k.conv]||(kc[k.conv]={n:0,due:0,inbox:0});e.n++;if(inInbox(k))e.inbox++;else if((k.due||0)<=now&&!k.fix)e.due++}
-  const sig=JSON.stringify([state.conv&&state.conv.id,archOpen,trashOpen,filt,kc,new Date().toDateString(),items.map(c=>[c.id,c.title,c.pinned,c.archived,c.trashed,c.dropCards,c.doc,c.pins,c.marks,c.folder]),[...folderFolded]]);
+  const sig=JSON.stringify([state.conv&&state.conv.id,archOpen,trashOpen,filt,kc,new Date().toDateString(),items.map(c=>[c.id,c.title,c.pinned,c.marked,c.archived,c.trashed,c.dropCards,c.doc,c.pins,c.marks,c.folder]),[...folderFolded]]);
   if(sig===convListSig&&$('#clist').childElementCount+$('#plist').childElementCount+$('#flist').childElementCount+$('#alist').childElementCount+$('#xlist').childElementCount)return;
   // two conversations with the same name (say, two on one document) are told apart by the day they started
   const names={};for(const c of items)if(!c.trashed){const n=c.title||'New conversation';names[n]=(names[n]||0)+1}
@@ -1025,9 +1025,11 @@ function renderConvList(){
     const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'')+(uncached?' uncached':'');d.dataset.conv=c.id;if(uncached)d.title='Not cached offline yet';
     const k=kc[c.id],kt=k&&`Flashcards from this conversation: ${k.due?k.due+' due':'none due'}${k.inbox?`, ${k.inbox} in the inbox`:''}`;
     d.innerHTML=`${c.doc?`<span class="docico" style="color:var(--faint)">${ic('doc').replace('class="i"','class="i" style="width:13px;height:13px"')}</span>`:''}<span class="t"></span>${extra||''}`+
+      (c.marked&&!c.archived?`<span class="mmark" title="Marked (Library → Marked)">${ic('mark')}</span>`:'')+
       (k?`<span class="cbadge${k.due?' due':''}" title="${esc(kt)}">${ic('cards')}${k.due||''}</span>`:'')+`<span class="acts">`+
       (k?`<button class="ib${k.due?' kdue':''}" data-cardsconv="${esc(c.id)}" title="${esc(kt+'. Click to review them.')}">${ic('cards')}</button>`:'')+
       (c.archived?'':`<button class="ib${c.pinned?' pinned':''}" data-pinconv="${esc(c.id)}" title="${c.pinned?'Unpin':'Pin to the top of the sidebar'}">${ic('pin')}</button>`)+
+      (c.archived?'':`<button class="ib${c.marked?' marked':''}" data-markconv="${esc(c.id)}" title="${c.marked?'Remove mark':'Mark conversation (Library → Marked)'}">${ic('mark')}</button>`)+
       (c.archived||(state.conv&&c.id===state.conv.id&&isBlank(state.conv))?'':`<button class="ib" data-folderconv="${esc(c.id)}" title="${esc(c.folder?`Move to…: in “${c.folder}” now; another folder, out of it, or the archive`:'Move to…: a folder, a new one, or the archive')}">${ic('folder')}</button>`)+
       `<button class="ib" data-expconv="${esc(c.id)}" title="Export: a .digress file to share or keep, Markdown, or flashcards for Anki">${ic('download')}</button>`+
       (c.archived?`<button class="ib" data-archconv="${esc(c.id)}" title="Move back to your conversations">${ic('archive')}</button>`:'')+
@@ -1038,37 +1040,65 @@ function renderConvList(){
     return d;
   };
   const trash=items.filter(c=>c.trashed).sort((a,b)=>b.trashed-a.trashed),active=items.filter(c=>!c.archived&&!c.trashed),arch=items.filter(c=>c.archived&&!c.trashed);
-  // pinned: whole conversations, each with its own pinned branches under it (indented, no conversation name),
-  // then a clean visual break and the pinned branches of unpinned conversations (2-line rows showing their source).
+  // pinned: whole conversations, each with its own pinned branches nested underneath in tree order,
+  // then a clear divider and pinned branches of unpinned conversations grouped under a muted parent header.
   const pl=$('#plist');pl.replaceChildren();
-  const pinRow=(c,b,under)=>{
+  const makeDepthOf=(pins)=>{
+    const byId=new Map((pins||[]).map(b=>[b.tid,b]));
+    return (b)=>{
+      let d=0,cur=b,guard=0;
+      while(cur&&cur.pa&&byId.has(cur.pa)&&guard++<8){d++;cur=byId.get(cur.pa)}
+      return Math.min(d,2);
+    };
+  };
+  const pinRow=(c,b,depth,loose)=>{
     const d=document.createElement('div');
-    d.className='citem pb'+(under?' psub':' ploose');
+    const via=b.pt&&b.p!==b.pa?b.pt:'';
+    d.className='citem pb psub'+(loose?' ploose':'')+(via?' has-via':'');
     d.dataset.pinb=c.id+'|'+b.tid;
     d.style.setProperty('--c',PALETTE[(b.ci||0)%PALETTE.length]);
-    if(under){
+    if(depth>0)d.style.setProperty('--pd',String(depth));
+    if(via){
+      d.innerHTML=`<span class="bd"></span><span class="pb-body"><span class="t"></span><span class="pb-via">↳ <span class="pb-vt"></span></span></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
+      d.querySelector('.t').textContent=b.title;
+      d.querySelector('.pb-vt').textContent=via;
+    }else{
       d.innerHTML=`<span class="bd"></span><span class="t"></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
       d.querySelector('.t').textContent=b.title;
-    }else{
-      const fromTitle=c.title||'New conversation';
-      d.innerHTML=`<span class="bd"></span><span class="pb-body"><span class="t"></span><span class="pb-from">${c.doc?ic('doc'):''}<span class="pb-ft"></span></span></span><span class="acts"><button class="ib pinned" data-unpinb="${esc(c.id+'|'+b.tid)}" title="Unpin this branch">${ic('pin')}</button></span>`;
-      d.querySelector('.t').textContent=b.title;
-      d.querySelector('.pb-ft').textContent=fromTitle;
     }
-    d.dataset.tip=b.title+' · '+(c.title||'New conversation');d.dataset.clip='';
+    d.dataset.tip=b.title+(b.pt?' · from '+b.pt:'')+' · '+(c.title||'New conversation');d.dataset.clip='';
     return d;
   };
   const pinnedConvs=active.filter(c=>c.pinned);
-  for(const c of pinnedConvs){pl.appendChild(row(c,`<span class="pmark" title="Pinned">${ic('pin')}</span>`));for(const b of (c.pins||[]))pl.appendChild(pinRow(c,b,true))}
-  const loosePins=[];
-  for(const c of active.filter(c=>!c.pinned))for(const b of (c.pins||[]))loosePins.push([c,b]);
-  if(loosePins.length){
-    if(pinnedConvs.length){
-      const sep=document.createElement('div');sep.className='psep';sep.setAttribute('aria-hidden','true');
-      sep.innerHTML='<span>Pinned branches</span>';
-      pl.appendChild(sep);
+  for(const c of pinnedConvs){
+    pl.appendChild(row(c,`<span class="pmark" title="Pinned">${ic('pin')}</span>`));
+    const depthOf=makeDepthOf(c.pins);
+    for(const b of (c.pins||[]))pl.appendChild(pinRow(c,b,depthOf(b),false));
+  }
+  const looseGroups=active.filter(c=>!c.pinned&&c.pins&&c.pins.length);
+  if(looseGroups.length){
+    const sep=document.createElement('div');sep.className='psep';sep.setAttribute('aria-hidden','true');
+    sep.innerHTML='<span>Pinned branches</span>';
+    pl.appendChild(sep);
+    for(const c of looseGroups){
+      const grp=document.createElement('div');
+      grp.className='pgrp';
+      grp.dataset.pgrp=c.id;
+      const hd=document.createElement('button');
+      hd.type='button';
+      hd.className='pgrp-hd'+(state.conv&&c.id===state.conv.id?' cur':'');
+      hd.dataset.pgrpConv=c.id;
+      hd.innerHTML=`<span class="pgrp-ico">${ic(c.doc?'doc':'branch')}</span><span class="pgrp-t"></span>`;
+      hd.querySelector('.pgrp-t').textContent=c.title||'New conversation';
+      hd.title=`Open “${c.title||'New conversation'}” (only its branches below are pinned)`;
+      grp.appendChild(hd);
+      const body=document.createElement('div');
+      body.className='pgrp-body';
+      const depthOf=makeDepthOf(c.pins);
+      for(const b of c.pins)body.appendChild(pinRow(c,b,depthOf(b),true));
+      grp.appendChild(body);
+      pl.appendChild(grp);
     }
-    for(const [c,b] of loosePins)pl.appendChild(pinRow(c,b,false));
   }
   $('#pinWrap').style.display=pl.children.length?'':'none';
   // folders: every conversation filed in one (pinned ones too: a folder shows all of its own), by name
@@ -1084,8 +1114,16 @@ function renderConvList(){
   }
   const el=$('#clist');el.replaceChildren();
   for(const c of active.filter(c=>!c.pinned&&shown(c)))el.appendChild(row(c,c.folder?'<span class="ftag"></span>':''));
-  // the list scrolls inside itself: when another conversation opens, bring its row into view there (only the list moves)
-  if(state.conv&&listCur!==state.conv.id){listCur=state.conv.id;requestAnimationFrame(()=>{for(const l of [el,pl,fl]){const r=l.querySelector('.citem.cur');if(r&&(r.offsetTop<l.scrollTop||r.offsetTop+r.offsetHeight>l.scrollTop+l.clientHeight))l.scrollTop=r.offsetTop-l.clientHeight/3}})}
+  // when another conversation opens, bring its row into view inside the global sidebar scroll zone
+  if(state.conv&&listCur!==state.conv.id){listCur=state.conv.id;requestAnimationFrame(()=>{
+    const sg=$('#sideGlobal');if(!sg)return;
+    const r=[el,pl,fl].map(l=>l.querySelector('.citem.cur')).find(x=>x&&x.getClientRects().length);
+    if(!r)return;
+    const sr=sg.getBoundingClientRect(),rr=r.getBoundingClientRect();
+    if(rr.top<sr.top+28||rr.bottom>sr.bottom-4){
+      sg.scrollTop+=rr.top-sr.top-sg.clientHeight/3;
+    }
+  })}
   if(!el.children.length)el.innerHTML=`<div class="citem" style="cursor:default;color:var(--faint)">${filt==='doc'?'No document conversations':filt==='chat'?'No chats without a document':'No other conversations'}</div>`;
   const al=$('#alist');al.replaceChildren();arch.filter(shown).forEach(c=>al.appendChild(row(c)));
   $('#archWrap').style.display=arch.length?'':'none';$('#archLbl').textContent=`Archive · ${arch.length}`;

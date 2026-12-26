@@ -138,30 +138,58 @@ async def main():
               and await pg.locator('#libPeek.docked.show').count() == 1
               and await pg.locator('#libPeekScrim').is_hidden())
 
-        # Rail shows All, Pinned, Saved, Unfiled, Folders, Archive, Trash
+        # Rail shows All, Pinned, Marked, Unfiled, Folders, Archive, Trash
         rail_txt = await pg.locator('#libraryPage .lib-rail').inner_text()
-        check('rail lists shelves and folders including Saved',
-              all(w in rail_txt for w in ['All items', 'Pinned', 'Saved', 'Unfiled', 'Distributed Systems', 'ML Papers', 'Archive', 'Trash']),
+        check('rail lists shelves and folders including Marked',
+              all(w in rail_txt for w in ['All items', 'Pinned', 'Marked', 'Unfiled', 'Distributed Systems', 'ML Papers', 'Archive', 'Trash']),
               rail_txt)
 
-        # Saved shelf shows all 3 global marks grouped cleanly and filters live
+        # Collapsible Library left sidebar (button + Mod+B)
+        await pg.locator('#libNavTog').click(); await frames(pg)
+        check('Library sidebar toggle collapses left rail cleanly',
+              await pg.locator('#libraryPage .lib-shell.nav-off').count() == 1
+              and not await pg.locator('#libraryPage .lib-rail').is_visible())
+        await pg.keyboard.press('ControlOrMeta+KeyB'); await frames(pg)
+        check('Mod+B inside Library restores Library sidebar without hiding main sidebar',
+              await pg.locator('#libraryPage .lib-shell.nav-off').count() == 0
+              and await pg.locator('#libraryPage .lib-rail').is_visible()
+              and await pg.locator('#app.noside').count() == 0)
+
+        # Collapsible section groups in grouped view
+        docs_hdr = pg.locator('#libraryPage .lib-sech', has_text='Documents')
+        await docs_hdr.click(); await frames(pg)
+        check('clicking a Library section header collapses its group',
+              await pg.locator('#libraryPage .lib-sec.folded .lib-sech', has_text='Documents').count() == 1
+              and not await pg.locator('#libraryPage .lib-card[data-lconv="c3"]').is_visible())
+        await docs_hdr.click(); await frames(pg)
+        check('clicking the section header again expands its group',
+              await pg.locator('#libraryPage .lib-card[data-lconv="c3"]').is_visible())
+
+        # Whole-conversation Mark: mark c4 and verify it appears under Marked conversations in Marked shelf
+        c4_card = pg.locator('#libraryPage .lib-card[data-lconv="c4"]')
+        await c4_card.hover()
+        await c4_card.locator('[data-lmarkconv="c4"]').click(); await frames(pg, 2)
+        check('marking a conversation adds marked badge on its card',
+              await pg.locator('#libraryPage .lib-card[data-lconv="c4"].is-marked .lib-markbadge').count() == 1)
+
+        # Marked shelf shows marked conversations + all 3 global marks grouped cleanly and filters live
         await pg.locator('#libraryPage .lib-rail [data-lscope="saved"]').click(); await frames(pg)
         saved_secs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
         saved_txt = await pg.locator('#libBody').inner_text()
-        check('Saved shelf groups marked branches, saved sections, and document marks globally',
-              saved_secs == ['Marked branches', 'Saved questions & sections', 'Document marks']
-              and all(lbl in saved_txt for lbl in ['Quorum Overlap Proof', 'Scaled Dot-Product', 'Safety Proof Lemma']),
+        check('Marked shelf groups marked conversations, branches, sections, and document marks globally',
+              saved_secs == ['Marked conversations', 'Marked branches', 'Marked questions & sections', 'Document marks']
+              and all(lbl in saved_txt for lbl in ['Quick TypeScript Generics Chat', 'Quorum Overlap Proof', 'Scaled Dot-Product', 'Safety Proof Lemma']),
               (saved_secs, saved_txt[:200]))
         await pg.locator('#libSearch').fill('Scaled'); await frames(pg)
         saved_filt = await pg.locator('#libraryPage .lib-card.is-mark .lib-ctitle').all_inner_texts()
-        check('live search filters global Saved marks', saved_filt == ['Scaled Dot-Product'], saved_filt)
+        check('live search filters global Marked items', saved_filt == ['Scaled Dot-Product'], saved_filt)
         await pg.locator('#libSearch').fill(''); await frames(pg)
 
-        # Folder shelf also surfaces Saved marks belonging to conversations in that folder
+        # Folder shelf also surfaces Marked items belonging to conversations in that folder
         await pg.locator('#libraryPage .lib-rail [data-lscope="folder:Distributed Systems"]').click(); await frames(pg)
         folder_secs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
-        check('Folder view includes Saved marks section for its conversations',
-              'Saved marks' in folder_secs
+        check('Folder view includes Marked items section for its conversations',
+              'Marked items' in folder_secs
               and 'Quorum Overlap Proof' in await pg.locator('#libBody').inner_text(),
               folder_secs)
 
@@ -261,8 +289,8 @@ async def main():
         check('folder banner shows shared background and folder sources pill',
               'consensus algorithms' in banner and 'Folder sources on' in banner, banner)
         fsecs = await pg.locator('#libraryPage .lib-sech h2').all_inner_texts()
-        check('inside a folder, Documents, Chats, and Saved marks are separated into sections',
-              fsecs == ['Documents', 'Chats', 'Saved marks'], fsecs)
+        check('inside a folder, Documents, Chats, and Marked items are separated into sections',
+              fsecs == ['Documents', 'Chats', 'Marked items'], fsecs)
         await pg.screenshot(path=OUT + '/library_folder.png')
 
         # Switch back to All and test live filter with `/` and Esc behavior

@@ -326,9 +326,46 @@
             }
             return out;
           };
+          const pinsOf = (c) => {
+            if (!c || typeof c !== 'object') return [];
+            const threads = c.threads || {};
+            const pinnedIds = new Set();
+            for (const [tid, t] of Object.entries(threads)) if (t && t.pinned && tid !== 'main') pinnedIds.add(tid);
+            if (!pinnedIds.size) return [];
+            const kids = new Map(), roots = [];
+            const sortIds = (arr) => arr.sort((a, b) => (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b));
+            for (const [tid, t] of Object.entries(threads)) {
+              if (!t) continue;
+              const p = t.parent;
+              if (!p || !threads[p] || p === tid) roots.push(tid);
+              else { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(tid); }
+            }
+            sortIds(roots);
+            if (roots.includes('main')) { roots.splice(roots.indexOf('main'), 1); roots.unshift('main'); }
+            for (const list of kids.values()) sortIds(list);
+            const out = [], visited = new Set();
+            const walk = (tid, nearestPinned) => {
+              if (visited.has(tid)) return;
+              visited.add(tid);
+              const t = threads[tid];
+              let nextPinned = nearestPinned;
+              if (t && pinnedIds.has(tid)) {
+                const rec = { tid, title: t.title || '', ci: Number(t.colorIdx || 0) };
+                const pt = t.parent && t.parent !== 'main' && t.parent !== 'doc' ? threads[t.parent] : null;
+                if (pt) { rec.p = pt.id; rec.pt = cut(pt.title || 'Branch', 60); }
+                if (nearestPinned) rec.pa = nearestPinned;
+                out.push(rec);
+                nextPinned = tid;
+              }
+              for (const cid of (kids.get(tid) || [])) walk(cid, nextPinned);
+            };
+            for (const r of roots) walk(r, '');
+            for (const tid of sortIds([...pinnedIds])) if (!visited.has(tid)) walk(tid, '');
+            return out;
+          };
           return json(rows.map(({ id: i, data: c }) => {
             const st = statsOf(c);
-            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })), marks: marksOf(c), msgCount: st.msgCount, branchCount: st.branchCount, wikiPages: st.wikiPages, model: st.model, snippet: st.snippet } };
+            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, marked: !!c.marked, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: pinsOf(c), marks: marksOf(c), msgCount: st.msgCount, branchCount: st.branchCount, wikiPages: st.wikiPages, model: st.model, snippet: st.snippet } };
           }));
         }
         return json(rows);

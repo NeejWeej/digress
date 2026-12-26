@@ -58,7 +58,7 @@
 
   // ---- small metadata projections (updated in the same transaction as convs/ and file/) ----
   // Keeps sidebar ?meta, startup trash expiry, and file cleanup from loading full conversations or file bytes.
-  const META_V = 5;
+  const META_V = 6;
   const ASSET_RE = /"asset(?:Id)?":"([a-f0-9]{32})"/g;
   const byteEnc = new TextEncoder();
   const assetRefs = (d) => [...new Set([...JSON.stringify(d).matchAll(ASSET_RE)].map((m) => m[1]))];
@@ -158,6 +158,43 @@
     }
     return out;
   }
+  function extractPins(c) {
+    if (!c || typeof c !== 'object') return [];
+    const threads = c.threads || {};
+    const pinnedIds = new Set();
+    for (const [id, t] of Object.entries(threads)) if (t && t.pinned && id !== 'main') pinnedIds.add(id);
+    if (!pinnedIds.size) return [];
+    const kids = new Map(), roots = [];
+    const sortIds = (arr) => arr.sort((a, b) => (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b));
+    for (const [id, t] of Object.entries(threads)) {
+      if (!t) continue;
+      const p = t.parent;
+      if (!p || !threads[p] || p === id) roots.push(id);
+      else { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(id); }
+    }
+    sortIds(roots);
+    if (roots.includes('main')) { roots.splice(roots.indexOf('main'), 1); roots.unshift('main'); }
+    for (const list of kids.values()) sortIds(list);
+    const out = [], visited = new Set();
+    const walk = (id, nearestPinned) => {
+      if (visited.has(id)) return;
+      visited.add(id);
+      const t = threads[id];
+      let nextPinned = nearestPinned;
+      if (t && pinnedIds.has(id)) {
+        const rec = { tid: id, title: t.title || '', ci: Number(t.colorIdx || 0) };
+        const pt = t.parent && t.parent !== 'main' && t.parent !== 'doc' ? threads[t.parent] : null;
+        if (pt) { rec.p = pt.id; rec.pt = cut(pt.title || 'Branch', 60); }
+        if (nearestPinned) rec.pa = nearestPinned;
+        out.push(rec);
+        nextPinned = id;
+      }
+      for (const cid of (kids.get(id) || [])) walk(cid, nextPinned);
+    };
+    for (const r of roots) walk(r, '');
+    for (const id of sortIds([...pinnedIds])) if (!visited.has(id)) walk(id, '');
+    return out;
+  }
   function convSummary(id, c) {
     const st = previewStats(c);
     return {
@@ -168,6 +205,7 @@
       updated: c.updated,
       created: c.created,
       pinned: !!c.pinned,
+      marked: !!c.marked,
       archived: !!c.archived,
       trashed: c.trashed || 0,
       folder: c.folder || '',
@@ -175,7 +213,7 @@
       doc: !!c.doc,
       docName: c.doc ? c.doc.name || '' : '',
       asset: (c.doc && c.doc.assetId) || '',
-      pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })),
+      pins: extractPins(c),
       marks: extractMarks(c),
       msgCount: st.msgCount,
       branchCount: st.branchCount,

@@ -48,6 +48,8 @@ export function createLibrary() {
   const LS_GRP = 'digress:libgrp';
   const LS_PREV = 'digress:libprev';
   const LS_PREV_IMGS = 'digress:previmgs';
+  const LS_NAV = 'digress:libnav';
+  const LS_SECFOLD = 'digress:libsecfold';
 
   const LIB = {
     scope: 'all',      // 'all' | 'pinned' | 'saved' | 'unfiled' | 'archive' | 'trash' | 'folder:<name>'
@@ -57,6 +59,8 @@ export function createLibrary() {
     view: 'grid',      // 'grid' | 'list'
     grouped: true,
     prevPref: null,    // null (auto: on >=960px) | boolean
+    navHidden: false,  // desktop left rail collapsed
+    foldedSecs: new Set(),
     tempPeek: false,   // narrow/off-mode slide-over peek open
     selKey: '',        // stable key of selected card for seamless preview
     built: false,
@@ -71,6 +75,7 @@ export function createLibrary() {
   const prevEnabled = () => (LIB.prevPref === null ? isWide() : LIB.prevPref);
   const autoImgsOn = () => { try { return localStorage.getItem(LS_PREV_IMGS) === '1'; } catch (_) { return false; } };
   const setAutoImgs = (on) => { try { localStorage.setItem(LS_PREV_IMGS, on ? '1' : '0'); } catch (_) {} };
+  const saveFoldedSecs = () => { try { localStorage.setItem(LS_SECFOLD, JSON.stringify([...LIB.foldedSecs])); } catch (_) {} };
   const stableMarkKey = (cid, m) => `m:${cid}|${m.kind || ''}|${m.tid || ''}|${m.mid || ''}|${m.key || ''}`;
   try {
     const v = localStorage.getItem(LS_VIEW);
@@ -81,6 +86,9 @@ export function createLibrary() {
     if (g === '0' || g === '1') LIB.grouped = g === '1';
     const p = localStorage.getItem(LS_PREV);
     if (p === '0' || p === '1') LIB.prevPref = p === '1';
+    if (localStorage.getItem(LS_NAV) === '1') LIB.navHidden = true;
+    const fs = JSON.parse(localStorage.getItem(LS_SECFOLD) || '[]');
+    if (Array.isArray(fs)) LIB.foldedSecs = new Set(fs.filter((x) => typeof x === 'string'));
   } catch (e) {}
 
   // Extensible type definitions: Wikis, Documents, and Chats can be filtered and grouped cleanly apart.
@@ -199,9 +207,12 @@ export function createLibrary() {
         </aside>
         <div class="lib-main">
           <header class="lib-head">
-            <div class="lib-htitle">
-              <h1 id="libTitle">Library</h1>
-              <p class="lib-sub" id="libSub"></p>
+            <div class="lib-hleft">
+              <button type="button" class="ib lib-navtog" id="libNavTog" data-lact="togglenav" aria-label="Toggle Library sidebar" title="Hide sidebar (⌘B / Ctrl+B)">${ic('side')}</button>
+              <div class="lib-htitle">
+                <h1 id="libTitle">Library</h1>
+                <p class="lib-sub" id="libSub"></p>
+              </div>
             </div>
             <div class="lib-hacts">
               <button type="button" class="mbtn lib-actbtn" data-lact="newchat" title="Start a new chat">${ic('plus')}<span>New chat</span></button>
@@ -385,6 +396,10 @@ export function createLibrary() {
         syncPreviewPane({ debounce: false });
         return;
       }
+      if (act === 'togglenav') {
+        toggleNavRail();
+        return;
+      }
       if (act === 'newfolder') {
         newFolderDialog(state.conv && !isBlank(state.conv) && !state.conv.folder ? [state.conv.id] : []);
         return;
@@ -414,6 +429,21 @@ export function createLibrary() {
       if (act === 'fsettings' && folder) { editFolderPrompt(folder); return; }
       if (act === 'frename' && folder) { renameFolderDialog(folder); return; }
       if (act === 'fdrop' && folder) { dropFolder(folder); return; }
+      return;
+    }
+
+    const secBtn = e.target.closest('[data-lsec]');
+    if (secBtn) {
+      e.stopPropagation();
+      const key = secBtn.dataset.lsec;
+      const sec = secBtn.closest('.lib-sec');
+      const nowFolded = !LIB.foldedSecs.has(key);
+      if (nowFolded) LIB.foldedSecs.add(key);
+      else LIB.foldedSecs.delete(key);
+      saveFoldedSecs();
+      if (sec) sec.classList.toggle('folded', nowFolded);
+      secBtn.setAttribute('aria-expanded', String(!nowFolded));
+      syncPreviewPane({ debounce: false });
       return;
     }
 
@@ -574,6 +604,15 @@ export function createLibrary() {
       return;
     }
 
+    const markConvBtn = e.target.closest('[data-lmarkconv]');
+    if (markConvBtn) {
+      e.stopPropagation();
+      const id = markConvBtn.dataset.lmarkconv;
+      const m = allItems().find((c) => c.id === id);
+      if (m) setConvFlag(id, { marked: !m.marked });
+      return;
+    }
+
     const foldBtn = e.target.closest('[data-lfolder]');
     if (foldBtn) {
       e.stopPropagation();
@@ -672,18 +711,20 @@ export function createLibrary() {
         </div>`
       : `<div class="lib-cacts">
           <button type="button" class="ib" data-lpeek="${esc(c.id)}" title="Quick peek (Space)">${ic('eye')}</button>
-          ${c.archived ? '' : `<button type="button" class="ib${c.pinned ? ' pinned' : ''}" data-lpin="${esc(c.id)}" title="${c.pinned ? 'Unpin' : 'Pin'}">${ic('pin')}</button>`}
+          ${c.archived ? '' : `<button type="button" class="ib${c.pinned ? ' pinned' : ''}" data-lpin="${esc(c.id)}" title="${c.pinned ? 'Unpin' : 'Pin to sidebar'}">${ic('pin')}</button>`}
+          ${c.archived ? '' : `<button type="button" class="ib${c.marked ? ' marked' : ''}" data-lmarkconv="${esc(c.id)}" title="${c.marked ? 'Remove mark' : 'Mark conversation (Library → Marked)'}">${ic('mark')}</button>`}
           ${c.archived ? '' : `<button type="button" class="ib" data-lfolder="${esc(c.id)}" title="${esc(c.folder ? `Move to… (in “${c.folder}”)` : 'Move to folder or archive')}">${ic('folder')}</button>`}
           <button type="button" class="ib" data-lexp="${esc(c.id)}" title="Export or share">${ic('download')}</button>
           ${c.archived ? `<button type="button" class="ib" data-larch="${esc(c.id)}" title="Restore from archive">${ic('archive')}</button>` : ''}
           <button type="button" class="ib dz" data-ldel="${esc(c.id)}" title="Move to trash">${ic('trash')}</button>
         </div>`;
 
-    return `<article class="lib-card${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
+    return `<article class="lib-card${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${c.marked ? ' is-marked' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
       <div class="lib-ctop">
         <span class="lib-kind${c.doc ? ' doc' : ' chat'}">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(kind)}</span></span>
         ${isCur ? '<span class="lib-open">Open</span>' : ''}
         ${c.pinned && !inTrash ? `<span class="lib-pinmark" title="Pinned">${ic('pin')}</span>` : ''}
+        ${c.marked && !inTrash ? `<span class="lib-markbadge" title="Marked">${ic('mark')}</span>` : ''}
       </div>
       ${actsHtml}
       <div class="lib-ctitle">${esc(title)}</div>
@@ -784,7 +825,8 @@ export function createLibrary() {
   function visibleCards() {
     const root = pageEl();
     if (!root) return [];
-    return [...root.querySelectorAll('#libBody .lib-card[data-lconv],#libBody .lib-card[data-lpinb],#libBody .lib-card[data-lmark]')];
+    return [...root.querySelectorAll('#libBody .lib-card[data-lconv],#libBody .lib-card[data-lpinb],#libBody .lib-card[data-lmark]')]
+      .filter((c) => !c.closest('.lib-sec.folded'));
   }
 
   function cardKeyOf(el) {
@@ -1157,6 +1199,7 @@ export function createLibrary() {
           </div>
         </div>
         <div class="lib-pk-hacts">
+          ${!focusThread && !focusMark && meta && !meta.archived && !meta.trashed ? `<button type="button" class="ib${meta.marked ? ' marked' : ''}" data-lmarkconv="${esc(meta.id)}" title="${meta.marked ? 'Remove mark' : 'Mark conversation'}">${ic('mark')}</button><button type="button" class="ib${meta.pinned ? ' pinned' : ''}" data-lpin="${esc(meta.id)}" title="${meta.pinned ? 'Unpin' : 'Pin to sidebar'}">${ic('pin')}</button>` : ''}
           <button type="button" class="mbtn primary lib-pk-open" ${openBtnAttr}>${esc(openBtnLbl)}</button>
           <button type="button" class="ib" data-lpeek-close aria-label="${esc(closeTip)}" title="${esc(closeTip)}">${ic('x')}</button>
         </div>
@@ -1224,18 +1267,40 @@ export function createLibrary() {
     else hydrate();
   }
 
+  function syncNavShell() {
+    const root = pageEl();
+    if (!root || !LIB.built) return;
+    const shell = root.querySelector('.lib-shell');
+    if (shell) shell.classList.toggle('nav-off', LIB.navHidden);
+    const btn = $('#libNavTog', root);
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(!LIB.navHidden));
+      btn.classList.toggle('on', !LIB.navHidden);
+      btn.title = LIB.navHidden ? 'Show sidebar (⌘B / Ctrl+B)' : 'Hide sidebar (⌘B / Ctrl+B)';
+    }
+  }
+
+  function toggleNavRail() {
+    LIB.navHidden = !LIB.navHidden;
+    try { localStorage.setItem(LS_NAV, LIB.navHidden ? '1' : '0'); } catch (_) {}
+    syncNavShell();
+  }
+
   function renderSection(title, iconName, items, kc, opts, extraCards = []) {
     const cls = LIB.view === 'list' ? 'lib-list' : 'lib-grid';
     const total = items.length + extraCards.length;
-    return `<section class="lib-sec">
-      <div class="lib-sech">
+    const secKey = String(title || '');
+    const folded = LIB.foldedSecs.has(secKey);
+    return `<section class="lib-sec${folded ? ' folded' : ''}">
+      <button type="button" class="lib-sech" data-lsec="${esc(secKey)}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(title)}">
         <span class="lib-sech-tag">
+          <span class="lib-secchev">${ic('chev')}</span>
           ${iconName ? `<span class="lib-secico">${ic(iconName)}</span>` : ''}
           <h2>${esc(title)}</h2>
           <span class="lib-seccnt">${total}</span>
         </span>
-      </div>
-      <div class="${cls}">${items.map((c) => renderCard(c, kc, opts)).join('')}${extraCards.join('')}</div>
+      </button>
+      <div class="lib-secb ${cls}">${items.map((c) => renderCard(c, kc, opts)).join('')}${extraCards.join('')}</div>
     </section>`;
   }
 
@@ -1245,6 +1310,7 @@ export function createLibrary() {
     const trashed = items.filter((c) => c.trashed).sort((a, b) => (b.trashed || 0) - (a.trashed || 0));
     const folders = activeFolders(active);
     const pinBranches = standalonePinnedBranches(active);
+    const markedConvs = active.filter((c) => c.marked);
     const saved = allSavedMarks(active);
 
     // If the currently viewed folder disappeared (renamed/removed/emptied), fall back cleanly to All.
@@ -1252,13 +1318,13 @@ export function createLibrary() {
       LIB.scope = 'all';
     }
     if (LIB.scope === 'pinned' && !active.some((c) => c.pinned) && !pinBranches.length) LIB.scope = 'all';
-    if (LIB.scope === 'saved' && !saved.length) LIB.scope = 'all';
+    if (LIB.scope === 'saved' && !markedConvs.length && !saved.length) LIB.scope = 'all';
     if (LIB.scope === 'archive' && !archived.length) LIB.scope = 'all';
     if (LIB.scope === 'trash' && !trashed.length) LIB.scope = 'all';
 
     let pool = active;
     if (LIB.scope === 'pinned') pool = active.filter((c) => c.pinned);
-    else if (LIB.scope === 'saved') pool = [];
+    else if (LIB.scope === 'saved') pool = markedConvs;
     else if (LIB.scope === 'unfiled') pool = active.filter((c) => !c.folder);
     else if (LIB.scope === 'archive') pool = archived;
     else if (LIB.scope === 'trash') pool = trashed;
@@ -1267,7 +1333,7 @@ export function createLibrary() {
       pool = active.filter((c) => c.folder === fn);
     }
 
-    return { active, archived, trashed, folders, pinBranches, saved, pool };
+    return { active, archived, trashed, folders, pinBranches, markedConvs, saved, pool };
   }
 
   function renderBody() {
@@ -1275,7 +1341,7 @@ export function createLibrary() {
     if (!root || !LIB.built) return;
     savedMarkLookup = new Map();
     const items = allItems();
-    const { active, folders, pinBranches, saved, pool } = getScopedPool(items);
+    const { active, folders, pinBranches, markedConvs, saved, pool } = getScopedPool(items);
     const kc = cardStatsMap();
     const folder = scopeFolderName();
     const inTrash = LIB.scope === 'trash';
@@ -1307,7 +1373,7 @@ export function createLibrary() {
     } else if (inPinned) {
       titleEl.textContent = 'Pinned';
     } else if (inSaved) {
-      titleEl.textContent = 'Saved marks';
+      titleEl.textContent = 'Marked';
     } else if (LIB.scope === 'unfiled') {
       titleEl.textContent = 'Unfiled';
     } else if (LIB.scope === 'archive') {
@@ -1325,8 +1391,9 @@ export function createLibrary() {
       const nBr = saved.filter((e) => e.mark.kind === 'branch').length;
       const nSec = saved.filter((e) => e.mark.kind !== 'branch' && e.mark.kind !== 'doc').length;
       const nDoc = saved.filter((e) => e.mark.kind === 'doc').length;
+      if (markedConvs.length) subParts.push(`${markedConvs.length} marked conversation${markedConvs.length === 1 ? '' : 's'}`);
       if (nBr) subParts.push(`${nBr} marked branch${nBr === 1 ? '' : 'es'}`);
-      if (nSec) subParts.push(`${nSec} saved spot${nSec === 1 ? '' : 's'}`);
+      if (nSec) subParts.push(`${nSec} marked spot${nSec === 1 ? '' : 's'}`);
       if (nDoc) subParts.push(`${nDoc} document mark${nDoc === 1 ? '' : 's'}`);
     } else {
       if (nWikis) subParts.push(`${nWikis} wiki${nWikis === 1 ? '' : 's'}`);
@@ -1377,7 +1444,7 @@ export function createLibrary() {
     const typesEl = $('#libTypes', root);
     typesEl.innerHTML = TYPE_DEFS.map((td) => {
       const cnt = inSaved
-        ? qSaved.filter((e) => td.match(e.conv)).length
+        ? qPool.filter(td.match).length + qSaved.filter((e) => td.match(e.conv)).length
         : qPool.filter(td.match).length + (inPinned ? qPinBranches.filter((e) => td.match(e.conv)).length : 0);
       const on = LIB.type === td.id;
       return `<button type="button" role="tab" aria-selected="${on}" class="lib-type${on ? ' on' : ''}" data-ltype="${td.id}">${td.icon ? ic(td.icon) : ''}<span>${esc(td.label)}</span><b>${cnt}</b></button>`;
@@ -1437,13 +1504,14 @@ export function createLibrary() {
         const brs = shownSaved.filter((e) => e.mark.kind === 'branch');
         const spots = shownSaved.filter((e) => e.mark.kind !== 'branch' && e.mark.kind !== 'doc');
         const docs = shownSaved.filter((e) => e.mark.kind === 'doc');
+        if (shown.length) sections.push(renderSection('Marked conversations', 'mark', shown, kc, opts));
         if (brs.length) sections.push(renderSection('Marked branches', 'branch', [], kc, opts, brs.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
-        if (spots.length) sections.push(renderSection('Saved questions & sections', 'mark', [], kc, opts, spots.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+        if (spots.length) sections.push(renderSection('Marked questions & sections', 'mark', [], kc, opts, spots.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
         if (docs.length) sections.push(renderSection('Document marks', 'doc', [], kc, opts, docs.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
         bodyEl.innerHTML = sections.join('');
       } else {
         const cls = LIB.view === 'list' ? 'lib-list' : 'lib-grid';
-        bodyEl.innerHTML = `<div class="${cls}">${shownSaved.map((e) => renderSavedMarkCard(e.conv, e.mark, opts)).join('')}</div>`;
+        bodyEl.innerHTML = `<div class="${cls}">${shown.map((c) => renderCard(c, kc, opts)).join('')}${shownSaved.map((e) => renderSavedMarkCard(e.conv, e.mark, opts)).join('')}</div>`;
       }
       syncPreviewPane({ debounce: true });
       return;
@@ -1471,7 +1539,7 @@ export function createLibrary() {
       if (folder) {
         const folderMarks = allSavedMarks(shown).filter(markMatchesQuery);
         if (folderMarks.length) {
-          sections.push(renderSection('Saved marks', 'mark', [], kc, opts, folderMarks.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
+          sections.push(renderSection('Marked items', 'mark', [], kc, opts, folderMarks.map((e) => renderSavedMarkCard(e.conv, e.mark, opts))));
         }
       }
       if (inPinned && shownPinBranches.length) {
@@ -1491,10 +1559,11 @@ export function createLibrary() {
     const root = pageEl();
     if (!root) return;
     ensureShell();
+    syncNavShell();
     const items = allItems();
-    const { active, archived, trashed, folders, pinBranches, saved } = getScopedPool(items);
+    const { active, archived, trashed, folders, pinBranches, markedConvs, saved } = getScopedPool(items);
     const pinnedCount = active.filter((c) => c.pinned).length + pinBranches.length;
-    const savedCount = saved.length;
+    const savedCount = markedConvs.length + saved.length;
     const unfiledCount = active.filter((c) => !c.folder).length;
 
     const shelfBtn = (scope, iconName, label, count, extra = '') => {
@@ -1512,7 +1581,7 @@ export function createLibrary() {
     let navHtml = `<div class="lib-rgrp">
       ${shelfBtn('all', 'library', 'All items', active.length)}
       ${pinnedCount ? shelfBtn('pinned', 'pin', 'Pinned', pinnedCount) : ''}
-      ${savedCount ? shelfBtn('saved', 'mark', 'Saved', savedCount) : ''}
+      ${savedCount ? shelfBtn('saved', 'mark', 'Marked', savedCount) : ''}
       ${folders.length ? shelfBtn('unfiled', 'branch', 'Unfiled', unfiledCount) : ''}
     </div>`;
 
@@ -1546,7 +1615,7 @@ export function createLibrary() {
     const mobItems = [
       ['all', 'All', active.length],
       ...(pinnedCount ? [['pinned', 'Pinned', pinnedCount]] : []),
-      ...(savedCount ? [['saved', 'Saved', savedCount]] : []),
+      ...(savedCount ? [['saved', 'Marked', savedCount]] : []),
       ...folders.map((f) => ['folder:' + f.name, f.name, f.items.length]),
       ...(folders.length && unfiledCount ? [['unfiled', 'Unfiled', unfiledCount]] : []),
       ...(archived.length ? [['archive', 'Archive', archived.length]] : []),
@@ -1594,6 +1663,15 @@ export function createLibrary() {
   }
 
   addEventListener('resize', () => { if (isOpen()) syncPreviewPane({ debounce: false }); });
+
+  // Capture Mod+B while Library is open so it toggles the Library rail instead of the main sidebar underneath.
+  document.addEventListener('keydown', (e) => {
+    if (isOpen() && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && innerWidth > 860) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleNavRail();
+    }
+  }, true);
 
   // Global Mod+Shift+L toggles Library; inside Library, `/` focuses filter, arrows browse seamlessly,
   // Space peeks/toggles preview, and Enter opens the selected or focused card.

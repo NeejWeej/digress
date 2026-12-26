@@ -462,6 +462,63 @@ export function clipBodyText(anchorText, title = '') {
 }
 
 // Compact saved-marks projection for metadata lists (Library "Saved" shelf, folder marks, offline cache).
+// Returns pinned branches of a conversation in deterministic DFS tree order.
+// Optional p/pt identify an immediate non-root parent branch; pa identifies the nearest pinned ancestor.
+export function extractConvPins(c) {
+  if (!c || typeof c !== 'object') return [];
+  const threads = c.threads || {};
+  const pinnedIds = new Set();
+  for (const [id, t] of Object.entries(threads)) {
+    if (t && t.pinned && id !== 'main') pinnedIds.add(id);
+  }
+  if (!pinnedIds.size) return [];
+  const kids = new Map();
+  const roots = [];
+  const sortIds = (arr) => arr.sort((a, b) => (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b));
+  for (const [id, t] of Object.entries(threads)) {
+    if (!t) continue;
+    const p = t.parent;
+    if (!p || !threads[p] || p === id) {
+      roots.push(id);
+    } else {
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(id);
+    }
+  }
+  sortIds(roots);
+  if (roots.includes('main')) {
+    roots.splice(roots.indexOf('main'), 1);
+    roots.unshift('main');
+  }
+  for (const list of kids.values()) sortIds(list);
+
+  const out = [];
+  const visited = new Set();
+  const walk = (id, nearestPinned) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const t = threads[id];
+    let nextPinned = nearestPinned;
+    if (t && pinnedIds.has(id)) {
+      const rec = { tid: id, title: t.title || '', ci: Number(t.colorIdx || 0) };
+      const pt = t.parent && t.parent !== 'main' && t.parent !== 'doc' ? threads[t.parent] : null;
+      if (pt) {
+        rec.p = pt.id;
+        rec.pt = trunc(pt.title || 'Branch', 60);
+      }
+      if (nearestPinned) rec.pa = nearestPinned;
+      out.push(rec);
+      nextPinned = id;
+    }
+    for (const cid of (kids.get(id) || [])) walk(cid, nextPinned);
+  };
+  for (const r of roots) walk(r, '');
+  for (const id of sortIds([...pinnedIds])) {
+    if (!visited.has(id)) walk(id, '');
+  }
+  return out;
+}
+
 // Captures marked branches, marked user questions / replies / reply sections, and document marks,
 // omitting hidden branches and subtrees.
 export function extractConvMarks(c) {
