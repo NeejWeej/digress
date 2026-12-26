@@ -50,6 +50,8 @@ function cleanEnv() {
   delete env.ANTHROPIC_API_KEY;
   delete env.GEMINI_API_KEY;
   delete env.GOOGLE_API_KEY;
+  delete env.OPENAI_COMPAT_API_KEY;
+  delete env.OPENAI_COMPAT_BASE_URL;
   return env;
 }
 

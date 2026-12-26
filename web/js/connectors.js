@@ -398,13 +398,25 @@ function waitReconnect(ms, signal) {
 }
 
 export function serverLlm(info) {
-  let models = [['auto', 'Default']];
+  let models = [['auto', 'Default']], webModels = null;
+  // Web capability belongs to the selected model's connection, not to every provider on the server.
+  const selectedModel = () => {
+    const sel = typeof document !== 'undefined' && document.getElementById('mSel');
+    const v = sel && sel.value;
+    if (v && v !== 'auto') return v;
+    return llm.defaultModel || (models.find(([id]) => id !== 'auto') || [null])[0];
+  };
   let modelEfforts = null;
   const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
   const llm = {
     kind: 'server',
     supportsEffort: true,
-    supportsWeb: !!(info.llm && info.web),
+    get supportsWeb() {
+      if (!(info.llm && info.web)) return false;
+      if (!webModels) return true;
+      const m = selectedModel();
+      return !m || webModels.includes(m);
+    },
     supportsImages: true,
     supportsTools: !!(info.llm && info.tools),
     why: info.why || 'The server has no model configured yet. See the README to connect one.',
@@ -419,6 +431,7 @@ export function serverLlm(info) {
       try {
         const j = await (await okOrThrow(await fetch('api/models'))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
+        webModels = Array.isArray(j.webModels) ? j.webModels : null;
         modelEfforts = j.efforts && typeof j.efforts === 'object' ? j.efforts : {};
         llm.defaultModel = j.default || null;
         llm.routes = j.routes || {};
@@ -426,11 +439,11 @@ export function serverLlm(info) {
     },
     async connections() { return (await okOrThrow(await fetch('api/connections'))).json(); },
     async limits(refresh = '') { try { const q = refresh ? '?refresh=' + encodeURIComponent(refresh === true ? '1' : String(refresh)) : ''; return (await okOrThrow(await fetch('api/limits' + q, { cache: 'no-store' }))).json(); } catch { return { limits: {} }; } },
-    async setKey(id, key, name) {
+    async setKey(id, key, name, extra) {
       const r = await fetch('api/connections/' + encodeURIComponent(id), {
-        method: id && key ? 'PUT' : 'DELETE',
+        method: id && (key || extra) ? 'PUT' : 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: key ? JSON.stringify({ key, ...(name ? { name } : {}) }) : undefined,
+        body: key || extra ? JSON.stringify({ ...(key ? { key } : {}), ...(name ? { name } : {}), ...(extra || {}) }) : undefined,
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw { message: j.error || ('The server answered ' + r.status) };
@@ -464,7 +477,6 @@ export function serverLlm(info) {
       try {
         const h = await (await okOrThrow(await fetch('api/health', { cache: 'no-store' }))).json();
         Object.assign(info, h);
-        llm.supportsWeb = !!(h.llm && h.web);
         llm.supportsTools = !!(h.llm && h.tools);
         if (h.why) llm.why = h.why;
       } catch (e) { console.warn(e); }

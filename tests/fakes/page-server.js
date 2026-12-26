@@ -132,10 +132,12 @@
       }
       return json({error:'Unknown snapshot.'}, 404);
     }
-    // Connections: Claude Code on; Gemini keys can be added (gemini-test-key-* are accepted)
-    const conn = window.__fakeConn || (window.__fakeConn = { geminiKeys: [], geminiActive: null, antigravity: false, routeGoogle: null });
+    // Connections: Claude Code on; Gemini keys and one replaceable openai-compat connection can be added
+    const conn = window.__fakeConn || (window.__fakeConn = { geminiKeys: [], geminiActive: null, antigravity: false, routeGoogle: null, compat: null });
     const activeGem = () => conn.geminiKeys.find((x) => x.id === conn.geminiActive) || conn.geminiKeys[0] || null;
+    const activeCompat = () => conn.compat || null;
     const gemModels = [['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite']];
+    const compatModels = [['compat:compat-chat-1', 'Compat Chat 1']];
     const fakeRoutes = () => {
       const gOpts = [...(conn.antigravity ? [{ id: 'antigravity', label: 'Antigravity' }] : []), ...conn.geminiKeys.map((x) => ({ id: 'gemini:' + x.id, label: x.name + ' · …' + x.key.slice(-4) }))];
       const act = conn.routeGoogle && gOpts.some((o) => o.id === conn.routeGoogle) ? conn.routeGoogle : (conn.antigravity ? 'antigravity' : (activeGem() ? 'gemini:' + activeGem().id : null));
@@ -149,7 +151,7 @@
     }
     if (p[1] === 'connections') {
       const list = () => {
-        const g = activeGem(), r = fakeRoutes();
+        const g = activeGem(), c = activeCompat(), r = fakeRoutes();
         const gOn = r.google.active && r.google.active.startsWith('gemini');
         return json({
           providers: [
@@ -158,6 +160,9 @@
             { id: 'chatgpt', name: 'ChatGPT', kind: 'login', family: 'gpt', on: false, note: 'ChatGPT is not connected.' },
             ...(conn.antigravity ? [{ id: 'antigravity', name: 'Antigravity CLI', kind: 'cli', family: 'google', on: r.google.active === 'antigravity', available: true, note: 'Your Google subscription, through Antigravity CLI (ACP)' }] : []),
             { id: 'gemini', name: 'Google Gemini', kind: 'key', family: 'google', on: !!gOn, ...(g ? { from: 'app', last4: g.key.slice(-4), keyName: g.name } : { from: null }), keys: conn.geminiKeys.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: !!(g && x.id === g.id) })) },
+            { id: 'openai-compat', name: 'OpenAI-compatible API', kind: 'key', family: 'openai-compat', on: !!c,
+              ...(c ? (c.keyless ? { from: 'keyless', keyless: true } : { from: 'app', last4: c.key.slice(-4) }) : { from: null }),
+              baseUrl: c ? c.baseUrl : '', baseUrlFromEnv: false, models: c && Array.isArray(c.models) ? c.models : [] },
           ],
           routes: r,
         });
@@ -184,24 +189,47 @@
         conn.geminiActive = conn.geminiKeys[0] ? conn.geminiKeys[0].id : null;
         return list();
       }
+      if (p[2] === 'openai-compat' && method === 'PUT') {
+        const b = JSON.parse(init.body), k = String(b.key || '').trim(), cur = activeCompat();
+        const url = b.baseUrl !== undefined ? String(b.baseUrl || '').trim() : (cur ? cur.baseUrl : '');
+        const keyless = b.keyless === true;
+        if (url && !/^https?:\/\//.test(url)) return json({ error: 'That API address is not a valid URL.' }, 400);
+        if (keyless && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(url)) return json({ error: 'A keyless connection is only allowed for localhost.' }, 400);
+        if (keyless && k) return json({ error: 'Use either an API key or keyless localhost, not both.' }, 400);
+        if (url !== (cur ? cur.baseUrl : '') && !k && !keyless) return json({ error: 'Re-enter the API key when the API address changes.' }, 400);
+        if (k && !/^compat-test-key-\d{10}$/.test(k)) return json({ error: 'The API rejected that key. Check it in Connections.' }, 400);
+        const parts = b.models !== undefined ? (Array.isArray(b.models) ? b.models : String(b.models).split(/[,\n]+/)) : (cur ? cur.models : []);
+        const models = parts.map((x) => String(x || '').trim()).filter(Boolean);
+        conn.compat = { baseUrl: url, models, ...(keyless ? { keyless: true } : { key: k || (cur ? cur.key : '') }) };
+        return list();
+      }
+      if (p[2] === 'openai-compat' && method === 'DELETE') {
+        conn.compat = null;
+        return list();
+      }
       return json({ error: 'Not found' }, 404);
     }
     const prefs = () => JSON.parse(localStorage.getItem(KEY + 'prefs') || '{}');
     if (p[1] === 'models') {   // default / chosen as the server: chosen is the saved default model, default is it if offered, else the first
       const hasGoogle = !!(conn.antigravity || activeGem());
-      const models = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];   // a test can list others (window.fakeModels)
+      const c = activeCompat();
+      const manual = c && Array.isArray(c.models) ? c.models.map((m) => ['compat:' + m, m]) : [];
+      const native = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];   // a test can list others (window.fakeModels)
+      const models = [...native, ...(c ? [...compatModels, ...manual] : [])];
       const defaultEff = (id) => (/opus|^gpt-/i.test(id) ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high']);
       const efforts = Object.fromEntries(models.map(([id]) => [id, (window.fakeEfforts && Array.isArray(window.fakeEfforts[id])) ? window.fakeEfforts[id] : defaultEff(id)]));
       const chosen = prefs().defaultModel || null, d = models.find((m) => m[0] === chosen);
-      return json({ models, efforts, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes() });
+      return json({ models, efforts, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes(), webModels: native.map((m) => m[0]) });
     }
     if (p[1] === 'prefs') {
       if (method === 'PUT') {
         const b = JSON.parse(init.body), next = { ...prefs() };
         if ('defaultModel' in b) { next.defaultModel = b.defaultModel || null; if (!next.defaultModel) delete next.defaultModel; }
-        if (b.routes && typeof b.routes.google === 'string') {
-          conn.routeGoogle = b.routes.google;
-          if (b.routes.google.startsWith('gemini:')) conn.geminiActive = b.routes.google.slice(7);
+        if (b.routes && typeof b.routes === 'object') {
+          if (typeof b.routes.google === 'string') {
+            conn.routeGoogle = b.routes.google;
+            if (b.routes.google.startsWith('gemini:')) conn.geminiActive = b.routes.google.slice(7);
+          }
           next.routes = { ...(next.routes || {}), ...b.routes };
         }
         localStorage.setItem(KEY + 'prefs', JSON.stringify(next)); return json(next);

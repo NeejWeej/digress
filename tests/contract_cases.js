@@ -48,6 +48,18 @@ globalThis.digressContract = async (opts) => {
     need('default' in m.json && 'chosen' in m.json && obj(m.json.efforts), m.text);
     need(m.json.models.every(([id]) => Array.isArray(m.json.efforts[id]) && m.json.efforts[id].every((e) => typeof e === 'string')), m.text);
   });
+  run('GET connections: providers are described without ever returning a key', async () => {
+    const c = await call('GET', 'connections');
+    need(c.status === 200 && c.json && Array.isArray(c.json.providers) && c.json.providers.length > 0, c.text);
+    for (const p of c.json.providers) {
+      need(typeof p.id === 'string' && typeof p.name === 'string' && typeof p.on === 'boolean' && !('key' in p), p);
+    }
+    if (impl === 'demo') need(!c.json.providers.some((p) => p.id === 'openai-compat'), 'the demo omits custom endpoints');
+    else {
+      const compat = c.json.providers.find((p) => p.id === 'openai-compat');
+      need(compat && typeof compat.baseUrl === 'string' && Array.isArray(compat.models) && !('key' in compat), compat);
+    }
+  });
   run('GET tools: {tools:[{name,description,schema}], maxCalls, maxCards}', async () => {
     // the tool NAMES aren't compared: the fake lists only a couple on purpose
     const t = await call('GET', 'tools');

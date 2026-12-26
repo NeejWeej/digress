@@ -484,17 +484,19 @@
   function connectionPayload() {
     const cur = keyList.find((x) => x.id === activeKeyId) || keyList[0] || null;
     return {
-      providers: [{
-        id: 'gemini',
-        name: 'Google Gemini',
-        kind: 'key',
-        family: 'google',
-        on: !!activeKey,
-        from: activeKey ? 'app' : undefined,
-        last4: activeKey ? activeKey.slice(-4) : undefined,
-        keyName: cur ? cur.name : undefined,
-        keys: keyList.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: x.id === activeKeyId })),
-      }],
+      providers: [
+        {
+          id: 'gemini',
+          name: 'Google Gemini',
+          kind: 'key',
+          family: 'google',
+          on: !!activeKey,
+          from: activeKey ? 'app' : undefined,
+          last4: activeKey ? activeKey.slice(-4) : undefined,
+          keyName: cur ? cur.name : undefined,
+          keys: keyList.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: x.id === activeKeyId })),
+        },
+      ],
       routes: demoRoutes(),
     };
   }

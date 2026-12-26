@@ -28,7 +28,7 @@ def main():
                             'GEMINI_WAIT_MS': '3000', 'GEMINI_RETRY_MS': '200'}); procs.append(proc)
         conns = lambda: {p['id']: p for p in json.loads(req(base, 'GET', '/api/connections')[1])['providers']}
         c = conns()
-        check(set(c) == {'claude-code', 'anthropic', 'chatgpt', 'gemini'} and not c['gemini']['on'] and c['gemini']['from'] is None, 'Connections lists the providers; Gemini starts off', c)
+        check(set(c) == {'claude-code', 'anthropic', 'chatgpt', 'gemini', 'openai-compat'} and not c['gemini']['on'] and c['gemini']['from'] is None, 'Connections lists the providers; Gemini starts off', c)
         st, body = req(base, 'PUT', '/api/connections/gemini', {'key': 'not-a-real-key-but-long-enough'})
         check(st == 400 and 'rejected' in json.loads(body)['error'], 'a key Google rejects is refused, and says so', [st, body])
         check(not os.path.exists(os.path.join(data, 'keys.json')), '…and nothing is kept')

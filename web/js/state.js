@@ -151,7 +151,7 @@ export const modelLabel = (v) => {
   if (typeof v === 'object') v = v.model || v.id || '';
   const list = (io.llm && io.llm.models()) || MODELS;
   const m = list.find((x) => x[0] === v) || MODELS.find((x) => x[0] === v);
-  return m ? m[1] : String(v).replace(/^claude-/, '');
+  return m ? m[1] : String(v).replace(/^compat:/, '').replace(/^claude-/, '');
 };
 
 export const msgCache = new Map();

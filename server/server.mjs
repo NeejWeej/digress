@@ -8,7 +8,7 @@
 //   GET  /api/models                   {models:[[id,label]], efforts:{[id]:string[]}, defaultLabel, default, chosen, routes}
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
 //   GET /api/connections               the model providers and how each is connected (never a key, only its last 4)
-//   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini)
+//   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini, openai-compat)
 //   GET /api/limits                    latest passively captured 5h/7d plan usage percentages per provider family
 //   GET  /api/guide                    {docs:[{name,file,text}]}: Digress's own documentation (Ask about Digress)
 //   GET  /api/tools                    {tools:[{name,description,schema}], maxCalls, maxCards, maxWikiWrites}: what the model can be given
@@ -41,6 +41,7 @@ const gzipAsync = promisify(zlib.gzip);
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import * as chatgpt from './chatgpt.mjs';
+import * as openaiCompat from './openai-compat.mjs';
 import * as gemini from './gemini.mjs';
 import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
@@ -87,7 +88,11 @@ const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 // API keys: from .env, or pasted in the app (Connections) and kept in data/keys.json, which only this server's user
 // can read (0600). .env wins. A key is never sent back to the page: only whether one is set, where from, and its
 // last 4 characters.
-const ENV_KEYS = { anthropic: process.env.ANTHROPIC_API_KEY || '', gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '' };
+const ENV_KEYS = { anthropic: process.env.ANTHROPIC_API_KEY || '', gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '', 'openai-compat': process.env.OPENAI_COMPAT_API_KEY || '' };
+const COMPAT_ENV_BASE = process.env.OPENAI_COMPAT_BASE_URL || '';
+// Capture once and scrub: a credential for the model server must never reach child processes (claude, agy, pdftoppm, ...).
+delete process.env.OPENAI_COMPAT_API_KEY;
+delete process.env.OPENAI_COMPAT_BASE_URL;
 const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'claude-opus-5-5';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS || 16000);
@@ -220,7 +225,21 @@ async function writeAtomic(file, data, mode) {
   await fs.rename(tmp, file);
 }
 const KEYS_FILE = path.join(DATA, 'keys.json');
+const PREFS_FILE = path.join(DATA, 'prefs.json');
 let appKeys = { keys: {}, active: {} };
+// One replaceable OpenAI-compatible connection: its endpoint and credential (or keyless flag) live together in
+// keys.json (0600), so a failed write can never leave a key paired with the wrong URL.
+const compatRecord = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+  const keyless = raw.keyless === true;
+  const key = typeof raw.key === 'string' ? raw.key.trim() : '';
+  if (!keyless && !key) return null;
+  return {
+    baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '',
+    models: Array.isArray(raw.models) ? raw.models : [],
+    ...(keyless ? { keyless: true } : { key }),
+  };
+};
 function normalizeKeys(raw) {
   const out = { keys: {}, active: {} };
   if (!raw || typeof raw !== 'object') return out;
@@ -239,12 +258,27 @@ function normalizeKeys(raw) {
       out[p] = (arr.find((x) => x.id === out.active[p]) || arr[0]).key;
     }
   }
+  const compat = compatRecord(raw.openaiCompat);
+  if (compat) out.openaiCompat = compat;
+  else {
+    // Migrate a pre-review setup: key in keys.json + baseUrl/models in prefs.json.
+    const legacy = (Array.isArray(raw.keys && raw.keys['openai-compat']) && (raw.keys['openai-compat'].find((x) => x && x.key) || {}).key)
+      || (typeof raw['openai-compat'] === 'string' && raw['openai-compat'].trim());
+    if (legacy) {
+      let p = {};
+      try { p = JSON.parse(readFileSync(PREFS_FILE, 'utf8')) || {}; } catch { /* none */ }
+      const saved = p.openaiCompat || {};
+      out.openaiCompat = { baseUrl: saved.baseUrl || openaiCompat.DEFAULT_BASE, models: Array.isArray(saved.models) ? saved.models : [], key: String(legacy).trim() };
+    }
+  }
   return out;
 }
 try { appKeys = normalizeKeys(JSON.parse(readFileSync(KEYS_FILE, 'utf8'))); } catch { /* none yet */ }
 const appKeyList = (k) => (appKeys.keys && appKeys.keys[k]) || [];
 const activeAppKeyEntry = (k) => { const list = appKeyList(k); return list.find((x) => x.id === (appKeys.active && appKeys.active[k])) || list[0] || null; };
-const apiKey = (k) => ENV_KEYS[k] || (activeAppKeyEntry(k) && activeAppKeyEntry(k).key) || '';
+const apiKey = (k) => ENV_KEYS[k] || (k === 'openai-compat'
+  ? (appKeys.openaiCompat && !appKeys.openaiCompat.keyless ? appKeys.openaiCompat.key : '')
+  : (activeAppKeyEntry(k) && activeAppKeyEntry(k).key)) || '';
 async function writeKeys(next) {
   const norm = normalizeKeys(next);
   await fs.mkdir(DATA, { recursive: true });
@@ -468,10 +502,15 @@ const PROVIDERS = {
     label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels, efforts: chatgpt.efforts,
     chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail, onLimits: (p) => recordLimits('gpt', p) }),
   },
+  'openai-compat': {
+    label: 'OpenAI-compatible API', web: false, tools: true,
+    available: () => { const c = compatConfig(); return !c.error && (c.keyless || !!c.key); }, why: openaiCompat.WHY,
+    models: () => { const c = compatConfig(); return openaiCompat.listModels(c.key, c.baseUrl, c.models, c.keyless); },
+    chat: (payload, res) => { const c = compatConfig(); return openaiCompat.chat({ ...payload, key: c.key, keyless: c.keyless, baseUrl: c.baseUrl }, res, { startStream, fail }); },
+  },
 };
 // LLM_PROVIDER picks the default (used when the picker says "Default"); the others still work when available.
 // Route preferences (prefs.json: routes.{google,claude}) let the reader switch between subscription CLI and API keys.
-const PREFS_FILE = path.join(DATA, 'prefs.json');
 const LIMITS_FILE = path.join(DATA, 'limits.json');
 let limitsCache = null;
 function readLimitsSync() {
@@ -502,6 +541,32 @@ function readPrefsSync() {
   return prefsCache;
 }
 const routePref = (fam) => { const r = readPrefsSync().routes; return (r && typeof r[fam] === 'string') ? r[fam] : ''; };
+// Fail closed: an endpoint and its credential are always paired. .env's OPENAI_COMPAT_BASE_URL and
+// OPENAI_COMPAT_API_KEY are a pair; neither is ever combined with a setting from the other source.
+function compatConfig() {
+  const conn = appKeys.openaiCompat || null;
+  if (COMPAT_ENV_BASE || ENV_KEYS['openai-compat']) {
+    // An .env base URL alone must never inherit an app key; an .env key alone goes only to DEFAULT_BASE.
+    if (COMPAT_ENV_BASE && !ENV_KEYS['openai-compat']) return {
+      baseUrl: '', models: [], key: '', keyless: false, from: 'env',
+      error: 'OPENAI_COMPAT_BASE_URL is set in .env without OPENAI_COMPAT_API_KEY; add the matching key in .env (a Connections key will not be sent there).',
+    };
+    try {
+      return {
+        baseUrl: openaiCompat.normalizeBaseUrl(COMPAT_ENV_BASE || openaiCompat.DEFAULT_BASE), models: [], key: ENV_KEYS['openai-compat'],
+        keyless: false, from: 'env', error: null,
+      };
+    } catch (e) { return { baseUrl: '', models: [], key: '', keyless: false, from: 'env', error: 'OPENAI_COMPAT_BASE_URL: ' + e.message }; }
+  }
+  if (!conn) return { baseUrl: '', models: [], key: '', keyless: false, from: null, error: null };
+  try {
+    const baseUrl = openaiCompat.normalizeBaseUrl(conn.baseUrl);
+    const models = openaiCompat.parseModels(conn.models);
+    const keyless = conn.keyless === true;
+    if (keyless && !openaiCompat.isLocalBase(baseUrl)) throw new Error('A keyless connection is only allowed for localhost.');
+    return { baseUrl, models, key: keyless ? '' : conn.key, keyless, from: 'app', error: null };
+  } catch (e) { return { baseUrl: '', models: [], key: '', keyless: false, from: 'app', error: e.message }; }
+}
 const primary = () => (process.env.LLM_PROVIDER || (apiKey('anthropic') ? 'anthropic' : 'claude-code')).toLowerCase();
 const claudeSide = () => {
   const rp = routePref('claude');
@@ -516,7 +581,7 @@ const googleSide = () => {
   if ((rp === 'gemini' || rp.startsWith('gemini:')) && apiKey('gemini')) return 'gemini';
   return antigravity.available() ? 'antigravity' : 'gemini';
 };
-const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide()])].filter((k) => PROVIDERS[k]);
+const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide(), 'openai-compat'])].filter((k) => PROVIDERS[k]);
 const enabled = () => candidates().filter((k) => PROVIDERS[k].available()); // checked per request: signing in or adding a key needs no restart
 const llmWhy = () => { const p = primary(); return PROVIDERS[p] ? PROVIDERS[p].why : `Unknown LLM_PROVIDER "${p}". Use ${Object.keys(PROVIDERS).join(', ')}.`; };
 const WEB_ALLOWED = !/^(0|false|no|off)$/i.test(process.env.WEB_SEARCH || '');
@@ -556,10 +621,23 @@ async function setPrefs(patch) {
 // if set, else the default provider's first choice
 async function defaultModel() {
   const chosen = (await getPrefs()).defaultModel;
-  if (chosen) { const ids = (await listModels()).map((m) => m[0]); if (ids.includes(chosen)) return chosen; }
+  if (chosen) {
+    const ids = (await listModels()).map((m) => m[0]);
+    if (ids.includes(chosen)) return chosen;
+    // A starred compat model saved before compat IDs were namespaced: migrate it once.
+    const namespaced = openaiCompat.internalId(openaiCompat.wireId(chosen));
+    if (ids.includes(namespaced)) { await setPrefs({ defaultModel: namespaced }); return namespaced; }
+  }
   return builtinDefault();
 }
 async function builtinDefault() {
+  if (primary() === 'openai-compat') {
+    if (!enabled().includes('openai-compat')) return null;
+    if (process.env.DEFAULT_MODEL) return openaiCompat.internalId(openaiCompat.wireId(process.env.DEFAULT_MODEL));
+    const c = compatConfig();
+    const m = await openaiCompat.listModels(c.key, c.baseUrl, c.models, c.keyless);
+    return m.length ? m[0][0] : null;
+  }
   if (process.env.DEFAULT_MODEL) return process.env.DEFAULT_MODEL;
   const k = enabled()[0];
   if (k === 'chatgpt') { const m = await chatgpt.listModels(); if (m.length) return m[0][0]; }
@@ -570,13 +648,14 @@ async function builtinDefault() {
 }
 async function providerFor(model) {
   const on = enabled();
+  if (String(model).startsWith(openaiCompat.MODEL_PREFIX)) return on.includes('openai-compat') ? 'openai-compat' : null;
   if (!owner.has(model)) await listModels();
   const k = owner.get(model);
   if (k && on.includes(k)) return k;
   // Known model families only route to their own provider; never silently send one provider's model to another.
-  if (/^gemini/i.test(model)) return on.includes(googleSide()) ? googleSide() : null;
-  if (/^claude/i.test(model)) return on.includes(claudeSide()) ? claudeSide() : null;
-  if (/^(?:gpt|o\d|chatgpt)/i.test(model)) return on.includes('chatgpt') ? 'chatgpt' : null;
+  if (/^gemini/i.test(model)) { const k = googleSide(); if (on.includes(k)) return k; }
+  else if (/^claude/i.test(model)) { const k = claudeSide(); if (on.includes(k)) return k; }
+  else if (/^(?:gpt|o\d|chatgpt)/i.test(model)) { if (on.includes('chatgpt')) return 'chatgpt'; }
   return null;
 }
 // ---- Connections ----
@@ -588,8 +667,9 @@ const KEY_CHECKS = {
     } catch (e) { return { error: 'Could not reach Anthropic: ' + e.message }; }
   },
   gemini: (key) => gemini.checkKey(key),
+  'openai-compat': (key, baseUrl, opts) => openaiCompat.checkKey(key, baseUrl || compatConfig().baseUrl, opts),
 };
-function resetModelLists() { anthropicCache = null; apiEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); owner.clear(); }
+function resetModelLists() { anthropicCache = null; apiEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); openaiCompat.resetModels(); owner.clear(); }
 const keyInfo = (k) => {
   const v = apiKey(k);
   const envOnly = !!ENV_KEYS[k];
@@ -613,6 +693,13 @@ function routeOptions() {
     claude: { active: cOpts.some((o) => o.id === cAct) ? cAct : (cOpts[0] && cOpts[0].id) || null, options: cOpts },
   };
 }
+const compatInfo = () => {
+  const c = compatConfig();
+  return {
+    baseUrl: c.baseUrl, baseUrlFromEnv: c.from === 'env', models: c.models, keyless: c.keyless,
+    ...(c.error ? { from: null, on: false, error: c.error } : (c.keyless ? { from: 'keyless', on: true } : {})),
+  };
+};
 async function connections() {
   const on = enabled();
   const list = [
@@ -621,6 +708,7 @@ async function connections() {
     { id: 'chatgpt', name: 'ChatGPT', kind: 'login', family: 'gpt', on: on.includes('chatgpt'), note: on.includes('chatgpt') ? 'Your ChatGPT plan' : chatgpt.WHY },
     ...(antigravity.available() ? [{ id: 'antigravity', name: 'Antigravity CLI', kind: 'cli', family: 'google', on: on.includes('antigravity'), available: true, note: on.includes('antigravity') ? 'Your Google subscription, through Antigravity CLI (ACP)' : 'Available (currently routed to Gemini API key)' }] : []),
     { id: 'gemini', name: 'Google Gemini', kind: 'key', family: 'google', on: on.includes('gemini'), ...keyInfo('gemini') },
+    { id: 'openai-compat', name: 'OpenAI-compatible API', kind: 'key', family: 'openai-compat', on: on.includes('openai-compat'), ...keyInfo('openai-compat'), ...compatInfo() },
   ];
   return list;
 }
@@ -680,6 +768,8 @@ async function handleChat(req, res) {
   const target = payload.save && validId(payload.save.conv) && validId(payload.save.msg) ? { conv: payload.save.conv, msg: payload.save.msg } : null;
   const serverExec = target ? makeServerToolExec({ db, filesDir: path.join(DATA, 'files'), convId: target.conv, msgId: target.msg }) : null;
   payload.session = PROVIDERS[k].tools ? openSession(id, pickTools(payload.tools), serverExec ? { exec: serverExec } : {}) : null;
+  payload.sessionKey = (target && target.conv) || id; // stable per conversation, for providers that need a session header
+  if (k === 'openai-compat') { const c = compatConfig(); payload.baseUrl = c.baseUrl; payload.keyless = c.keyless; }
   delete payload.tools; delete payload.chat; delete payload.save;
   const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
   run.attach(res, 0);
@@ -827,6 +917,7 @@ async function chatViaClaudeCode(payload, res) {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; // make the CLI use your subscription sign-in, not an API key
   delete env.GEMINI_API_KEY; delete env.GOOGLE_API_KEY; // another provider's key (.env puts it in our environment): not the CLI's business
+  delete env.OPENAI_COMPAT_API_KEY; delete env.OPENAI_COMPAT_BASE_URL;
   if (s) Object.assign(env, { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
   // run in an empty folder so no project files or CLAUDE.md get pulled in
   const child = spawn(CLAUDE_BIN, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -1272,7 +1363,8 @@ async function route(req, res) {
   if (parts[1] === 'models' && req.method === 'GET') {
     const models = await listModels(), def = await defaultModel();
     const d = models.find((m) => m[0] === def);
-    return send(res, 200, { models, efforts: modelEfforts(models), defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions() });
+    const webModels = models.filter(([id]) => webOk(owner.get(id))).map(([id]) => id);
+    return send(res, 200, { models, efforts: modelEfforts(models), defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions(), webModels });
   }
   // GET /api/guide: Digress's own documentation, for "Ask about Digress" (the page puts it in a one-off chat's
   // system prompt). A fixed list of files from this repository, read fresh each time so it's as current as they are.
@@ -1323,6 +1415,7 @@ async function fetchClaudeLimits() {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-cc-u-'));
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; delete env.GEMINI_API_KEY; delete env.GOOGLE_API_KEY;
+  delete env.OPENAI_COMPAT_API_KEY; delete env.OPENAI_COMPAT_BASE_URL;
   try {
     const out = await new Promise((resolve, reject) => {
       const child = spawn(CLAUDE_BIN, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--tools', '', '--setting-sources', ''], {
@@ -1371,9 +1464,10 @@ async function fetchClaudeLimits() {
     const k = parts[2];
     if (parts.length !== 3 || !KEY_CHECKS[k]) return fail(res, 404, 'Not found');
     if (req.method === 'DELETE') {
-      if (ENV_KEYS[k]) return fail(res, 409, 'This key is set in .env. Remove it there (and restart) to disconnect.');
+      if (ENV_KEYS[k] || (k === 'openai-compat' && COMPAT_ENV_BASE)) return fail(res, 409, 'This key is set in .env. Remove it there (and restart) to disconnect.');
       const keyId = url.searchParams.get('keyId') || '';
-      await removeAppKey(k, keyId || null);
+      if (k === 'openai-compat') await writeKeys({ ...appKeys, openaiCompat: null });
+      else await removeAppKey(k, keyId || null);
       resetModelLists();
       return send(res, 200, { providers: await connections(), routes: routeOptions() });
     }
@@ -1395,8 +1489,31 @@ async function fetchClaudeLimits() {
     if (req.method === 'PUT') {
       const p = await readJson(req, 4096), key = p && typeof p.key === 'string' ? p.key.trim() : '';
       const name = p && typeof p.name === 'string' ? p.name.trim() : '';
-      if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
       if (ENV_KEYS[k]) return fail(res, 409, 'A key for this is already set in .env, which takes precedence.');
+      if (k === 'openai-compat') {
+        if (COMPAT_ENV_BASE) return fail(res, 409, 'A base URL for this is already set in .env, which takes precedence.');
+        const cur = compatConfig();
+        let baseUrl, models, keyless = p && p.keyless === true;
+        try {
+          baseUrl = p.baseUrl !== undefined ? openaiCompat.normalizeBaseUrl(p.baseUrl) : cur.baseUrl;
+          models = p.models !== undefined ? openaiCompat.parseModels(p.models) : cur.models;
+        } catch (e) { return fail(res, 400, e.message); }
+        if (keyless && !openaiCompat.isLocalBase(baseUrl)) return fail(res, 400, 'A keyless connection is only allowed for localhost.');
+        if (keyless && key) return fail(res, 400, 'Use either an API key or keyless localhost, not both.');
+        const endpointChanged = baseUrl !== cur.baseUrl;
+        if (!keyless && !key && (endpointChanged || !cur.key)) return fail(res, 400, 'Re-enter the API key when the API address changes.');
+        if (key && !/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
+        const savedKey = keyless ? '' : (key || cur.key);
+        if (endpointChanged || key || keyless) {
+          const ok = await openaiCompat.checkKey(savedKey, baseUrl, { keyless, manual: models });
+          if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
+        }
+        // One atomic write keeps the endpoint and its credential (or keyless flag) together.
+        await writeKeys({ ...appKeys, openaiCompat: { baseUrl, models, ...(keyless ? { keyless: true } : { key: savedKey }) } });
+        resetModelLists();
+        return send(res, 200, { providers: await connections(), routes: routeOptions() });
+      }
+      if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(key)) return fail(res, 400, 'That doesn’t look like an API key.');
       const ok = await KEY_CHECKS[k](key);
       if (!ok.ok) return fail(res, 400, ok.error || 'The provider rejected that key.');
       await addAppKey(k, key, name);
