@@ -417,12 +417,14 @@
     }
     if (p[0] === 'share') return json({ error: 'Hosted sharing is disabled.' }, 503);
     if (p[0] === 'models') {
-      if (!activeKey) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
+      if (!activeKey) return json({ models: [['demo', 'Demo replies']], efforts: { demo: [] }, defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
       const list = await listGeminiModels(activeKey);
       const prefs = (await kv.get('prefs')) || {};
-      if (!list.length) return json({ models: [['demo', 'Demo replies']], defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
-      const defId = (await shared()).G.defaultModel(list, prefs.defaultModel), chosen = prefs.defaultModel && prefs.defaultModel !== 'auto' && defId === prefs.defaultModel ? defId : 'auto';
-      return json({ models: list, defaultLabel: (list.find(([x]) => x === defId) || [defId, defId])[1], default: defId, chosen, routes: demoRoutes() });
+      if (!list.length) return json({ models: [['demo', 'Demo replies']], efforts: { demo: [] }, defaultLabel: 'Demo replies', default: 'demo', chosen: 'auto', routes: demoRoutes() });
+      const { G } = await shared();
+      const defId = G.defaultModel(list, prefs.defaultModel), chosen = prefs.defaultModel && prefs.defaultModel !== 'auto' && defId === prefs.defaultModel ? defId : 'auto';
+      const efforts = Object.fromEntries(list.map(([id]) => [id, G.efforts(id)]));
+      return json({ models: list, efforts, defaultLabel: (list.find(([x]) => x === defId) || [defId, defId])[1], default: defId, chosen, routes: demoRoutes() });
     }
     if (p[0] === 'prefs') {
       if (method === 'PUT') {

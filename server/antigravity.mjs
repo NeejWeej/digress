@@ -13,7 +13,8 @@ import { ALL_TOOLS } from './doctools.mjs';
 
 const agyBin = () => process.env.AGY_BIN || 'agy';
 const EFFORT_RE = /-(low|medium|high|xhigh|max)$/;
-const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORTS = new Set(EFFORT_ORDER);
 
 let binOk = null, binCheckedFor = null;
 export function available() {
@@ -36,8 +37,13 @@ const MODEL_CACHE_MS = 60 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let modelCache = null;
 let modelsInflight = null;
-export const resetModels = () => { modelCache = null; modelsInflight = null; };
+export const resetModels = () => { modelCache = null; modelsInflight = null; variants.clear(); };
 export const contextWindow = (id) => windows.get(String(id || '').replace(EFFORT_RE, '')) || null;
+export const efforts = (id) => {
+  const base = String(id || '').replace(EFFORT_RE, '');
+  const s = variants.get(base);
+  return s && s.size ? EFFORT_ORDER.filter((e) => s.has(e)) : null;
+};
 
 function cleanEnv() {
   const env = { ...process.env };
@@ -260,6 +266,7 @@ function parseGoogleModels(sess) {
   const list = [];
   const seen = new Set();
   const avail = (sess && sess.models && sess.models.availableModels) || [];
+  variants.clear();
   for (const m of avail) {
     const id = String(m && m.modelId || '');
     if (!/^gemini-/i.test(id) || /orchestrator/i.test(id)) continue;

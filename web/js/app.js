@@ -2045,6 +2045,17 @@ const pickerTid=()=>!conv?'main':llmTid(conv.ui.view==='canvas'?cvState().sel:cu
 // another GPT Sol), else the same family (Claude or GPT), else Default
 const modelTier=(id)=>String(id||'').toLowerCase().replace(/[\d.]+/g,'').replace(/-+/g,'-').replace(/^-|-$/g,'');
 function closestModel(id,ids){const tier=modelTier(id),fam=MODEL_FAM(id);return ids.find(x=>modelTier(x)===tier)||(fam&&ids.find(x=>MODEL_FAM(x)===fam))||null}
+function clampEffort(effort,modelId){
+  if(!effort||effort==='auto')return 'auto';
+  const lvls=io.llm&&io.llm.effortsFor?io.llm.effortsFor(modelId):null;
+  if(!Array.isArray(lvls))return effort;
+  if(!lvls.length)return 'auto';
+  if(lvls.includes(effort))return effort;
+  const order=EFFORTS.map(x=>x[0]).filter(x=>x!=='auto');
+  const want=order.indexOf(effort);
+  for(let i=want-1;i>=0;i--)if(lvls.includes(order[i]))return order[i];
+  return lvls[0];
+}
 function applyConvLlm(tid,quiet){
   if(!conv)return;tid=llmTid(tid||pickerTid());pickerFor=conv.id+'|'+tid;
   const want=threadLlm(tid),ids=io.llm?io.llm.models().map(x=>x[0]):[];
@@ -2054,6 +2065,7 @@ function applyConvLlm(tid,quiet){
     else if(!want[2]&&modelsKnown()){llmMissing=want[0];const c=closestModel(want[0],ids);if(c)model=llmSub=c}   // only a model it was set to counts as missing
     if(EFFORTS.some(e=>e[0]===want[1]))effort=want[1];
   }
+  if(!llmMissing)effort=clampEffort(effort,model);
   settings.model=model;settings.effort=effort;mSel.value=model;if(!mSel.value)mSel.value=settings.model='auto';eSel.value=effort;
   syncDefStar();syncPick();
   const lbl=mSel.closest('.sel');if(lbl)lbl.title=`Which model answers in ${tid==='main'?'the main thread':'this branch'}. A new branch starts with the model of the one it came from; each reply shows the model that answered.`;
@@ -2074,9 +2086,13 @@ function stickLlm(tid,force=true){
   if(tid==='main')conv.llm=next;else T(tid).llm=next;return true;
 }
 const hasMsgs=()=>Object.keys(conv.msgs).length>0;
-mSel.onchange=()=>{settings.model=mSel.value;llmMissing=null;llmSub=null;syncDefStar();const tid=pickerTid();
+mSel.onchange=()=>{settings.model=mSel.value;llmMissing=null;llmSub=null;
+  const prevEff=settings.effort,nextEff=clampEffort(prevEff,settings.model);
+  if(nextEff!==prevEff){settings.effort=eSel.value=nextEff}
+  syncDefStar();syncPick();const tid=pickerTid();
   if(stickLlm(tid)&&hasMsgs())save();
-  setStatus((tid==='main'?'The main thread':'This branch')+' now uses '+modelLabel(resolvedModel()))};
+  const adj=nextEff!==prevEff?` (effort adjusted to ${nextEff==='auto'?'Auto':(EFFORTS.find(x=>x[0]===nextEff)||[0,nextEff])[1]})`:'';
+  setStatus((tid==='main'?'The main thread':'This branch')+' now uses '+modelLabel(resolvedModel())+adj)};
 /* ☆ beside the picker: make the model picked here what "Default" means, on every device. It shows only when
    a specific model is picked (not "Default" itself); afterwards the picker goes back to following Default. */
 const mDef=$('#mDef');mDef.innerHTML=ic('star');

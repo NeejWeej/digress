@@ -21,10 +21,13 @@ export const MODELS = [
   ['claude-haiku-5-5', 'Haiku 5.5'],
   ['claude-fable-5-2', 'Fable 5.2'],
 ];
-export const EFFORTS = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
-export const effortLabel = (e) => e === 'auto'
-  ? 'auto effort'
-  : ((EFFORTS.find((x) => x[0] === e) || [0, e])[1] + ' effort').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+export const EFFORTS = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'XHigh'], ['max', 'Max']];
+export const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
+export const effortLabel = (e) => {
+  if (e === 'auto') return 'auto effort';
+  const found = EFFORTS.find((x) => x[0] === e);
+  return (found ? found[1] : String(e || '').replace(/^./, (c) => c.toUpperCase())) + ' effort';
+};
 
 export const I = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',

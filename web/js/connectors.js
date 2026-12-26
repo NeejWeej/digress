@@ -399,6 +399,8 @@ function waitReconnect(ms, signal) {
 
 export function serverLlm(info) {
   let models = [['auto', 'Default']];
+  let modelEfforts = null;
+  const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
   const llm = {
     kind: 'server',
     supportsEffort: true,
@@ -407,11 +409,17 @@ export function serverLlm(info) {
     supportsTools: !!(info.llm && info.tools),
     why: info.why || 'The server has no model configured yet. See the README to connect one.',
     models: () => models,
+    effortsFor(id) {
+      if (!modelEfforts) return null;
+      const m = !id || id === 'auto' ? (llm.defaultModel || '') : id;
+      return m && Array.isArray(modelEfforts[m]) ? modelEfforts[m] : DEFAULT_EFFORTS;
+    },
     ready: async () => !!info.llm,
     async loadModels() {
       try {
         const j = await (await okOrThrow(await fetch('api/models'))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
+        modelEfforts = j.efforts && typeof j.efforts === 'object' ? j.efforts : {};
         llm.defaultModel = j.default || null;
         llm.routes = j.routes || {};
       } catch (e) { console.warn('model list failed', e); }
