@@ -329,6 +329,9 @@ function trackDocPage(){
     for(const pg of el.querySelectorAll('.dpage')){const r=pg.getBoundingClientRect();if(r.bottom>=y){if(docView.current!==+pg.dataset.page){docView.current=+pg.dataset.page;updateHeader('doc')}break}}
   });
 }
+function pdfPageHasNoText(n){
+  return !!(docState&&docState.loaded&&docState.kind==='pdf'&&n>=1&&n<=docState.n&&!(docState.pages[n-1]||'').trim());
+}
 function updateDocHeader(){
   const el=paneEls.get('doc');if(!el||!state.conv.doc)return;
   el.querySelector('.ph-title').textContent=state.conv.doc.name;
@@ -337,7 +340,8 @@ function updateDocHeader(){
   if(!docState||(!docState.loaded&&!docState.pdfReady&&!docState.error))o.textContent=docState&&docState.progress?`Reading ${docState.progress} of ${docState.n} pages…`:'Loading…';
   else if(docState.error)o.textContent='Couldn\'t load the document';
   else if(docState.kind==='pdf'){
-    o.innerHTML=`<button type="button" class="pgn" data-gopage="1" title="Go to a page">Page ${docView.current}</button> of ${docState.n} · ${bl}`;
+    const noText=pdfPageHasNoText(docView.current);
+    o.innerHTML=`<button type="button" class="pgn" data-gopage="1" title="Go to a page">Page ${docView.current}</button> of ${docState.n} · ${bl}${noText?' · <span class="docnotext" title="This page has no selectable text (scanned image or figure) — quote highlights and text search won’t match here, though Snip still works.">no text layer</span>':''}`;
   }else o.innerHTML=bl;
   // opened from a link: show where it came from
   const src=state.conv.doc.source;if(src&&/^https?:\/\//i.test(src)&&docViewReady()){try{const a=document.createElement('a');a.href=src;a.target='_blank';a.rel='noopener noreferrer';a.className='docsrc';a.textContent=new URL(src).hostname;a.title=src;o.append(' · ',a)}catch(e){}}
@@ -1257,7 +1261,7 @@ async function goToPage(n,quote){
     const pg=el.querySelector(`.dpage[data-page="${n}"]`),pb=el.querySelector('.pb');
     if(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
     await scrollDocToPage(n,true);
-    toast(`Couldn’t locate that exact quote on p. ${n}.`);
+    toast(pdfPageHasNoText(n)?`Jumped to p. ${n} — this page has no text layer to highlight.`:`Couldn’t locate that exact quote on p. ${n}.`);
     return;
   }
   requestAnimationFrame(async()=>{await scrollDocToPage(n);revealPane('doc')});
