@@ -17,6 +17,17 @@ process.stdin.on('end', async () => {
   let blocks = null;
   if (arg('--input-format') === 'stream-json') {
     const msg = JSON.parse(prompt.trim().split('\n')[0]);
+    if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') {
+      if (process.env.FAKE_CLAUDE_INIT_FAIL === '1') process.exit(1);
+      const models = process.env.FAKE_CLAUDE_MODELS ? JSON.parse(process.env.FAKE_CLAUDE_MODELS) : [
+        { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+        { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+      ];
+      process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { models } } }) + '\n');
+      process.exit(0);
+    }
     if (msg.type !== 'user' || msg.message.role !== 'user') { process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'bad stream-json input' }) + '\n'); process.exit(1); }
     blocks = msg.message.content.map((b) => b.type === 'text' ? { text: b.text } : { image: b.source.media_type, sha256: crypto.createHash('sha256').update(Buffer.from(b.source.data, 'base64')).digest('hex') });
     prompt = blocks.filter((b) => 'text' in b).map((b) => b.text).join('');

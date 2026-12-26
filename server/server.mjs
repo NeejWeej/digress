@@ -485,7 +485,7 @@ const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
 const claudeDefaultEfforts = (id) => (/opus/i.test(id || '') ? EFFORT_ORDER : DEFAULT_EFFORTS);
 const PROVIDERS = {
   'claude-code': {
-    label: 'Claude Code CLI (your Claude subscription)', web: true, tools: true, available: hasClaudeCli, models: async () => CC_MODELS, efforts: claudeDefaultEfforts, chat: chatViaClaudeCode,
+    label: 'Claude Code CLI (your Claude subscription)', web: true, tools: true, available: hasClaudeCli, models: claudeCodeModels, efforts: (id) => (ccEfforts.has(id) ? ccEfforts.get(id) : claudeDefaultEfforts(id)), chat: chatViaClaudeCode,
     why: `The server could not find the Claude Code CLI ("${CLAUDE_BIN}"). Install it, run \`claude\` once to sign in, then restart the server.`,
   },
   anthropic: {
@@ -583,9 +583,17 @@ const googleSide = () => {
   const rp = routePref('google');
   if (rp === 'antigravity' && antigravity.available()) return 'antigravity';
   if ((rp === 'gemini' || rp.startsWith('gemini:')) && apiKey('gemini')) return 'gemini';
+  const p = primary();
+  if (p === 'gemini' || p === 'antigravity') return p;
   return antigravity.available() ? 'antigravity' : 'gemini';
 };
-const candidates = () => [...new Set([primary(), claudeSide(), 'chatgpt', googleSide(), 'openai-compat'])].filter((k) => PROVIDERS[k]);
+const primarySlot = () => {
+  const p = primary();
+  if (p === 'claude-code' || p === 'anthropic') return claudeSide();
+  if (p === 'antigravity' || p === 'gemini') return googleSide();
+  return p;
+};
+const candidates = () => [...new Set([primarySlot(), claudeSide(), 'chatgpt', googleSide(), 'openai-compat'])].filter((k) => PROVIDERS[k]);
 const enabled = () => candidates().filter((k) => PROVIDERS[k].available()); // checked per request: signing in or adding a key needs no restart
 const llmWhy = () => { const p = primary(); return PROVIDERS[p] ? PROVIDERS[p].why : `Unknown LLM_PROVIDER "${p}". Use ${Object.keys(PROVIDERS).join(', ')}.`; };
 const WEB_ALLOWED = !/^(0|false|no|off)$/i.test(process.env.WEB_SEARCH || '');
@@ -593,6 +601,95 @@ const webOk = (k) => WEB_ALLOWED && !!(PROVIDERS[k] && PROVIDERS[k].web);
 const MAX_SEARCHES = Number(process.env.MAX_SEARCHES || 5);
 
 const CC_MODELS = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+const CC_MODEL_CACHE_MS = 60 * 60 * 1000;
+let ccCache = null, ccInflight = null;
+const ccEfforts = new Map();
+function parseClaudeCodeModels(models) {
+  if (!Array.isArray(models)) return { list: [], efforts: new Map() };
+  const list = [], seen = new Set(), efforts = new Map();
+  for (const m of models) {
+    if (!m || typeof m !== 'object' || m.value === 'default') continue;
+    const id = typeof m.resolvedModel === 'string' && m.resolvedModel.trim()
+      ? m.resolvedModel.trim()
+      : (typeof m.value === 'string' ? m.value.trim() : '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = typeof m.displayName === 'string' && m.displayName.trim() ? m.displayName.trim() : id;
+    list.push([id, label]);
+    if (Array.isArray(m.supportedEffortLevels)) {
+      efforts.set(id, EFFORT_ORDER.filter((e) => m.supportedEffortLevels.includes(e)));
+    } else if (!m.supportsEffort) {
+      efforts.set(id, []);
+    }
+  }
+  return { list, efforts };
+}
+async function fetchClaudeCodeModels() {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'digress-cc-m-'));
+  const env = { ...process.env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+  delete env.ANTHROPIC_API_KEY; delete env.GEMINI_API_KEY; delete env.GOOGLE_API_KEY;
+  delete env.OPENAI_COMPAT_API_KEY; delete env.OPENAI_COMPAT_BASE_URL;
+  try {
+    return await new Promise((resolve) => {
+      const child = spawn(CLAUDE_BIN, [
+        '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
+        '--verbose', '--no-session-persistence', '--strict-mcp-config', '--safe-mode',
+        '--disable-slash-commands', '--tools', '',
+      ], { cwd: work, env, stdio: ['pipe', 'pipe', 'ignore'] });
+      let buf = '', done = false;
+      const finish = (models) => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        resolve(models || null);
+      };
+      const tm = setTimeout(() => finish(null), 10000);
+      child.on('error', () => finish(null));
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const m = JSON.parse(line);
+            if (m && m.type === 'control_response' && m.response && m.response.request_id === 'init') {
+              const models = m.response.response && m.response.response.models;
+              return finish(Array.isArray(models) ? models : null);
+            }
+          } catch { /* ignore non-JSON lines */ }
+        }
+      });
+      child.on('close', () => finish(null));
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'init', request: { subtype: 'initialize' } }) + '\n');
+    });
+  } finally {
+    fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+async function claudeCodeModels() {
+  if (!hasClaudeCli()) return [];
+  if (ccCache && Date.now() - ccCache.at < CC_MODEL_CACHE_MS) return ccCache.list;
+  if (ccInflight) return ccInflight;
+  const gen = ccInflight = (async () => {
+    const raw = await fetchClaudeCodeModels();
+    const parsed = parseClaudeCodeModels(raw);
+    if (parsed.list.length) {
+      if (ccInflight === gen) {
+        ccEfforts.clear();
+        for (const [id, lvls] of parsed.efforts) ccEfforts.set(id, lvls);
+        ccCache = { at: Date.now(), list: parsed.list };
+      }
+      return parsed.list;
+    }
+    return ccCache ? ccCache.list : CC_MODELS;
+  })();
+  try { return await gen; } finally { if (ccInflight === gen) ccInflight = null; }
+}
 // all models from every available provider, remembering which provider each belongs to
 const owner = new Map();
 async function listModels() {
@@ -652,6 +749,11 @@ async function builtinDefault(preloaded = null) {
   }
   if (process.env.DEFAULT_MODEL) return process.env.DEFAULT_MODEL;
   const k = enabled()[0];
+  if (k === 'claude-code') {
+    const hit = preloaded && preloaded.find(([id]) => owner.get(id) === 'claude-code');
+    if (hit) return hit[0];
+    const m = await claudeCodeModels(); if (m.length) return m[0][0];
+  }
   if (k === 'chatgpt') { const m = await chatgpt.listModels(); if (m.length) return m[0][0]; }
   if (k === 'gemini') { const m = gemini.defaultModel(await gemini.listModels(apiKey('gemini'))); if (m) return m; }
   if (k === 'antigravity') { const m = antigravity.defaultModel(await antigravity.listModels()); if (m) return m; }
@@ -682,7 +784,7 @@ const KEY_CHECKS = {
   gemini: (key) => gemini.checkKey(key),
   'openai-compat': (key, baseUrl, opts) => openaiCompat.checkKey(key, baseUrl || compatConfig().baseUrl, opts),
 };
-function resetModelLists() { anthropicCache = null; apiEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); openaiCompat.resetModels(); owner.clear(); }
+function resetModelLists() { anthropicCache = null; apiEfforts.clear(); ccCache = null; ccInflight = null; ccEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); openaiCompat.resetModels(); owner.clear(); }
 const safeLast4 = (v) => (typeof v === 'string' && v.length >= 8 ? v.slice(-4) : '');
 const keyInfo = (k) => {
   const v = apiKey(k);
