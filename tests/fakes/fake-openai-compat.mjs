@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // A pretend OpenAI Chat Completions service for tests/test_openai_compat.py. It checks the bearer key,
 // Digress's user-agent and stable x-session-id, and logs every request body to FAKE_LOG.
-// Messages containing READDOC / SILENTCARD / NEVERSTOP run the same scripted document tool loops as the other
-// fakes; TRUNCATE sets finish_reason:length; DROP ends mid-stream; LIMIT sends an SSE error event.
+// Messages containing READDOC / SILENTCARD / NEVERSTOP / VIEWIMAGE run the same scripted document tool loops as the
+// other fakes; TRUNCATE sets finish_reason:length; DROP ends mid-stream; LIMIT sends an SSE error event.
+// /keyless/v1/* accepts requests with no Authorization header; /nomodels/v1/models answers 404; /hang/v1/models hangs.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,18 +31,23 @@ http.createServer((req, res) => {
     const u = new URL(req.url, BASE);
     const json = (status, o) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
     const hdrs = req.headers;
-    if (hdrs.authorization !== 'Bearer ' + KEY) return json(401, { error: { message: 'Invalid credential' } });
+    const keyless = u.pathname.startsWith('/keyless/v1');
+    if (!keyless && hdrs.authorization !== 'Bearer ' + KEY) return json(401, { error: { message: 'Invalid credential' } });
+    if (keyless && hdrs.authorization) return json(400, { error: { message: 'No Authorization expected' } });
     if (!/^ses_[A-Za-z0-9_-]+$/.test(hdrs['x-session-id'] || '')) return json(400, { error: { message: 'Request is missing x-opencode-session' } });
     if (!(hdrs['user-agent'] || '').startsWith('digress/')) return json(400, { error: { message: 'Generic user-agent is not allowed' } });
-    if (u.pathname === '/v1/models') return json(200, { object: 'list', data: MODELS });
+    if (u.pathname === '/v1/models' || u.pathname === '/keyless/v1/models') return json(200, { object: 'list', data: MODELS });
     if (u.pathname === '/nomodels/v1/models') return json(404, { error: { message: 'No model directory' } });
+    if (u.pathname === '/forbidden/v1/models') return json(403, { error: { message: 'Forbidden' } });
+    if (u.pathname === '/broken/v1/models') return json(500, { error: { message: 'Server error' } });
     if (u.pathname === '/hang/v1/models') return;   // never answers: exercises lookup timeouts
-    if (!['/v1/chat/completions', '/nomodels/v1/chat/completions'].includes(u.pathname) || req.method !== 'POST') return json(404, { error: { message: 'Not found' } });
+    if (!['/v1/chat/completions', '/nomodels/v1/chat/completions', '/keyless/v1/chat/completions'].includes(u.pathname) || req.method !== 'POST') return json(404, { error: { message: 'Not found' } });
 
     const j = JSON.parse(body);
-    log({ session: hdrs['x-session-id'], ua: hdrs['user-agent'], ...j });
+    log({ session: hdrs['x-session-id'], ua: hdrs['user-agent'], auth: hdrs.authorization || null, ...j });
     if (j.stream !== true) return json(400, { error: { message: 'stream must be true' } });
     if (j.model === 'compat-no-effort' && j.reasoning_effort) return json(400, { error: { message: "Unsupported parameter: 'reasoning_effort'" } });
+    if (j.model === 'compat-no-usage' && j.stream_options) return json(400, { error: { message: "Unsupported parameter: 'stream_options'" } });
     if ((j.tools || []).some((t) => t.type !== 'function' || !t.function || !t.function.name)) return json(400, { error: { message: 'bad tools' } });
 
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -56,7 +62,9 @@ http.createServer((req, res) => {
       chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], ...(usage ? { usage } : {}) });
       res.write('data: [DONE]\n\n'); res.end();
     };
-    const usage = { prompt_tokens: 1200, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 1024 } };
+    // OpenAI only emits streamed usage when stream_options.include_usage was requested.
+    const usage = j.stream_options && j.stream_options.include_usage
+      ? { prompt_tokens: 1200, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 1024 } } : null;
     const calls = (list, finish = 'tool_calls') => {
       list.forEach(([name, input], i) => {
         const id = 'call_' + i;
@@ -64,20 +72,29 @@ http.createServer((req, res) => {
         chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: i, id, type: 'function', function: { name, arguments: args.slice(0, 3) } }] }, finish_reason: null }] });
         chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: i, function: { arguments: args.slice(3) } }] }, finish_reason: null }] });
       });
-      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], usage });
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }], ...(usage ? { usage } : {}) });
       res.write('data: [DONE]\n\n'); res.end();
     };
 
-    const last = [...j.messages].reverse().find((m) => m.role === 'user');
-    const asked = JSON.stringify(last && last.content || '');
+    const asked = JSON.stringify(j.messages.filter((m) => m.role === 'user').map((m) => m.content));
     const toolResults = j.messages.filter((m) => m.role === 'tool');
     const toolCalls = j.messages.filter((m) => m.role === 'assistant' && Array.isArray(m.tool_calls)).flatMap((m) => m.tool_calls);
     const ROUNDS = scriptFor(asked);
     const hasTool = (j.tools || []).some((t) => t.function && t.function.name === 'search');
+    const hasCardTool = (j.tools || []).some((t) => t.function && t.function.name === 'suggest_card');
+    const hasViewTool = (j.tools || []).some((t) => t.function && t.function.name === 'view_page');
 
     if (asked.includes('LIMIT')) { chunk({ error: { message: 'limit reached' } }); return res.end(); }
     if (asked.includes('DROP')) { chunk({ choices: [{ index: 0, delta: { content: 'Half a repl' }, finish_reason: null }] }); return res.end(); }
-    if (hasTool && asked.includes('SILENTCARD')) {
+    if (hasViewTool && asked.includes('VIEWIMAGE')) {
+      if (!toolResults.length) return calls([['view_page', { page: 1 }]]);
+      const toolMsgs = j.messages.filter((m) => m.role === 'tool');
+      const badTool = toolMsgs.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'));
+      const userImages = j.messages.filter((m) => m.role === 'user' && Array.isArray(m.content))
+        .flatMap((m) => m.content).filter((p) => p.type === 'image_url' && /^data:image\/png;base64,/.test(p.image_url.url || ''));
+      return text(badTool || !userImages.length ? 'IMAGE_MISSING' : 'IMAGE_SEEN', 'stop', usage);
+    }
+    if (hasCardTool && asked.includes('SILENTCARD')) {
       if (!toolResults.length) {
         textOnly('The answer.');
         return calls([['suggest_card', { front: 'Q?', back: 'A.' }]]);

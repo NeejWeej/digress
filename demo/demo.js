@@ -210,7 +210,6 @@
       active: activeKeyId ? `gemini:${activeKeyId}` : null,
       options: keyList.map((x) => ({ id: `gemini:${x.id}`, label: `${x.name} · …${x.key.slice(-4)}` })),
     },
-    'openai-compat': { active: null, options: [] },
   });
   async function persistEncryptedKeys(pass) {
     if (!pass || !keyList.length) return;
@@ -396,7 +395,6 @@
           keyName: cur ? cur.name : undefined,
           keys: keyList.map((x) => ({ id: x.id, name: x.name, last4: x.key.slice(-4), active: x.id === activeKeyId })),
         },
-        { id: 'openai-compat', name: 'OpenAI-compatible API', kind: 'key', family: 'openai-compat', on: false, from: null, keys: [], baseUrl: 'https://api.openai.com/v1', baseUrlFromEnv: false, models: [] },
       ],
       routes: demoRoutes(),
     };
@@ -449,7 +447,6 @@
     }
     if (p[0] === 'connections') {
       if (method === 'GET') return json(connectionPayload());
-      if (p[1] === 'openai-compat') return json({ error: 'Custom OpenAI-compatible endpoints are configured on the self-hosted Digress server.' }, 400);
       if (p[1] !== 'gemini') return json({ error: 'Only Google Gemini is supported in the browser demo.' }, 404);
       if (method === 'PATCH') {
         const d = await body() || {}, kid = String(d.keyId || '');

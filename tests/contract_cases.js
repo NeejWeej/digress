@@ -53,8 +53,11 @@ globalThis.digressContract = async (opts) => {
     for (const p of c.json.providers) {
       need(typeof p.id === 'string' && typeof p.name === 'string' && typeof p.on === 'boolean' && !('key' in p), p);
     }
-    const compat = c.json.providers.find((p) => p.id === 'openai-compat');
-    need(compat && typeof compat.baseUrl === 'string' && Array.isArray(compat.models) && !('key' in compat), compat);
+    if (impl === 'demo') need(!c.json.providers.some((p) => p.id === 'openai-compat'), 'the demo omits custom endpoints');
+    else {
+      const compat = c.json.providers.find((p) => p.id === 'openai-compat');
+      need(compat && typeof compat.baseUrl === 'string' && Array.isArray(compat.models) && !('key' in compat), compat);
+    }
   });
   run('GET tools: {tools:[{name,description,schema}], maxCalls, maxCards}', async () => {
     // the tool NAMES aren't compared: the fake lists only a couple on purpose

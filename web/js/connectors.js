@@ -398,11 +398,23 @@ function waitReconnect(ms, signal) {
 }
 
 export function serverLlm(info) {
-  let models = [['auto', 'Default']];
+  let models = [['auto', 'Default']], webModels = null;
+  // Web capability belongs to the selected model's connection, not to every provider on the server.
+  const selectedModel = () => {
+    const sel = typeof document !== 'undefined' && document.getElementById('mSel');
+    const v = sel && sel.value;
+    if (v && v !== 'auto') return v;
+    return llm.defaultModel || (models.find(([id]) => id !== 'auto') || [null])[0];
+  };
   const llm = {
     kind: 'server',
     supportsEffort: true,
-    supportsWeb: !!(info.llm && info.web),
+    get supportsWeb() {
+      if (!(info.llm && info.web)) return false;
+      if (!webModels) return true;
+      const m = selectedModel();
+      return !m || webModels.includes(m);
+    },
     supportsImages: true,
     supportsTools: !!(info.llm && info.tools),
     why: info.why || 'The server has no model configured yet. See the README to connect one.',
@@ -410,8 +422,9 @@ export function serverLlm(info) {
     ready: async () => !!info.llm,
     async loadModels() {
       try {
-        const j = await (await okOrThrow(await fetch('api/models', { signal: AbortSignal.timeout(20000) }))).json();
+        const j = await (await okOrThrow(await fetch('api/models'))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
+        webModels = Array.isArray(j.webModels) ? j.webModels : null;
         llm.defaultModel = j.default || null;
         llm.routes = j.routes || {};
       } catch (e) { console.warn('model list failed', e); }
@@ -422,7 +435,6 @@ export function serverLlm(info) {
       const r = await fetch('api/connections/' + encodeURIComponent(id), {
         method: id && (key || extra) ? 'PUT' : 'DELETE',
         headers: { 'content-type': 'application/json' },
-        signal: AbortSignal.timeout(20000),
         body: key || extra ? JSON.stringify({ ...(key ? { key } : {}), ...(name ? { name } : {}), ...(extra || {}) }) : undefined,
       });
       const j = await r.json().catch(() => ({}));
@@ -455,9 +467,8 @@ export function serverLlm(info) {
     },
     async refresh() {
       try {
-        const h = await (await okOrThrow(await fetch('api/health', { cache: 'no-store', signal: AbortSignal.timeout(20000) }))).json();
+        const h = await (await okOrThrow(await fetch('api/health', { cache: 'no-store' }))).json();
         Object.assign(info, h);
-        llm.supportsWeb = !!(h.llm && h.web);
         llm.supportsTools = !!(h.llm && h.tools);
         if (h.why) llm.why = h.why;
       } catch (e) { console.warn(e); }

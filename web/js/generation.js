@@ -218,14 +218,16 @@ async function generate(m,ctx,lockTid,o={}){
 }
 // --- titles: a conversation or branch is named by its first question; a long or vague one gets a short title from
 // a fast model once its first reply ends. Never over a title you set (titleKept) or one that's no longer the question.
-const MODEL_FAM=(id)=>/claude|haiku|sonnet|opus/i.test(id||'')?'claude':/gpt|^o\d/i.test(id||'')?'gpt':/^gemini/i.test(id||'')?'google':null;
+const MODEL_FAM=(id)=>/^compat:/i.test(id||'')?'openai-compat':/claude|haiku|sonnet|opus/i.test(id||'')?'claude':/gpt|^o\d/i.test(id||'')?'gpt':/^gemini/i.test(id||'')?'google':null;
 // the fast model of the family this conversation uses (Haiku or Terra): the one family its replies came from, else its
 // kept model's, else the reply's; with only one provider connected, that one
 function titleModel(c,hint){
   const ids=io.llm.models().map(x=>x[0]),fast={claude:ids.find(x=>/haiku/i.test(x)),gpt:ids.find(x=>/terra/i.test(x))||ids.find(x=>/mini|luna/i.test(x)),google:ids.find(x=>/^gemini.*flash-lite/i.test(x))||ids.find(x=>/^gemini.*flash/i.test(x))};
+  if(hint&&!ids.includes(hint)&&ids.includes('compat:'+hint))hint='compat:'+hint;
   const avail=Object.keys(fast).filter(k=>fast[k]);
   // Bind to the provider of the triggering reply/selection; never route content across providers.
   const hf=MODEL_FAM(hint);
+  if(hf==='openai-compat')return hint||settings.model;   // auto-titles stay on the connection that wrote the reply
   if(hf)return fast[hf]||hint;
   if(!avail.length)return hint||settings.model;
   const used=new Set(Object.values((c&&c.msgs)||{}).filter(m=>m.role==='assistant'&&m.model).map(m=>MODEL_FAM(m.model)).filter(Boolean));

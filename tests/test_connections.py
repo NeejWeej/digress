@@ -67,20 +67,44 @@ async def main():
         await pg.locator('.mmenu .mconn').click()
         compat = pg.locator('#connModal .cnrow[data-cid=openai-compat]')
         await compat.wait_for()
-        check('the OpenAI-compatible row asks for Base URL, extra model names and a key',
-              await compat.locator('.cnurl').count() == 1 and await compat.locator('.cnmodels').count() == 1 and await compat.locator('.cnpass').count() == 1)
+        check('the OpenAI-compatible row asks for Base URL, extra model names, keyless and a key',
+              await compat.locator('.cnurl').count() == 1 and await compat.locator('.cnmodels').count() == 1
+              and await compat.locator('.cnkeylessbox').count() == 1 and await compat.locator('.cnpass').count() == 1)
         await compat.locator('.cnurl').fill('https://example.com/v1')
         await compat.locator('.cnmodels').fill('my-custom-model')
         await compat.locator('.cnpass').fill('compat-test-key-0000000000')
         await compat.locator('[data-cx=add]').click()
         ok = await soon(pg, "()=>/key ending …0000/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat]')||{}).textContent||'')")
-        check('its three fields connect, and the key is never echoed',
+        check('its fields connect, and the key is never echoed',
               ok and await compat.locator('.cnurl').input_value() == 'https://example.com/v1'
               and await compat.locator('.cnmodels').input_value() == 'my-custom-model'
               and 'compat-test-key-0000000000' not in await pg.content())
+        # Same endpoint: models can be edited without the key; changing the endpoint requires it
+        await compat.locator('.cnmodels').fill('my-custom-model, another-model')
+        await compat.locator('[data-cx=add]').click()
+        check('extra models can be saved without re-entering the key', await soon(pg, "()=>(window.__fakeConn.compat&&window.__fakeConn.compat.models||[]).includes('another-model')")
+              and await soon(pg, "()=>document.querySelector('#connModal .cnrow[data-cid=openai-compat] [data-cx=add]')?.textContent==='Save'"))
+        await compat.locator('.cnurl').fill('https://example.org/v1')
+        await compat.locator('[data-cx=add]').click()
+        check('changing the Base URL requires re-entering the key',
+              await soon(pg, "()=>/Re-enter/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat] .cnerr')||{}).textContent||'')"))
+        await compat.locator('.cnurl').fill('https://example.com/v1')
         await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
-        check('a manually named model joins the picker at once',
-              await pg.evaluate("[...document.querySelectorAll('#mSel option')].some(o=>o.value==='my-custom-model')"))
+        check('manually named models join the picker with compat: IDs in their own group',
+              await pg.evaluate("[...document.querySelectorAll('#mSel option')].some(o=>o.value==='compat:my-custom-model')")
+              and await pg.locator('.mmenu .thgrp[data-g=openai-compat]').count() >= 0)
+        await pg.locator('#mPick').click(); await frames(pg)
+        await pg.locator('.mmenu .mconn').click()
+        await pg.locator('#connModal .cnrow[data-cid=openai-compat] [data-cx=remove]').click()
+        await soon(pg, "()=>/Not connected/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat]')||{}).textContent||'')")
+        # Keyless localhost: no key field needed
+        await compat.locator('.cnurl').fill('http://localhost:11434/v1')
+        await compat.locator('.cnmodels').fill('llama3.2')
+        await compat.locator('.cnkeylessbox').check()
+        await compat.locator('[data-cx=add]').click()
+        check('keyless localhost connects without an API key',
+              await soon(pg, "()=>/no API key/.test((document.querySelector('#connModal .cnrow[data-cid=openai-compat]')||{}).textContent||'')"))
+        await pg.locator('#connModal [data-cx=close]').click(); await frames(pg)
         await pg.locator('#mPick').click(); await frames(pg)
         await pg.locator('.mmenu .mconn').click()
         await pg.locator('#connModal .cnrow[data-cid=openai-compat] [data-cx=remove]').click()

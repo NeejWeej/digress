@@ -1493,7 +1493,7 @@ connModal.innerHTML='<div class="mbox wide conn" role="dialog" aria-modal="true"
 const CONN_NOTES={
   anthropic:'Calls the Anthropic API with your key (billed to that account); while it’s set, Claude models go through it instead of Claude Code. The key stays on this computer’s Digress server and is sent only to Anthropic.',
   gemini:'Calls Google’s Gemini API with your key. The key stays on this computer’s Digress server and is sent only to Google. Free-tier keys: Google may use what you send to improve its products, and people may read it, so don’t send anything sensitive; web search isn’t available on the free tier. A key made in AI Studio works as it is; restricting it to the Gemini API there (API keys → Restrict to Gemini API only) is good practice. A Google Cloud API key has to be restricted to the Gemini API.',
-  'openai-compat':'Calls any service that speaks the OpenAI Chat Completions API (/v1/chat/completions). Enter its Base URL (e.g. https://api.example.com/v1), any extra model names, and your API key; models are also loaded from /v1/models. The key stays on this computer’s Digress server (data/keys.json, 0600) and is never sent back to the page.',
+  'openai-compat':'Calls any service that speaks the OpenAI Chat Completions API (/v1/chat/completions). Enter its Base URL (e.g. https://api.example.com/v1), any extra model names, and your API key, or tick “No API key” for a local server such as Ollama. Models are loaded from /v1/models and merged with the extra names. The endpoint and its key are stored together on this computer’s Digress server (data/keys.json, 0600) and the key is never sent back to the page; changing the Base URL requires re-entering the key.',
 };
 const CONN_HELP={anthropic:'https://console.anthropic.com/settings/keys',gemini:'https://aistudio.google.com/apikey'};
 async function openConnections(){
@@ -1515,7 +1515,7 @@ function renderConnections(list,err){
     const state=row.querySelector('.cnstate'),note=row.querySelector('.cnnote');
     if(p.kind==='key'){
       const keys=Array.isArray(p.keys)?p.keys:[];
-      state.textContent=p.from?`Connected · key ending …${p.last4}${p.from==='env'?' (from .env)':p.keyName&&keys.length>1?` (${p.keyName})`:''}`:'Not connected';
+      state.textContent=p.error?'Not connected':p.from==='keyless'?'Connected · no API key (localhost)':p.from?`Connected · key ending …${p.last4}${p.from==='env'?' (from .env)':p.keyName&&keys.length>1?` (${p.keyName})`:''}`:'Not connected';
       note.textContent=CONN_NOTES[p.id]||'';
       if(p.id!=='openai-compat'&&p.from==='app'&&keys.length){
         const kl=document.createElement('div');kl.className='cnkeys';
@@ -1534,7 +1534,7 @@ function renderConnections(list,err){
       const act=document.createElement('div');act.className='cnact';
       if(p.id==='openai-compat'){
         if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.${p.baseUrlFromEnv&&p.baseUrl?' Base URL: '+esc(p.baseUrl):''}</span>`;
-        else act.innerHTML=`<input type="text" class="cnkey cnurl" placeholder="Base URL (e.g. https://api.example.com/v1)" value="${esc(p.baseUrl||'')}" autocomplete="off" spellcheck="false" aria-label="API base URL"><input type="text" class="cnkey cnmodels" placeholder="Extra model names (comma separated, optional)" value="${esc((p.models||[]).join(', '))}" autocomplete="off" spellcheck="false" aria-label="Extra model names"><input type="password" class="cnkey cnpass" placeholder="${p.from==='app'?'Leave blank to keep current key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${p.from==='app'?'Save':'Connect'}</button>`+(p.from==='app'?'<button class="mbtn" data-cx="remove" data-cid="openai-compat">Remove</button>':'');
+        else act.innerHTML=`<input type="text" class="cnkey cnurl" placeholder="Base URL (e.g. https://api.example.com/v1)" value="${esc(p.baseUrl||'')}" autocomplete="off" spellcheck="false" aria-label="API base URL"${p.baseUrlFromEnv?' readonly':''}><input type="text" class="cnkey cnmodels" placeholder="Extra model names (comma separated, optional)" value="${esc((p.models||[]).join(', '))}" autocomplete="off" spellcheck="false" aria-label="Extra model names"><label class="cnkeyless"><input type="checkbox" class="cnkeylessbox"${p.from==='keyless'?' checked':''}> No API key (localhost)</label><input type="password" class="cnkey cnpass" placeholder="${p.from==='app'?'Leave blank to keep current key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${p.from==='app'||p.from==='keyless'?'Save':'Connect'}</button>`+(p.from==='app'||p.from==='keyless'?'<button class="mbtn" data-cx="remove" data-cid="openai-compat">Remove</button>':'');
       }else if(p.from==='env')act.innerHTML=`<span class="cnfaint">Set in .env: change or remove it there.</span>`;
       else if(p.from==='app'&&!keys.length)act.innerHTML=`<button class="mbtn" data-cx="remove" data-cid="${p.id}">Remove key</button>`;
       else act.innerHTML=`<input type="text" class="cnname" placeholder="Label (optional)" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} key label"><input type="password" class="cnkey" placeholder="${keys.length?'Add another API key':'Paste an API key'}" autocomplete="off" spellcheck="false" aria-label="${esc(p.name)} API key"><button class="mbtn primary" data-cx="add" data-cid="${p.id}">${keys.length?'Add key':'Connect'}</button>`+(CONN_HELP[p.id]?`<a class="cnget" href="${CONN_HELP[p.id]}" target="_blank" rel="noopener noreferrer">Get a key</a>`:'');
@@ -1548,7 +1548,7 @@ function renderConnections(list,err){
         row.appendChild(act);
       }
     }
-    if(err&&err.id===p.id){const e=document.createElement('div');e.className='cnerr';e.textContent=err.message;row.appendChild(e)}
+    if((err&&err.id===p.id)||(p.error&&p.id==='openai-compat')){const e=document.createElement('div');e.className='cnerr';e.textContent=(err&&err.message)||p.error;row.appendChild(e)}
     ul.appendChild(row);
   }
 }
@@ -1563,8 +1563,9 @@ connModal.addEventListener('click',async e=>{
       const keyEl=row.querySelector('.cnpass')||row.querySelector('.cnkey');
       const key=keyEl?keyEl.value.trim():'';
       const nameEl=row.querySelector('.cnname'),name=nameEl?nameEl.value.trim():'';
-      const extra=id==='openai-compat'?{baseUrl:row.querySelector('.cnurl').value.trim(),models:row.querySelector('.cnmodels').value.trim()}:null;
-      if(!key&&!(extra&&row.classList.contains('on')))return;
+      const keylessBox=id==='openai-compat'?row.querySelector('.cnkeylessbox'):null;
+      const extra=id==='openai-compat'?{baseUrl:row.querySelector('.cnurl').value.trim(),models:row.querySelector('.cnmodels').value.trim(),keyless:!!(keylessBox&&keylessBox.checked)}:null;
+      if(!key&&!(extra&&(row.classList.contains('on')||extra.keyless)))return;
       b.disabled=true;b.textContent='Checking…';
       j=await io.llm.setKey(id,key,name,extra);
       setStatus('Connected');
@@ -1596,7 +1597,7 @@ function closeConnections(){connModal.classList.remove('show');connModal.querySe
    folded, so a long list (OpenAI's) is out of the way. With one family, it's a plain list. The <select> (#mSel)
    stays, hidden, as the source of truth: picking here sets it and fires its change, so everything that reads or
    sets it (the tests, the ⋯ menu moving it) is unchanged. */
-const FAMILIES=[['claude','Anthropic'],['gpt','OpenAI'],['google','Google']];
+const FAMILIES=[['claude','Anthropic'],['gpt','OpenAI'],['google','Google'],['openai-compat','OpenAI-compatible']];
 const famOf=(v)=>{const f=app.MODEL_FAM(v);return FAMILIES.some(([k])=>k===f)?f:'other'};
 // a model's version, as the numbers in its id (gpt-6.2-sol → [6,2], claude-opus-5-5 → [5,5]); compared part by part
 const modelVer=(v)=>(String(v).match(/\d+/g)||[]).map(Number);

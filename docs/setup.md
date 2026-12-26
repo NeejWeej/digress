@@ -86,17 +86,19 @@ Gemini only sees what you use it for: the conversation (and branch) you picked i
 
 ### OpenAI-compatible API (Chat Completions)
 
-For any service that speaks the standard OpenAI Chat Completions API (streaming `/v1/chat/completions`): OpenAI, OpenRouter, DeepSeek, Ollama, LM Studio, a relay of your own, or a subscription gateway. Open **Connections** (at the bottom of the model picker's menu) and fill in the **OpenAI-compatible API** row:
+For services that speak the standard streaming OpenAI Chat Completions API (`/v1/chat/completions` and `/v1/models`), such as OpenAI, OpenRouter, DeepSeek, Ollama, LM Studio, a relay of your own, or a subscription gateway that exposes that API. Open **Connections** (at the bottom of the model picker's menu) and fill in the **OpenAI-compatible API** row:
 
 1. **Base URL** — the `/v1` base of the service, without `/models` or `/chat/completions` (for example `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, or `http://localhost:11434/v1` for Ollama). Only `https://` is allowed for remote addresses; `http://` is allowed for localhost.
 2. **Extra model names** (optional) — comma-separated model IDs to add to or use instead of the service's `/v1/models` list. Useful when a relay has no model directory or offers models it doesn't list.
-3. **API key** — checked with the service before it is saved in `data/keys.json` (0600). Models from `/v1/models` (chat models only) plus any extra names you entered appear in the picker at once. You can update the address or model names later without re-entering the key.
+3. **API key** — checked with the service before it is saved together with the Base URL in `data/keys.json` (0600). Changing the Base URL requires re-entering the key, so a saved key is never sent to a different endpoint; extra model names can be edited without it. Tick **No API key (localhost)** for local servers like Ollama or LM Studio that don't require authentication — no `Authorization` header is sent and no key is stored.
 
-For a headless server or automated setup, `.env` can supply `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` instead: those take precedence and show as read-only in Connections (as with Anthropic and Gemini). Set `LLM_PROVIDER=openai-compat` if you want one of these models as the default.
+Models from `/v1/models` (chat models only) plus any extra names you entered appear in the **OpenAI-compatible** group in the picker at once. For a headless server or automated setup, `.env` can supply `OPENAI_COMPAT_BASE_URL` and `OPENAI_COMPAT_API_KEY` as a pair: those take precedence and are read-only in Connections, and an `.env` base URL without its matching key disables the connection rather than inheriting a key from Connections. Set `LLM_PROVIDER=openai-compat` if you want one of these models as the default.
 
-- Requests carry `Authorization: Bearer <key>`, Digress's own `user-agent`, and a stable `x-session-id` per conversation for routing and prompt caching. You don't need to configure headers.
-- Document tools work through standard function calling. **Web** search is off for this connection: Chat Completions has no single standard for hosted search.
-- `reasoning_effort` is sent when you pick an effort, and dropped automatically if the service rejects it.
+- Requests carry `Authorization: Bearer <key>` (omitted for keyless localhost), Digress's own `user-agent`, and a stable `x-session-id` per conversation for routing and prompt caching. You don't need to configure headers.
+- Models from this connection get an internal `compat:` prefix so an upstream model named like another provider's model (say `gpt-4o` or `claude-3-5-sonnet`) can never be routed to the wrong connection; the prefix is removed only when the request is sent.
+- Document tools work through standard function calling, with `view_page` images sent in a following user message rather than inside a tool result. `stream_options: { include_usage: true }` is requested for token counts (dropped automatically if the service rejects it), and `reasoning_effort` is sent when you pick an effort and dropped if the service rejects it.
+- **Web** search is off for this connection: Chat Completions has no single standard for hosted search, so turning Web on while another provider is connected does not add search text to questions asked of a compat model.
+- Chat Completions is a common wire format, not a guarantee that every feature behaves identically everywhere. For example, DeepSeek's thinking mode expects `reasoning_content` to be passed back on tool continuations, which this adapter does not do; check your service's documentation for provider-specific behavior.
 
 ### Which model is the default
 

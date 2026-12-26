@@ -2045,9 +2045,12 @@ const pickerTid=()=>!conv?'main':llmTid(conv.ui.view==='canvas'?cvState().sel:cu
 // another GPT Sol), else the same family (Claude or GPT), else Default
 const modelTier=(id)=>String(id||'').toLowerCase().replace(/[\d.]+/g,'').replace(/-+/g,'-').replace(/^-|-$/g,'');
 function closestModel(id,ids){const tier=modelTier(id),fam=MODEL_FAM(id);return ids.find(x=>modelTier(x)===tier)||(fam&&ids.find(x=>MODEL_FAM(x)===fam))||null}
+// Conversations saved before compat models got namespaced stored the bare wire ID; map it back to the same connection.
+const resolveCompat=(id,ids)=>(id&&!ids.includes(id)&&ids.includes('compat:'+id))?'compat:'+id:id;
 function applyConvLlm(tid,quiet){
   if(!conv)return;tid=llmTid(tid||pickerTid());pickerFor=conv.id+'|'+tid;
-  const want=threadLlm(tid),ids=io.llm?io.llm.models().map(x=>x[0]):[];
+  let want=threadLlm(tid);const ids=io.llm?io.llm.models().map(x=>x[0]):[];
+  if(want){const id=resolveCompat(want[0],ids);if(id!==want[0])want=[id,want[1]]}
   let model='auto',effort='auto';llmMissing=null;llmSub=null;
   if(want){
     if(ids.includes(want[0]))model=want[0];
@@ -2063,7 +2066,7 @@ function applyConvLlm(tid,quiet){
 }
 // the pane or card you're in changed: the picker shows its model
 // the model to call for a thread's own work (cards, fixes): its model if offered here, else the closest one, else the picker's
-function modelFor(tid,c=conv){const w=threadLlm(tid,c),ids=io.llm?io.llm.models().map(x=>x[0]):[],fallback=c===conv?settings.model:'auto';if(!w||!w[0])return fallback;return ids.includes(w[0])?w[0]:closestModel(w[0],ids)||fallback}
+function modelFor(tid,c=conv){const w=threadLlm(tid,c),ids=io.llm?io.llm.models().map(x=>x[0]):[],fallback=c===conv?settings.model:'auto';const id=resolveCompat(w&&w[0],ids);if(!id)return fallback;return ids.includes(id)?id:closestModel(id,ids)||fallback}
 function syncPicker(){if(!conv||!io.llm)return;const k=conv.id+'|'+pickerTid();if(k!==pickerFor)applyConvLlm()}
 // the picker changed (force), or a thread's first question is being sent: the thread keeps what the picker says
 function stickLlm(tid,force=true){
