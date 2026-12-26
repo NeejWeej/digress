@@ -110,19 +110,19 @@ async def main():
         await pg.locator('#modal.show .mview').wait_for()
         mview = await pg.locator('#modal.show .mview').text_content()
         check('Linked preamble enters system prompt', PRE in mview, mview[:300])
-        check('Folder tools are offered when folder sources is on', 'list_folder' in mview and 'search_folder' in mview and 'read_source' in mview, mview[:300])
+        check('Source tools are offered when folder sources is on', 'list_sources' in mview and 'search_sources' in mview and 'read_source' in mview, mview[:300])
         await pg.locator('#mCancel').click()
         await soon(pg, "()=>!document.querySelector('#modal.show')")
 
-        # Test folder tools directly via __digress.runDocTool
-        r_list = await pg.evaluate("()=>__digress.runDocTool('list_folder', {}, [], 'cMain')")
+        # Test source tools directly via __digress.runDocTool
+        r_list = await pg.evaluate("()=>__digress.runDocTool('list_sources', {}, [], 'cMain')")
         list_txt = (r_list.get('parts') or [{}])[0].get('text', '')
-        check('list_folder lists sibling chat and doc in Cardio', 'cChat' in list_txt and 'cDoc' in list_txt and 'cOther' not in list_txt and 'cMain' not in list_txt, list_txt)
+        check('list_sources lists sibling chat and doc in Cardio', 'cChat' in list_txt and 'cDoc' in list_txt and 'cOther' not in list_txt and 'cMain' not in list_txt, list_txt)
 
-        r_search = await pg.evaluate("()=>__digress.runDocTool('search_folder', {queries: ['aortic impedance', 'venous return']}, [], 'cMain')")
+        r_search = await pg.evaluate("()=>__digress.runDocTool('search_sources', {queries: ['aortic impedance', 'venous return']}, [], 'cMain')")
         search_txt = (r_search.get('parts') or [{}])[0].get('text', '')
-        check('search_folder finds branch hits and sibling doc hits across multi-query', 'Afterload vs preload' in search_txt and '#ref=c/cChat/t/b1/m/a2' in search_txt and '#ref=c/cDoc/p/2' in search_txt, search_txt)
-        check('search_folder never leaks other folders', 'cOther' not in search_txt and 'Physics' not in search_txt, search_txt)
+        check('search_sources finds branch hits and sibling doc hits across multi-query', 'Afterload vs preload' in search_txt and '#ref=c/cChat/t/b1/m/a2' in search_txt and '#ref=c/cDoc/p/2' in search_txt, search_txt)
+        check('search_sources never leaks other folders', 'cOther' not in search_txt and 'Physics' not in search_txt, search_txt)
 
         r_doc = await pg.evaluate("()=>__digress.runDocTool('read_source', {source: 'cDoc', from: 2, to: 2}, [], 'cMain')")
         doc_txt = (r_doc.get('parts') or [{}])[0].get('text', '')
@@ -178,10 +178,10 @@ async def main():
         ])
         added_ok = await soon(pg, "()=>__digress.convList.some(c=>c.title==='valve_notes'&&c.folder==='Cardio')&&__digress.convList.some(c=>c.title==='murmur_guide'&&c.folder==='Cardio')")
         check('Bulk upload adds multiple files into the folder', added_ok)
-        r_bulk = await pg.evaluate("()=>__digress.runDocTool('search_folder', {queries: ['mitral regurgitation']}, [], 'cMain')")
+        r_bulk = await pg.evaluate("()=>__digress.runDocTool('search_sources', {queries: ['mitral regurgitation']}, [], 'cMain')")
         bulk_txt = (r_bulk.get('parts') or [{}])[0].get('text', '')
         dbg = await pg.evaluate("()=>__digress.convList.filter(c=>c.title==='valve_notes'||c.title==='murmur_guide').map(c=>({id:c.id,title:c.title,idx:JSON.parse(localStorage.getItem('fakesrv:index/'+c.id)||'null')}))")
-        check('Bulk-uploaded documents are immediately searchable via search_folder', 'valve_notes' in bulk_txt and 'murmur_guide' in bulk_txt, f'{bulk_txt} | dbg={dbg}')
+        check('Bulk-uploaded documents are immediately searchable via search_sources', 'valve_notes' in bulk_txt and 'murmur_guide' in bulk_txt, f'{bulk_txt} | dbg={dbg}')
 
         check('no page errors', not errs, errs[:3])
         await b.close()

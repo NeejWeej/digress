@@ -13,7 +13,7 @@ import {
 import { okOrThrow } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, streaming, isDesc, EFFORTS, effortLabel,
-  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble,
+  defaultSys, sysPrompt, fullSys, quickList, convSkills, skillsPrompt, folderPreamble, folderSources,
   modelLabel, $, ic, rid, T, newConv, } from './state.js';
 import { blobB64, storeImages } from './media.js';
 import { copyText } from './render.js';
@@ -464,7 +464,7 @@ function showModelView(tid){
   if(!state.conv)return;tid=tid||pickerTid();if(!T(tid))tid='main';
   const keep=app.DOC_MOD.lastDocSeen;let ctx;try{ctx=buildContext(tid,null,{captureSources:false})}finally{app.DOC_MOD.lastDocSeen=keep}
   const own=sysPrompt(state.conv),sk=skillsPrompt(state.conv),fp=folderPreamble(state.conv);
-  const fSrc=ctx.tools&&ctx.tools.includes('search_folder')&&PROMPTS.folderSources?PROMPTS.folderSources(state.conv.folder):'';
+  const fSrc=folderSources(state.conv)&&ctx.tools&&ctx.tools.includes('search_sources')&&PROMPTS.folderSources?PROMPTS.folderSources(state.conv.folder):'';
   const baseLen=fullSys(state.conv).length+(fSrc?fSrc.length+2:0);
   const rest=ctx.system.slice(baseLen).replace(/^\n\n/,'');
   const n=(x)=>`${x.length.toLocaleString()} characters`;
@@ -566,8 +566,8 @@ async function addSkillFrom(get){
 const TOOL_INFO=[
   ['Web search',null,'Web in the top bar, per question.','The one that reaches outside (your words go to a search engine), so it’s yours to switch. The provider runs it.'],
   ['Reading the document',['search','read_pages','view_page'],'Always, with a document.','Only reads what you opened, in this browser.'],
-  ['Folder sources',['list_folder','search_folder','read_source'],'Folder sources on in this folder’s settings.','Read-only lookup across sibling chats and documents in the same folder.'],
-  ['Saved web references',['list_sources'],'An earlier reply on this path has web references.','Looks up a saved list even when Web is off.'],
+  ['Other Digress sources',['list_sources','search_sources','read_source'],'When you @-reference another conversation, branch, or mark on this thread, or when Folder sources is on.','Read-only lookup across referenced conversations and/or sibling items in the same folder.'],
+  ['Saved web references',['get_web_refs'],'An earlier reply on this path has web references.','Looks up a saved list of web URLs even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
   ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, in branches started from a Wiki page, and when building a floating widget.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
   ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki.'],
@@ -650,7 +650,13 @@ async function digressFile(id,o={}){
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
   for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
   for(const t of Object.values(c.threads)){delete t.pinned;delete t.marked;delete t.resolved}
-  for(const m of Object.values(c.msgs)){delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;if(!withImgs)delete m.images}
+  for(const m of Object.values(c.msgs)){
+    delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;
+    if(!withImgs)delete m.images;
+    if(Array.isArray(m.refs)&&m.refs.length){
+      m.refs=m.refs.map(r=>({kind:r.kind||'conv',title:r.title||'Referenced source',...(r.sub?{sub:r.sub}:{}),...(r.snap?{snap:r.snap}:{})}));
+    }
+  }
   if(!withImgs){for(const t of Object.values(c.threads)){delete t.anchorShot;delete t.anchorImages}}
   if(c.doc){
     delete c.doc.mark;delete c.doc.marks;delete c.doc.unsaved;
@@ -1614,14 +1620,19 @@ if(mLbl){
   });
 }
 const modelMenu=document.createElement('div');modelMenu.className='thmenu mmenu';modelMenu.setAttribute('role','menu');document.body.appendChild(modelMenu);
-const EFF_SHORT={low:['Low','L'],medium:['Med','M'],high:['High','H']};
+const EFF_SHORT={low:['Low','L'],medium:['Med','M'],high:['High','H'],xhigh:['XHigh','XH'],max:['Max','Max']};
+function effortsForModel(id){
+  const lvls=io.llm&&io.llm.effortsFor?io.llm.effortsFor(id):null;
+  return Array.isArray(lvls)?lvls:['low','medium','high'];
+}
 function syncPick(){
   const defId=io.llm&&io.llm.defaultModel;
   const o=mSel.value==='auto'&&defId
     ?([...mSel.options].find(x=>x.value===defId)||mSel.selectedOptions[0])
     :mSel.selectedOptions[0];
   const name=o?o.textContent:'Model';
-  const eff=io.llm&&io.llm.supportsEffort&&eSel&&eSel.value&&eSel.value!=='auto'?EFF_SHORT[eSel.value]:null;
+  const lvls=effortsForModel(mSel.value);
+  const eff=io.llm&&io.llm.supportsEffort&&lvls.length&&eSel&&eSel.value&&eSel.value!=='auto'?EFF_SHORT[eSel.value]:null;
   mPick.innerHTML=eff
     ?`<span class="mp-name"></span><span class="mp-eff" data-e="${esc(eSel.value)}" title="${esc(effortLabel(eSel.value))}"><span class="mp-eff-f">${eff[0]}</span><span class="mp-eff-s">${eff[1]}</span></span>`
     :'<span class="mp-name"></span>';
@@ -1639,12 +1650,16 @@ function fillModelMenu(keepFam){
   const item=(v,l)=>{const b=document.createElement('button');b.type='button';b.dataset.model=v;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',v===active?'true':'false');
     b.innerHTML=`<span></span>${!find&&defId&&v===defId?'<span class="mdef-tag">Default</span>':''}<span class="ck">${ic('check')}</span>`;b.firstChild.textContent=l;return b};
   modelMenu.replaceChildren();
-  if(!find&&io.llm&&io.llm.supportsEffort&&eSel){
+  const effLvls=!find&&io.llm&&io.llm.supportsEffort&&eSel?effortsForModel(active):[];
+  modelMenu.classList.toggle('mwide',effLvls.length>=4);
+  if(effLvls.length){
     const curE=eSel.value||'auto';
     const ew=document.createElement('div');ew.className='meff';ew.setAttribute('role','group');ew.setAttribute('aria-label','Thinking effort');
     ew.innerHTML='<div class="thh">Effort</div><div class="meff-seg"></div>';
     const seg=ew.querySelector('.meff-seg');
-    for(const [v,l] of EFFORTS){
+    const items=[['auto','Auto'],...effLvls.map(v=>EFFORTS.find(x=>x[0]===v)||[v,v])];
+    seg.style.setProperty('--eff-n',String(items.length));
+    for(const [v,l] of items){
       const b=document.createElement('button');b.type='button';b.dataset.effort=v;
       const on=v===curE;b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));
       b.textContent=v==='medium'?'Med':l;b.title=effortLabel(v);

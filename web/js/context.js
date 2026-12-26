@@ -6,7 +6,7 @@ import { trunc } from './text.js';
 export const DOC_BUDGET = 200000;   // characters of document text per request (~50k tokens)
 export const DOC_FIRST = 3;         // with the document tools: pages always given up front when a document is too long to send whole
 export const DOC_TOOL_NAMES = ['search', 'read_pages', 'view_page'];
-export const FOLDER_TOOL_NAMES = ['list_folder', 'search_folder', 'read_source'];
+export const SOURCE_TOOL_NAMES = ['list_sources', 'search_sources', 'read_source'];
 export const WIKI_READ_TOOL_NAMES = [
   'list_branches', 'read_branch', 'search_conversation',
   'wiki_list_pages', 'wiki_read_page',
@@ -44,8 +44,23 @@ export function folderPreambleOf(c, custom, prompts) {
   return text ? '\n\n' + prompts.folderPreamble(c.folder, text) : '';
 }
 export const folderSourcesOf = (c, custom) => !!(c && c.folder && folderMetaOf(c.folder, custom).sources);
-export const folderToolsOf = (conv, custom, io, o) => folderSourcesOf(conv, custom) && io && io.llm && io.llm.supportsTools && !(o && o.tools === false) ? FOLDER_TOOL_NAMES : [];
+export const sourceToolsOf = (conv, custom, io, o, hasRefs = false) => (folderSourcesOf(conv, custom) || hasRefs) && io && io.llm && io.llm.supportsTools && !(o && o.tools === false) ? SOURCE_TOOL_NAMES : [];
 export const fullSysOf = (c, custom, prompts) => sysPromptOf(c, custom, prompts) + '\n\n' + prompts.howDigress + skillsPromptOf(c, custom, prompts) + folderPreambleOf(c, custom, prompts);
+
+export function pathRefCids(conv, tid, excludeMid, threadOps) {
+  if (!conv || !tid || !threadOps || !conv.threads || !conv.threads[tid]) return [];
+  const seen = new Set();
+  let stop = false;
+  threadOps.walk(conv, tid, (m) => {
+    if (stop || !m) return;
+    if (excludeMid && m.id === excludeMid) { stop = true; return; }
+    if (m.role !== 'user' || !Array.isArray(m.refs)) return;
+    for (const r of m.refs) {
+      if (r && typeof r.cid === 'string' && r.cid) seen.add(r.cid);
+    }
+  });
+  return [...seen];
+}
 
 export const pageText = (docState, i) => {
   const t = docState.pages[i], pdf = docState.kind === 'pdf';
@@ -247,12 +262,12 @@ export function resumeSourceLists(ids, current) {
   });
 }
 
-export function listSources(lists, input = {}) {
+export function getWebRefs(lists, input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'reply')) {
-    return { error: 'list_sources takes only an optional reply handle.' };
+    return { error: 'get_web_refs takes only an optional reply handle.' };
   }
   const item = input.reply === undefined ? lists?.at(-1) : lists?.find(s => s && s.handle === input.reply);
-  if (!item?.refs) return { error: 'No saved source list with that handle is available on this reply path.' };
+  if (!item?.refs) return { error: 'No saved web reference list with that handle is available on this reply path.' };
   return { parts: [{ type: 'text', text: JSON.stringify({ reply: item.handle, question: item.question, references: item.refs }) }] };
 }
 
@@ -285,6 +300,21 @@ export function buildContext(env, tid, excludeMid, opts) {
   // A diagram branch keeps the version the reader actually asked about, including the original.
   const frozen = new Map();
   for (const [, branch] of seq) if (branch?.anchorDiagram) frozen.set(branch.anchorMsg, branch.anchorDiagramEdits);
+  const refCidSet = new Set();
+  for (const [m] of seq) {
+    if (excludeMid && m.id === excludeMid) break;
+    if (m.role !== 'user' || !Array.isArray(m.refs)) continue;
+    for (const r of m.refs) if (r && typeof r.cid === 'string' && r.cid) refCidSet.add(r.cid);
+  }
+  const refLinkFor = (r) => {
+    if (!r || !r.cid) return '';
+    let u = `#ref=c/${encodeURIComponent(r.cid)}`;
+    if (r.p) u += `/p/${r.p}`;
+    else if (r.wiki) u += `/w/${encodeURIComponent(r.wiki)}`;
+    else if (r.tid) u += `/t/${encodeURIComponent(r.tid)}` + (r.mid ? `/m/${encodeURIComponent(r.mid)}` : '');
+    if (r.q) u += `?q=${encodeURIComponent(trunc(String(r.q).replace(/\s+/g, ' ').trim(), 80))}`;
+    return u;
+  };
   let lastQ = '';
   seq.forEach(([m, pre], i) => {
     if (m.id === excludeMid) return;
@@ -306,6 +336,10 @@ export function buildContext(env, tid, excludeMid, opts) {
     let parts = [{ type: 'text', text: c }];
     if (m.role === 'user') {
       if (m.images && m.images.length) parts = [...m.images.map((ref, k) => ({ type: 'image', ref, label: `image ${k + 1} attached to “${trunc(c || 'a message', 40)}”` })), ...(c ? parts : [])];
+      if (Array.isArray(m.refs) && m.refs.length && prompts.refsBlock) {
+        const enriched = m.refs.map((r) => ({ ...r, link: refLinkFor(r) }));
+        parts = [{ type: 'text', text: prompts.refsBlock(enriched, { canTools: canLookup && enriched.some((r) => !!r.cid) }) }, ...parts];
+      }
       if (pre) parts = [...branchParts(env, pre, tools), ...parts];
       if (m.lookAt) parts.push({ type: 'text', text: prompts.lookingAt(m.lookAt) });
       if (webFor(i)) parts.push({ type: 'text', text: prompts.webOn });
@@ -314,8 +348,9 @@ export function buildContext(env, tid, excludeMid, opts) {
   });
   while (out.length && out[0].role !== 'user') out.shift();
   // the same for every thread and question in this conversation (the prompt cache): the system prompt, its skills, folder background, folder sources note, the document
-  const fTools = folderToolsOf(conv, custom, io, opts);
-  const base = fullSysOf(conv, custom, prompts) + (fTools.length && prompts.folderSources ? '\n\n' + prompts.folderSources(conv.folder) : '');
+  const hasFolderSources = folderSourcesOf(conv, custom);
+  const sTools = sourceToolsOf(conv, custom, io, opts, refCidSet.size > 0);
+  const base = fullSysOf(conv, custom, prompts) + (hasFolderSources && sTools.length && prompts.folderSources ? '\n\n' + prompts.folderSources(conv.folder) : '');
   let system = base, docSeen = null;
   if (out.length && conv.doc) {
     const last = out[out.length - 1];
@@ -324,8 +359,8 @@ export function buildContext(env, tid, excludeMid, opts) {
     docSeen = pre.docSeen;
   }
   const wikiReadTools = canLookup && ancestorsOf(conv, tid).some(isWikiBranch) ? WIKI_READ_TOOL_NAMES : [];
-  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...wikiReadTools, ...fTools, ...cardToolOf(conv, io, opts)];
-  if (lists.length && canLookup) names.push('list_sources');
+  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...wikiReadTools, ...sTools, ...cardToolOf(conv, io, opts)];
+  if (lists.length && canLookup) names.push('get_web_refs');
   // Callers that execute tools can collect the snapshot. The preview and provider messages contain only the markers.
   const snapshot = opts?.captureSources && canLookup && lists.length ? { sourceLists: lists } : {};
   return { ...snapshot, system, messages: out.map(o => ({ role: o.role, content: joinParts(o.parts) })), docSeen, tools: names.length ? names : false };

@@ -63,7 +63,7 @@ Digress keeps them apart. Every question about a passage becomes a **branch** an
 - **Optional spaced-repetition flashcards (FSRS):** turn on per conversation to draft cards from highlights, snips, and takeaways into an inbox, review offline, jump back to the exact source sentence, or ask the model to **Fix…** a card ([docs/flashcards.md](docs/flashcards.md)).
 - **Search everything (`⌘K`):** typo-tolerant BM25 search across all conversations and documents, plus **Describe it instead** (two-step LLM search when you only half-remember).
 - **Living Wiki:** distill any conversation (with or without a PDF) into a clean, multi-page living reference maintained by an in-pane Wiki editor agent. Mix Markdown pages (math, code, Mermaid, interactive widgets) and bespoke theme-synced sandboxed HTML pages, with clickable deep links back to the exact threads and messages, full highlight-to-branch off Wiki passages, one-click **Fold into Wiki** from any branch, **Update · N new** catch-up, and Undo.
-- **Library, folders, prompts & skills:** browse all folders, documents, Wikis, and chats in the full-screen **Library** view, organize chats into folders (with optional starting system prompts), customize your system prompt and quick chips, load `SKILL.md` skills, inspect **What the model sees**, track learning in **Activity**, sync across devices with automatic 3-way merge, and export/import `.digress`, `.md`, or Anki `.csv`.
+- **Library, folders, `@` references, prompts & skills:** browse all folders, documents, Wikis, and chats in the full-screen **Library** view, type `@` (or tap **@**) in any composer to reference another conversation, branch, or saved mark with scoped read-only source tools, organize chats into folders (with optional starting system prompts and folder sources), customize your system prompt and quick chips, load `SKILL.md` skills, inspect **What the model sees**, track learning in **Activity**, sync across devices with automatic 3-way merge, and export/import `.digress`, `.md`, or Anki `.csv`.
 
 For the full walkthrough of every feature, theme, and setting, see the **[Feature guide](docs/guide.md)** (or click **?** beside *How it works* in the sidebar for **Ask about Digress**).
 
@@ -90,6 +90,7 @@ Digress is a zero-build client (`web/index.html` + `web/styles.css` + native ES 
 | --- | --- |
 | <kbd>⌘K</kbd> | Search (in search: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> open a result, <kbd>⌘Enter</kbd> opens it and keeps searching, <kbd>Tab</kbd> switches everywhere / this conversation / this pane) |
 | <kbd>⌘⇧K</kbd> | Branches popup (filter and jump to any branch in this conversation) |
+| <kbd>⌘⇧L</kbd> | Library (browse folders, documents, Wikis, pins, and saved marks in full screen) |
 | <kbd>⌘B</kbd> | Show or hide the sidebar (in Zen too, over the panes) |
 | <kbd>⌘U</kbd> | Plan limits popup (5-hour and weekly quota remaining, with auto-refresh) |
 | <kbd>⌘.</kbd> | Zen |

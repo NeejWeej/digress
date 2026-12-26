@@ -214,10 +214,12 @@
       const hasGoogle = !!(conn.antigravity || activeGem());
       const c = activeCompat();
       const manual = c && Array.isArray(c.models) ? c.models.map((m) => ['compat:' + m, m]) : [];
-      const native = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];
-      const models = [...native, ...(c ? [...compatModels, ...manual] : [])];   // a test can list others (window.fakeModels)
+      const native = [...(window.fakeModels || [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']]), ...(hasGoogle ? gemModels : [])];   // a test can list others (window.fakeModels)
+      const models = [...native, ...(c ? [...compatModels, ...manual] : [])];
+      const defaultEff = (id) => (/opus|^gpt-/i.test(id) ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high']);
+      const efforts = Object.fromEntries(models.map(([id]) => [id, (window.fakeEfforts && Array.isArray(window.fakeEfforts[id])) ? window.fakeEfforts[id] : defaultEff(id)]));
       const chosen = prefs().defaultModel || null, d = models.find((m) => m[0] === chosen);
-      return json({ models, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes(), webModels: native.map((m) => m[0]) });
+      return json({ models, efforts, defaultLabel: d ? d[1] : 'Opus 5.5', default: d ? d[0] : models[0][0], chosen, routes: fakeRoutes(), webModels: native.map((m) => m[0]) });
     }
     if (p[1] === 'prefs') {
       if (method === 'PUT') {
@@ -235,7 +237,7 @@
       return json(prefs());
     }
     if (p[1] === 'chat' && p[2] === 'tool' && method === 'POST') { const b = JSON.parse(init.body), r = toolWait.get(b.id); toolWait.delete(b.id); if (!r) return json({ error: 'No tool call is waiting for that result.' }, 404); r(b.error ? { error: b.error } : { parts: b.parts }); return json({ ok: true }); }
-    if (p[1] === 'tools') return json({ tools: [{ name: 'list_sources', description: 'Read saved web references.', schema: {type:'object',properties:{reply:{type:'string'}}} }, { name: 'suggest_card', description: 'Suggest one flashcard (fake).', schema: { type: 'object', properties: { front: {}, back: {} } } }, { name: 'wiki_write_page', description: 'Create or update a Wiki page (fake).', schema: { type: 'object', properties: { slug: {}, title: {}, kind: {}, content: {} } } }], maxCalls: 30, maxCards: 10, maxWikiWrites: 25 });
+    if (p[1] === 'tools') return json({ tools: [{ name: 'get_web_refs', description: 'Read saved web references.', schema: {type:'object',properties:{reply:{type:'string'}}} }, { name: 'list_sources', description: 'List accessible other conversations and documents.', schema: {type:'object',properties:{}} }, { name: 'search_sources', description: 'Search accessible other conversations and documents.', schema: {type:'object',properties:{queries:{},source:{}}} }, { name: 'read_source', description: 'Read a thread, document pages, or Wiki page from an accessible source.', schema: {type:'object',properties:{source:{},from:{},to:{},thread:{},wiki:{}}} }, { name: 'suggest_card', description: 'Suggest one flashcard (fake).', schema: { type: 'object', properties: { front: {}, back: {} } } }, { name: 'wiki_write_page', description: 'Create or update a Wiki page (fake).', schema: { type: 'object', properties: { slug: {}, title: {}, kind: {}, content: {} } } }], maxCalls: 30, maxCards: 10, maxWikiWrites: 25 });
     if (p[1] === 'chat' && p[2] === 'stop' && method === 'POST') { const c = runs.get(JSON.parse(init.body).chat); if (c) c.abort(); return json({ ok: true }); }
     if (p[1] === 'chat' && p[2] === 'run') return json({ error: 'Not found' }, 404);   // reconnecting isn't faked (test_runs.py covers the real server)
     if (p[1] === 'chat' && method === 'POST') {
@@ -291,9 +293,107 @@
             } else if (firstAsst) snippet = cleanSnip(firstAsst.content);
             return { msgCount, branchCount, wikiPages, model, snippet };
           };
+          const marksOf = (c) => {
+            if (!c || typeof c !== 'object') return [];
+            const threads = c.threads || {}, msgs = c.msgs || {}, order = c.order || {};
+            const cut = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; };
+            const mdHeadings = (md) => {
+              if (!md || typeof md !== 'string') return [];
+              const out = []; let fence = '', dDepth = 0;
+              for (const raw of md.split(/\r?\n/)) {
+                const l = raw.trim(), fm = l.match(/^(`{3,}|~{3,})/);
+                if (fm) { if (!fence) fence = fm[1][0].repeat(fm[1].length); else if (l.startsWith(fence) && !l.slice(fence.length).trim()) fence = ''; continue; }
+                if (fence) continue;
+                const op = (l.match(/<details\b/gi) || []).length, cl = (l.match(/<\/details>/gi) || []).length;
+                if (op) dDepth += op;
+                if (dDepth > 0) { if (cl) dDepth = Math.max(0, dDepth - cl); continue; }
+                const hm = raw.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
+                if (hm) out.push(cut(cleanSnip(hm[2]), 120) || `Section ${out.length + 1}`);
+              }
+              return out;
+            };
+            const isHid = (tid) => {
+              const seen = new Set(); let cur = threads[tid];
+              while (cur && !seen.has(cur.id)) { seen.add(cur.id); if (cur.hidden) return true; cur = cur.parent ? threads[cur.parent] : null; }
+              return false;
+            };
+            const out = [];
+            if (c.doc && typeof c.doc === 'object') {
+              const validPos = (at) => Array.isArray(at) && ((at[0] === 'p' && Number.isInteger(at[1]) && at[1] >= 1 && Number.isFinite(+at[2])) || (at[0] === 't' && Number.isFinite(+at[1]) && +at[1] >= 0));
+              const dms = [];
+              if (c.doc.marks && typeof c.doc.marks === 'object' && !Array.isArray(c.doc.marks)) {
+                for (const [id, rec] of Object.entries(c.doc.marks)) if (rec && typeof rec === 'object' && validPos(rec.at)) dms.push({ id, at: rec.at, auto: rec.auto || '', label: rec.label || '', pct: Number.isFinite(rec.pct) ? rec.pct : null, created: Number(rec.created || 0) });
+              }
+              if (!dms.length && validPos(c.doc.mark)) dms.push({ id: 'dm0', at: c.doc.mark, auto: '', label: '', pct: null, created: 0 });
+              for (const dm of dms) {
+                const pos = dm.at[0] === 'p' ? `p. ${dm.at[1]} · ${Math.min(100, Math.max(0, Math.round((+dm.at[2] || 0) * 100)))}%` : (Number.isFinite(dm.pct) ? `${Math.min(100, Math.max(0, Math.round(dm.pct)))}% in` : 'in the text');
+                const label = cut((dm.label || '').trim() || (dm.auto || '').trim() || pos || 'Document mark', 120);
+                out.push({ kind: 'doc', key: dm.id, label, pos: label === pos ? '' : pos });
+              }
+            }
+            const tids = Object.keys(threads).sort((a, b) => (a === 'main' ? -1 : b === 'main' ? 1 : (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b)));
+            for (const tid of tids) {
+              const t = threads[tid]; if (!t || isHid(tid)) continue;
+              const threadTitle = tid === 'main' ? 'Main thread' : cut(t.title || 'Branch', 90), ci = Number(t.colorIdx || 0);
+              if (t.parent && t.marked) out.push({ kind: 'branch', tid, label: cut(t.title || 'Branch', 110), ci, snip: cut(cleanSnip(t.anchorText || ''), 140) });
+              let lastQ = '';
+              for (const mid of (Array.isArray(order[tid]) ? order[tid] : [])) {
+                const m = msgs[mid]; if (!m) continue;
+                if (m.role === 'user') { lastQ = cut(cleanSnip(m.content), 90); if (m.marks && m.marks.q) out.push({ kind: 'q', tid, mid, key: 'q', label: cut(cleanSnip(m.content), 120) || 'Question', threadTitle, ci }); continue; }
+                if (m.role === 'note') { lastQ = ''; continue; }
+                if (m.role !== 'assistant' || m.pending) continue;
+                const prevQ = lastQ; lastQ = '';
+                if (!m.marks || typeof m.marks !== 'object') continue;
+                const keys = Object.keys(m.marks).filter((k) => m.marks[k]).sort((a, b) => (a === 'reply' ? -1 : b === 'reply' ? 1 : Number(a) - Number(b)));
+                let hs = null;
+                for (const k of keys) {
+                  if (k === 'reply') out.push({ kind: 'reply', tid, mid, key: 'reply', label: cut(cleanSnip(m.content), 120) || prevQ || 'Marked reply', threadTitle, ci, snip: prevQ });
+                  else if (/^\d+$/.test(k)) { if (!hs) hs = mdHeadings(m.content || ''); out.push({ kind: 'sec', tid, mid, key: k, label: cut(hs[Number(k)] || `Section ${Number(k) + 1}`, 120), threadTitle, ci, snip: prevQ }); }
+                }
+              }
+            }
+            return out;
+          };
+          const pinsOf = (c) => {
+            if (!c || typeof c !== 'object') return [];
+            const threads = c.threads || {};
+            const pinnedIds = new Set();
+            for (const [tid, t] of Object.entries(threads)) if (t && t.pinned && tid !== 'main') pinnedIds.add(tid);
+            if (!pinnedIds.size) return [];
+            const kids = new Map(), roots = [];
+            const sortIds = (arr) => arr.sort((a, b) => (Number(threads[a]?.created || 0) - Number(threads[b]?.created || 0)) || a.localeCompare(b));
+            for (const [tid, t] of Object.entries(threads)) {
+              if (!t) continue;
+              const p = t.parent;
+              if (!p || !threads[p] || p === tid) roots.push(tid);
+              else { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(tid); }
+            }
+            sortIds(roots);
+            if (roots.includes('main')) { roots.splice(roots.indexOf('main'), 1); roots.unshift('main'); }
+            for (const list of kids.values()) sortIds(list);
+            const out = [], visited = new Set();
+            const walk = (tid, nearestPinned) => {
+              if (visited.has(tid)) return;
+              visited.add(tid);
+              const t = threads[tid];
+              let nextPinned = nearestPinned;
+              if (t && pinnedIds.has(tid)) {
+                const rec = { tid, title: t.title || '', ci: Number(t.colorIdx || 0) };
+                const pt = t.parent && t.parent !== 'main' && t.parent !== 'doc' ? threads[t.parent] : null;
+                if (pt) { rec.p = pt.id; rec.pt = cut(pt.title || 'Branch', 60); }
+                if (nearestPinned) rec.pa = nearestPinned;
+                out.push(rec);
+                nextPinned = tid;
+              }
+              for (const cid of (kids.get(tid) || [])) walk(cid, nextPinned);
+            };
+            for (const r of roots) walk(r, '');
+            for (const tid of sortIds([...pinnedIds])) if (!visited.has(tid)) walk(tid, '');
+            return out;
+          };
           return json(rows.map(({ id: i, data: c }) => {
             const st = statsOf(c);
-            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title, ci: t.colorIdx })), msgCount: st.msgCount, branchCount: st.branchCount, wikiPages: st.wikiPages, model: st.model, snippet: st.snippet } };
+            return { id: i, data: { _meta: true, dropCards: !!c.dropCards, id: c.id || i, title: c.title, updated: c.updated, created: c.created, pinned: !!c.pinned, marked: !!c.marked, archived: !!c.archived, trashed: c.trashed || 0, folder: c.folder || '', system: typeof c.system === 'string' ? c.system : '', doc: !!c.doc, docName: c.doc ? c.doc.name || '' : '', asset: (c.doc && c.doc.assetId) || '', pins: pinsOf(c), marks: marksOf(c), msgCount: st.msgCount, branchCount: st.branchCount, wikiPages: st.wikiPages, model: st.model, snippet: st.snippet } };
           }));
         }
         return json(rows);

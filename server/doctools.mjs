@@ -73,45 +73,48 @@ export const CARD_TOOL = {
 // every call succeeds without error, and the reply already has visible text, providers end the
 // turn right away instead of running another round just to acknowledge success. Errors still go back.
 export const isSilentTool = (name) => name === CARD_TOOL.name;
-const SOURCE_TOOL = {
-  name: 'list_sources',
-  description: 'Get saved web references and their originating question. Defaults to the latest list on this path. Pass a marker such as S1 for an earlier reply. No new web search. Shares the reading-tool budget.',
+const WEB_REFS_TOOL = {
+  name: 'get_web_refs',
+  description: 'Get saved web URL references and their originating question from an earlier reply on this path. Defaults to the latest list on this path. Pass a marker such as S1 for an earlier reply. No new web search. Shares the reading-tool budget.',
   schema: { type: 'object', properties: { reply: { type: 'string' } }, additionalProperties: false },
 };
-export const FOLDER_TOOLS = [
+export const SOURCE_TOOLS = [
   {
-    name: 'list_folder',
-    description: 'List the other conversations and documents in this folder (read-only), with each item’s source id, title, and kind. Use this to see what sibling notes or documents exist in the folder.',
+    name: 'list_sources',
+    description: 'List the other Digress conversations and documents accessible to this reply (read-only: @-referenced conversations on this path and/or sibling items when Folder sources is on), with each item’s source id, title, kind, and how it is linked.',
     schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
-    name: 'search_folder',
-    description: 'Search across all other conversations (every thread and branch) and documents in this folder. Give 1 to 6 queries in one call (different wordings or synonyms count as one call). Optionally pass a source id from list_folder to narrow to one conversation or document. Returns matching passages with source ids, locations, and ready-to-use citation links (#ref=...).',
+    name: 'search_sources',
+    description: 'Search across the accessible other conversations (every thread and branch) and documents (from @-references and/or Folder sources). Give 1 to 6 queries in one call (different wordings or synonyms count as one call). Optionally pass a source id from list_sources or an attached reference to narrow to one conversation or document. Returns matching passages with source ids, locations, and ready-to-use citation links (#ref=...).',
     schema: {
       type: 'object',
       properties: {
         queries: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 6, description: 'One or more words or short phrases to search for.' },
-        source: { type: 'string', description: 'Optional source id from list_folder to search only that conversation or document.' },
+        source: { type: 'string', description: 'Optional source id to search only that conversation or document.' },
       },
       required: ['queries'], additionalProperties: false,
     },
   },
   {
     name: 'read_source',
-    description: 'Read a range of pages from another document in this folder (pass "from" and optional "to", up to 8 pages), OR read a conversation thread from another chat in this folder (omit "from" and optionally pass "thread", defaulting to "main"). Pass the source id from list_folder or search_folder.',
+    description: 'Read from an accessible other conversation or document (from @-references and/or Folder sources): pass "from" and optional "to" (up to 8 pages) to read document pages; pass "wiki" (page slug, or "list") to read a Wiki page; or omit "from"/"wiki" and optionally pass "thread" (default "main", with optional 0-based "msgFrom" and "limit") to read a conversation thread or branch.',
     schema: {
       type: 'object',
       properties: {
-        source: { type: 'string', description: 'The source id of another conversation or document in this folder.' },
+        source: { type: 'string', description: 'The source id of an accessible conversation or document.' },
         from: { type: 'integer', minimum: 1, description: 'First page/part number to read from that source’s document.' },
         to: { type: 'integer', minimum: 1, description: 'Last page/part number (at most 8 per call; omit for one page).' },
-        thread: { type: 'string', description: 'Thread id to read from a chat (omit for main; ignored when reading document pages).' },
+        thread: { type: 'string', description: 'Thread or branch id to read from a chat (omit for main; ignored when reading document pages or Wiki).' },
+        msgFrom: { type: 'integer', minimum: 0, description: '0-based starting message index when paginating a long thread.' },
+        limit: { type: 'integer', minimum: 1, maximum: 80, description: 'Max messages to return when reading a thread (default 40).' },
+        wiki: { type: 'string', description: 'Wiki page slug to read from this source (or "list" to list its Wiki pages).' },
       },
       required: ['source'], additionalProperties: false,
     },
   },
 ];
-for (const t of FOLDER_TOOLS) t.description += BUDGET;
+for (const t of SOURCE_TOOLS) t.description += BUDGET;
 
 export const MAX_WIKI_WRITES = Number(env.MAX_WIKI_WRITES || 25);
 export const WIKI_READ_TOOLS = [
@@ -212,7 +215,7 @@ export const WIKI_WRITE_TOOLS = [
 ];
 const WIKI_WRITE_NAMES = new Set(WIKI_WRITE_TOOLS.map((t) => t.name));
 export const WIKI_TOOLS = [...WIKI_READ_TOOLS, ...WIKI_WRITE_TOOLS];
-export const ALL_TOOLS = [...DOC_TOOLS, ...FOLDER_TOOLS, ...WIKI_TOOLS, CARD_TOOL, SOURCE_TOOL];
+export const ALL_TOOLS = [...DOC_TOOLS, ...SOURCE_TOOLS, ...WIKI_TOOLS, CARD_TOOL, WEB_REFS_TOOL];
 // what the page asked for: true (older pages) is the document tools; a list names them; anything else, none
 export function pickTools(want) {
   if (want === true) return DOC_TOOLS;

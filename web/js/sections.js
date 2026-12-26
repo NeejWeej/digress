@@ -2,7 +2,7 @@
 // for long multi-heading assistant replies.
 // Folding uses pure CSS classes (.sec-closed on headings, .sec-folded on hidden sibling blocks)
 // with zero extra DOM text inside .body, so textWalker anchor offsets stay completely invariant.
-import { esc, mathPlain, plain, trunc } from './text.js';
+import { esc, mathPlain, plain, trunc, markdownHeadingLabels } from './text.js';
 import { state, app, ic, T, color, hiddenNow, paneEls, msgCache, cvMsgCache, readDocMarks } from './state.js';
 import { invalidate } from './redraw.js';
 
@@ -1236,36 +1236,6 @@ export function toggleMark(mid, key, opts) {
     });
   }
   return on;
-}
-
-function markdownHeadingLabels(md) {
-  if (!md || typeof md !== 'string') return [];
-  const out = [];
-  let fence = '';
-  let detailsDepth = 0;
-  for (const rawLine of md.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const fm = line.match(/^(`{3,}|~{3,})/);
-    if (fm) {
-      if (!fence) fence = fm[1][0].repeat(fm[1].length);
-      else if (line.startsWith(fence) && line.slice(fence.length).trim() === '') fence = '';
-      continue;
-    }
-    if (fence) continue;
-    const opens = (line.match(/<details\b/gi) || []).length;
-    const closes = (line.match(/<\/details>/gi) || []).length;
-    if (opens) detailsDepth += opens;
-    if (detailsDepth > 0) {
-      if (closes) detailsDepth = Math.max(0, detailsDepth - closes);
-      continue;
-    }
-    const hm = rawLine.match(/^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);
-    if (hm) {
-      const txt = mathPlain(plain(hm[2])).replace(/\s+/g, ' ').trim();
-      out.push(txt || `Section ${out.length + 1}`);
-    }
-  }
-  return out;
 }
 
 export function countThreadMarks(tid, c = state.conv) {

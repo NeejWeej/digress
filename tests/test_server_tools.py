@@ -81,10 +81,10 @@ s.setAttached(false); // NO browser attached!
 
 const rSearch = await s.call('search', { queries: ['sqrt(dk)'] });
 const rRead = await s.call('read_pages', { from: 1, to: 2 });
-const rList = await s.call('list_folder', {});
-const rFSearch = await s.call('search_folder', { queries: ['stabilizes'] });
+const rList = await s.call('list_sources', {});
+const rFSearch = await s.call('search_sources', { queries: ['stabilizes'] });
 const rFRead = await s.call('read_source', { source: 'c2' });
-const rSources = await s.call('list_sources', { reply: 'S1' });
+const rSources = await s.call('get_web_refs', { reply: 'S1' });
 const rCard1 = await s.call('suggest_card', { front: 'What does scaling by 1/sqrt(dk) do?', back: 'Prevents dot products from growing too large.', quote: 'scaled dot-product attention with factor' });
 const rCardDup = await s.call('suggest_card', { front: 'What does scaling by 1/sqrt(dk) do?', back: 'Duplicate.' });
 const rViewPdf = process.argv[2] === '1' ? await s.call('view_page', { page: 1 }) : null;
@@ -115,10 +115,10 @@ console.log(JSON.stringify({
 
     check(not out['rSearch']['error'] and 'sqrt(dk)' in out['rSearch']['parts'][0]['text'], 'server-side search finds indexed passage with no browser attached')
     check(not out['rRead']['error'] and 'multi-head attention' in out['rRead']['parts'][0]['text'], 'server-side read_pages returns indexed pages')
-    check(not out['rList']['error'] and 'Transformer Notes' in out['rList']['parts'][0]['text'], 'server-side list_folder lists sibling conversations')
-    check(not out['rFSearch']['error'] and 'Layer normalization' in out['rFSearch']['parts'][0]['text'], 'server-side search_folder searches SQLite FTS5')
+    check(not out['rList']['error'] and 'Transformer Notes' in out['rList']['parts'][0]['text'], 'server-side list_sources lists sibling conversations')
+    check(not out['rFSearch']['error'] and 'Layer normalization' in out['rFSearch']['parts'][0]['text'], 'server-side search_sources searches SQLite FTS5')
     check(not out['rFRead']['error'] and 'stabilizes activations' in out['rFRead']['parts'][0]['text'], 'server-side read_source reads sibling thread')
-    check(not out['rSources']['error'] and 'Example' in out['rSources']['parts'][0]['text'] and 'Original' in out['rSources']['parts'][0]['text'], 'server-side list_sources returns saved web references')
+    check(not out['rSources']['error'] and 'Example' in out['rSources']['parts'][0]['text'] and 'Original' in out['rSources']['parts'][0]['text'], 'server-side get_web_refs returns saved web references')
     check(not out['rCard1']['error'] and len(out['cards']) == 1 and out['cards'][0].get('quote', {}).get('page') == 1, f"server-side suggest_card writes card with matched page quote to SQLite ({out['cards']})")
     check(out['rCardDup']['error'] and 'already has a card' in out['rCardDup']['parts'][0]['text'], 'server-side suggest_card rejects duplicate fronts')
     check(all('toolDone' in ev for ev in out['events']) and not any('tool' in ev for ev in out['events']), 'server-executed tools emit {toolDone} directly without waiting on {tool}')

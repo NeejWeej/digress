@@ -66,9 +66,27 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
     one: (s) => `<skill name="${s.name}">\n${s.body}\n</skill>`,
   },
 
-  // Linked folder background (v1) and folder-as-project sources instructions (v2).
+  // Linked folder background (v1), folder-as-project sources (v2), and cross-conversation @ references.
   folderPreamble: (folder, text) => `<folder-background name="${folder}">\nThe learner set this shared background for every conversation in the “${folder}” folder. Keep it in mind across your replies:\n\n${text}\n</folder-background>`,
-  folderSources: (folder) => `Folder sources: this conversation is in the “${folder}” folder, and the learner enabled access to its other conversations and documents as read-only references. You have list_folder, search_folder, and read_source (they share your reading-tool call budget). Use them when the learner asks about other material in this folder or when checking a related note or document helps; don't guess what another chat or document says. Every search_folder or read_source result gives you a link target (like #ref=...). When you rely on another conversation or document in this folder, cite it inline as a Markdown link using that exact link target, e.g. [Guyton Ch. 9, p. 12](#ref=...) or [Frank–Starling · Afterload](#ref=...).`,
+  folderSources: (folder) => `Folder sources: this conversation is in the “${folder}” folder, and the learner enabled access to its other conversations and documents as read-only sources. You have list_sources, search_sources, and read_source (they share your reading-tool call budget). Use them when the learner asks about other material in this folder or when checking a related note or document helps; don't guess what another chat or document says. Every search_sources or read_source result gives you a link target (like #ref=...). When you rely on another conversation or document, cite it inline as a Markdown link using that exact link target, e.g. [Guyton Ch. 9, p. 12](#ref=...) or [Frank–Starling · Afterload](#ref=...).`,
+  refsBlock: (refs, { canTools = false } = {}) => {
+    const items = (refs || []).map((r) => {
+      const attrs = [
+        r.cid ? `source="${r.cid}"` : '',
+        `kind="${r.kind || 'conv'}"`,
+        `title="${String(r.title || 'Untitled').replace(/"/g, "'")}"`,
+        r.sub ? `from="${String(r.sub).replace(/"/g, "'")}"` : '',
+        r.tid ? `thread="${r.tid}"` : '',
+        r.p ? `page="${r.p}"` : '',
+        r.link ? `link="${r.link}"` : '',
+      ].filter(Boolean).join(' ');
+      return `<referenced-source ${attrs}>\n${r.snap || '(No inline excerpt available.)'}\n</referenced-source>`;
+    });
+    const toolNote = canTools
+      ? `\n\n[The learner referenced the source${items.length > 1 ? 's' : ''} above. You have read-only tools (\`list_sources\`, \`search_sources\`, \`read_source\`) scoped to these referenced conversations (and this folder if Folder sources is on) to read full branches, surrounding threads, document pages, or Wiki pages whenever needed — look them up rather than guessing. Cite them inline as Markdown links using their \`#ref=...\` targets.]`
+      : '';
+    return items.join('\n\n') + toolNote + '\n\n';
+  },
 
   // Put before the first question of a branch, saying what it's about. `quote` is the passage as a
   // Markdown quote (each line starting with "> ").

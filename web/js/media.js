@@ -1,6 +1,6 @@
 // Image handling: PDF region snips, text-doc image crops, pasted/dropped screenshots,
 // pending composer image attachments, lightbox viewer, and drag-to-snip overlay.
-import { esc } from './text.js';
+import { esc, trunc } from './text.js';
 import { isWholePage } from './context.js';
 import { parseInlineImageDataUrl } from './share.js';
 import { state, app, io, ic, paneEls, memoSet } from './state.js';
@@ -215,9 +215,37 @@ const imageFiles = (list) => [...(list || [])].filter((f) => /^image\/(png|jpeg|
 
 export function userMsgBody(el, m) {
   const imgs = m.images || [];
+  const refs = Array.isArray(m.refs) ? m.refs : [];
   el.classList.toggle('hasimg', imgs.length > 0);
-  el.innerHTML = (imgs.length ? '<div class="uimgs"></div>' : '') + '<div class="body"></div>';
+  el.classList.toggle('hasref', refs.length > 0);
+  el.innerHTML = (refs.length ? '<div class="urefs"></div>' : '') + (imgs.length ? '<div class="uimgs"></div>' : '') + '<div class="body"></div>';
   el.querySelector('.body').textContent = m.content || '';
+  if (refs.length) {
+    const rbox = el.querySelector('.urefs');
+    for (const r of refs) {
+      const iconName = r.kind === 'mark' ? 'mark' : r.kind === 'branch' ? 'branch' : r.kind === 'doc' ? 'doc' : r.kind === 'wiki' ? 'wiki' : 'chat';
+      const alive = !!(r.cid && ((state.conv && state.conv.id === r.cid && !state.conv.trashed) || state.convList.some((c) => c.id === r.cid && !c.trashed)));
+      const node = document.createElement(alive ? 'a' : 'span');
+      node.className = 'uref' + (alive ? '' : ' dead');
+      if (alive) {
+        node.href = '#c=' + encodeURIComponent(r.cid);
+        node.dataset.rcid = r.cid;
+        if (r.kind) node.dataset.rkind = r.kind;
+        if (r.p) node.dataset.rp = String(r.p);
+        if (r.wiki) node.dataset.rwiki = r.wiki;
+        if (r.tid) node.dataset.rtid = r.tid;
+        if (r.mid) node.dataset.rmid = r.mid;
+        if (r.q) node.dataset.rq = r.q;
+        node.title = `${r.sub ? `${r.title} · ${r.sub}` : r.title} · Click to peek beside · ⌘/Ctrl-click for a new window`;
+      } else {
+        node.title = `${r.sub ? `${r.title} · ${r.sub}` : r.title} (referenced conversation not available here)`;
+      }
+      node.innerHTML = `<span class="uref-ico">${ic(iconName)}</span><span class="uref-t"></span>` + (r.sub ? '<span class="uref-s"></span>' : '');
+      node.querySelector('.uref-t').textContent = trunc(r.title || 'Referenced source', 46);
+      if (r.sub) node.querySelector('.uref-s').textContent = trunc(r.sub, 32);
+      rbox.appendChild(node);
+    }
+  }
   if (!imgs.length) return;
   const box = el.querySelector('.uimgs');
   imgs.forEach((ref, i) => {

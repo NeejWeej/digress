@@ -29,6 +29,7 @@
 // @property {{on:boolean, auto?:boolean, suggest?:boolean, done?:Object<string,string>}} [cards]
 // @property {string} [folder]
 // @property {boolean} [pinned]
+// @property {boolean} [marked]
 // @property {boolean} [archived]
 // @property {number} [trashed]                 // ms timestamp when trashed; 0/absent otherwise
 // @property {Object} [views]                   // saved canvas views {vid:{name,cv,cam,at}}
@@ -62,6 +63,7 @@
 // @property {string} content                   // message text (rendered for all roles)
 // @property {number} [ts]
 // @property {Array<{asset?:string, data?:string, type:string, w?:number, h?:number}>} [images]
+// @property {Array<{cid?:string, kind:string, title:string, sub?:string, tid?:string, mid?:string, sec?:number, p?:number, dmid?:string, wiki?:string, q?:string, snap?:string}>} [refs]  // cross-conversation @ references attached to a user question (live IDs stripped on export)
 // @property {string} [fromThread]              // for role === 'note'
 // @property {string} [upTo]                    // last msg id seen when takeaway was made
 // @property {Object<string, boolean>} [checks] // personal task-list checkbox overrides (keyed by 0-based index; stripped on export)

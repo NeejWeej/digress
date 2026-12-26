@@ -1,6 +1,6 @@
 import { HOSTED_LIMIT, boundedBytes, shareId } from './hosted-share.js';
 import { PUBLIC_DEMO_URL } from './share.js';
-import { convPreviewStats } from './text.js';
+import { convPreviewStats, extractConvMarks, extractConvPins } from './text.js';
 
 export function shareConnector(config = {}) {
   const metaHdr = (meta) => (meta && typeof meta === 'object' ? { 'X-Share-Meta': encodeURIComponent(JSON.stringify(meta)) } : {});
@@ -406,6 +406,8 @@ export function serverLlm(info) {
     if (v && v !== 'auto') return v;
     return llm.defaultModel || (models.find(([id]) => id !== 'auto') || [null])[0];
   };
+  let modelEfforts = null;
+  const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
   const llm = {
     kind: 'server',
     supportsEffort: true,
@@ -419,12 +421,18 @@ export function serverLlm(info) {
     supportsTools: !!(info.llm && info.tools),
     why: info.why || 'The server has no model configured yet. See the README to connect one.',
     models: () => models,
+    effortsFor(id) {
+      if (!modelEfforts) return null;
+      const m = !id || id === 'auto' ? (llm.defaultModel || '') : id;
+      return m && Array.isArray(modelEfforts[m]) ? modelEfforts[m] : DEFAULT_EFFORTS;
+    },
     ready: async () => !!info.llm,
     async loadModels() {
       try {
         const j = await (await okOrThrow(await fetch('api/models'))).json();
         models = [['auto', 'Default' + (j.defaultLabel ? ' (' + j.defaultLabel + ')' : '')], ...j.models];
         webModels = Array.isArray(j.webModels) ? j.webModels : null;
+        modelEfforts = j.efforts && typeof j.efforts === 'object' ? j.efforts : {};
         llm.defaultModel = j.default || null;
         llm.routes = j.routes || {};
       } catch (e) { console.warn('model list failed', e); }
@@ -595,6 +603,7 @@ function convMetaLite(id, c) {
     updated: c.updated || c.created || 0,
     created: c.created || 0,
     pinned: !!c.pinned,
+    marked: !!c.marked,
     archived: !!c.archived,
     trashed: c.trashed || 0,
     dropCards: !!c.dropCards,
@@ -604,7 +613,8 @@ function convMetaLite(id, c) {
     docName: c.doc && c.doc.name ? c.doc.name : '',
     docKind: c.doc && c.doc.kind ? c.doc.kind : '',
     threads: Object.keys(c.threads || {}).length,
-    pins: Object.values(c.threads || {}).filter((t) => t && t.pinned).map((t) => ({ tid: t.id, title: t.title || '', ci: t.colorIdx })),
+    pins: extractConvPins(c),
+    marks: extractConvMarks(c),
     pinnedBranches: Object.values(c.threads || {}).filter((t) => t && t.pinned && !t.hidden).map((t) => ({ id: t.id, title: t.title || '' })),
     msgCount: st.msgCount,
     branchCount: st.branchCount,

@@ -28,6 +28,9 @@ import { toggleHeadingFold, toggleFoldAll, stepSection, openSectionPop, closeSec
 import { createCanvas } from './canvas.js';
 import { createGeneration } from './generation.js';
 import { createSearch } from './search.js';
+import {
+  POP_REF_TID, initRefs, hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton, takePendingRefs,
+} from './refs.js';
 import { createSidebar } from './sidebar.js';
 import { createModals } from './modals.js';
 import { createLibrary } from './library.js';
@@ -143,6 +146,7 @@ async function initConnectors(){
         if(o.cid)p.set('cid',o.cid);
         if(o.tid)p.set('tid',o.tid);
         if(o.folder)p.set('folder',o.folder);
+        if(Array.isArray(o.cids)&&o.cids.length)p.set('cids',o.cids.join(','));
         if(o.limit)p.set('limit',String(o.limit));
         const j=await (await okOrThrow(await fetch('api/search?'+p))).json();
         return Array.isArray(j.results)?j.results:[];
@@ -216,8 +220,9 @@ async function offlineMode(){
 function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.storage=null;io.files=noFiles;showBanner(true,NO_SERVER)}
 const NO_SERVER='Digress needs its server: run `npm start` in the digress folder and open the address it prints.';
 
-/* ---------- images (web/js/media.js) ---------- */
+/* ---------- images (web/js/media.js) & @ references (web/js/refs.js) ---------- */
 initMediaListeners();
+initRefs();
 
 /* ---------- flashcards (web/js/cards.js) ---------- */
 const {
@@ -237,7 +242,7 @@ const {
 
 /* ---------- full-screen library (web/js/library.js) ---------- */
 const {
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI,
 } = createLibrary();
 
 /* ---------- living Wiki (web/js/wiki.js) ---------- */
@@ -405,7 +410,7 @@ const { openShareClip, closeShareClip } = createShareTarget();
 /* ---------- search (web/js/search.js) ---------- */
 const {
   IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP,
-  clearHit, BACK, markBack, renderBack, goBack, searchFolder, getIndexedDocPages, openFolderHit,
+  clearHit, BACK, markBack, renderBack, goBack, searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
 } = createSearch();
 
 /* ---------- keyboard shortcuts: one list, shown in a small panel in a corner ----------
@@ -419,6 +424,7 @@ const KEYS=[
   ['Anywhere',[
     [['Mod+K'],'Search',['Mod+KeyK']],
     [['Mod+Shift+K'],'Branches popup',['Mod+Shift+KeyK']],
+    [['Mod+Shift+L'],'Library',['Mod+Shift+KeyL']],
     [['Mod+B'],'Show or hide the sidebar',['Mod+KeyB']],
     [['Mod+U'],'Plan limits popup',['Mod+KeyU']],
     [[IS_IPAD?'Ctrl+.':'Mod+.'],'Zen: just the panes'+(IS_IPAD?' (on an iPad, ⌘. is taken by iPadOS)':''),['Mod+Period']],
@@ -504,7 +510,7 @@ const {
   folderPrompt, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder, newChatIn, refileFolder, renameFolder, dropFolder, openFolderMenu,
   archiveConv, newFolderDialog, closeFolderMenu, trashLeft, isBlank,
   openNextAfter, discardBlank, trashConv, docFate, restoreConv, setConvFlag,
-  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch,
+  toggleHidden, unhideAll, refreshAll, toggleBranchPin, unpinRemoteBranch, openPinnedBranch, openSavedMark,
 } = SIDEBAR_MOD;
 
 /* ---------- persistence, and the same conversation on several devices ----------
@@ -995,6 +1001,8 @@ $('#popMode').addEventListener('click',e=>{
 });
 fillPopChips(false);
 $('#popGo').innerHTML=ic('send');
+$('#popRef').innerHTML=ic('at');
+$('#popRef').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();openRefPopFromButton(POP_REF_TID,e.currentTarget,popIn)});
 let cvTook=false;   // the current press was taken by a canvas drag (see cvTake)
 function checkSelection(){
   if(cvTook)return;   // the press was a canvas drag (pan, move, resize): whatever it swept over isn't a highlight
@@ -1131,7 +1139,7 @@ function openDiagramPop(box,button){
   showPopAt(rect);
   if(!matchMedia('(hover:none)').matches)popIn.focus();
 }
-function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
+function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
 async function popSubmit(q,chip){
   if(!popState)return;const st=popState,{mid,text,range,doc,page,region,regionText:rt,image,imgP,shot,near}=st;
   if(st.diagram){
@@ -1143,11 +1151,13 @@ async function popSubmit(q,chip){
       if(st.shot&&!st.shotImg)return;
       const kept=st.shot?(await storeImages([st.shotImg]))[0]:null;
       if(popState!==st||conv?.id!==st.cid||!conv.msgs[mid])return;
-      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,diagramEdits:st.diagramEdits,shot:st.shot?kept:null,regionText:st.regionText});
+      const refs=takePendingRefs(POP_REF_TID);
+      hidePop();createBranch(mid,text,q||'',null,null,null,{diagram:st.diagram,diagramEdits:st.diagramEdits,shot:st.shot?kept:null,regionText:st.regionText},null,refs);
     }catch(e){toast('Could not save the diagram snapshot: '+e.message)}finally{st.sending=false}
     return;
   }
   if(imgP){try{await imgP}catch(e){toast('That image couldn’t be loaded, so there’s nothing to ask about yet. '+((e&&e.message)||''));return}}
+  const refs=takePendingRefs(POP_REF_TID);
   hidePop();window.getSelection().removeAllRanges();
   let kept=null;   // a picture of part of a text document is kept as a file (it can't be drawn again: the text re-wraps)
   if(shot){try{[kept]=await storeImages([st.shotImg])}catch(e){toast('The picture couldn’t be saved: '+((e&&e.message)||e));return}}
@@ -1158,10 +1168,10 @@ async function popSubmit(q,chip){
       editWikiPassage(st.wikiPage,text,instr);
       return;
     }
-    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})});
+    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})},null,refs);
     return;
   }
-  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null);
+  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null,null,refs);
 }
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{
@@ -1171,14 +1181,15 @@ popIn.addEventListener('input',()=>{
 });
 $('#popGo').addEventListener('click',()=>popSubmit(popIn.value.trim()));
 $('#popChips').addEventListener('click',e=>{const b=e.target.closest('[data-q]');if(b)popSubmit(b.dataset.q,true)});
-document.addEventListener('mouseup',e=>{if(pop.contains(e.target))return;setTimeout(checkSelection,0)});
+const inRefPop=(t)=>!!(t&&t.closest&&(t.closest('#refPop')||t.closest('.dg-side.dg-peek')));
+document.addEventListener('mouseup',e=>{if(pop.contains(e.target)||inRefPop(e.target))return;setTimeout(checkSelection,0)});
 let mouseHeld=false,selT=0;
 document.addEventListener('mousedown',()=>{mouseHeld=true},true);document.addEventListener('mouseup',()=>{mouseHeld=false},true);
 document.addEventListener('selectionchange',()=>{
-  if(mouseHeld||pop.contains(document.activeElement))return;
+  if(mouseHeld||pop.contains(document.activeElement)||inRefPop(document.activeElement))return;
   clearTimeout(selT);selT=setTimeout(()=>{if(!mouseHeld&&!pop.classList.contains('show'))checkSelection()},450);
 });
-document.addEventListener('mousedown',e=>{if(!pop.contains(e.target))hidePop()});
+document.addEventListener('mousedown',e=>{if(!pop.contains(e.target)&&!inRefPop(e.target))hidePop()});
 // Focus the scrollable body so native reading keys work. focusin updates the current-pane outline.
 function focusReadingPane(pane){
   const body=pane.querySelector(':scope > .pb');
@@ -1227,8 +1238,10 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Escape'){
     if(closeFolderMenu())return;
+    if(closeLibraryMenu())return;
     if($('#settingsPage').classList.contains('show')&&!$('#modal').classList.contains('show')&&!connModal.classList.contains('show')){closeSettingsPage();return}
-    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){closeLibrary();return}
+    if(document.querySelector('.lightbox'))return;
+    if($('#libraryPage').classList.contains('show')&&!e.defaultPrevented&&!$('#modal').classList.contains('show')&&!$('#docModal').classList.contains('show')&&!$('#pal').classList.contains('show')&&!$('#cardsModal').classList.contains('show')&&!$('#limitsModal').classList.contains('show')&&!$('#activity').classList.contains('show')&&!$('#promptsPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return}
     if($('#guide').classList.contains('open')){closeGuide();return}
     if(pop.classList.contains('show')){hidePop();return}
     if(conv.ui.view==='panes'&&conv.ui.open.some(isFocused)){unfocus();layout();save()}
@@ -1242,12 +1255,19 @@ document.addEventListener('click',e=>{
   const brl=e.target.closest('[data-brlist]');if(brl){e.stopPropagation();toggleBrList(brl.dataset.brlist,brl);return}
   const delb=e.target.closest('[data-delb]');
   if(delb){e.stopPropagation();confirmDeleteBranch(delb.dataset.delb);return}
+  const uref=e.target.closest('a.uref');
+  if(uref&&uref.dataset.rcid){
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.button===1)return;
+    e.preventDefault();
+    peekFolderRef({cid:uref.dataset.rcid,kind:uref.dataset.rkind||'',p:+(uref.dataset.rp||0),wiki:uref.dataset.rwiki||'',tid:uref.dataset.rtid||'',mid:uref.dataset.rmid||'',q:uref.dataset.rq||''},uref);
+    return;
+  }
   const pref=e.target.closest('a.pref');
   if(pref){
     if(pref.dataset.fcid){
       if(e.metaKey||e.ctrlKey||e.shiftKey||e.button===1)return;   // let the browser open #c=<id> in a new window
       e.preventDefault();
-      peekFolderRef({cid:pref.dataset.fcid,p:+(pref.dataset.fp||0),tid:pref.dataset.ftid||'',mid:pref.dataset.fmid||'',q:pref.dataset.fq||''},pref);
+      peekFolderRef({cid:pref.dataset.fcid,p:+(pref.dataset.fp||0),wiki:pref.dataset.fwiki||'',tid:pref.dataset.ftid||'',mid:pref.dataset.fmid||'',q:pref.dataset.fq||''},pref);
       return;
     }
     e.preventDefault();
@@ -1393,6 +1413,7 @@ document.addEventListener('click',e=>{
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
+  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}BACK.length=0;renderBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
   const fch=e.target.closest('[data-fchat]');if(fch){e.stopPropagation();newChatIn(fch.closest('.fgrp').dataset.folder);return}
@@ -1627,11 +1648,43 @@ $('#treePop').innerHTML=ic('expand');
 $('#treePop').title=`Open branches popup (${keyLabel('Mod+Shift+K')})`;
 $('#treePop').onclick=openBranchesPop;
 $('#newFolder').innerHTML=ic('plus')+'<span>New folder</span>';$('#newFolder').onclick=(e)=>{e.stopPropagation();newFolderDialog(conv&&!isBlank(conv)&&!conv.folder?[conv.id]:[])};
-// Pinned / Conversations fold (this device remembers which)
+// Pinned / Folders / Conversations / Branches fold (this device remembers which) + resizable Branches dock
 let sideFold={};try{sideFold=JSON.parse(localStorage.getItem('sq:fold')||'{}')||{}}catch(e){}
+const sideEl=$('#side'),sideSplit=$('#sideSplit');
+const syncBranchSplit=()=>{if(sideSplit)sideSplit.hidden=!!sideFold.branches};
 for(const w of document.querySelectorAll('.sfoldw')){const k=w.dataset.fold,b=w.querySelector('.sfold');
   b.querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;w.classList.toggle('folded',!!sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));
-  b.onclick=()=>{sideFold[k]=!sideFold[k];w.classList.toggle('folded',sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));try{localStorage.setItem('sq:fold',JSON.stringify(sideFold))}catch(e){}}}
+  b.onclick=()=>{sideFold[k]=!sideFold[k];w.classList.toggle('folded',sideFold[k]);b.setAttribute('aria-expanded',String(!sideFold[k]));if(k==='branches')syncBranchSplit();try{localStorage.setItem('sq:fold',JSON.stringify(sideFold))}catch(e){}}}
+syncBranchSplit();
+if(sideEl&&sideSplit){
+  const LS_BRH='digress:sidebrh';
+  const clampBrH=(px)=>{
+    const topH=(sideEl.querySelector('.side-top')?.offsetHeight||0);
+    const helpH=($('#help')?.offsetHeight||0);
+    const avail=Math.max(220,sideEl.clientHeight-topH-helpH-12);
+    return Math.round(Math.min(Math.max(112,px),Math.max(150,avail*0.72)));
+  };
+  const applyBrH=(px)=>{if(px)sideEl.style.setProperty('--side-br-h',clampBrH(px)+'px');else sideEl.style.removeProperty('--side-br-h')};
+  try{const savedH=+localStorage.getItem(LS_BRH);if(savedH>=80)sideEl.style.setProperty('--side-br-h',Math.round(savedH)+'px')}catch(e){}
+  let sdrag=null;
+  sideSplit.addEventListener('pointerdown',e=>{
+    const bw=$('#branchWrap');if(!bw||bw.classList.contains('folded'))return;
+    sdrag={y:e.clientY,h:bw.getBoundingClientRect().height};
+    sideSplit.classList.add('on');
+    try{sideSplit.setPointerCapture(e.pointerId)}catch(_){}
+    e.preventDefault();
+  });
+  sideSplit.addEventListener('pointermove',e=>{if(sdrag)applyBrH(sdrag.h+(sdrag.y-e.clientY))});
+  const endBrDrag=()=>{
+    if(!sdrag)return;
+    sdrag=null;sideSplit.classList.remove('on');
+    const bw=$('#branchWrap');
+    if(bw)try{localStorage.setItem(LS_BRH,String(Math.round(bw.getBoundingClientRect().height)))}catch(e){}
+  };
+  sideSplit.addEventListener('pointerup',endBrDrag);
+  sideSplit.addEventListener('pointercancel',endBrDrag);
+  sideSplit.addEventListener('dblclick',()=>{applyBrH(0);try{localStorage.removeItem(LS_BRH)}catch(e){}});
+}
 $('#archToggle').onclick=()=>{SIDEBAR_MOD.archOpen=!SIDEBAR_MOD.archOpen;try{localStorage.setItem('sq:arch',SIDEBAR_MOD.archOpen?'1':'')}catch(e){}renderConvList()};
 $('#trashToggle').querySelector('.chev').innerHTML=$('#archToggle').querySelector('.chev').innerHTML;
 $('#trashToggle').onclick=()=>{SIDEBAR_MOD.trashOpen=!SIDEBAR_MOD.trashOpen;try{localStorage.setItem('digress:trash',SIDEBAR_MOD.trashOpen?'1':'')}catch(e){}renderConvList()};
@@ -1664,7 +1717,7 @@ zenB.onclick=()=>setZen(!zen);
 $('#zenX').onclick=()=>setZen(false);
 $('#zenS').innerHTML=ic('side');$('#zenS').onclick=()=>$('#app').classList.add('zenside');
 const zenSideAway=()=>$('#app').classList.remove('zenside');
-document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS'))zenSideAway()},true);
+document.addEventListener('pointerdown',e=>{if(zen&&$('#app').classList.contains('zenside')&&!e.target.closest('#side,#zenS,#sgrip'))zenSideAway()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&zen&&$('#app').classList.contains('zenside'))zenSideAway()});
 /* ---------- installed as an app (Install app on Android; manifest.webmanifest) ---------- */
 // installed: opened from the home screen in its own window, not in a browser tab
@@ -1707,6 +1760,8 @@ function closeTopmost(){
   if(closeMarkMenu())return true;
   if(closeJumpPop())return true;
   if(closeFolderMenu())return true;
+  if(closeLibraryMenu())return true;
+  if(closeRefPop({dismiss:true}))return true;
   if(clearActiveBranchTarget())return true;
   if(pop.classList.contains('show')){hidePop();return true}
   if(document.querySelector('.docpane.snipping')){setSnip(false);return true}
@@ -1715,7 +1770,7 @@ function closeTopmost(){
   if($('#promptsPage').classList.contains('show')){closePrompts();return true}
   if($('#settingsPage').classList.contains('show')){closeSettingsPage();return true}
   if($('#activity').classList.contains('show')){closeActivity();return true}
-  if($('#libraryPage').classList.contains('show')){closeLibrary();return true}
+  if($('#libraryPage').classList.contains('show')){if(!closeLibraryPeek())closeLibrary();return true}
   if($('#guide').classList.contains('open')){closeGuide();return true}
   if(keysOpen()){closeKeys();return true}
   if(closeFloatPeek())return true;
@@ -1970,6 +2025,7 @@ function runConvAct(actName){
     case 'export':openExport(conv.id,undefined);return true;
     case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
     case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
+    case 'mark':setConvFlag(conv.id,{marked:!conv.marked});return true;
     case 'delconv':conv.trashed?confirmDeleteConvNow(conv.id):trashConv(conv.id);return true;
     default:return false;
   }
@@ -2047,6 +2103,17 @@ const modelTier=(id)=>String(id||'').toLowerCase().replace(/[\d.]+/g,'').replace
 function closestModel(id,ids){const tier=modelTier(id),fam=MODEL_FAM(id);return ids.find(x=>modelTier(x)===tier)||(fam&&ids.find(x=>MODEL_FAM(x)===fam))||null}
 // Conversations saved before compat models got namespaced stored the bare wire ID; map it back to the same connection.
 const resolveCompat=(id,ids)=>(id&&!ids.includes(id)&&ids.includes('compat:'+id))?'compat:'+id:id;
+function clampEffort(effort,modelId){
+  if(!effort||effort==='auto')return 'auto';
+  const lvls=io.llm&&io.llm.effortsFor?io.llm.effortsFor(modelId):null;
+  if(!Array.isArray(lvls))return effort;
+  if(!lvls.length)return 'auto';
+  if(lvls.includes(effort))return effort;
+  const order=EFFORTS.map(x=>x[0]).filter(x=>x!=='auto');
+  const want=order.indexOf(effort);
+  for(let i=want-1;i>=0;i--)if(lvls.includes(order[i]))return order[i];
+  return lvls[0];
+}
 function applyConvLlm(tid,quiet){
   if(!conv)return;tid=llmTid(tid||pickerTid());pickerFor=conv.id+'|'+tid;
   let want=threadLlm(tid);const ids=io.llm?io.llm.models().map(x=>x[0]):[];
@@ -2057,6 +2124,7 @@ function applyConvLlm(tid,quiet){
     else if(!want[2]&&modelsKnown()){llmMissing=want[0];const c=closestModel(want[0],ids);if(c)model=llmSub=c}   // only a model it was set to counts as missing
     if(EFFORTS.some(e=>e[0]===want[1]))effort=want[1];
   }
+  if(!llmMissing)effort=clampEffort(effort,model);
   settings.model=model;settings.effort=effort;mSel.value=model;if(!mSel.value)mSel.value=settings.model='auto';eSel.value=effort;
   syncDefStar();syncPick();
   const lbl=mSel.closest('.sel');if(lbl)lbl.title=`Which model answers in ${tid==='main'?'the main thread':'this branch'}. A new branch starts with the model of the one it came from; each reply shows the model that answered.`;
@@ -2077,9 +2145,13 @@ function stickLlm(tid,force=true){
   if(tid==='main')conv.llm=next;else T(tid).llm=next;return true;
 }
 const hasMsgs=()=>Object.keys(conv.msgs).length>0;
-mSel.onchange=()=>{settings.model=mSel.value;llmMissing=null;llmSub=null;syncDefStar();const tid=pickerTid();
+mSel.onchange=()=>{settings.model=mSel.value;llmMissing=null;llmSub=null;
+  const prevEff=settings.effort,nextEff=clampEffort(prevEff,settings.model);
+  if(nextEff!==prevEff){settings.effort=eSel.value=nextEff}
+  syncDefStar();syncPick();const tid=pickerTid();
   if(stickLlm(tid)&&hasMsgs())save();
-  setStatus((tid==='main'?'The main thread':'This branch')+' now uses '+modelLabel(resolvedModel()))};
+  const adj=nextEff!==prevEff?` (effort adjusted to ${nextEff==='auto'?'Auto':(EFFORTS.find(x=>x[0]===nextEff)||[0,nextEff])[1]})`:'';
+  setStatus((tid==='main'?'The main thread':'This branch')+' now uses '+modelLabel(resolvedModel())+adj)};
 /* ☆ beside the picker: make the model picked here what "Default" means, on every device. It shows only when
    a specific model is picked (not "Default" itself); afterwards the picker goes back to following Default. */
 const mDef=$('#mDef');mDef.innerHTML=ic('star');
@@ -2106,7 +2178,8 @@ Object.assign(app, {
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
-  searchFolder, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
+  searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
+  hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
   setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
@@ -2128,11 +2201,11 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,
-  setConvFlag, openPinnedBranch, unpinRemoteBranch,
+  setConvFlag, openPinnedBranch, openSavedMark, unpinRemoteBranch, toggleBranchMark,
   wikiPaneEl, renderWikiPane, updateWikiHeader, wikiChatPaneEl, renderWikiChatPane, updateWikiChatHeader,
   openWikiChatPane, openWikiPane, toggleWikiPane, selectWikiPage,
   syncWikiTopBtn, syncWikiTheme, keepWikiZoom, wikiBranches, wikiPagesList, wikiPageSnap, wikiPagesToc, wikiThreadStatus, wikiRefInfo, openWikiRef,

@@ -36,9 +36,11 @@ export function groundedLinks(text) {
 }
 
 // ---- models ----------------------------------------------------------------------------------
-const windows = new Map();   // model id -> context window (the model list's inputTokenLimit)
+const windows = new Map();       // model id -> context window (the model list's inputTokenLimit)
+const modelEfforts = new Map();  // model id -> supported thinking levels
 let cache = null;
-export const resetModels = () => { cache = null; };
+export const resetModels = () => { cache = null; modelEfforts.clear(); };
+export const efforts = (id) => (modelEfforts.has(id) ? modelEfforts.get(id) : ['low', 'medium', 'high']);
 // chat models only: what can generateContent, without the special-purpose ones (embeddings, images, speech, live)
 // (Nano Banana makes images; the Omni models aren't on the free tier and run differently: neither answers a chat here)
 const SPECIAL = /embedding|image|imagen|nano-banana|omni|tts|audio|live|transcribe|aqa|veo|lyria|genie|robotics|computer-use/i;
@@ -51,7 +53,11 @@ export async function listModels(key) {
     if (r.ok) {
       const ms = ((await r.json()).models || []).filter((m) => /^models\/gemini/.test(m.name || '') && (m.supportedGenerationMethods || []).includes('generateContent') && !SPECIAL.test(m.name));
       list = ms.map((m) => [m.name.slice(7), m.displayName || m.name.slice(7)]);
-      for (const m of ms) if (Number.isFinite(m.inputTokenLimit)) windows.set(m.name.slice(7), m.inputTokenLimit);
+      for (const m of ms) {
+        const id = m.name.slice(7);
+        if (Number.isFinite(m.inputTokenLimit)) windows.set(id, m.inputTokenLimit);
+        modelEfforts.set(id, m.thinking === false ? [] : ['low', 'medium', 'high']);
+      }
     }
   } catch (e) { console.warn('Gemini model list failed:', e.message); }
   cache = { key, at: Date.now(), list };

@@ -178,8 +178,11 @@ export async function fetchLimits() {
 }
 
 // ---- models available to your account -----------------------------------------------------
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
 let modelCache = null;
-const windows = new Map();   // model slug -> context window (the model list's context_window)
+const windows = new Map();       // model slug -> context window (the model list's context_window)
+const modelEfforts = new Map();  // model slug -> supported reasoning efforts in EFFORT_ORDER
+export const efforts = (id) => (modelEfforts.has(id) ? modelEfforts.get(id) : null);
 export async function listModels() {
   if (modelCache && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.list;
   let list = [];
@@ -188,7 +191,16 @@ export async function listModels() {
     if (r.ok) {
       const ms = ((await r.json()).models || []).filter((m) => m && m.visibility === 'list' && m.slug);
       list = ms.map((m) => [String(m.slug), String(m.display_name || m.slug)]);
-      for (const m of ms) if (Number.isFinite(m.context_window)) windows.set(String(m.slug), m.context_window);
+      for (const m of ms) {
+        const slug = String(m.slug);
+        if (Number.isFinite(m.context_window)) windows.set(slug, m.context_window);
+        if (Array.isArray(m.supported_reasoning_levels)) {
+          const raw = new Set(m.supported_reasoning_levels.map((x) => String(typeof x === 'string' ? x : (x && x.effort) || '').toLowerCase()));
+          modelEfforts.set(slug, EFFORT_ORDER.filter((e) => raw.has(e)));
+        } else {
+          modelEfforts.delete(slug);
+        }
+      }
     }
     else console.warn('ChatGPT model list failed: HTTP', r.status);
   } catch (e) { console.warn('ChatGPT model list failed:', e.message); }

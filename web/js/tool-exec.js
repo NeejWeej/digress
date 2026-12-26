@@ -1,5 +1,5 @@
 // Pure, shared execution logic for model tools (search, read_pages, view_page for web articles,
-// list_folder, search_folder, read_source, suggest_card).
+// list_sources, search_sources, read_source, suggest_card).
 // Runs identically in the browser (self-hosted fallback + demo mode) and in Node (server/server-tools.mjs).
 // No DOM APIs, no Node APIs.
 import { trunc } from './text.js';
@@ -133,9 +133,10 @@ export function docSearch(st, q, cap, trail, { one, many, N, pdf }, stopWords = 
     near.map((x) => `[${one} ${x.page}] …${oneLine(x.text)}… (has: ${x.has.join(', ')})`).join('\n\n');
 }
 
-export function refLink(cid, { p, tid, mid, q } = {}) {
+export function refLink(cid, { p, tid, mid, wiki, q } = {}) {
   let u = `#ref=c/${encodeURIComponent(cid)}`;
   if (p) u += `/p/${p}`;
+  else if (wiki) u += `/w/${encodeURIComponent(wiki)}`;
   else if (tid) u += `/t/${encodeURIComponent(tid)}` + (mid ? `/m/${encodeURIComponent(mid)}` : '');
   if (q) u += `?q=${encodeURIComponent(trunc(String(q).replace(/\s+/g, ' ').trim(), 80))}`;
   return u;
@@ -145,6 +146,41 @@ export function folderPeers(folder, excludeId, convList) {
   const low = String(folder || '').toLowerCase();
   if (!low) return [];
   return (convList || []).filter((c) => c && !c.trashed && c.id !== excludeId && c.folder && c.folder.toLowerCase() === low);
+}
+
+// Compute the unified list of other non-trashed conversations accessible to a reply:
+// union of @-referenced conversation IDs on the current thread path and sibling items
+// in conv.folder (when folderSourcesOn is true). Each entry gets a `via` tag array.
+export function allowedSources(conv, { folderSourcesOn, refCids, convList }) {
+  const map = new Map();
+  const list = convList || [];
+  const byId = new Map();
+  for (const c of list) {
+    if (c && !c.trashed && c.id) byId.set(c.id, c);
+  }
+  if (conv && !conv.trashed && conv.id && !byId.has(conv.id)) {
+    const branchCount = Object.values(conv.threads || {}).filter((t) => t && t.parent && !t.hidden && !t.alt).length;
+    const wikiPages = (conv.wiki && conv.wiki.pages && typeof conv.wiki.pages === 'object') ? Object.keys(conv.wiki.pages).length : 0;
+    byId.set(conv.id, {
+      id: conv.id, title: conv.title || 'Untitled', doc: !!conv.doc,
+      docName: (conv.doc && conv.doc.name) || '', branchCount, wikiPages,
+    });
+  }
+  for (const id of refCids || []) {
+    const meta = byId.get(id);
+    if (!meta) continue;
+    const prev = map.get(id);
+    if (prev) { if (!prev.via.includes('referenced')) prev.via.push('referenced'); }
+    else map.set(id, { ...meta, via: ['referenced'] });
+  }
+  if (folderSourcesOn && conv && conv.folder) {
+    for (const meta of folderPeers(conv.folder, conv.id, list)) {
+      const prev = map.get(meta.id);
+      if (prev) { if (!prev.via.includes('folder')) prev.via.push('folder'); }
+      else map.set(meta.id, { ...meta, via: ['folder'] });
+    }
+  }
+  return [...map.values()];
 }
 
 export function execDocSearch(input, { st, trail, stopWords = STOP }) {
@@ -182,33 +218,51 @@ export function execReadPages(input, { st, trail, pageText }) {
   return { parts: [{ type: 'text', text: (note ? `(Note:${note})\n\n` : '') + out.join('\n\n') }] };
 }
 
-export async function execFolderTool(name, input, { conv, peers, searchFolder, getDocPages, getConv, walk, trail }) {
-  const folder = conv.folder;
-  const byId = new Map(peers.map((p) => [p.id, p]));
-  if (name === 'list_folder') {
-    trail.push({ t: 'flist', n: peers.length });
-    if (!peers.length) return { parts: [{ type: 'text', text: `The “${folder}” folder has no other conversations or documents besides this one.` }] };
-    const lines = peers.map((p) => `- source: ${p.id} | title: “${p.title || 'Untitled'}” | kind: ${p.doc ? (p.doc.kind || 'doc') : 'chat'}${p.doc && p.doc.name ? ` (${p.doc.name})` : ''}${p.archived ? ' [archived]' : ''} | link: ${refLink(p.id)}`);
-    return { parts: [{ type: 'text', text: `Other items in the “${folder}” folder (${peers.length}):\n` + lines.join('\n') }] };
+export async function execSourceTool(name, input, { conv, sources, searchSources, getDocPages, getConv, walk, trail }) {
+  const list = Array.isArray(sources) ? sources : [];
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const scopeDesc = () => {
+    const hasRef = list.some((p) => p.via && p.via.includes('referenced'));
+    const hasFld = list.some((p) => p.via && p.via.includes('folder'));
+    if (hasRef && hasFld) return `referenced conversations and the “${conv.folder}” folder`;
+    if (hasFld) return `the “${conv.folder}” folder`;
+    return 'the referenced conversations';
+  };
+  if (name === 'list_sources') {
+    trail.push({ t: 'slist', n: list.length });
+    if (!list.length) return { parts: [{ type: 'text', text: conv && conv.folder ? `There are no other accessible conversations or documents in “${conv.folder}” or attached as references.` : 'There are no other accessible conversations or documents.' }] };
+    const lines = list.map((p) => {
+      const via = Array.isArray(p.via) ? p.via.map((v) => (v === 'folder' && conv && conv.folder ? `folder: ${conv.folder}` : v)).join(', ') : '';
+      const extra = [
+        p.branchCount ? `${p.branchCount} branch${p.branchCount === 1 ? '' : 'es'}` : '',
+        p.wikiPages ? `${p.wikiPages} wiki page${p.wikiPages === 1 ? '' : 's'}` : '',
+      ].filter(Boolean).join(', ');
+      const docName = p.docName || (p.doc && p.doc.name) || '';
+      const selfTag = conv && p.id === conv.id ? ' [this conversation]' : '';
+      return `- source: ${p.id} | title: “${p.title || 'Untitled'}” | kind: ${p.doc ? ((p.doc && p.doc.kind) || 'doc') : 'chat'}${docName ? ` (${docName})` : ''}${extra ? ` | ${extra}` : ''}${via ? ` | via: ${via}` : ''}${selfTag}${p.archived ? ' [archived]' : ''} | link: ${refLink(p.id)}`;
+    });
+    return { parts: [{ type: 'text', text: `Accessible sources (${list.length}):\n` + lines.join('\n') }] };
   }
-  if (name === 'search_folder') {
+  if (name === 'search_sources') {
     let qs = input && input.queries != null ? input.queries : input && input.query;
     if (!Array.isArray(qs)) qs = [qs];
     qs = [...new Set(qs.map((q) => String(q == null ? '' : q).replace(/\s+/g, ' ').trim()).filter(Boolean))];
-    if (!qs.length) return { error: 'search_folder needs "queries": a list of one or more words or phrases.' };
+    if (!qs.length) return { error: 'search_sources needs "queries": a list of one or more words or phrases.' };
     const src = input && input.source ? String(input.source).trim() : '';
-    if (src && !byId.has(src)) return { error: `No other conversation or document with source id "${src}" exists in the “${folder}” folder.` };
+    if (src && !byId.has(src)) return { error: `No accessible conversation or document with source id "${src}" is in scope. Call list_sources to see valid source ids.` };
+    const targetCids = src ? [src] : [...byId.keys()];
+    if (!targetCids.length) return { parts: [{ type: 'text', text: 'There are no other accessible conversations or documents to search.' }] };
     const extra = qs.length > SEARCH_MAXQ ? ` (Only the first ${SEARCH_MAXQ} queries were searched; ask again for the rest.)` : '';
     qs = qs.slice(0, SEARCH_MAXQ);
     const per = Math.max(4, Math.floor(18 / qs.length));
     let total = 0;
     const blocks = [];
     for (const q of qs) {
-      let hits = await searchFolder(folder, q, { limit: 40 });
-      hits = hits.filter((r) => r.cid !== conv.id && byId.has(r.cid) && (!src || r.cid === src));
+      let hits = await searchSources(targetCids, q, { limit: 40 });
+      hits = (hits || []).filter((r) => byId.has(r.cid) && (!src || r.cid === src));
       const shown = hits.slice(0, per);
       total += shown.length;
-      if (!shown.length) { blocks.push(`Query “${q}”: no matches in “${folder}”.`); continue; }
+      if (!shown.length) { blocks.push(`Query “${q}”: no matches in ${scopeDesc()}.`); continue; }
       const lines = shown.map((r) => {
         const m = byId.get(r.cid);
         const title = (m && m.title) || 'Conversation';
@@ -218,14 +272,40 @@ export async function execFolderTool(name, input, { conv, peers, searchFolder, g
       });
       blocks.push(`Query “${q}” (${hits.length} match${hits.length === 1 ? '' : 'es'}${hits.length > shown.length ? `, showing top ${shown.length}` : ''}):\n` + lines.join('\n'));
     }
-    trail.push({ t: 'fsearch', q: qs.join('”, “'), n: total });
+    trail.push({ t: 'ssearch', q: qs.join('”, “'), n: total });
     return { parts: [{ type: 'text', text: blocks.join('\n\n———\n\n') + extra }] };
   }
   if (name === 'read_source') {
     const src = input && input.source ? String(input.source).trim() : '';
-    if (!src || !byId.has(src)) return { error: `No other conversation or document with source id "${src}" exists in the “${folder}” folder. Call list_folder to see valid source ids.` };
+    if (!src || !byId.has(src)) return { error: `No accessible conversation or document with source id "${src}" is in scope. Call list_sources to see valid source ids.` };
     const meta = byId.get(src), title = meta.title || 'Conversation';
-    if (input.from != null && input.from !== '') {
+    if (input.wiki != null && String(input.wiki).trim()) {
+      const slugReq = String(input.wiki).trim();
+      const target = await getConv(src);
+      if (!target || target.trashed) return { error: `Could not load “${title}”.` };
+      const pagesObj = (target.wiki && target.wiki.pages && typeof target.wiki.pages === 'object') ? target.wiki.pages : {};
+      const order = Array.isArray(target.wiki && target.wiki.order) && target.wiki.order.length
+        ? target.wiki.order.filter((id) => pagesObj[id])
+        : Object.keys(pagesObj);
+      if (!order.length) return { error: `“${title}” does not have any Wiki pages.` };
+      if (slugReq === 'list' || slugReq === '?') {
+        const lines = order.map((id) => {
+          const p = pagesObj[id];
+          return `- ${id}: “${p.title || id}” (${p.kind || 'md'}) — link: ${refLink(src, { wiki: id })}`;
+        });
+        trail.push({ t: 'sread', cid: src, title, wiki: 'list' });
+        return { parts: [{ type: 'text', text: `Wiki pages in “${title}” (source: ${src}):\n` + lines.join('\n') }] };
+      }
+      const lowReq = slugReq.toLowerCase();
+      const slug = pagesObj[slugReq] ? slugReq : order.find((id) => id.toLowerCase() === lowReq || String((pagesObj[id] && pagesObj[id].title) || '').toLowerCase() === lowReq);
+      if (!slug || !pagesObj[slug]) return { error: `Wiki page "${slugReq}" does not exist in “${title}”. Available pages: ${order.join(', ')}.` };
+      const pg = pagesObj[slug];
+      const raw = String(pg.content || '');
+      const clipped = raw.length > READ_CHARS ? raw.slice(0, READ_CHARS) + '\n\n(… truncated to fit reading budget)' : raw;
+      trail.push({ t: 'sread', cid: src, title, wiki: pg.title || slug });
+      return { parts: [{ type: 'text', text: `Wiki page “${pg.title || slug}” in “${title}” (source: ${src}, link: ${refLink(src, { wiki: slug })}):\n\n${clipped}` }] };
+    }
+    if (input.from != null && input.from !== '' && !input.thread) {
       const a = numArg(input.from), bRaw = input.to == null || input.to === '' ? a : numArg(input.to);
       if (!Number.isInteger(a) || a < 1) return { error: 'read_source "from" must be a page number >= 1.' };
       if (!Number.isInteger(bRaw) || bRaw < a) return { error: `"to" must be a number no smaller than "from" (${a}).` };
@@ -246,31 +326,42 @@ export async function execFolderTool(name, input, { conv, peers, searchFolder, g
         lastP = p;
         out.push(`[p. ${p} | link: ${refLink(src, { p })}]\n${txt}`);
       }
-      trail.push({ t: 'fread', cid: src, title, a, b: lastP });
+      trail.push({ t: 'sread', cid: src, title, a, b: lastP });
       return { parts: [{ type: 'text', text: `Document “${title}” (source: ${src}, ${res.total} pages total):${note ? ` (${note.trim()})` : ''}\n\n` + out.join('\n\n') }] };
     }
     const target = await getConv(src);
-    if (!target || target.trashed || !target.folder || target.folder.toLowerCase() !== folder.toLowerCase()) return { error: `Could not load “${title}” from this folder.` };
+    if (!target || target.trashed) return { error: `Could not load “${title}”.` };
     const tid = input.thread ? String(input.thread).trim() : 'main';
     if (!target.threads || !target.threads[tid]) return { error: `Thread "${tid}" does not exist in “${title}”.` };
     const tObj = target.threads[tid];
     const seq = [];
-    walk(target, tid, (m, pre) => seq.push([m, pre]));
+    walk(target, tid, (m, pre) => {
+      if (m && !m.pending && m.content) seq.push([m, pre]);
+    });
+    const msgFrom = Math.max(0, Number.isInteger(numArg(input.msgFrom)) ? numArg(input.msgFrom) : 0);
+    const lim = Math.min(80, Math.max(1, Number.isInteger(numArg(input.limit)) ? numArg(input.limit) : 40));
     const lines = [];
-    let used = 0, cut = false;
-    for (const [m, pre] of seq) {
-      if (m.pending || !m.content) continue;
+    let used = 0, nextIdx = msgFrom, cut = false;
+    for (let idx = msgFrom; idx < seq.length && lines.length < lim; idx++) {
+      const [m, pre] = seq[idx];
       const role = m.role === 'user' ? 'User' : m.role === 'note' ? 'Takeaway' : 'Assistant';
       const head = pre && pre.anchorText ? `[Branched from: “${trunc(pre.anchorText, 120)}”]\n` : '';
       const block = `${head}${role} (${refLink(src, { tid: m.thread, mid: m.id })}):\n${m.content}`;
       if (lines.length && used + block.length > READ_CHARS) { cut = true; break; }
       used += block.length;
       lines.push(block);
+      nextIdx = idx + 1;
     }
+    const more = nextIdx < seq.length ? ` (showing messages ${msgFrom}–${nextIdx - 1} of ${seq.length}; pass msgFrom: ${nextIdx} for more)` : cut ? ' (truncated to fit reading budget)' : '';
     const branches = Object.values(target.threads || {}).filter((t) => t.parent && !t.hidden).map((t) => `- ${t.id}: “${t.title || 'Untitled'}”${t.alt ? ' (alternate version)' : ''}`);
-    const tail = branches.length ? `\n\nBranches in “${title}” (pass "thread" to read one):\n` + branches.slice(0, 25).join('\n') : '';
-    trail.push({ t: 'fread', cid: src, title, tid, btitle: tObj.parent ? tObj.title : 'main' });
-    return { parts: [{ type: 'text', text: `Conversation “${title}” — ${tObj.parent ? `branch “${tObj.title || tid}”` : 'main thread'} (source: ${src}, link: ${refLink(src, { tid })}):${cut ? ' (truncated to fit reading budget)' : ''}\n\n${lines.length ? lines.join('\n\n') : '(No messages in this thread yet.)'}${tail}` }] };
+    const wikiPages = (target.wiki && target.wiki.pages && typeof target.wiki.pages === 'object')
+      ? ((Array.isArray(target.wiki.order) && target.wiki.order.length ? target.wiki.order.filter((id) => target.wiki.pages[id]) : Object.keys(target.wiki.pages)).map((id) => `- ${id}: “${(target.wiki.pages[id] && target.wiki.pages[id].title) || id}”`))
+      : [];
+    const docNote = target.doc ? `\n\nDocument attached: “${target.doc.name || title}”${target.doc.pages ? ` (${target.doc.pages} pages; pass "from"/"to" to read pages)` : ''}.` : '';
+    const bTail = branches.length ? `\n\nBranches in “${title}” (pass "thread" to read one):\n` + branches.slice(0, 30).join('\n') : '';
+    const wTail = wikiPages.length ? `\n\nWiki pages in “${title}” (pass "wiki" to read one):\n` + wikiPages.slice(0, 20).join('\n') : '';
+    trail.push({ t: 'sread', cid: src, title, tid, btitle: tObj.parent ? tObj.title : 'main' });
+    return { parts: [{ type: 'text', text: `Conversation “${title}” — ${tObj.parent ? `branch “${tObj.title || tid}”` : 'main thread'} (source: ${src}, link: ${refLink(src, { tid })}):${more}\n\n${lines.length ? lines.join('\n\n') : '(No messages in this thread yet.)'}${docNote}${bTail}${wTail}` }] };
   }
   return { error: `There’s no tool called ${name}.` };
 }

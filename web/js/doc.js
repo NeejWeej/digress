@@ -6,7 +6,7 @@ import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
 import { textWalker, flatLen, charPos, charAt } from './anchors.js';
 import {
   isDocBranch, isWholePage, docImgRefOf, pageText as pageTextOf,
-  docTooLong as docTooLongOf,
+  docTooLong as docTooLongOf, pathRefCids,
 } from './context.js';
 import { normalizePageIndex } from './share.js';
 import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
@@ -23,7 +23,7 @@ import { quoteWords, quoteRe } from './cards.js';
 import { paneMenu, paneWin, paneWidth, pmi } from './panemenu.js';
 import { invalidate } from './redraw.js';
 import {
-  IMG_MARK, folderPeers as folderPeersOf, execDocSearch, execReadPages, execFolderTool,
+  IMG_MARK, allowedSources, execDocSearch, execReadPages, execSourceTool,
 } from './tool-exec.js';
 
 export function createDoc() {
@@ -329,6 +329,9 @@ function trackDocPage(){
     for(const pg of el.querySelectorAll('.dpage')){const r=pg.getBoundingClientRect();if(r.bottom>=y){if(docView.current!==+pg.dataset.page){docView.current=+pg.dataset.page;updateHeader('doc')}break}}
   });
 }
+function pdfPageHasNoText(n){
+  return !!(docState&&docState.loaded&&docState.kind==='pdf'&&n>=1&&n<=docState.n&&!(docState.pages[n-1]||'').trim());
+}
 function updateDocHeader(){
   const el=paneEls.get('doc');if(!el||!state.conv.doc)return;
   el.querySelector('.ph-title').textContent=state.conv.doc.name;
@@ -337,7 +340,8 @@ function updateDocHeader(){
   if(!docState||(!docState.loaded&&!docState.pdfReady&&!docState.error))o.textContent=docState&&docState.progress?`Reading ${docState.progress} of ${docState.n} pages…`:'Loading…';
   else if(docState.error)o.textContent='Couldn\'t load the document';
   else if(docState.kind==='pdf'){
-    o.innerHTML=`<button type="button" class="pgn" data-gopage="1" title="Go to a page">Page ${docView.current}</button> of ${docState.n} · ${bl}`;
+    const noText=pdfPageHasNoText(docView.current);
+    o.innerHTML=`<button type="button" class="pgn" data-gopage="1" title="Go to a page">Page ${docView.current}</button> of ${docState.n} · ${bl}${noText?' · <span class="docnotext" title="This page has no selectable text (scanned image or figure) — quote highlights and text search won’t match here, though Snip still works.">no text layer</span>':''}`;
   }else o.innerHTML=bl;
   // opened from a link: show where it came from
   const src=state.conv.doc.source;if(src&&/^https?:\/\//i.test(src)&&docViewReady()){try{const a=document.createElement('a');a.href=src;a.target='_blank';a.rel='noopener noreferrer';a.className='docsrc';a.textContent=new URL(src).hostname;a.title=src;o.append(' · ',a)}catch(e){}}
@@ -1257,7 +1261,7 @@ async function goToPage(n,quote){
     const pg=el.querySelector(`.dpage[data-page="${n}"]`),pb=el.querySelector('.pb');
     if(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
     await scrollDocToPage(n,true);
-    toast(`Couldn’t locate that exact quote on p. ${n}.`);
+    toast(pdfPageHasNoText(n)?`Jumped to p. ${n} — this page has no text layer to highlight.`:`Couldn’t locate that exact quote on p. ${n}.`);
     return;
   }
   requestAnimationFrame(async()=>{await scrollDocToPage(n);revealPane('doc')});
@@ -1491,14 +1495,14 @@ function linkPages(root,opts){
   }
   linkFolderRefs(root);
 }
-const FREF_RE=/^#ref=c\/([^/?#]+)(?:\/p\/(\d+)|\/t\/([^/?#]+)(?:\/m\/([^/?#]+))?)?(?:\?q=([^#]*))?$/;
+const FREF_RE=/^#ref=c\/([^/?#]+)(?:\/p\/(\d+)|\/w\/([^/?#]+)|\/t\/([^/?#]+)(?:\/m\/([^/?#]+))?)?(?:\?q=([^#]*))?$/;
 function linkFolderRefs(root){
   const dec=(s)=>{try{return decodeURIComponent(s||'')}catch(e){return s||''}};
   if(root.classList&&root.classList.contains('wk-md'))return;
   for(const a of [...root.querySelectorAll('a[href^="#ref="]')]){
     const m=FREF_RE.exec(a.getAttribute('href')||'');
     if(!m){a.replaceWith(document.createTextNode(a.textContent));continue}
-    const cid=dec(m[1]),p=m[2]?+m[2]:0,tid=dec(m[3]),mid=dec(m[4]),q=dec(m[5]).replace(/\+/g,' ');
+    const cid=dec(m[1]),p=m[2]?+m[2]:0,wiki=dec(m[3]),tid=dec(m[4]),mid=dec(m[5]),q=dec(m[6]).replace(/\+/g,' ');
     const meta=(state.conv&&state.conv.id===cid&&!state.conv.trashed)?state.conv:state.convList.find(c=>c.id===cid&&!c.trashed);
     if(!meta){a.replaceWith(document.createTextNode(a.textContent));continue}
     a.removeAttribute('target');a.removeAttribute('rel');
@@ -1506,24 +1510,35 @@ function linkFolderRefs(root){
     a.classList.add('pref','fref');
     a.dataset.fcid=cid;
     if(p)a.dataset.fp=String(p);
+    if(wiki)a.dataset.fwiki=wiki;
     if(tid)a.dataset.ftid=tid;
     if(mid)a.dataset.fmid=mid;
     if(q)a.dataset.fq=q;
-    a.title=`${meta.title||'Conversation'}${p?`, p. ${p}`:''} · Click to peek beside · ⌘/Ctrl-click for a new window`;
+    a.title=`${meta.title||'Conversation'}${p?`, p. ${p}`:wiki?` · Wiki: ${wiki}`:''} · Click to peek beside · ⌘/Ctrl-click for a new window`;
   }
 }
-async function peekFolderRef(ref,srcEl){
+async function peekFolderRef(ref,srcEl,opts){
   if(!ref||!ref.cid)return;
   const meta=(state.conv&&state.conv.id===ref.cid)?state.conv:state.convList.find(c=>c.id===ref.cid&&!c.trashed);
   if(!meta){toast('That conversation is no longer available.');return}
+  const isSame=!!(state.conv&&state.conv.id===ref.cid);
+  const wantDoc=!!(ref.p||(ref.kind==='doc'&&!ref.tid&&!ref.wiki));
   const title=meta.title||'Conversation';
   const box=document.createElement('div');box.className='fpeek';
   const bar=document.createElement('div');bar.className='fpeek-bar';
-  const sub=document.createElement('span');sub.className='fpeek-sub';sub.textContent=ref.p?`Page ${ref.p}`:ref.tid&&ref.tid!=='main'?'Branch':'Conversation';
-  const openBtn=document.createElement('button');openBtn.type='button';openBtn.className='fpeek-btn primary';openBtn.textContent='Open conversation →';
-  openBtn.onclick=()=>{app.closeSide();app.openFolderHit(ref)};
+  const sub=document.createElement('span');sub.className='fpeek-sub';sub.textContent=ref.p?`Page ${ref.p}`:wantDoc?'Document':ref.wiki?`Wiki`:ref.tid&&ref.tid!=='main'?'Branch':'Conversation';
+  const onAttach=opts&&typeof opts.onAttach==='function'?opts.onAttach:null;
+  const openBtn=document.createElement('button');openBtn.type='button';openBtn.className='fpeek-btn'+(onAttach?'':' primary');
+  openBtn.textContent=isSame?(wantDoc?'Jump to document →':ref.wiki?'Open Wiki →':ref.tid==='main'?'Jump to Main →':ref.tid?'Jump to branch →':'Jump there →'):'Open conversation →';
+  openBtn.onclick=()=>{app.closeRefPop();app.closeSide();app.openFolderHit(ref)};
   const winBtn=document.createElement('a');winBtn.className='fpeek-btn';winBtn.href='#c='+encodeURIComponent(ref.cid);winBtn.target='_blank';winBtn.rel='noopener';winBtn.textContent='New window';winBtn.title='Open in a new browser window';
-  bar.append(sub,openBtn,winBtn);
+  if(onAttach){
+    const attBtn=document.createElement('button');attBtn.type='button';attBtn.className='fpeek-btn primary';attBtn.dataset.fpeekAttach='1';attBtn.textContent='Attach';
+    attBtn.onclick=()=>onAttach();
+    bar.append(sub,attBtn,openBtn,winBtn);
+  }else{
+    bar.append(sub,openBtn,winBtn);
+  }
   const body=document.createElement('div');body.className='fpeek-body';body.innerHTML='<div class="fpeek-load">Loading…</div>';
   box.append(bar,body);
   app.openSide({el:box,title,kind:'peek',src:srcEl});
@@ -1535,8 +1550,8 @@ async function peekFolderRef(ref,srcEl){
     const re=new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');
     return esc(s).replace(re,m=>`<mark>${m}</mark>`);
   };
-  if(ref.p){
-    let curP=ref.p;
+  if(wantDoc){
+    let curP=ref.p||1;
     const drawPage=async(p)=>{
       curP=p;sub.textContent=`Page ${p}`;
       body.innerHTML='<div class="fpeek-load">Loading page…</div>';
@@ -1560,6 +1575,19 @@ async function peekFolderRef(ref,srcEl){
   try{target=state.conv&&state.conv.id===ref.cid?state.conv:await io.store.get(ref.cid)}catch(e){}
   if(!body.isConnected)return;
   if(!target){body.innerHTML='<div class="fpeek-empty">Could not load this conversation.</div>';return}
+  if(ref.wiki){
+    const pagesObj=(target.wiki&&target.wiki.pages&&typeof target.wiki.pages==='object')?target.wiki.pages:{};
+    const order=Array.isArray(target.wiki&&target.wiki.order)&&target.wiki.order.length?target.wiki.order.filter(id=>pagesObj[id]):Object.keys(pagesObj);
+    const slug=pagesObj[ref.wiki]?ref.wiki:order[0];
+    if(!slug||!pagesObj[slug]){body.innerHTML='<div class="fpeek-empty">No Wiki pages in this conversation.</div>';return}
+    const pg=pagesObj[slug];
+    sub.textContent=`Wiki · ${pg.title||slug}`;
+    const pre=document.createElement('div');pre.className='fpeek-doc';
+    pre.innerHTML=hlText(plain(pg.content||''),ref.q||'');
+    body.replaceChildren(pre);
+    const mk=pre.querySelector('mark');if(mk)mk.scrollIntoView({block:'center'});
+    return;
+  }
   const tid=ref.tid&&target.threads&&target.threads[ref.tid]?ref.tid:'main';
   const tObj=target.threads&&target.threads[tid];
   sub.textContent=tObj&&tObj.parent?`Branch: ${tObj.title||tid}`:'Main thread';
@@ -1585,27 +1613,30 @@ async function peekFolderRef(ref,srcEl){
 let lastDocSeen=null;      // set by buildContext: which pages the request it just built includes, when not all
 const pageText=(i)=>pageTextOf(docState,i);
 const docTooLong=()=>docTooLongOf(docState);
-/* ---------- document tools: what runs here when the model calls one ----------
+/* ---------- document & source tools: what runs here when the model calls one ----------
    The definitions the model sees, the rules and the loop are on the server (server/doctools.mjs); pure tool
    execution lives in web/js/tool-exec.js and runs on the server when possible, falling back here (and in demo mode). */
-const folderPeers=(folder,excludeId)=>folderPeersOf(folder,excludeId,state.convList);
-async function runFolderTool(name,input,trail,expectedConvId){
+async function runSourceTool(name,input,trail,expectedConvId,tid='main',excludeMid=null){
   const c=state.conv;
-  if(expectedConvId&&(!c||c.id!==expectedConvId))return {error:'The reader switched to another conversation, so this folder is no longer open.'};
-  if(!c||!c.folder||!folderSources(c))return {error:'Folder sources are not enabled for this conversation.'};
-  return execFolderTool(name,input,{
+  if(expectedConvId&&(!c||c.id!==expectedConvId))return {error:'The reader switched to another conversation, so those sources are no longer open.'};
+  if(!c)return {error:'No conversation is open.'};
+  const folderOn=folderSources(c);
+  const refCids=pathRefCids(c,tid,excludeMid,ThreadOps);
+  if(!folderOn&&!refCids.length)return {error:'No external sources (Folder sources or @ references) are accessible for this reply.'};
+  const sources=allowedSources(c,{folderSourcesOn:folderOn,refCids,convList:state.convList});
+  return execSourceTool(name,input,{
     conv:c,
-    peers:folderPeers(c.folder,c.id),
-    searchFolder:app.searchFolder,
+    sources,
+    searchSources:app.searchSources,
     getDocPages:app.getIndexedDocPages,
-    getConv:(id)=>io.store.get(id),
+    getConv:(id)=>(state.conv&&state.conv.id===id?state.conv:io.store.get(id)),
     walk:ThreadOps.walk,
     trail,
   });
 }
-async function runDocTool(name,input,trail,expectedConvId){
+async function runDocTool(name,input,trail,expectedConvId,tid='main',excludeMid=null){
   if(name==='suggest_card')return {error:'Not in this request: it is a task with its own instructions (drafting flashcards or writing a takeaway). Do what it asks instead.'};
-  if(name==='list_folder'||name==='search_folder'||name==='read_source')return await runFolderTool(name,input||{},trail,expectedConvId);
+  if(name==='list_sources'||name==='search_sources'||name==='read_source')return await runSourceTool(name,input||{},trail,expectedConvId,tid,excludeMid);
   const st=docState;
   if(expectedConvId&&(!state.conv||state.conv.id!==expectedConvId||!st||st.key!==expectedConvId)){
     return {error:'The reader switched to another conversation, so this document is no longer open.'};
@@ -1641,9 +1672,9 @@ async function runDocTool(name,input,trail,expectedConvId){
   return {error:`There’s no tool called ${name}.`};
 }
 const trailText=(x)=>{const pd=!(docState&&docState.kind!=='pdf');
-  if(x.t==='flist')return `listed folder (${x.n} other item${x.n===1?'':'s'})`;
-  if(x.t==='fsearch')return `searched folder for “${x.q}”`;
-  if(x.t==='fread')return x.a?`read “${x.title}” ${x.a===x.b?`p. ${x.a}`:`pp. ${x.a}–${x.b}`}`:`read “${x.title}” (${x.btitle||'main'})`;
+  if(x.t==='flist'||x.t==='slist')return `listed sources (${x.n} accessible item${x.n===1?'':'s'})`;
+  if(x.t==='fsearch'||x.t==='ssearch')return `searched sources for “${x.q}”`;
+  if(x.t==='fread'||x.t==='sread')return x.wiki?`read “${x.title}” Wiki (${x.wiki})`:x.a?`read “${x.title}” ${x.a===x.b?`p. ${x.a}`:`pp. ${x.a}–${x.b}`}`:`read “${x.title}” (${x.btitle||'main'})`;
   return x.t==='search'?`searched “${x.q}”`:x.t==='read'?(x.a===x.b?`read ${pd?'p.':'part'} ${x.a}`:`read ${pd?'pp.':'parts'} ${x.a}–${x.b}`):pd?`looked at p. ${x.p}`:`looked at the pictures in part ${x.p}`};
 // under a reply: what it read of the document beyond what it started with (kept outside .body, so anchors never count it)
 // pages as short ranges: [41,42,43,2] → "pp. 2, 41–43" (at most 6 ranges, then …)
@@ -1659,14 +1690,14 @@ function docReads(m){
   const pd=!(docState&&docState.kind!=='pdf'),unit=(n)=>pd?`page${n>1?'s':''}`:`part${n>1?'s':''}`;
   const d=document.createElement('details');d.className='wsrc dreads';
   const nS=r.filter(x=>x.t==='search').length;
-  const nF=r.filter(x=>x.t==='flist'||x.t==='fsearch'||x.t==='fread').length;
+  const nF=r.filter(x=>x.t==='flist'||x.t==='fsearch'||x.t==='fread'||x.t==='slist'||x.t==='ssearch'||x.t==='sread').length;
   const read=r.filter(x=>x.t==='read').flatMap(x=>{const o=[];for(let p=x.a;p<=x.b&&o.length<400;p++)o.push(p);return o}),viewed=r.filter(x=>x.t==='view').map(x=>x.p);
   const nR=new Set(read).size,nV=new Set(viewed).size;
   const had=!seen?'':seen.all?`had all ${seen.of} ${unit(seen.of)}`:seen.tools?`started from ${seen.pages} of ${seen.of}`:`saw ${seen.n} of ${seen.of} ${unit(seen.of)} (${seen.pages})`;
-  const sum=[had,nS&&`searched${nS>1?` ${nS}×`:''}`,nR&&`read ${nR} ${unit(nR)} (${pageList(read,pd)})`,nV&&`looked at ${nV} ${unit(nV)} (${pageList(viewed,pd)})`,nF&&`checked folder (${nF} lookup${nF===1?'':'s'})`].filter(Boolean).join(' · ');
+  const sum=[had,nS&&`searched${nS>1?` ${nS}×`:''}`,nR&&`read ${nR} ${unit(nR)} (${pageList(read,pd)})`,nV&&`looked at ${nV} ${unit(nV)} (${pageList(viewed,pd)})`,nF&&`checked sources (${nF} lookup${nF===1?'':'s'})`].filter(Boolean).join(' · ');
   const onlyF=nF&&!seen&&!nS&&!nR&&!nV;
   d.innerHTML=`<summary>${ic(onlyF?'folder':'doc')}<span></span></summary>`;
-  d.querySelector('summary span').textContent=(onlyF?'Folder: ':'Document: ')+sum;
+  d.querySelector('summary span').textContent=(onlyF?'Sources: ':'Document: ')+sum;
   d.title=seen&&seen.all?'The whole document was sent with this question.':seen&&seen.tools?`The document was too long to send whole. This reply started from ${seen.pages} and read the rest with its tools.`:seen?'The document was too long to send whole, and this connection can’t read more on its own: this reply only had these pages.':'';
   if(!r.length){d.classList.add('flat');return d}
   const ol=document.createElement('ol');

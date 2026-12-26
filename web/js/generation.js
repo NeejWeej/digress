@@ -2,7 +2,7 @@
 import { trunc, plain, mathPlain } from './text.js';
 import { textWalker, nonWs } from './anchors.js';
 import {
-  listSources, resumeSourceLists, DOC_TOOL_NAMES, FOLDER_TOOL_NAMES, WIKI_READ_TOOL_NAMES, isDocBranch, isWikiBranch, joinParts,
+  getWebRefs, resumeSourceLists, pathRefCids, DOC_TOOL_NAMES, SOURCE_TOOL_NAMES, WIKI_READ_TOOL_NAMES, isDocBranch, isWikiBranch, joinParts,
   appendText, buildContext as buildContextPure, cardsSuggest,
 } from './context.js';
 import { runId } from './connectors.js';
@@ -82,19 +82,29 @@ function addMsg(tid,role,content,extra){
   if(back.length)setTimeout(()=>{for(const t of back)if(T(t.id))renderPane(t.id);if(state.conv.ui.view==='canvas')invalidate('canvas')});
   return m;
 }
-async function send(tid,text,imgs,onAccepted){
-  text=(text||'').trim();imgs=imgs||[];if(!text&&!imgs.length)return;
+async function send(tid,text,imgs,onAccepted,rawRefs){
+  text=(text||'').trim();imgs=imgs||[];rawRefs=Array.isArray(rawRefs)?rawRefs:[];if(!text&&!imgs.length&&!rawRefs.length)return;
   if(streaming.has(tid)){toast('Wait for the current reply to finish');return}
   const c0=state.conv,t=T(tid);if(!c0||!t)return;
   let extra;
-  if(imgs.length){
+  if(imgs.length||rawRefs.length){
     streaming.set(tid,{mid:null,ctrl:new AbortController(),conv:c0});
-    try{extra={images:await storeImages(imgs)}}
+    try{
+      const built={};
+      if(imgs.length)built.images=await storeImages(imgs);
+      if(rawRefs.length&&app.hydrateRefs){
+        const hydrated=await app.hydrateRefs(rawRefs);
+        if(hydrated.length)built.refs=hydrated;
+      }
+      if(Object.keys(built).length)extra=built;
+    }
     finally{streaming.delete(tid);for(const im of imgs)if(im&&im.url)try{URL.revokeObjectURL(im.url)}catch(_){}}
     if(state.conv!==c0||!c0.threads[tid])return;
   }
-  if(tid==='main'&&!state.conv.titleKept&&!state.conv.order.main.some(id=>state.conv.msgs[id].role==='user')){state.conv.title=trunc(text||'Question about an image',120);delete state.conv.autoTitle;invalidate('title')}
-  if(t.autoTitle&&!state.conv.order[tid].length){t.title=trunc(text||'About an image',48);delete t.autoTitle;refreshAnchorsFor(tid)}
+  const fallbackTitle=rawRefs.length?`About ${rawRefs[0].title||'a reference'}`:'Question about an image';
+  const fallbackBrTitle=rawRefs.length?`About ${rawRefs[0].title||'a reference'}`:'About an image';
+  if(tid==='main'&&!state.conv.titleKept&&!state.conv.order.main.some(id=>state.conv.msgs[id].role==='user')){state.conv.title=trunc(text||fallbackTitle,120);delete state.conv.autoTitle;invalidate('title')}
+  if(t.autoTitle&&!state.conv.order[tid].length){t.title=trunc(text||fallbackBrTitle,48);delete t.autoTitle;refreshAnchorsFor(tid)}
   // asked in main with the PDF open beside it: the question keeps the page it was asked on (PROMPTS.lookingAt)
   if(tid==='main'&&state.docState&&state.docState.kind==='pdf'&&state.conv.ui.open.includes('doc')&&!isCollapsed('doc')&&app.docView.current)extra={...extra,lookAt:app.docView.current};
   addMsg(tid,'user',text,extra);
@@ -136,19 +146,19 @@ async function generate(m,ctx,lockTid,o={}){
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
     const step=(icon,text,done)=>{const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
-    const toolText=(name,input)=>name==='list_sources'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_folder'?'listed this folder':name==='search_folder'?`searched folder for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source in this folder`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
+    const toolText=(name,input)=>name==='get_web_refs'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_sources'?'listed accessible sources':name==='search_sources'?`searched sources for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
-    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, or suggesting a card: run the call here, show what it's doing
-      if(name==='list_sources')return listSources(ctx.sourceLists,input);
+    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, sources, or suggesting a card: run the call here, show what it's doing
+      if(name==='get_web_refs')return getWebRefs(ctx.sourceLists,input);
       if(WIKI_READ_TOOL_NAMES.includes(name)){try{return await app.runWikiReadTool(name,input,st.conv)}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
       if(name==='suggest_card'){try{const r=await suggestCard(st.conv,m,input);if(!r.error)nCards++;return r}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
-      try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
+      try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId,m.thread,m.id)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
     let nq=0;
     const keepSearch=(x)=>{if(x.searches&&x.searches.length){m.searches=[...x.searches];for(;nq<x.searches.length;nq++)step('globe',`searched the web for “${x.searches[nq]}”`,false)}if(x.sources&&x.sources.length)m.sources=x.sources.slice(0,30)};
     const onTool=(call,done,ev)=>{
       if(ev&&Array.isArray(ev.trail)&&ev.trail.length){trail.push(...ev.trail);m.reads=[...trail]}
       if(ev&&ev.card&&ev.card.id&&!app.CARDS.has(ev.card.id)){app.CARDS.set(ev.card.id,ev.card);app.syncCardsUI&&app.syncCardsUI();nCards++}
-      step(call.name==='suggest_card'?'cards':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':(call.name==='list_folder'||call.name==='search_folder'||call.name==='read_source')?'folder':'doc',toolText(call.name,call.input||{}),done);
+      step(call.name==='suggest_card'?'cards':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':SOURCE_TOOL_NAMES.includes(call.name)?'folder':'doc',toolText(call.name,call.input||{}),done);
     };
     const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
@@ -266,10 +276,11 @@ function resumeRuns(){
     if(!m.run||m.role!=='assistant'||[...streaming.values()].some(s=>s.mid===m.id))continue;
     if(streaming.has(m.thread))continue;
     const prefix=(m.content||'').slice(0,m.runFrom||0);m.content=prefix;m.pending=true;m.ver++;
-    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(folderSources(state.conv)?FOLDER_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[])]:[];
+    const hasSources=folderSources(state.conv)||pathRefCids(state.conv,m.thread,m.id,ThreadOps).length>0;
+    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(hasSources?SOURCE_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[])]:[];
     let sourceLists;
     if(Array.isArray(m.runSourceIds)&&m.runSourceIds.length){
-      names.push('list_sources');
+      names.push('get_web_refs');
       const current=buildContext(m.thread,m.id).sourceLists || [];
       // Keep the original handles on reconnect. A deleted or off-path list must fail lookup.
       sourceLists=resumeSourceLists(m.runSourceIds,current);
@@ -348,7 +359,7 @@ function openVersions(qid){
 }
 async function newVersion(qid,text){
   const q=state.conv.msgs[qid],t=T(q.thread),ord=state.conv.order[q.thread],i=ord.indexOf(qid);
-  text=(text||'').trim();if(!text&&!(q.images&&q.images.length))return;
+  text=(text||'').trim();if(!text&&!(q.images&&q.images.length)&&!(q.refs&&q.refs.length))return;
   let x;
   if(i===0&&ThreadOps.prefixed(t)){   // the first question of a side branch: ask it again as a new side branch about the same passage
     x={...t,id:'t'+rid(),created:Date.now(),colorIdx:state.conv.nextColor++};for(const k of ['pinned','marked','resolved','hidden','autoTitle'])delete x[k];
@@ -358,7 +369,10 @@ async function newVersion(qid,text){
     x={id:'t'+rid(),parent,anchorMsg:anchor,anchorText:'',alt:true,created:Date.now(),colorIdx:state.conv.nextColor++,title:'↻ '+trunc(text||'Another version',46)};
   }
   state.conv.threads[x.id]=x;state.conv.order[x.id]=[];
-  addMsg(x.id,'user',text,q.images&&q.images.length?{images:q.images}:undefined);
+  const extra={};
+  if(q.images&&q.images.length)extra.images=q.images;
+  if(q.refs&&q.refs.length)extra.refs=JSON.parse(JSON.stringify(q.refs));
+  addMsg(x.id,'user',text,Object.keys(extra).length?extra:undefined);
   const am=addMsg(x.id,'assistant','');am.pending=true;
   if(!x.alt)refreshAnchorsFor(x.id);
   q.ver++;renderPane(q.thread);openThread(x.id,q.thread);invalidate('map');save();
@@ -733,7 +747,7 @@ function crossPageText(rng,tl1,p1,p2){
 }
 
 /* ---------- branching ---------- */
-function createBranch(mid,anchorText,question,title,range,page,img,imgs){
+function createBranch(mid,anchorText,question,title,range,page,img,imgs,rawRefs){
   const isDoc=mid==='DOC',isWiki=mid==='WIKI';const m=(isDoc||isWiki)?null:state.conv.msgs[mid];const parent=(isDoc||isWiki)?'main':m.thread;
   const t={id:'t'+rid(),parent,anchorMsg:mid,anchorText:anchorText||'',created:Date.now(),colorIdx:state.conv.nextColor++};
   if(anchorText&&range)t.anchorRange=range;
@@ -753,7 +767,7 @@ function createBranch(mid,anchorText,question,title,range,page,img,imgs){
   if(isDoc)refreshDocAnchors(t.anchorPage,t.id);else if(isWiki)app.renderWikiPane({anchorTid:t.id});else{m.ver++;renderPane(parent,false,anchorText||img?.diagram||img?.math?{anchorTid:t.id}:{keepPlace:true})}
   openThread(t.id,srcTid);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){const S=cvState();if(!S.open.includes(t.id))S.open.push(t.id);invalidate('canvas');focusCard(t.id)}
-  if(question||(imgs&&imgs.length))send(t.id,question||'',imgs);
+  if(question||(imgs&&imgs.length)||(rawRefs&&rawRefs.length))send(t.id,question||'',imgs,null,rawRefs);
   else setTimeout(()=>{const ta=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${t.id}"] .cask textarea`):paneEls.get(t.id)&&paneEls.get(t.id).querySelector('textarea');ta&&ta.focus({preventScroll:state.conv.ui.view==='canvas'})},30);
 }
 function deleteBranch(tid){

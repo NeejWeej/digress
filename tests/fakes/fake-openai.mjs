@@ -63,7 +63,13 @@ http.createServer((req, res) => {
     }
     const auth = (req.headers.authorization || '').replace(/^Bearer /, '');
     if (u.pathname.startsWith('/v1/') && !access.has(auth)) return json(401, { error: { code: 'subscription_sharing_invalid_user', message: 'bad token' } });
-    if (u.pathname === '/v1/models') return json(200, { models: [{ slug: 'gpt-test-1', display_name: 'GPT Test', visibility: 'list', context_window: 272000 }, { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide' }] });
+    if (u.pathname === '/v1/models') return json(200, {
+      models: [
+        { slug: 'gpt-test-1', display_name: 'GPT Test', visibility: 'list', context_window: 272000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] },
+        { slug: 'gpt-test-pro', display_name: 'GPT Test Pro', visibility: 'list', context_window: 272000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }, { effort: 'xhigh' }, { effort: 'max' }, { effort: 'ultra' }, { effort: 'persistent' }] },
+        { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide' },
+      ],
+    });
     if (u.pathname !== '/v1/responses') return json(404, {});
 
     const j = JSON.parse(body);
@@ -71,7 +77,7 @@ http.createServer((req, res) => {
     const bad = j.store !== false ? 'store' : j.stream !== true ? 'stream' : 'max_output_tokens' in j ? 'max_output_tokens' : 'temperature' in j ? 'temperature'
       : j.input.some((m) => m.role === 'system') ? 'input' : (j.tools || []).some((t) => t.type !== 'web_search' && t.type !== 'function') ? 'tools' : null;
     if (bad) return json(400, { error: { code: 'subscription_sharing_unsupported_capability', param: bad, message: 'unsupported ' + bad } });
-    if (j.reasoning && j.reasoning.effort === 'max') return json(400, { error: { message: "Unsupported value: 'reasoning.effort' does not support 'max' with this model." } });
+    if (j.model === 'gpt-test-1' && j.reasoning && j.reasoning.effort === 'max') return json(400, { error: { message: "Unsupported value: 'reasoning.effort' does not support 'max' with this model." } });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     let seq = 0;
     const ev = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify({ ...o, sequence_number: seq++ })}\n\n`);
