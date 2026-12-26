@@ -99,7 +99,7 @@ export function createLibrary() {
     { id: 'all', label: 'All', match: () => true },
     { id: 'wiki', label: 'Wikis', icon: 'wiki', match: (c) => Number(c.wikiPages || 0) > 0 },
     { id: 'doc', label: 'Documents', icon: 'doc', match: (c) => !!c.doc },
-    { id: 'chat', label: 'Chats', icon: 'branch', match: (c) => !c.doc },
+    { id: 'chat', label: 'Chats', icon: 'chat', match: (c) => !c.doc },
   ];
 
   const pageEl = () => $('#libraryPage');
@@ -801,13 +801,15 @@ export function createLibrary() {
     const isCur = !!(state.conv && c.id === state.conv.id);
     const uncached = !!(io.offline && io.store && io.store.isCached && !io.store.isCached(c.id));
     const k = kc[c.id];
-    const kind = c.doc ? docKindLabel(c) : 'Chat';
     const title = c.title || 'New conversation';
     const showDocSub = !!(c.doc && c.docName && c.docName.trim().toLowerCase() !== title.trim().toLowerCase());
     const snippet = (c.snippet || '').trim();
     const msgN = Number(c.msgCount || 0);
     const brN = Number(c.branchCount || 0);
     const wikiN = Number(c.wikiPages || 0);
+    const kind = wikiN ? (c.doc ? `Wiki · ${docKindLabel(c)}` : 'Wiki') : (c.doc ? docKindLabel(c) : 'Chat');
+    const kindIcon = wikiN ? 'wiki' : (c.doc ? 'doc' : 'chat');
+    const kindCls = wikiN ? 'wiki' : (c.doc ? 'doc' : 'chat');
     const modLbl = c.model ? modelLabel(c.model) : '';
     const when = inTrash ? `${trashLeft(c) <= 1 ? 'Deletes today' : `${trashLeft(c)}d left in trash`}` : relTime(c.updated || c.created);
     const cardTip = k ? `Flashcards: ${k.n} total${k.due ? `, ${k.due} due` : ''}${k.inbox ? `, ${k.inbox} in inbox` : ''}` : '';
@@ -823,7 +825,7 @@ export function createLibrary() {
       ? `<button type="button" class="lib-kbadge${k.due ? ' due' : ''}" data-lcards="${esc(c.id)}" title="${esc(cardTip)}">${ic('cards')}<span>${k.due ? `${k.due} due` : `${k.n} card${k.n === 1 ? '' : 's'}`}</span></button>` : '';
 
     if (LIB.view === 'list') {
-      const subParts = [];
+      const subParts = [`<span class="lib-rkind">${esc(kind)}</span>`];
       if (showDocSub) subParts.push(`<span class="lib-cdoc">${ic('doc')}<span>${esc(c.docName)}</span></span>`);
       if (msgN) subParts.push(`<span class="lib-stat" title="${msgN} message${msgN === 1 ? '' : 's'}">${ic('chat')}<span>${msgN} ${msgN === 1 ? 'msg' : 'msgs'}</span></span>`);
       if (brN) subParts.push(`<span class="lib-stat" title="${brN} branch${brN === 1 ? '' : 'es'}">${ic('branch')}<span>${brN}</span></span>`);
@@ -833,7 +835,7 @@ export function createLibrary() {
       if (cardsTag) subParts.push(cardsTag);
       return `<article class="lib-card is-row${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${c.marked ? ' is-marked' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
         <div class="lib-rmain">
-          <span class="lib-kind${c.doc ? ' doc' : ' chat'}" title="${esc(kind)}">${ic(c.doc ? 'doc' : 'branch')}</span>
+          <span class="lib-kind ${kindCls}" title="${esc(kind)}">${ic(kindIcon)}</span>
           <div class="lib-ctitle">${esc(title)}</div>
           <div class="lib-rright">
             ${isCur ? '<span class="lib-open">Open</span>' : ''}
@@ -843,7 +845,7 @@ export function createLibrary() {
             ${actsHtml}
           </div>
         </div>
-        ${subParts.length ? `<div class="lib-rsub">${subParts.join('')}</div>` : ''}
+        <div class="lib-rsub">${subParts.join('')}</div>
       </article>`;
     }
 
@@ -862,7 +864,7 @@ export function createLibrary() {
 
     return `<article class="lib-card${c.doc ? ' is-doc' : ' is-chat'}${isCur ? ' is-cur' : ''}${c.pinned ? ' is-pin' : ''}${c.marked ? ' is-marked' : ''}${uncached ? ' uncached' : ''}" data-lconv="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(title)}"${uncached ? ' title="Not cached offline yet"' : ''}>
       <div class="lib-ctop">
-        <span class="lib-kind${c.doc ? ' doc' : ' chat'}">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(kind)}</span></span>
+        <span class="lib-kind ${kindCls}" title="${esc(kind)}">${ic(kindIcon)}<span>${esc(kind)}</span></span>
         ${isCur ? '<span class="lib-open">Open</span>' : ''}
         ${c.pinned && !inTrash ? `<span class="lib-pinmark" title="Pinned">${ic('pin')}</span>` : ''}
         ${c.marked && !inTrash ? `<span class="lib-markbadge" title="Marked">${ic('mark')}</span>` : ''}
@@ -905,7 +907,7 @@ export function createLibrary() {
     if (LIB.view === 'list') {
       return `<article class="lib-card is-row is-pbranch" data-lpinb="${esc(key)}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(title)}">
         <div class="lib-rmain">
-          <span class="lib-kind pbranch" title="Pinned branch"><i class="lib-pdot"></i></span>
+          <span class="lib-kind pbranch" title="Pinned branch">${ic('branch')}</span>
           <div class="lib-ctitle">${esc(title)}</div>
           <div class="lib-rright">
             <span class="lib-pinmark" title="Pinned">${ic('pin')}</span>
@@ -914,18 +916,19 @@ export function createLibrary() {
           </div>
         </div>
         <div class="lib-rsub">
-          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>From ${esc(from)}</span></span>
+          <span class="lib-rkind">Pinned branch</span>
+          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'chat')}<span>From ${esc(from)}</span></span>
           ${folderTag}
         </div>
       </article>`;
     }
     return `<article class="lib-card is-pbranch" data-lpinb="${esc(key)}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(title)}">
       <div class="lib-ctop">
-        <span class="lib-kind pbranch"><i class="lib-pdot"></i><span>Pinned branch</span></span>
+        <span class="lib-kind pbranch" title="Pinned branch">${ic('branch')}<span>Pinned branch</span></span>
       </div>
       ${actsHtml}
       <div class="lib-ctitle">${esc(title)}</div>
-      <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>From ${esc(from)}</span></div>
+      <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'chat')}<span>From ${esc(from)}</span></div>
       <div class="lib-cfoot">
         ${folderTag}
         <span class="sp"></span>
@@ -951,6 +954,13 @@ export function createLibrary() {
     return 'Saved section';
   }
 
+  function markKindIcon(kind) {
+    if (kind === 'branch') return 'branch';
+    if (kind === 'doc') return 'doc';
+    if (kind === 'q') return 'chat';
+    return 'mark';
+  }
+
   function renderSavedMarkCard(c, m, opts = {}) {
     const idx = savedMarkLookup.size;
     const mkId = 'm' + idx;
@@ -963,13 +973,15 @@ export function createLibrary() {
         ? fromConv
         : `${fromConv} › ${m.threadTitle}`;
     const when = relTime(c.updated || c.created);
+    const kindLbl = markKindLabel(m.kind);
+    const kindIco = markKindIcon(m.kind);
     const actsHtml = `<div class="lib-cacts"><button type="button" class="ib lib-more" data-lmenu="${esc('mark:' + mkId)}" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">${ic('dots')}</button></div>`;
     const folderTag = c.folder && !opts.inFolder
       ? `<button type="button" class="lib-ftag" data-lgofolder="${esc(c.folder)}" title="Open folder “${esc(c.folder)}”">${ic('folder')}<span>${esc(c.folder)}</span></button>` : '';
     if (LIB.view === 'list') {
       return `<article class="lib-card is-row is-mark" data-lmark="${mkId}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(m.label || 'Saved mark')}">
         <div class="lib-rmain">
-          <span class="lib-kind mark" title="${esc(markKindLabel(m.kind))}">${ic('mark')}</span>
+          <span class="lib-kind mark" title="${esc(kindLbl)}">${ic(kindIco)}</span>
           <div class="lib-ctitle">${esc(m.label || 'Saved mark')}</div>
           <div class="lib-rright">
             <span class="lib-when">${esc(when)}</span>
@@ -977,19 +989,20 @@ export function createLibrary() {
           </div>
         </div>
         <div class="lib-rsub">
-          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(subWhere)}</span></span>
+          <span class="lib-rkind">${esc(kindLbl)}</span>
+          <span class="lib-cdoc">${ic(c.doc ? 'doc' : 'chat')}<span>${esc(subWhere)}</span></span>
           ${folderTag}
         </div>
       </article>`;
     }
     return `<article class="lib-card is-mark" data-lmark="${mkId}" style="--pc:${pc}" tabindex="0" role="button" aria-label="${esc(m.label || 'Saved mark')}">
       <div class="lib-ctop">
-        <span class="lib-kind mark">${ic('mark')}<span>${esc(markKindLabel(m.kind))}</span></span>
+        <span class="lib-kind mark" title="${esc(kindLbl)}">${ic(kindIco)}<span>${esc(kindLbl)}</span></span>
       </div>
       ${actsHtml}
       <div class="lib-ctitle">${esc(m.label || 'Saved mark')}</div>
       ${m.snip ? `<p class="lib-csnip">${esc(m.snip)}</p>` : ''}
-      <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'branch')}<span>${esc(subWhere)}</span></div>
+      <div class="lib-cdoc">${ic(c.doc ? 'doc' : 'chat')}<span>${esc(subWhere)}</span></div>
       <div class="lib-cfoot">
         ${folderTag}
         <span class="sp"></span>
@@ -1307,7 +1320,7 @@ export function createLibrary() {
             savedMarkLookup.set(mkId, { conv: meta, mark: m });
             const pc = m.kind === 'doc' ? 'var(--accent)' : PALETTE[(m.ci || 0) % PALETTE.length];
             return `<button type="button" class="lib-pk-row" data-lmark="${mkId}" style="--pc:${pc}">
-              <span class="lib-pk-ico mark">${ic('mark')}</span>
+              <span class="lib-pk-ico mark">${ic(markKindIcon(m.kind))}</span>
               <span class="lib-pk-rt"><strong>${esc(m.label || 'Saved mark')}</strong><small>${esc(markKindLabel(m.kind))}${m.threadTitle && m.kind !== 'branch' ? ' · ' + esc(m.threadTitle) : m.pos ? ' · ' + esc(m.pos) : ''}</small></span>
             </button>`;
           }).join('')}</div>
@@ -1710,7 +1723,7 @@ export function createLibrary() {
       const chats = nonWiki.filter((c) => !c.doc);
       if (wikis.length) sections.push(renderSection('Wikis', 'wiki', wikis, kc, opts));
       if (docs.length) sections.push(renderSection('Documents', 'doc', docs, kc, opts));
-      if (chats.length) sections.push(renderSection('Chats', 'branch', chats, kc, opts));
+      if (chats.length) sections.push(renderSection('Chats', 'chat', chats, kc, opts));
       if (folder) {
         const folderMarks = allSavedMarks(shown).filter(markMatchesQuery);
         if (folderMarks.length) {
@@ -1719,7 +1732,7 @@ export function createLibrary() {
       }
       if (inPinned && shownPinBranches.length) {
         const pbCards = shownPinBranches.map(({ conv: c, pin: b }) => renderPinnedBranchCard(c, b));
-        sections.push(renderSection('Pinned branches', 'pin', [], kc, opts, pbCards));
+        sections.push(renderSection('Pinned branches', 'branch', [], kc, opts, pbCards));
       }
       bodyEl.innerHTML = sections.join('');
     } else {
@@ -1757,7 +1770,7 @@ export function createLibrary() {
       ${shelfBtn('all', 'library', 'All items', active.length)}
       ${pinnedCount ? shelfBtn('pinned', 'pin', 'Pinned', pinnedCount) : ''}
       ${savedCount ? shelfBtn('saved', 'mark', 'Marked', savedCount) : ''}
-      ${folders.length ? shelfBtn('unfiled', 'branch', 'Unfiled', unfiledCount) : ''}
+      ${folders.length ? shelfBtn('unfiled', 'list', 'Unfiled', unfiledCount) : ''}
     </div>`;
 
     navHtml += `<div class="lib-rsec">Folders</div><div class="lib-rgrp">`;

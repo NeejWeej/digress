@@ -346,17 +346,26 @@ async def main():
         list_geo = await pg.evaluate("""(() => {
             const c = document.querySelector('#libraryPage .lib-list .lib-card[data-lconv="c1"]');
             const t = c && c.querySelector('.lib-ctitle');
+            const rk = c && c.querySelector('.lib-rkind');
             const h1 = document.getElementById('libTitle');
             const acts = c ? c.querySelectorAll('.lib-cacts button').length : 0;
             return {
               cw: c ? Math.round(c.getBoundingClientRect().width) : 0,
               tw: t ? Math.round(t.getBoundingClientRect().width) : 0,
+              rk: rk ? rk.textContent.trim() : '',
               h1h: h1 ? Math.round(h1.getBoundingClientRect().height) : 0,
               acts
             };
         })()""")
-        check('list row with docked Preview gives title generous width, single ⋯ button, and unbroken Library heading',
-              list_geo['acts'] == 1 and list_geo['tw'] >= 200 and list_geo['tw'] >= list_geo['cw'] * 0.5 and list_geo['h1h'] <= 48, list_geo)
+        check('list row with docked Preview gives title generous width, plain type label, single ⋯ button, and unbroken Library heading',
+              list_geo['acts'] == 1 and list_geo['rk'] == 'PDF' and list_geo['tw'] >= 200 and list_geo['tw'] >= list_geo['cw'] * 0.5 and list_geo['h1h'] <= 48, list_geo)
+        # In Marked shelf List view, each mark type shows its plain-text label and distinct icon
+        await pg.locator('#libraryPage .lib-rail [data-lscope="saved"]').click(); await frames(pg)
+        mk_kinds = await pg.evaluate("""(() => [...document.querySelectorAll('#libraryPage .lib-list .lib-card .lib-rkind')].map(e => e.textContent.trim()))()""")
+        check('Marked shelf List view shows clear plain-text kind labels for conversations, branches, sections, and document marks',
+              mk_kinds == ['Chat', 'Marked branch', 'Saved section', 'Document mark'], mk_kinds)
+        await pg.screenshot(path=OUT + '/library_marked_list.png', animations='disabled')
+        await pg.locator('#libraryPage .lib-rail [data-lscope="all"]').click(); await frames(pg)
         await pg.screenshot(path=OUT + '/library_list_ipad.png', animations='disabled')
         await pg.locator('#libNavClose').click(); await frames(pg)
         list_geo_wide = await pg.evaluate("""(() => {

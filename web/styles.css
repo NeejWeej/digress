@@ -2423,7 +2423,8 @@ a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transpare
 /* touch screens have no hover: show the controls that otherwise appear on hover */
 @media (hover:none){.dmark .mx{opacity:1}.zenx{opacity:.85;height:20px;line-height:18px}.msg.user .uact,.msg.user.msg-marked .uact .ib{opacity:1 !important}.mnode{flex-wrap:wrap;gap:4px 6px}.mnode .mbody{flex:1 1 min(140px,calc(100% - 44px))}.mnode .macts{position:static;opacity:1;pointer-events:auto;background:none;padding:0;margin-left:auto}.mnode .mpin{display:none}}
 @media (hover:none){.citem .pmark{display:none}}   /* the pin button, always shown here, already says it's pinned */
-@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.mmark-rm,.mmark-edit,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.mmark-rm,.mmark-edit{width:28px;height:28px}.tipbox{display:none !important}a.pref:not([data-fcid]),a.wref[data-wikiref]{-webkit-touch-callout:none;user-select:none}.cbox textarea,.pop textarea{font-size:16px}}
+@media (hover:none){.citem .acts{position:static;transform:none;background:none;padding:0;pointer-events:auto}.citem .acts,.mnode .mp,.mnode .mx,.mmark-rm,.mmark-edit,.bchip .bx,.del,.mfoot .ib,.mfoot .tb,.cnode .ch .ib{opacity:1 !important}.mmark-rm,.mmark-edit{width:28px;height:28px}a.pref:not([data-fcid]),a.wref[data-wikiref]{-webkit-touch-callout:none;user-select:none}.cbox textarea,.pop textarea{font-size:16px}}
+@media (any-hover:none){.tipbox{display:none !important}}
 
 .diagram-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .diagram-editor textarea{box-sizing:border-box;width:100%;font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
@@ -2845,9 +2846,10 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-kind{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500;letter-spacing:.01em}
 .lib-kind .i{width:11.5px;height:11.5px}
 .lib-kind.doc{background:color-mix(in srgb,var(--accent) 13%,var(--panel));color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 20%,transparent)}
+.lib-kind.wiki{background:color-mix(in srgb,var(--ht) 14%,var(--panel));color:color-mix(in srgb,var(--ht) 80%,var(--ink));border:1px solid color-mix(in srgb,var(--ht) 28%,transparent)}
 .lib-kind.chat{background:color-mix(in srgb,var(--ht) 11%,var(--panel-2));color:color-mix(in srgb,var(--ht) 75%,var(--ink));border:1px solid color-mix(in srgb,var(--ht) 20%,transparent)}
 .lib-kind.pbranch,.lib-kind.mark{background:color-mix(in srgb,var(--pc,var(--accent)) 14%,var(--panel));color:var(--ink);border:1px solid color-mix(in srgb,var(--pc,var(--accent)) 30%,transparent)}
-.lib-kind.mark .i{color:var(--pc,var(--accent))}
+.lib-kind.pbranch .i,.lib-kind.mark .i{color:var(--pc,var(--accent))}
 .lib-pdot{width:7px;height:7px;border-radius:50%;background:var(--pc,var(--accent));flex:none}
 .lib-open{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 .lib-pinmark{display:inline-flex;color:var(--accent);opacity:.85}.lib-pinmark .i{width:12px;height:12px}
@@ -2905,6 +2907,7 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .lib-list .lib-cacts{position:static;opacity:.65}
 .lib-list .lib-card:hover .lib-cacts,.lib-list .lib-card:focus-within .lib-cacts{opacity:1}
 .lib-rsub{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding-left:34px;font-size:11.5px;color:var(--faint);min-width:0}
+.lib-rkind{font-weight:500;color:var(--muted);white-space:nowrap}
 .lib-rsub .lib-cdoc{max-width:260px;font-size:11.5px;color:var(--muted)}
 .lib-rsub .lib-ftag,.lib-rsub .lib-kbadge,.lib-rsub .lib-wbadge,.lib-rsub .lib-mbadge{padding:1px 6px;font-size:11px;border-radius:6px}
 .lib-empty{text-align:center;padding:56px 20px;border-radius:16px;border:1px dashed var(--line2);background:color-mix(in srgb,var(--panel) 55%,transparent);color:var(--muted)}
