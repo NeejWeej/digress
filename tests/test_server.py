@@ -346,8 +346,11 @@ def chatgpt_checks(tmp, fake_claude, log, procs):
     procs.append(proc)
     h = json.loads(req(base, 'GET', '/api/health')[1])
     check(h['providers'] == ['claude-code', 'chatgpt'] and h['web'], f'ChatGPT: available next to Claude once signed in {h}')
-    models = json.loads(req(base, 'GET', '/api/models')[1])['models']
-    check(['gpt-test-1', 'GPT Test'] in models and ['claude-opus-5-5', 'Opus 5.5'] in models and not any(m[0] == 'gpt-hidden' for m in models), 'ChatGPT: its listed models join the picker, hidden ones don\'t')
+    m_payload = json.loads(req(base, 'GET', '/api/models')[1])
+    models, efforts = m_payload['models'], m_payload.get('efforts') or {}
+    check(['gpt-test-1', 'GPT Test'] in models and ['gpt-test-pro', 'GPT Test Pro'] in models and ['claude-opus-5-5', 'Opus 5.5'] in models and not any(m[0] == 'gpt-hidden' for m in models), 'ChatGPT: its listed models join the picker, hidden ones don\'t')
+    check(efforts.get('gpt-test-1') == ['low', 'medium', 'high'] and efforts.get('gpt-test-pro') == ['low', 'medium', 'high', 'xhigh', 'max'] and efforts.get('claude-opus-5-5') == ['low', 'medium', 'high', 'xhigh', 'max'] and efforts.get('claude-haiku-5-5') == ['low', 'medium', 'high'],
+          f'GET /api/models reports per-model supported efforts and filters non-standard levels: {efforts}')
     rec = json.load(open(auth))
     check(rec['access_token'].startswith('tok-r') and rec['refresh_token'].startswith('ref-r') and rec['expires_at'] > time.time() * 1000 and oct(os.stat(auth).st_mode & 0o777) == '0o600',
           'ChatGPT: an expiring sign-in is renewed and the rotated tokens saved')
@@ -376,6 +379,10 @@ def chatgpt_checks(tmp, fake_claude, log, procs):
     check(text == 'Let me check.\n\nFound: [net](https://example.net/c).', f'ChatGPT: text before and after a search kept apart {text!r}')
     stc, text, lines = chat(base, {'model': 'gpt-test-1', 'effort': 'max', 'messages': [{'role': 'user', 'content': 'x'}]})
     check('effort=none' in text, 'ChatGPT: retries without a reasoning effort the model rejects')
+    stc, text, lines = chat(base, {'model': 'gpt-test-pro', 'effort': 'xhigh', 'messages': [{'role': 'user', 'content': 'x'}]})
+    check(stc == 200 and 'effort=xhigh' in text, f'ChatGPT: sends xhigh reasoning effort to models that support it {text!r}')
+    stc, text, lines = chat(base, {'model': 'gpt-test-pro', 'effort': 'max', 'messages': [{'role': 'user', 'content': 'x'}]})
+    check(stc == 200 and 'effort=max' in text, f'ChatGPT: sends max reasoning effort to models that support it {text!r}')
     stc, text, lines = chat(base, {'model': 'gpt-test-1', 'messages': [{'role': 'user', 'content': 'LIMIT'}]})
     check('error' in lines[-1] and 'usage limit' in lines[-1]['error'], f'ChatGPT: plan limit explained {lines[-1]}')
     stc, text, lines = chat(base, {'model': 'gpt-test-1', 'messages': [{'role': 'user', 'content': 'DROP'}]})

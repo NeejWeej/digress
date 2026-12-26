@@ -1606,14 +1606,19 @@ if(mLbl){
   });
 }
 const modelMenu=document.createElement('div');modelMenu.className='thmenu mmenu';modelMenu.setAttribute('role','menu');document.body.appendChild(modelMenu);
-const EFF_SHORT={low:['Low','L'],medium:['Med','M'],high:['High','H']};
+const EFF_SHORT={low:['Low','L'],medium:['Med','M'],high:['High','H'],xhigh:['XHigh','XH'],max:['Max','Max']};
+function effortsForModel(id){
+  const lvls=io.llm&&io.llm.effortsFor?io.llm.effortsFor(id):null;
+  return Array.isArray(lvls)?lvls:['low','medium','high'];
+}
 function syncPick(){
   const defId=io.llm&&io.llm.defaultModel;
   const o=mSel.value==='auto'&&defId
     ?([...mSel.options].find(x=>x.value===defId)||mSel.selectedOptions[0])
     :mSel.selectedOptions[0];
   const name=o?o.textContent:'Model';
-  const eff=io.llm&&io.llm.supportsEffort&&eSel&&eSel.value&&eSel.value!=='auto'?EFF_SHORT[eSel.value]:null;
+  const lvls=effortsForModel(mSel.value);
+  const eff=io.llm&&io.llm.supportsEffort&&lvls.length&&eSel&&eSel.value&&eSel.value!=='auto'?EFF_SHORT[eSel.value]:null;
   mPick.innerHTML=eff
     ?`<span class="mp-name"></span><span class="mp-eff" data-e="${esc(eSel.value)}" title="${esc(effortLabel(eSel.value))}"><span class="mp-eff-f">${eff[0]}</span><span class="mp-eff-s">${eff[1]}</span></span>`
     :'<span class="mp-name"></span>';
@@ -1631,12 +1636,16 @@ function fillModelMenu(keepFam){
   const item=(v,l)=>{const b=document.createElement('button');b.type='button';b.dataset.model=v;b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',v===active?'true':'false');
     b.innerHTML=`<span></span>${!find&&defId&&v===defId?'<span class="mdef-tag">Default</span>':''}<span class="ck">${ic('check')}</span>`;b.firstChild.textContent=l;return b};
   modelMenu.replaceChildren();
-  if(!find&&io.llm&&io.llm.supportsEffort&&eSel){
+  const effLvls=!find&&io.llm&&io.llm.supportsEffort&&eSel?effortsForModel(active):[];
+  modelMenu.classList.toggle('mwide',effLvls.length>=4);
+  if(effLvls.length){
     const curE=eSel.value||'auto';
     const ew=document.createElement('div');ew.className='meff';ew.setAttribute('role','group');ew.setAttribute('aria-label','Thinking effort');
     ew.innerHTML='<div class="thh">Effort</div><div class="meff-seg"></div>';
     const seg=ew.querySelector('.meff-seg');
-    for(const [v,l] of EFFORTS){
+    const items=[['auto','Auto'],...effLvls.map(v=>EFFORTS.find(x=>x[0]===v)||[v,v])];
+    seg.style.setProperty('--eff-n',String(items.length));
+    for(const [v,l] of items){
       const b=document.createElement('button');b.type='button';b.dataset.effort=v;
       const on=v===curE;b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));
       b.textContent=v==='medium'?'Med':l;b.title=effortLabel(v);

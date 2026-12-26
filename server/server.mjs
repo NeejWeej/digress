@@ -5,7 +5,7 @@
 //
 //   GET  /api/health                   {app:'digress', search:true, maxUploadBytes, llm:bool, provider, providers, web:bool, why}
 //   POST /api/share                    encrypted snapshot -> {id, expires} (when publishing is configured)
-//   GET  /api/models                   {models:[[id,label]], defaultLabel, default, chosen}
+//   GET  /api/models                   {models:[[id,label]], efforts:{[id]:string[]}, defaultLabel, default, chosen, routes}
 //   GET|PUT /api/prefs                 {defaultModel}: preferences shared by every device
 //   GET /api/connections               the model providers and how each is connected (never a key, only its last 4)
 //   PUT|DELETE /api/connections/:id    {key}: add (checked with the provider first) or remove an API key (anthropic, gemini)
@@ -442,27 +442,30 @@ function hasClaudeCli() {
 //     names the ones this reply gets (tools: [names]; true is the document tools). When payload.session is set, it offers
 //     them and runs the loop: while the model stops on tool calls, run each through session.call and send
 //     the results back. Set session.out once the stream starts.
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
+const claudeDefaultEfforts = (id) => (/opus/i.test(id || '') ? EFFORT_ORDER : DEFAULT_EFFORTS);
 const PROVIDERS = {
   'claude-code': {
-    label: 'Claude Code CLI (your Claude subscription)', web: true, tools: true, available: hasClaudeCli, models: async () => CC_MODELS, chat: chatViaClaudeCode,
+    label: 'Claude Code CLI (your Claude subscription)', web: true, tools: true, available: hasClaudeCli, models: async () => CC_MODELS, efforts: claudeDefaultEfforts, chat: chatViaClaudeCode,
     why: `The server could not find the Claude Code CLI ("${CLAUDE_BIN}"). Install it, run \`claude\` once to sign in, then restart the server.`,
   },
   anthropic: {
-    label: 'Anthropic API', web: true, tools: true, available: () => !!apiKey('anthropic'), models: anthropicModels, chat: chatViaApi,
+    label: 'Anthropic API', web: true, tools: true, available: () => !!apiKey('anthropic'), models: anthropicModels, efforts: (id) => (apiEfforts.has(id) ? apiEfforts.get(id) : claudeDefaultEfforts(id)), chat: chatViaApi,
     why: 'The server has no Anthropic API key. Add one in Connections (or ANTHROPIC_API_KEY in .env).',
   },
   gemini: {
-    label: 'Google Gemini API', web: true, tools: true, available: () => !!apiKey('gemini'), models: () => gemini.listModels(apiKey('gemini')),
+    label: 'Google Gemini API', web: true, tools: true, available: () => !!apiKey('gemini'), models: () => gemini.listModels(apiKey('gemini')), efforts: gemini.efforts,
     chat: (payload, res) => gemini.chat(payload, resIo(res), apiKey('gemini')),
     why: 'The server has no Gemini API key. Add one in Connections (or GEMINI_API_KEY in .env).',
   },
   antigravity: {
-    label: 'Antigravity CLI (your Google subscription)', web: true, tools: true, available: antigravity.available, models: antigravity.listModels,
+    label: 'Antigravity CLI (your Google subscription)', web: true, tools: true, available: antigravity.available, models: antigravity.listModels, efforts: antigravity.efforts,
     chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null, onLimits: (p) => recordLimits('google', p) }),
     why: antigravity.WHY,
   },
   chatgpt: {
-    label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels,
+    label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels, efforts: chatgpt.efforts,
     chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail, onLimits: (p) => recordLimits('gpt', p) }),
   },
 };
@@ -528,6 +531,16 @@ async function listModels() {
   for (const k of enabled()) for (const m of await PROVIDERS[k].models()) { owner.set(m[0], k); all.push(m); }
   return all;
 }
+function modelEfforts(models) {
+  const out = {};
+  for (const [id] of models) {
+    const k = owner.get(id);
+    const fn = k && PROVIDERS[k] && PROVIDERS[k].efforts;
+    const lvls = fn ? fn(id) : null;
+    out[id] = Array.isArray(lvls) ? lvls : DEFAULT_EFFORTS;
+  }
+  return out;
+}
 // Preferences shared by every device (data/prefs.json): defaultModel and per-family routes.
 async function getPrefs() {
   return readPrefsSync();
@@ -576,7 +589,7 @@ const KEY_CHECKS = {
   },
   gemini: (key) => gemini.checkKey(key),
 };
-function resetModelLists() { anthropicCache = null; gemini.resetModels(); antigravity.resetModels(); owner.clear(); }
+function resetModelLists() { anthropicCache = null; apiEfforts.clear(); gemini.resetModels(); antigravity.resetModels(); owner.clear(); }
 const keyInfo = (k) => {
   const v = apiKey(k);
   const envOnly = !!ENV_KEYS[k];
@@ -613,13 +626,28 @@ async function connections() {
 }
 let anthropicCache = null;
 const apiWindows = new Map();   // model id -> context window (max_input_tokens, from the Models API)
+const apiEfforts = new Map();   // model id -> supported effort levels (capabilities.effort, when advertised)
 async function anthropicModels() {
   if (anthropicCache && Date.now() - anthropicCache.at < 10 * 60 * 1000) return anthropicCache.list;
   let list = [];
   if (apiKey('anthropic')) {
     try {
       const r = await fetch(API_BASE + '/v1/models?limit=100', { headers: { 'x-api-key': apiKey('anthropic'), 'anthropic-version': '2023-06-01' } });
-      if (r.ok) { const data = (await r.json()).data || []; list = data.map((m) => [m.id, m.display_name || m.id]); for (const m of data) if (Number.isFinite(m.max_input_tokens)) apiWindows.set(m.id, m.max_input_tokens); }
+      if (r.ok) {
+        const data = (await r.json()).data || [];
+        list = data.map((m) => [m.id, m.display_name || m.id]);
+        for (const m of data) {
+          if (Number.isFinite(m.max_input_tokens)) apiWindows.set(m.id, m.max_input_tokens);
+          const ce = m.capabilities && m.capabilities.effort;
+          if (ce && typeof ce === 'object') {
+            if (ce.supported === false) apiEfforts.set(m.id, []);
+            else {
+              const lvls = EFFORT_ORDER.filter((e) => ce[e] && ce[e].supported);
+              if (lvls.length) apiEfforts.set(m.id, lvls);
+            }
+          }
+        }
+      }
     } catch (e) { console.warn('model list failed:', e.message); }
   }
   if (!list.length) list = [[DEFAULT_MODEL, DEFAULT_MODEL]];
@@ -629,7 +657,7 @@ async function anthropicModels() {
 // how Claude Code, running on this machine, reaches this server (for the document tools' MCP endpoint)
 const selfUrl = () => { const h = hostOf(HOST); return `http://${!h || ['0.0.0.0', '[::]', 'localhost'].includes(h) ? '127.0.0.1' : h}:${server.address().port}`; };
 const pickModel = (model) => (!model || model === 'auto' ? DEFAULT_MODEL : model);
-const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const EFFORTS = new Set(EFFORT_ORDER);
 
 async function handleChat(req, res) {
   if (!enabled().length) return fail(res, 503, llmWhy());
@@ -1244,7 +1272,7 @@ async function route(req, res) {
   if (parts[1] === 'models' && req.method === 'GET') {
     const models = await listModels(), def = await defaultModel();
     const d = models.find((m) => m[0] === def);
-    return send(res, 200, { models, defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions() });
+    return send(res, 200, { models, efforts: modelEfforts(models), defaultLabel: d ? d[1] : def, default: def, chosen: (await getPrefs()).defaultModel || null, routes: routeOptions() });
   }
   // GET /api/guide: Digress's own documentation, for "Ask about Digress" (the page puts it in a one-off chat's
   // system prompt). A fixed list of files from this repository, read fresh each time so it's as current as they are.

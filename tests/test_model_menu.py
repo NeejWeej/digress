@@ -32,23 +32,39 @@ async def main():
         await pg.wait_for_function("document.querySelectorAll('#mSel option').length > 5")
         check('the button shows the resolved default model cleanly (no "Default (...)" duplication)', 'Opus 5.5' in await pg.locator('#mPick').inner_text() and 'Default' not in await pg.locator('#mPick').inner_text(), await pg.locator('#mPick').inner_text())
         await pg.locator('#mPick').click(); await frames(pg)
-        check('opening it shows Effort bar (when supported), Anthropic and OpenAI (no duplicate Default row)',
-              await pg.locator('.mmenu .meff button[data-effort]').count() == 4
+        check('opening it shows Effort bar matching the active model (Opus: Auto..Max), Anthropic and OpenAI (no duplicate Default row)',
+              await pg.evaluate("[...document.querySelectorAll('.mmenu .meff button[data-effort]')].map(b => b.dataset.effort)") == ['auto', 'low', 'medium', 'high', 'xhigh', 'max']
               and await pg.locator('.mmenu button[data-model=auto]').count() == 0
               and await pg.evaluate("[...document.querySelectorAll('.mmenu > button:not(.mconn), .mmenu > .thgrp')].map(b => b.dataset.model || b.dataset.g)") == ['claude', 'gpt'])
         check('the default model carries a Default badge and is checked (no redundant quick-switch chip)',
               await pg.locator('.mmenu button[data-model="claude-opus-5-5"][aria-checked=true] .mdef-tag').count() == 1
               and await pg.locator('.mmenu .mdef-go').count() == 0)
-        # Clicking Effort inside .mmenu updates #eSel, shows High badge on desktop #mPick, and keeps menu open
-        await pg.locator('.mmenu button[data-effort=high]').click(); await frames(pg)
-        check('clicking Effort sets #eSel, shows desktop High badge, and keeps menu open',
-              await pg.evaluate("document.getElementById('eSel').value") == 'high'
+        # Clicking Effort inside .mmenu updates #eSel, shows XHigh/Max/High badges on desktop #mPick, and keeps menu open
+        await pg.locator('.mmenu button[data-effort=xhigh]').click(); await frames(pg)
+        check('clicking XHigh sets #eSel, shows desktop XHigh badge, and keeps menu open',
+              await pg.evaluate("document.getElementById('eSel').value") == 'xhigh'
               and await pg.locator('.mmenu.open').count() == 1
               and await pg.locator('#mPick .mp-eff-f').is_visible()
+              and (await pg.locator('#mPick .mp-eff-f').inner_text()).strip() == 'XHigh',
+              await pg.locator('#mPick').inner_text())
+        await pg.locator('.mmenu button[data-effort=max]').click(); await frames(pg)
+        check('clicking Max sets #eSel and shows desktop Max badge',
+              await pg.evaluate("document.getElementById('eSel').value") == 'max'
+              and (await pg.locator('#mPick .mp-eff-f').inner_text()).strip() == 'Max',
+              await pg.locator('#mPick').inner_text())
+        # Switching to a High-only model (Haiku) clamps Max down to High and shows only Auto..High
+        await pg.locator('.mmenu button[data-model="claude-haiku-5-5"]').click(); await frames(pg)
+        check('switching from Max to a High-only model clamps effort to High',
+              await pg.evaluate("document.getElementById('eSel').value") == 'high'
               and (await pg.locator('#mPick .mp-eff-f').inner_text()).strip() == 'High',
               await pg.locator('#mPick').inner_text())
+        await pg.locator('#mPick').click(); await frames(pg)
+        check('High-only model shows only Auto/Low/Med/High effort buttons',
+              await pg.evaluate("[...document.querySelectorAll('.mmenu .meff button[data-effort]')].map(b => b.dataset.effort)") == ['auto', 'low', 'medium', 'high'])
         await pg.locator('.mmenu button[data-effort=auto]').click(); await frames(pg)
         check('switching Effort back to Auto hides the badge', await pg.locator('#mPick .mp-eff').count() == 0)
+        await pg.locator('.mmenu .mdef-go').click(); await frames(pg)
+        await pg.locator('#mPick').click(); await frames(pg)
         check('…and Connections… at the bottom', await pg.locator('.mmenu > .mconn').count() == 1)
         g = await pg.evaluate(GROUPS)
         check('Default model (Opus 5.5): Anthropic open, OpenAI folded (with its count)', g == [['claude', 'true', 'Opus 5.5', '2'], ['gpt', 'false', '', '10']], g)
@@ -104,14 +120,14 @@ async def main():
         await pg.locator('#mPick').click(); await frames(pg)
         box = await pg.locator('.mmenu').bounding_box()
         check('on a phone it opens on screen', box and box['x'] >= 0 and box['x'] + box['width'] <= 390 and box['y'] + box['height'] <= 800, box)
-        await pg.locator('.mmenu button[data-effort=high]').click(); await frames(pg)
+        await pg.locator('.mmenu button[data-effort=xhigh]').click(); await frames(pg)
         await pg.locator('.mmenu .thgrp[data-g=gpt]').click(); await frames(pg)
         await pg.locator('.mmenu button[data-model="gpt-6.2-astra"]').click(); await frames(pg)
         await pg.screenshot(path=OUT + '/model_menu_phone_effort.png')
-        check('phone: non-Auto effort shows ultra-compact H badge while keeping model name visible',
+        check('phone: XHigh effort shows compact XH badge while keeping model name visible',
               await pg.locator('#mPick .mp-eff-s').is_visible()
               and not await pg.locator('#mPick .mp-eff-f').is_visible()
-              and (await pg.locator('#mPick .mp-eff-s').inner_text()).strip() == 'H'
+              and (await pg.locator('#mPick .mp-eff-s').inner_text()).strip() == 'XH'
               and '6.2' in await pg.locator('#mPick .mp-name').inner_text(),
               await pg.locator('#mPick').inner_text())
         check('no page errors', not errs, errs[:3])
