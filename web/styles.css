@@ -1023,6 +1023,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .sec-omk.on svg path{fill:currentColor}
 .sec-omk.sub{opacity:.65;color:var(--accent)}
 .sec-pop-none{padding:14px 10px;text-align:center;font-size:12.5px;color:var(--faint)}
+.sec-side-empty{padding:18px 14px;text-align:center;font-size:12.5px;line-height:1.45;color:var(--faint)}
 .sec-side{display:none}
 .sec-sgrip{position:absolute;top:0;bottom:0;width:8px;cursor:col-resize;touch-action:none;z-index:2}
 .sec-sgrip::after{content:'';position:absolute;top:12px;bottom:12px;left:3px;width:2px;border-radius:2px;background:transparent;transition:background .14s}
@@ -1050,6 +1051,8 @@ html.sec-resizing,html.sec-resizing *{cursor:col-resize!important;user-select:no
   .sec-rhide:hover{opacity:1}
   .sec-ticks{display:flex;flex-direction:column;align-items:stretch;width:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:3px 0;gap:1px;min-height:0;flex:1 1 auto}
   .sec-ticks::-webkit-scrollbar{display:none}
+  .sec-ticks-empty{align-items:center;justify-content:center;padding:8px 0}
+  .sec-tempty{display:block;width:10px;height:2px;border-radius:999px;background:color-mix(in srgb,var(--faint) 45%,transparent)}
   .sec-tick{position:relative;display:flex;align-items:center;justify-content:flex-end;gap:4px;width:100%;height:12px;padding:0 8px 0 6px;border:0;background:none;cursor:pointer;flex:none}
   .pane.sec-dock-left .sec-tick{flex-direction:row-reverse;padding:0 6px 0 8px}
   .sec-tbar{display:block;height:2px;border-radius:999px;background:color-mix(in srgb,var(--muted) 42%,transparent);transition:width .16s ease,background .14s ease,height .14s ease,opacity .14s ease}

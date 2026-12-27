@@ -18,6 +18,7 @@ def check(name, ok, detail=''):
     if not ok: fails.append(name)
 
 SHORT_REPLY = '# Intro\n\nJust one heading.\n\n## Details\n\nOnly two headings total.'
+PLAIN_REPLY = 'A short follow-up answer with no headings at all.\n\nJust two plain paragraphs so the outline has nothing to list here.'
 
 PARA = '\n\n'.join(f'Filler paragraph {i}: careful step-by-step explanation of formal arithmetic and proof theory.' for i in range(6))
 
@@ -77,6 +78,7 @@ FAKE = r"""window.fakeLLM = {
     const q = JSON.stringify(input[input.length - 1].content || '');
     let out = 'Focused branch reply.';
     if (q.includes('SHORT_Q')) out = """ + repr(SHORT_REPLY) + r""";
+    else if (q.includes('PLAIN_Q')) out = """ + repr(PLAIN_REPLY) + r""";
     else if (q.includes('LONG_Q')) out = """ + repr(LONG_REPLY) + r""";
     else if (q.includes('CITE_SEC')) out = 'Back to [earlier "unique ordinal anchor phrase cantor-normal-form"] now.';
     opts.onText && opts.onText({ text: out });
@@ -294,6 +296,67 @@ async def main():
         check('selecting text in a heading opens #pop without folding it',
               await pg.evaluate(f"!document.querySelectorAll('{msg_sel} .body > h1.sec-h')[2].classList.contains('sec-closed')"))
         await pg.keyboard.press('Escape'); await frames(pg, 2)
+
+        # 7b. Follow-up unsectioned reply updates docked outline to empty state instead of staying stuck on previous reply
+        await ta.fill('PLAIN_Q'); await answered(pg, ta.press('Enter')); await frames(pg, 4)
+        empty_side = await pg.evaluate("""() => {
+          const s = document.querySelector('.pane[data-tid=main] > .pb > .sec-side');
+          if (!s) return null;
+          return {
+            empty: s.classList.contains('sec-empty'),
+            rows: s.querySelectorAll('.sec-pop-row').length,
+            text: s.querySelector('.sec-side-empty')?.textContent || '',
+          };
+        }""")
+        check('scrolling/arriving at an unsectioned reply switches docked outline to "No sections in this reply"',
+              bool(empty_side) and empty_side['empty'] and empty_side['rows'] == 0 and 'No sections in this reply' in empty_side['text'], empty_side)
+        await pg.screenshot(path=OUT + '/reply_sections_side_empty.png')
+
+        # Mini strip and expand/collapse controls keep working cleanly in the empty state without stale ticks
+        await pg.locator('.pane[data-tid=main] .sec-side [data-secp="mini"]').click(); await frames(pg, 3)
+        empty_mini = await pg.evaluate("""() => {
+          const s = document.querySelector('.pane[data-tid=main] > .pb > .sec-side.mini');
+          if (!s) return null;
+          return { empty: s.classList.contains('sec-empty'), ticks: s.querySelectorAll('.sec-tick').length, hasEmptyBar: !!s.querySelector('.sec-ticks-empty') };
+        }""")
+        check('mini strip in empty state has no stale clickable ticks and keeps expand control',
+              bool(empty_mini) and empty_mini['empty'] and empty_mini['ticks'] == 0 and empty_mini['hasEmptyBar'], empty_mini)
+        await pg.locator('.pane[data-tid=main] .sec-side.mini [data-secp="expand"]').click(); await frames(pg, 3)
+        check('expanding empty mini strip restores full empty outline',
+              await pg.locator('.pane[data-tid=main] .sec-side.sec-empty:not(.mini)').is_visible())
+
+        # Scrolling back up to the sectioned reply restores its outline; jumping to its last chapter keeps it pinned
+        await pg.locator(h1_sel).first.scroll_into_view_if_needed(); await frames(pg, 4)
+        check('scrolling back up into the sectioned reply restores all 12 outline rows',
+              await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 12
+              and await pg.locator('.pane[data-tid=main] .sec-side.sec-empty').count() == 0)
+        await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row[data-secp-i="11"]').click()
+        h5_visible = await soon(pg, f"""() => {{
+          const pb = document.querySelector('.pane[data-tid=main] > .pb');
+          const h5 = document.querySelectorAll('{msg_sel} .body > h1.sec-h')[4];
+          if (!pb || !h5) return false;
+          const pr = pb.getBoundingClientRect(), hr = h5.getBoundingClientRect();
+          return hr.top >= pr.top && hr.bottom <= pr.bottom && !pb.closest('.pane').__secJumping;
+        }}""")
+        check('jumping to the last chapter scrolls it into view and keeps the sectioned reply outline active',
+              h5_visible and await pg.locator('.pane[data-tid=main] .sec-side .sec-pop-row').count() == 12
+              and await pg.locator('.pane[data-tid=main] .sec-side.sec-empty').count() == 0)
+
+        # Scrolling back down to the bottom onto the unsectioned reply switches back to the empty state
+        await pg.evaluate("""() => {
+          const pb = document.querySelector('.pane[data-tid=main] > .pb');
+          pb.scrollTop = Math.max(0, pb.scrollTop - 60);
+        }""")
+        await frames(pg, 2)
+        await pg.evaluate("""() => {
+          const pb = document.querySelector('.pane[data-tid=main] > .pb');
+          pb.scrollTop = pb.scrollHeight;
+        }""")
+        await soon(pg, "() => !!document.querySelector('.pane[data-tid=main] > .pb > .sec-side.sec-empty')")
+        check('scrolling down past the sectioned reply back to the unsectioned reply restores the empty state', True)
+
+        # Scroll back to Chapter 3 before branching in step 8
+        await pg.locator(h1_sel).nth(2).scroll_into_view_if_needed(); await frames(pg, 3)
 
         # 8. Branch off phrase inside Chapter 3.1 -> second pane narrows main below 980px -> auto-falls back to .sec-bar!
         await pg.evaluate("""(sel) => {

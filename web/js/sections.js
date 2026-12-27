@@ -311,6 +311,9 @@ export function toggleFoldAll(msgEl) {
     for (const h of chaps) h.classList.add('sec-closed');
   }
   applySectionFolds(body);
+  const pane = msgEl.closest('.pane');
+  const scroller = scrollerOf(msgEl);
+  if (pane && scroller) pinPaneSectionMsg(pane, msgEl, scroller.scrollTop);
   saveFoldState(msgEl.dataset.mid, body);
   syncBarForMsg(msgEl);
   syncMirrorMsg(msgEl);
@@ -325,6 +328,9 @@ export function toggleHeadingFold(h) {
   if (!body || !msg) return;
   h.classList.toggle('sec-closed');
   applySectionFolds(body);
+  const pane = msg.closest('.pane');
+  const scroller = scrollerOf(msg);
+  if (pane && scroller) pinPaneSectionMsg(pane, msg, scroller.scrollTop);
   saveFoldState(msg.dataset.mid, body);
   syncBarForMsg(msg);
   syncMirrorMsg(msg);
@@ -495,9 +501,11 @@ export function jumpToHeading(msgEl, h, { recordSpot = true } = {}) {
   if (pane) {
     if (pane.__endSecJump) pane.__endSecJump();
     pane.__secJumping = true;
+    pinPaneSectionMsg(pane, msgEl, null);
     const finish = () => {
       if (!pane.__secJumping) return;
       pane.__secJumping = false;
+      pane.__secPinTop = scroller.scrollTop;
       clearTimeout(pane.__secJumpT);
       scroller.removeEventListener('scrollend', finish);
       scroller.removeEventListener('wheel', finish);
@@ -861,6 +869,19 @@ function updateActiveRowOnly(container, msgEl) {
 
 function wireOutlineContainer(container, getMsg, { isSide = false } = {}) {
   container.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-secp]');
+    if (act) {
+      const a = act.dataset.secp;
+      if (a === 'flip') { flipSecDock(); return; }
+      if (a === 'mini') { setSecMini(true); return; }
+      if (a === 'expand') { setSecMini(false); return; }
+      if (a === 'hide') { setSecHidden(true); return; }
+      const msg = getMsg();
+      if (!msg) return;
+      if (a === 'fold') toggleFoldAll(msg);
+      else if (a === 'tree') toggleAllOutlineSubtrees(msg);
+      return;
+    }
     const msg = getMsg();
     if (!msg) return;
     const otog = e.target.closest('[data-otog]');
@@ -873,17 +894,6 @@ function wireOutlineContainer(container, getMsg, { isSide = false } = {}) {
     if (omk) {
       e.stopPropagation();
       toggleMark(msg.dataset.mid, omk.dataset.omk);
-      return;
-    }
-    const act = e.target.closest('[data-secp]');
-    if (act) {
-      const a = act.dataset.secp;
-      if (a === 'fold') toggleFoldAll(msg);
-      else if (a === 'tree') toggleAllOutlineSubtrees(msg);
-      else if (a === 'flip') flipSecDock();
-      else if (a === 'mini') setSecMini(true);
-      else if (a === 'expand') setSecMini(false);
-      else if (a === 'hide') setSecHidden(true);
       return;
     }
     const row = e.target.closest('[data-secp-i]');
@@ -947,33 +957,77 @@ function attachFilterInput(container, getMsg, isSide) {
 }
 
 // ---------- Docked Side Outline inside .pane > .pb ----------
+function paneTurns(pb) {
+  const els = [...pb.querySelectorAll(':scope > .msgs > .msg')];
+  const turns = [];
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    if (el.classList.contains('user')) {
+      const next = i + 1 < els.length && els[i + 1].classList.contains('assistant') ? els[i + 1] : null;
+      if (next) i++;
+      turns.push({ startEl: el, endEl: next || el, secMsg: next && next.classList.contains('has-sec') ? next : null });
+    } else if (el.classList.contains('assistant')) {
+      turns.push({ startEl: el, endEl: el, secMsg: el.classList.contains('has-sec') ? el : null });
+    } else {
+      turns.push({ startEl: el, endEl: el, secMsg: null });
+    }
+  }
+  return turns;
+}
+
+function pinPaneSectionMsg(pane, msgEl, scrollTop) {
+  if (!pane || !msgEl) return;
+  const pb = pane.querySelector(':scope > .pb');
+  pane.__secPinMid = msgEl.dataset.mid;
+  pane.__secPinTop = scrollTop;
+  pane.__secPinTurns = pb ? paneTurns(pb).length : 0;
+}
+
 function pickPaneSectionMsg(pe) {
   const pb = pe && pe.querySelector(':scope > .pb');
   if (!pb) return null;
-  const msgs = [...pb.querySelectorAll(':scope > .msgs > .msg.has-sec')];
-  if (!msgs.length) return null;
-  if (msgs.length === 1) return msgs[0];
+  const turns = paneTurns(pb);
+  if (!turns.length) return null;
+
+  if (pe.__secPinMid) {
+    const pinnedTurn = turns.find((t) => t.secMsg && t.secMsg.dataset.mid === pe.__secPinMid);
+    const sameScroll = pe.__secJumping || (pe.__secPinTop != null && Math.abs(pb.scrollTop - pe.__secPinTop) <= 4);
+    if (pinnedTurn && sameScroll && pe.__secPinTurns === turns.length) return pinnedTurn.secMsg;
+    pe.__secPinMid = null;
+    pe.__secPinTop = null;
+    pe.__secPinTurns = 0;
+  }
+
   const sr = pb.getBoundingClientRect();
-  const midY = sr.top + sr.height * 0.35;
-  for (const m of msgs) {
-    const r = m.getBoundingClientRect();
-    if (r.top <= midY && r.bottom >= sr.top + 20) return m;
+  if (sr.height <= 0) return turns[turns.length - 1].secMsg;
+
+  const last = turns[turns.length - 1];
+  const atBottom = pb.scrollHeight > pb.clientHeight + 20 && pb.scrollTop + pb.clientHeight >= pb.scrollHeight - 8;
+  if (atBottom && last.startEl.getBoundingClientRect().top < sr.bottom - 24) {
+    return last.secMsg;
   }
-  for (const m of msgs) {
-    const r = m.getBoundingClientRect();
-    if (r.bottom > sr.top) return m;
+
+  let best = turns[0], bestVis = -1;
+  for (const t of turns) {
+    const top = t.startEl.getBoundingClientRect().top;
+    const bot = t.endEl.getBoundingClientRect().bottom;
+    const vis = Math.max(0, Math.min(sr.bottom, bot) - Math.max(sr.top, top));
+    if (vis > bestVis || (vis === bestVis && vis > 0)) {
+      bestVis = vis;
+      best = t;
+    }
   }
-  return msgs[msgs.length - 1];
+  return best.secMsg;
 }
 
 export function syncPaneSideOutline(pe, scrollOnly = false) {
   if (!pe || !pe.classList.contains('pane') || pe.classList.contains('docpane') || pe.classList.contains('wikipane')) return;
   const pb = pe.querySelector(':scope > .pb');
   if (!pb) return;
-  const msg = pickPaneSectionMsg(pe);
+  const hasAnySec = !!pb.querySelector(':scope > .msgs > .msg.has-sec');
   const hidden = isSecHidden();
 
-  pe.classList.toggle('has-sec', !!msg);
+  pe.classList.toggle('has-sec', hasAnySec);
   pe.classList.toggle('sec-off', hidden);
   const pbtn = pe.querySelector(':scope > .ph .psec');
   if (pbtn) {
@@ -981,13 +1035,14 @@ export function syncPaneSideOutline(pe, scrollOnly = false) {
     pbtn.setAttribute('aria-pressed', String(!hidden));
   }
 
-  if (!msg || hidden) {
+  if (!hasAnySec || hidden) {
     pe.classList.remove('sec-dock-right', 'sec-dock-left', 'sec-mini');
     const old = pb.querySelector(':scope > .sec-side');
     if (old) old.remove();
     return;
   }
 
+  const msg = pickPaneSectionMsg(pe);
   const dock = getSecDock();
   const mini = isSecMini();
   const modeKey = `${dock}:${mini ? 'mini' : 'full'}`;
@@ -1004,10 +1059,38 @@ export function syncPaneSideOutline(pe, scrollOnly = false) {
     pb.appendChild(side);
     wireOutlineContainer(side, () => {
       const mid = side.dataset.mid;
-      return mid ? pb.querySelector(`:scope > .msgs > .msg[data-mid="${CSS.escape(mid)}"]`) : pickPaneSectionMsg(pe);
+      return mid ? pb.querySelector(`:scope > .msgs > .msg[data-mid="${CSS.escape(mid)}"]`) : null;
     }, { isSide: true });
   }
   side.classList.toggle('mini', mini);
+  side.classList.toggle('sec-empty', !msg);
+
+  if (!msg) {
+    const needBuild = side.dataset.mid !== '' || side.dataset.hcount !== '0' || side.dataset.mode !== modeKey;
+    if (scrollOnly && !needBuild) return;
+    side.dataset.mid = '';
+    side.dataset.hcount = '0';
+    side.dataset.mode = modeKey;
+    side.dataset.activeH = '';
+    hideRailTip();
+    if (mini) {
+      const expIco = dock === 'left' ? ic('ar') : ic('al');
+      side.style.removeProperty('--secw');
+      side.innerHTML = `<button type="button" class="ib sec-rb sec-rexp" data-secp="expand" title="Expand outline">${expIco}</button>`
+        + `<div class="sec-ticks sec-ticks-empty" title="No sections in this reply"><span class="sec-tempty" aria-hidden="true"></span></div>`
+        + `<button type="button" class="ib sec-rb sec-rhide" data-secp="hide" title="Hide outline">${ic('x')}</button>`;
+      return;
+    }
+    const flipTip = dock === 'left' ? 'Move outline to right side' : 'Move outline to left side';
+    const colIco = dock === 'left' ? ic('al') : ic('ar');
+    side.innerHTML = `<div class="sec-sgrip" title="Drag to resize outline (double-click to reset)"></div>`
+      + `<div class="sec-side-hd"><span class="sec-pop-t">Outline</span><span class="sec-side-acts"><button type="button" class="ib sec-sb" data-secp="mini" title="Collapse to side strip">${colIco}</button><button type="button" class="ib sec-sb" data-secp="flip" title="${flipTip}">${ic('swap')}</button><button type="button" class="ib sec-sb" data-secp="hide" title="Hide outline">${ic('x')}</button></span></div>`
+      + `<div class="sec-side-empty">No sections in this reply</div>`;
+    const sw = savedSideWidth();
+    if (sw) side.style.setProperty('--secw', `${sw}px`);
+    wireSideGrip(side.querySelector('.sec-sgrip'), side, pb);
+    return;
+  }
 
   const mid = msg.dataset.mid;
   const body = msg.querySelector(':scope > .body');
