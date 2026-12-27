@@ -2370,28 +2370,80 @@ if(window.katex&&document.querySelector('link[href*="katex"]'))window.__mathRead
 // on touch screens, skip the initial auto-focus altogether (the soft keyboard won't open without a tap).
 if(!matchMedia('(hover:none)').matches)paneEls.get('main')?.querySelector('textarea')?.focus({preventScroll:true});
 
-let updateToastAt=0;
+let updateToastAt=0,swRegP=null,swSyncP=null,reloading=false;
+// Before showing a dev-reload toast or reloading, pull any new sw.js build and wait for it to claim
+// this tab. Otherwise location.reload() serves the previous cacheFirst build from the old worker,
+// triggering a background SW update and a second "Update ready" toast right after reload.
+const syncSwUpdate=(timeoutMs=4000)=>{
+  if(swSyncP)return swSyncP;
+  swSyncP=(async()=>{
+    if(!('serviceWorker' in navigator)||!navigator.serviceWorker.controller||!swRegP)return false;
+    const reg=await Promise.race([swRegP,new Promise(r=>setTimeout(()=>r(null),1000))]);
+    if(!reg)return false;
+    const prevCtrl=navigator.serviceWorker.controller;
+    let ctrlChanged=false;
+    const onEarlyCtrl=()=>{ctrlChanged=true};
+    navigator.serviceWorker.addEventListener('controllerchange',onEarlyCtrl);
+    try{
+      await Promise.race([reg.update().catch(()=>{}),new Promise(r=>setTimeout(r,timeoutMs))]);
+    }finally{
+      navigator.serviceWorker.removeEventListener('controllerchange',onEarlyCtrl);
+    }
+    if(ctrlChanged||navigator.serviceWorker.controller!==prevCtrl)return true;
+    const tracked=reg.installing||reg.waiting;
+    if(!tracked)return false;
+    return await new Promise(resolve=>{
+      let done=false;
+      const finish=(changed)=>{
+        if(done)return;
+        done=true;
+        clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener('controllerchange',onCtrl);
+        tracked.removeEventListener('statechange',onState);
+        resolve(changed);
+      };
+      const onCtrl=()=>finish(true);
+      const onState=()=>{
+        if(navigator.serviceWorker.controller!==prevCtrl)finish(true);
+        else if(tracked.state==='redundant')finish(false);
+      };
+      const timer=setTimeout(()=>finish(navigator.serviceWorker.controller!==prevCtrl),timeoutMs);
+      navigator.serviceWorker.addEventListener('controllerchange',onCtrl);
+      tracked.addEventListener('statechange',onState);
+      if(navigator.serviceWorker.controller!==prevCtrl||tracked.state==='redundant')finish(navigator.serviceWorker.controller!==prevCtrl);
+    });
+  })().finally(()=>{swSyncP=null});
+  return swSyncP;
+};
 const reloadSafe=async()=>{
+  if(reloading)return;
+  reloading=true;
   try{flushPaneSpots();flushDocSpot();flushWikiSpot()}catch(_){}
-  if(unsaved()){
-    try{await Promise.race([flushNow(),new Promise(r=>setTimeout(r,1500))])}catch(_){}
-  }
+  const waits=[syncSwUpdate(3000).catch(()=>{})];
+  if(unsaved())waits.push(Promise.race([flushNow(),new Promise(r=>setTimeout(r,1500))]).catch(()=>{}));
+  try{await Promise.all(waits)}catch(_){}
   location.reload();
 };
 const notifyUpdate=()=>{
+  if(reloading)return;
   const now=Date.now();
   if(now-updateToastAt<15000&&$('#toast')?.classList.contains('show'))return;
   updateToastAt=now;
   toast('Update ready',{label:'Reload',fn:reloadSafe},15000);
 };
-window.__digressUpdateToast=notifyUpdate;
-if(window.__digressUpdatePending)notifyUpdate();
+const onDevUpdate=async()=>{
+  if(reloading)return;
+  await syncSwUpdate();
+  notifyUpdate();
+};
 if('serviceWorker' in navigator&&window.isSecureContext&&/^https?:$/.test(location.protocol)){
   const hadController=!!navigator.serviceWorker.controller;
-  const onSwUpdate=()=>{if(hadController)notifyUpdate()};
+  const onSwUpdate=()=>{if(hadController&&!reloading)notifyUpdate()};
   navigator.serviceWorker.addEventListener('controllerchange',onSwUpdate);
-  navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)onSwUpdate()}).catch(e=>console.warn('offline support unavailable',e));
+  swRegP=navigator.serviceWorker.register('sw.js').then(reg=>{if(hadController&&reg.waiting)onSwUpdate();return reg}).catch(e=>{console.warn('offline support unavailable',e);return null});
 }
+window.__digressUpdateToast=onDevUpdate;
+if(window.__digressUpdatePending){window.__digressUpdatePending=false;onDevUpdate()}
 const pendingShare = parseSharedQuery(location.search);
 if (pendingShare) stripSharedQuery();
 io.ready=initConnectors().catch(e=>{console.warn('connector setup failed',e);noServer()});

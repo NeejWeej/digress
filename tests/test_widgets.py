@@ -229,6 +229,18 @@ async def main():
         taken = await pg.evaluate("""(()=>{const d=document.querySelector('.pane[data-tid=main] .wg-box [data-drag=p0]');d.focus();
           const r={};for(const [k,m] of [['plain',{}],['alt',{altKey:true}],['mod',{ctrlKey:true,altKey:true}]]){const e=new KeyboardEvent('keydown',{key:'ArrowLeft',code:'ArrowLeft',bubbles:true,cancelable:true,...m});d.dispatchEvent(e);r[k]=e.defaultPrevented}return r})()""")
         check('…an arrow key moves a focused draggable part, but Alt/Mod+arrows are left to the app', taken == {'plain': True, 'alt': False, 'mod': False}, taken)
+        # pointercancel fires with (0,0) on mobile browsers; ending a drag on cancel keeps the last valid position
+        before_cancel = float(await mean())
+        bb = await good.locator('[data-drag=p4]').bounding_box()
+        await pg.evaluate("""([x, y]) => {
+          const el = document.querySelector('.pane[data-tid=main] .wg-box [data-drag=p4]');
+          el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true, pointerId:91, pointerType:'touch', isPrimary:true, button:0, clientX:x, clientY:y}));
+          document.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, cancelable:true, pointerId:91, pointerType:'touch', isPrimary:true, clientX:x+120, clientY:y}));
+          document.dispatchEvent(new PointerEvent('pointercancel', {bubbles:true, pointerId:91, pointerType:'touch', isPrimary:true, clientX:0, clientY:0}));
+        }""", [bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2])
+        await widgets_idle(pg)
+        after_cancel = float(await mean())
+        check('pointercancel with (0,0) keeps the last drag position instead of jumping to 0', after_cancel > before_cancel + 2, (before_cancel, after_cancel))
         await good.locator('[data-wga=reset]').click()
         await soon(pg, "()=>document.querySelector('.pane[data-tid=main] .wg-box [id$=\"-mean\"] b')?.textContent==='21.2'")
 
