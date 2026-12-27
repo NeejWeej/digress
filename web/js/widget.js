@@ -569,11 +569,18 @@ export function createWidgets(host = {}) {
     box.className = 'wg-box wg-wait';
     srcOf.set(box, src);
     box.innerHTML = `<div class="wg-stage"></div><div class="wg-why" hidden></div>${BAR}<pre class="wg-src" hidden><code></code></pre>`;
-    box.querySelector('.wg-stage').dataset.msg = final ? 'Starting interactive diagram…' : 'Drawing interactive diagram…';
+    const stage = box.querySelector('.wg-stage');
+    stage.dataset.msg = final ? 'Starting interactive diagram…' : 'Drawing interactive diagram…';
+    // Keep touch scrolling/panning from stealing an active single-finger widget drag: mobile browsers ignore
+    // touch-action:none on inner SVG shapes, and pointerdown.preventDefault() never stops touch scroll.
+    // Leaving multi-touch alone lets two-finger pinch-zoom take over cleanly.
+    stage.addEventListener('touchmove', (e) => {
+      if (drag && drag.w.stage === stage && e.touches.length === 1) e.preventDefault();
+    }, { passive: false });
     // a press on the widget's controls stays with it, so a canvas card doesn't start moving; stopped here, after the
     // panes have seen it (the pane you press in is still the one ⌘\ and Alt+1–9 act on)
     box.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.wg-bar, .wg-bchips, .wg-stage [data-drag], .wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button')) e.stopPropagation();
+      if ((drag && drag.w.box === box && drag.pid === e.pointerId) || e.target.closest('.wg-bar, .wg-bchips, .wg-stage [data-drag], .wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button')) e.stopPropagation();
     });
     if (!final) box.dataset.done = '0';
     return box;
@@ -671,31 +678,67 @@ export function createWidgets(host = {}) {
     const r = el.closest('.wg-stage').getBoundingClientRect();
     return { x: Math.round(cx - r.left), y: Math.round(cy - r.top) };
   }
+  const MIN_TOUCH = 44;   // expand small SVG [data-drag] handles to a fingertip-sized touch target without padding large ones
+  function findDragTarget(e) {
+    const direct = e.target.closest && e.target.closest('.wg-stage [data-drag]');
+    if (direct) return direct;
+    if (e.pointerType !== 'touch') return null;
+    const stage = e.target.closest && e.target.closest('.wg-stage');
+    if (!stage || e.target.closest('.wg-stage [data-click], .wg-stage input, .wg-stage select, .wg-stage button, .wg-stage label')) return null;
+    const cx = e.clientX, cy = e.clientY;
+    let best = null, bestD = Infinity, bestC = Infinity;
+    for (const el of stage.querySelectorAll('[data-drag]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const px = Math.max(0, (MIN_TOUCH - r.width) / 2), py = Math.max(0, (MIN_TOUCH - r.height) / 2);
+      if (cx < r.left - px || cx > r.right + px || cy < r.top - py || cy > r.bottom + py) continue;
+      const dx = Math.max(r.left - cx, 0, cx - r.right), dy = Math.max(r.top - cy, 0, cy - r.bottom);
+      const d = Math.hypot(dx, dy);
+      const c = Math.hypot(cx - (r.left + r.width / 2), cy - (r.top + r.height / 2));
+      if (d < bestD - 1e-6 || (Math.abs(d - bestD) <= 1e-6 && c < bestC)) { best = el; bestD = d; bestC = c; }
+    }
+    return best;
+  }
   let drag = null;
+  function finishDrag(pt) {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    d.w.box.classList.remove('wg-dragging');
+    try { d.w.stage.releasePointerCapture(d.pid); } catch (_) {}
+    send(d.w, 'event', JSON.stringify({ type: 'drag', id: d.id, phase: 'end', ...(pt || d.last) }));
+  }
   document.addEventListener('pointerdown', (e) => {
-    const t = e.target.closest && e.target.closest('.wg-stage [data-drag]'), w = wOf(t);
-    if (!t || !w || e.button > 0) return;
+    if (drag && e.pointerType === 'touch' && e.pointerId !== drag.pid) {
+      finishDrag(drag.last);
+      return;
+    }
+    if (e.button > 0 || (e.pointerType === 'touch' && !e.isPrimary)) return;
+    const t = findDragTarget(e), w = wOf(t);
+    if (!t || !w) return;
     e.preventDefault();
     try { w.stage.setPointerCapture(e.pointerId); } catch (_) {}
-    drag = { w, id: t.getAttribute('data-drag'), el: t, pid: e.pointerId };
+    const pt = svgPoint(t, e.clientX, e.clientY);
+    drag = { w, id: t.getAttribute('data-drag'), el: t, pid: e.pointerId, last: pt };
     w.box.classList.add('wg-dragging');
-    send(w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'start', ...svgPoint(t, e.clientX, e.clientY) }));
+    send(w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'start', ...pt }));
   }, true);
   document.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.pid) return;
     const at = drag.el.isConnected ? drag.el : drag.w.stage.querySelector('svg') || drag.w.stage;
-    send(drag.w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'move', ...svgPoint(at, e.clientX, e.clientY) }), 'move:' + drag.id);
+    const pt = svgPoint(at, e.clientX, e.clientY);
+    drag.last = pt;
+    send(drag.w, 'event', JSON.stringify({ type: 'drag', id: drag.id, phase: 'move', ...pt }), 'move:' + drag.id);
   }, true);
-  const endDrag = (e) => {
+  document.addEventListener('pointerup', (e) => {
     if (!drag || e.pointerId !== drag.pid) return;
-    const d = drag;
-    drag = null;
-    d.w.box.classList.remove('wg-dragging');
-    const at = d.el.isConnected ? d.el : d.w.stage.querySelector('svg') || d.w.stage;
-    send(d.w, 'event', JSON.stringify({ type: 'drag', id: d.id, phase: 'end', ...svgPoint(at, e.clientX, e.clientY) }));
-  };
-  document.addEventListener('pointerup', endDrag, true);
-  document.addEventListener('pointercancel', endDrag, true);
+    const at = drag.el.isConnected ? drag.el : drag.w.stage.querySelector('svg') || drag.w.stage;
+    finishDrag(svgPoint(at, e.clientX, e.clientY));
+  }, true);
+  document.addEventListener('pointercancel', (e) => {
+    if (!drag || e.pointerId !== drag.pid) return;
+    finishDrag(drag.last);
+  }, true);
 
   document.addEventListener('click', (e) => {
     const back = e.target.closest && e.target.closest('.wg-away [data-wga=back]');

@@ -1235,13 +1235,14 @@ img.dg-node{-webkit-user-drag:none}
 .wg-stage svg{display:block;max-width:100%;height:auto;max-height:70vh;margin:0 auto;overflow:hidden;fill:var(--ink);color:var(--ink);font-family:var(--sans)}
 .wg-stage svg text{fill:var(--ink);font-size:12px}
 .wg-stage [data-drag]{cursor:grab;touch-action:none}
+.wg-stage [data-drag] *{touch-action:none}
 .wg-box.wg-dragging,.wg-box.wg-dragging [data-drag]{cursor:grabbing}
 .wg-stage [data-click]{cursor:pointer}
 .wg-stage [data-drag]:focus-visible,.wg-stage [data-click]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wg-stage button{font:inherit;font-size:12.5px;padding:5px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
 .wg-stage button:hover{background:var(--user-bg)}
 .wg-stage button:disabled{opacity:.45;cursor:default}
-.wg-stage input[type=range]{accent-color:var(--accent);vertical-align:middle;width:160px;max-width:100%}
+.wg-stage input[type=range]{accent-color:var(--accent);vertical-align:middle;width:160px;max-width:100%;touch-action:pan-y}
 .wg-stage input[type=checkbox]{accent-color:var(--accent)}
 .wg-stage select{font:inherit;padding:3px 6px;border:1px solid var(--line2);border-radius:7px;background:var(--panel);color:var(--ink)}
 .wg-stage label{display:inline-flex;align-items:center;gap:6px;margin:2px 12px 2px 0;color:var(--muted)}
