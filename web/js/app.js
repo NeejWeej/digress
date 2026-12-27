@@ -1879,13 +1879,61 @@ function themeGroup(g,name,items,dot){
   const list=document.createElement('div');list.className='thlist';list.setAttribute('role','group');
   themeMenu.append(h,list);return list;
 }
+const THEME_TIPS={
+  system:'Follows your device’s light or dark setting',
+  light:'Warm off-white paper with terracotta accents',
+  columbia:'Bright sky backdrop, ivory marble panes, and brass edges',
+  'solarpunk-light':'Sunlit parchment with deep forest green accents',
+  'map-room':'Tea-stained expedition map grid with sepia ink',
+  greenhouse:'Afternoon sage glass with sunlight and warm amber',
+  'rainforest-day':'Dappled noon sunlight over pale green pages',
+  'reading-room':'Lamplight over warm parchment, walnut ink, and brass',
+  sand:'Warm beach sand with muted sea-glass teal',
+  seaglass:'Soft pale sea-glass green with warm coral',
+  dawn:'Rosé Pine Dawn — muted blush parchment and dusty rose',
+  latte:'Catppuccin Latte — soft cool grey-white with crisp pastels',
+  'kanagawa-lotus':'Warm golden-ivory paper with slate-blue ink',
+  eink:'High-contrast black on white, almost no color',
+  'github-light':'Clean crisp white with familiar cool blue accents',
+  'flexoki-dark':'Warm inky charcoal — crisp, low glare with Night Light / Night Shift',
+  melange:'Warm espresso stone, ochre and sage — stays balanced on warm displays',
+  'warm-ash':'Near-monochrome warm stone — calmest for long reading and math',
+  candlelight:'Clean warm umber and parchment amber — easy on the eyes in a dark room',
+  darkroom:'Low-glare warm obsidian and soft rose-bone — built for very late reading',
+  dark:'Default warm charcoal with cream ink and terracotta',
+  atompunk:'Deep midnight slate with atomic orange and cyan',
+  'rainforest-night':'Dim leafy green evening with lantern gold and soft backdrop',
+  canopy:'Very dark forest green with firefly glow and yellow accents',
+  speakeasy:'Art Deco after hours — deep oxblood with brass sunburst',
+  phosphor:'Retro amber CRT terminal with scanlines and glow',
+  kanagawa:'Deep Japanese ink-navy with warm parchment text',
+  everforest:'Soft low-contrast mossy green-slate with sage accents',
+  mocha:'Catppuccin Mocha — cozy dark indigo-charcoal with soft pastels',
+  gruvbox:'Retro warm dark grey with bold orange and gold',
+  purple:'Bold deep violet with bright canary-yellow accents',
+  nord:'Frosty arctic blue-grey with muted icy cyan',
+  black:'True #000 black for OLED screens',
+  'github-dark':'High-contrast dark navy-black with crisp blue accents',
+  'rose-pine':'Muted midnight plum with soft rose and gold',
+};
 const themeButton=(id,name)=>{const b=document.createElement('button');b.dataset.theme=id;b.setAttribute('role','menuitemradio');
+  if(THEME_TIPS[id])b.title=THEME_TIPS[id];
   b.innerHTML=(id==='system'?`<span class="thsys">${sw('light')}${sw('dark')}</span>`:sw(id))+`<span></span><span class="ck">${ic('check')}</span>`;
   b.children[1].textContent=name;return b};
+const themeSub=(label,tip)=>{const d=document.createElement('div');d.className='thsub';d.textContent=label;if(tip)d.title=tip;return d};
 themeMenu.appendChild(themeButton('system',THEMES[0][1]));
 for(const [mode,label] of [['light','Light'],['dark','Dark']]){
-  const ts=THEMES.filter(t=>t[2]===mode),list=themeGroup(mode,label,ts,([id])=>`<span class="thsw thdot" data-theme="${id}"></span>`);
-  for(const [id,name] of ts)list.appendChild(themeButton(id,name));
+  const ts=THEMES.filter(t=>t[2]===mode),night=ts.filter(t=>t[3]==='night'),rest=ts.filter(t=>t[3]!=='night');
+  const ordered=night.length?[...night,...rest]:ts;
+  const list=themeGroup(mode,label,ordered,([id])=>`<span class="thsw thdot" data-theme="${id}"></span>`);
+  if(night.length){
+    list.appendChild(themeSub('Night light friendly','Warm and neutral darks that stay clean with Night Light, Night Shift, or f.lux'));
+    for(const [id,name] of night)list.appendChild(themeButton(id,name));
+    if(rest.length)list.appendChild(themeSub('More dark'));
+    for(const [id,name] of rest)list.appendChild(themeButton(id,name));
+  }else{
+    for(const [id,name] of ts)list.appendChild(themeButton(id,name));
+  }
 }
 const pdfList=themeGroup('pdf','PDF pages',PDF_LOOKS,([id])=>`<span class="pdsw thdot" data-p="${id}"></span>`);
 for(const [id,name] of PDF_LOOKS){

@@ -63,11 +63,6 @@
   --line:#283244;--line2:#3b4861;--user-bg:#212938;--code-bg:#141922;--accent:#ff6b35;--danger:#ff5d73;
   --hk:#ff6b35;--hs:#2ec4b6;--hn:#f7c548;--ht:#7fb8ff;--hy:#c792ea;--hm:#ff9f6b;
 }
-:root[data-theme=solarpunk-dark],.thsw[data-theme=solarpunk-dark]{   /* Solarpunk Dark: botanical emerald and sunlit amber */
-  --bg:#0d1b17;--panel:#132620;--panel-2:#1b352d;--ink:#f3efe6;--muted:#b9cfc6;--faint:#7a9b8e;
-  --line:#234238;--line2:#325e50;--user-bg:#1b352d;--code-bg:#10211c;--accent:#e9b44c;--danger:#e06c5a;
-  --hk:#e9b44c;--hs:#38b28b;--hn:#e89a6b;--ht:#7cc4e0;--hy:#c9d86b;--hm:#d99bc4;
-}
 :root[data-theme=columbia],.thsw[data-theme=columbia]{   /* Columbia: the World's Fair city in the clouds: a cerulean sky with drifting clouds, ivory marble panes edged in brass, navy ink */
   --bg:#8fb6e4;--panel:#fffdf7;--panel-2:#cfe0f5;--ink:#0f1f3d;--muted:#33476b;--faint:#66789a;
   --line:#dfe6ef;--line2:#c9a24a;--user-bg:#f3e7c4;--code-bg:#f4f7fb;--accent:#1a56b8;--danger:#b8322e;
@@ -129,14 +124,6 @@
   --pane-head:#11281a;
   --wash:radial-gradient(circle at 8% 20%,#fff6a0 0 1.5px,rgba(240,220,90,.35) 2.5px,transparent 9px),radial-gradient(circle at 23% 72%,#fff6a0 0 1.5px,rgba(240,220,90,.3) 2.5px,transparent 8px),radial-gradient(circle at 41% 12%,#fff6a0 0 1px,rgba(240,220,90,.3) 2px,transparent 7px),radial-gradient(circle at 57% 86%,#fff6a0 0 1.5px,rgba(240,220,90,.35) 2.5px,transparent 9px),radial-gradient(circle at 71% 33%,#fff6a0 0 1px,rgba(240,220,90,.3) 2px,transparent 7px),radial-gradient(circle at 88% 64%,#fff6a0 0 1.5px,rgba(240,220,90,.35) 2.5px,transparent 9px),radial-gradient(circle at 95% 10%,#fff6a0 0 1px,rgba(240,220,90,.3) 2px,transparent 7px),radial-gradient(circle at 34% 45%,#fff6a0 0 1px,rgba(240,220,90,.25) 2px,transparent 6px),radial-gradient(ellipse 80% 50% at 50% 0%,rgba(40,90,50,.45),transparent 70%),radial-gradient(ellipse 60% 40% at 15% 100%,rgba(30,80,40,.5),transparent 70%),linear-gradient(180deg,#0a1a0e,#030805);
 }
-:root[data-theme=lost-city],.thsw[data-theme=lost-city]{   /* Lost City: a jungle temple by torchlight: torchlight on carved stone, moss creeping in, parchment, torch amber, jade and gold leaf */
-  --bg:#0e110a;--panel:#1a1810;--panel-2:#2e2215;--ink:#f0e3c2;--muted:#c9b68f;--faint:#8f7f5e;
-  --line:#2e2a1c;--line2:#8a6f2e;--user-bg:#1d2e22;--code-bg:#14130c;--accent:#f2a03c;--danger:#e05a3f;
-  --hk:#f2a03c;--hs:#6fcf98;--hn:#e0805a;--ht:#e6c060;--hy:#a8c870;--hm:#d0906a;
-  --top-edge:2px solid #b8912f;--side-edge:2px solid #8a6f2e;--pane-edge:#6e5a26;--pane-glow:0 0 30px rgba(242,160,60,.08),0 10px 30px rgba(0,0,0,.55);
-  --pane-head:#2c2115;
-  --wash:radial-gradient(ellipse 45% 55% at 0% 0%,rgba(242,140,40,.35),transparent 70%),radial-gradient(ellipse 35% 45% at 100% 0%,rgba(242,140,40,.22),transparent 70%),radial-gradient(ellipse 70% 40% at 50% 100%,rgba(60,130,70,.40),transparent 70%),repeating-linear-gradient(0deg,rgba(0,0,0,.25) 0 2px,transparent 2px 64px),repeating-linear-gradient(90deg,rgba(0,0,0,.18) 0 2px,transparent 2px 128px),linear-gradient(180deg,#2a2618,#14150d);
-}
 :root[data-theme=speakeasy],.thsw[data-theme=speakeasy]{   /* Speakeasy: Art Deco after hours: a brass sunburst over oxblood, whiskey, cream */
   --bg:#140808;--panel:#1c0f0e;--panel-2:#3b1216;--ink:#f4e6cc;--muted:#d8bf98;--faint:#9a8262;
   --line:#3a2018;--line2:#7a5c2a;--user-bg:#43181b;--code-bg:#170b0a;--accent:#e8b958;--danger:#f0705a;
@@ -187,6 +174,31 @@
   --bg:#12101c;--panel:#191724;--panel-2:#1f1d2e;--ink:#e0def4;--muted:#908caa;--faint:#6e6a86;
   --line:#26233a;--line2:#403d52;--user-bg:#26233a;--code-bg:#1f1d2e;--accent:#ebbcba;--danger:#eb6f92;
   --hk:#31748f;--hs:#f6c177;--hn:#eb6f92;--ht:#ebbcba;--hy:#9ccfd8;--hm:#c4a7e7;
+}
+:root[data-theme=flexoki-dark],.thsw[data-theme=flexoki-dark]{   /* Flexoki Dark: warm inky charcoal, low glare under Night Shift */
+  --bg:#100f0f;--panel:#1c1b1a;--panel-2:#232220;--ink:#cecdc3;--muted:#9f9d96;--faint:#6f6e69;
+  --line:#282726;--line2:#3c3b39;--user-bg:#282726;--code-bg:#161514;--accent:#da702c;--danger:#d14d41;
+  --hk:#ce5d97;--hs:#879a39;--hn:#da702c;--ht:#d0a215;--hy:#3aa99f;--hm:#9f9d96;
+}
+:root[data-theme=melange],.thsw[data-theme=melange]{   /* Melange Dark: warm espresso stone, ochre and sage */
+  --bg:#221f1c;--panel:#292522;--panel-2:#302c28;--ink:#ece1d7;--muted:#b8a99a;--faint:#867462;
+  --line:#3a3530;--line2:#4e4740;--user-bg:#34302c;--code-bg:#24201d;--accent:#e49b5d;--danger:#d47766;
+  --hk:#e49b5d;--hs:#85b695;--hn:#cf9bc2;--ht:#ebc06d;--hy:#89b3b6;--hm:#c1a78e;
+}
+:root[data-theme=warm-ash],.thsw[data-theme=warm-ash]{   /* Warm Ash: near-monochrome warm stone, calm for long reading */
+  --bg:#171514;--panel:#1e1c1a;--panel-2:#252220;--ink:#d5cec5;--muted:#9b9389;--faint:#6d665e;
+  --line:#2d2926;--line2:#3f3a35;--user-bg:#272421;--code-bg:#191715;--accent:#c99672;--danger:#c9736b;
+  --hk:#d2a884;--hs:#9fb08d;--hn:#cc9584;--ht:#dfd6ca;--hy:#b8ab96;--hm:#877f76;
+}
+:root[data-theme=candlelight],.thsw[data-theme=candlelight]{   /* Candlelight: clean warm umber and parchment amber, zero blue */
+  --bg:#14100c;--panel:#1c1712;--panel-2:#241e17;--ink:#e6d6bc;--muted:#b39f82;--faint:#7d6c56;
+  --line:#2e261d;--line2:#443829;--user-bg:#282119;--code-bg:#17130e;--accent:#dfa052;--danger:#d96b52;
+  --hk:#dfa052;--hs:#a8b56c;--hn:#e0865c;--ht:#ecc984;--hy:#c9a679;--hm:#948068;
+}
+:root[data-theme=darkroom],.thsw[data-theme=darkroom]{   /* Darkroom: late-night warm obsidian and soft rose-bone */
+  --bg:#120d0e;--panel:#1a1314;--panel-2:#22191a;--ink:#dfc8c3;--muted:#a88d88;--faint:#735c58;
+  --line:#2d2123;--line2:#443235;--user-bg:#271c1e;--code-bg:#150f10;--accent:#d97b6c;--danger:#e06060;
+  --hk:#df8b7c;--hs:#c7a87e;--hn:#e09a8b;--ht:#ebd3c5;--hy:#b88e96;--hm:#8f7270;
 }
 /* Fonts (Appearance → Font): FONTS in the <head> script; data-font on the root. Each sets the UI's (--sans)
    and the replies' (--serif) font; code keeps --mono. */
@@ -315,6 +327,10 @@ label.sel{display:flex;align-items:center;gap:4px;background:var(--user-bg);bord
 .thmenu.open{display:block}
 .thmenu .thh{padding:4px 8px 6px;font-size:11.5px;color:var(--faint)}
 .thmenu .thh.thsep{margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
+.thmenu .thsub{display:flex;align-items:center;gap:8px;margin:7px 8px 3px;color:var(--faint);font-size:10px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;user-select:none}
+.thmenu .thsub:first-child{margin-top:3px}
+.thmenu .thsub::before,.thmenu .thsub::after{content:"";height:1px;background:var(--line);flex:1}
+.thmenu .thsub::before{flex:0 0 8px}
 .thmenu{max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain}
 /* the theme menu's sections (Light, Dark, PDF pages): a header that folds its list; folded, it shows a dot per choice */
 .thmenu .thgrp{margin-top:4px;font-size:12px;color:var(--muted);gap:8px}
