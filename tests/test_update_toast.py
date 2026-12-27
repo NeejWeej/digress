@@ -88,9 +88,8 @@ def make_proxy(backend_port, state):
             ctype = resp.getheader('content-type', '')
             if 'text/event-stream' in ctype:
                 self.send_response(resp.status)
-                for k, v in resp.getheaders():
-                    if k.lower() not in ('transfer-encoding', 'connection', 'content-length'):
-                        self.send_header(k, v)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.send_header('Cache-Control', 'no-store')
                 self.send_header('Connection', 'close')
                 self.end_headers()
                 try:
@@ -108,8 +107,12 @@ def make_proxy(backend_port, state):
                 return
 
             raw = resp.read()
-            resp_hdrs = [(k, v) for k, v in resp.getheaders()
-                         if k.lower() not in ('transfer-encoding', 'connection', 'content-length', 'content-encoding')]
+            allowed = {'content-type', 'cache-control', 'etag', 'x-content-type-options', 'content-security-policy', 'x-frame-options'}
+            resp_hdrs = [
+                (k, v.replace('\r', '').replace('\n', ''))
+                for k, v in resp.getheaders()
+                if k.lower() in allowed
+            ]
             conn.close()
 
             clean_path = path.split('?')[0]
@@ -127,7 +130,7 @@ def make_proxy(backend_port, state):
 
             self.send_response(resp.status)
             for k, v in resp_hdrs:
-                self.send_header(k, v)
+                self.send_header(k.replace('\r', '').replace('\n', ''), v.replace('\r', '').replace('\n', ''))
             self.send_header('Content-Length', str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
