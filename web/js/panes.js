@@ -1264,8 +1264,9 @@ function renderPane(tid,toBottom,opts={}){
       pb0.scrollTop=top0;
     }
   }
-  updateHeader(tid);updateComposer(tid);syncPaneSideOutline(el);syncMarksButton(tid);
+  updateHeader(tid);updateComposer(tid);syncMarksButton(tid);
   if(toBottom){const pb=el.querySelector('.pb');pb.__userUp=false;pb.__autoScroll=true;pb.scrollTop=pb.scrollHeight;pb.__lastTop=pb.scrollTop;pb.__autoScroll=false;clearTimeout(el.__spotT);el.__spot={bottom:true};el.__spotTop=pb.scrollTop;el.__lag=false}
+  syncPaneSideOutline(el);
   requestAnimationFrame(()=>updateJump(el));
   wiresSoon();
 }
