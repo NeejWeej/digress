@@ -458,8 +458,11 @@ function buildPdfPages(el,wrap,opts){
     // the width noted as 0, were never redrawn): put it off, and the resize watcher redraws once it has a real width
     if(pb.clientWidth<100){docView.stale=true;return}
     docView.width=pb.clientWidth;docView.stale=false;
-    const v1=(await pdf.getPage(1)).getViewport({scale:1});
+    // Switching chats destroys the old PDF and can reject its pending first page.
+    let first;
+    try{first=await pdf.getPage(1)}catch(e){if(docState!==st)return;throw e}
     if(docState!==st)return;
+    const v1=first.getViewport({scale:1});
     if(pb.clientWidth<100){docView.stale=true;return}   // (hidden while the page was fetched)
     docView.stale=false;
     const W=Math.max(260,pb.clientWidth-44-2);   // the padding, and nothing else: the scrollbar's space is already reserved (scrollbar-gutter)

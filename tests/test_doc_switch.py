@@ -36,10 +36,32 @@ async def main():
         await pg.locator('#newDoc').click(); await pg.set_input_files('#docFile', FIX + '/paper.pdf')
         await pg.locator('#docGo').click(); await pg.wait_for_function(PDF_DRAWN_JS)
         pdf_id = await pg.evaluate('__digress.conv.id')
+        handler = await pg.evaluate_handle('Object.getPrototypeOf(__digress.docState.pdf._transport.messageHandler)')
         await pg.locator('#newDoc').click()
         await pg.locator('#docPaste').fill('# Notes on Raft\n\nRaft elects a leader that replicates the log.')
         await pg.locator('#docGo').click(); await pg.wait_for_function("__digress.conv.doc&&__digress.conv.doc.kind==='text'&&(document.querySelector('.docbody')||{}).textContent?.includes('Raft')")
         text_id = await pg.evaluate('__digress.conv.id')
+        # Delay a real GetPage response until after the PDF has been closed. The
+        # worker then rejects the outstanding layout request during teardown.
+        await pg.evaluate("""proto => {
+          const send = proto.sendWithPromise;
+          proto.sendWithPromise = function(action, ...args) {
+            const reply = send.call(this, action, ...args);
+            if (action !== 'GetPage') return reply;
+            proto.sendWithPromise = send;
+            return reply.then(value => new Promise(resolve => {
+              window.releasePage = () => resolve(value);
+            }));
+          };
+        }""", handler)
+        await pg.locator(f'#side [data-conv="{pdf_id}"]').first.click()
+        await pg.wait_for_function('window.releasePage && !!__digress.docView.built')
+        await pg.evaluate('() => { window.firstLayout = __digress.docView.built }')
+        await pg.locator(f'#side [data-conv="{text_id}"]').first.click()
+        await pg.wait_for_function("(document.querySelector('.docbody')||{}).textContent?.includes('Raft')")
+        await pg.evaluate('async () => { releasePage(); await firstLayout }')
+        check('closing the PDF during its first page request keeps the next document intact',
+              'Raft' in await pg.locator('.docbody').inner_text())
         for i in range(4):
             await pg.locator(f'#side [data-conv="{pdf_id}"]').first.click(); await pg.wait_for_function(PDF_DRAWN_JS)
             await pg.set_viewport_size({'width': 1100 if i % 2 == 0 else 1500, 'height': 900})   # the PDF pane narrows or widens…
