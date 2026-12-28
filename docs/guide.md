@@ -2,6 +2,21 @@
 
 Everything Digress does, in detail. For installation and model connections see [setup.md](setup.md); for spaced-repetition cards see [flashcards.md](flashcards.md); for using Digress on your phone see [remote-access.md](remote-access.md).
 
+## Trying Digress in your browser
+
+The [tour](https://digress.neejweej.workers.dev/tour) walks through a conversation about the sky. Drag the sun, step through a chapter, or tap any screenshot to enlarge it. The palette button opens the same **Appearance** menu as Digress. Choices last until you reload the tour. Try **PDF pages** in the reading chapter.
+
+**[Open the sunset branch](https://digress.neejweej.workers.dev/#c=demo-sky&t=sunset&m=asunset)** to try the diagram in the browser demo. Move the slider to sunset, choose **Ask about diagram** and ask “Where did the blue go?” You can find the conversation again under **Demo conversations → Why is the sky blue?** Its **Wiki** includes the interactive **Sky study** and a page called **Using Digress**.
+
+You can also start a new chat with **Demo replies**. Ask “Why is the sky blue?” Highlight “more easily than red light” and ask “Why are sunsets red?” Move the slider to watch the sky change. For live replies, connect a Gemini key in **API key**. Your browser sends those requests directly to Google.
+
+**Keeping your work.** Built-in conversations and their cards can be replaced when the sample changes. Choose **Make a copy** in the sidebar or demo note to keep your edits and cards in a separate conversation. Your copies and chats stay in this browser profile on this site. **Start over** clears the demo's data, including personal copies and saved keys.
+
+**[Export from the browser](https://digress.neejweej.workers.dev/tour#export)** using the arrow beside the conversation title, or **⋯ → Conversation** on a narrow screen. Choose **Export or share**, then review what to include.
+
+- **Digress file → Export** saves a `.digress` file. Use this for a backup or a large conversation. On another device, choose **Chat with a document** and select the file.
+- **Shareable link → Copy link** puts a snapshot in the URL after `#share=`. Anyone with the full URL can read it. Later changes stay in your browser. If you’re using a private server, **Use public Digress link** lets you leave its address out. The ordinary `#c=` address opens an existing conversation and carries none of your edits.
+
 ## Branching & takeaways
 
 - **Highlight → branch:** select any text in a reply or document and type a question, or pick a quick question (*Explain simpler*, *Example*, *Why?*, *Go deeper*, *Quiz me*). The answer opens in a new pane beside its parent.

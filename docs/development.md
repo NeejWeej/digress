@@ -16,7 +16,7 @@ Editing `web/` or restarting the server shows an "Update ready · Reload" toast 
 npm install                              # local copies of the CDN libraries, for the tests
 pip install -r tests/requirements.txt && python -m playwright install chromium
 npm test                                 # or: python3 tests/run_all.py canvas
-npm run lint                             # ESLint over web/js/, server/ and demo/build.mjs
+npm run lint                             # ESLint over the client, server, demo build and tour
 ```
 
 `tests/test_server.py` (and the tests built on it) runs the server against fake stand-ins for Claude Code, the Anthropic API, OpenAI and Gemini (`tests/fakes/`), so it needs none of them. The other tests drive the UI from the file directly, with the CDN libraries served from `node_modules`. A few run plain Node unit tests instead: the storage and link fetching (`tests/server_unit.mjs`), the client's pure modules (`client_modules_unit.mjs`, `context_unit.mjs`) and randomized checks of the thread operations and merging (`threads_prop.mjs`, `merge_prop.mjs`). Three more guard against drift: `test_search_parity.py` (the server's search and the browser's give the same results), `test_contract.py` (the server, the demo and the tests' fake answer `/api/*` alike) and `test_docs_drift.py` (every setting, test file and route the docs mention exists, with the right defaults). Screenshots and logs land in `tests/.artifacts/`. The test files run side by side (`-j N` to choose how many, `-j 1` for one at a time; `--shard K/N` runs one slice of them). Set `CHROME_PATH` to use your own Chrome, or `DIGRESS_BROWSER=webkit` (after `python -m playwright install webkit`) to run everything in Safari's engine.
@@ -32,6 +32,22 @@ python3 -m http.server -d _site 8000     # then open http://localhost:8000
 ```
 
 After Tests passes on main, `.github/workflows/demo.yml` builds it and publishes it to Cloudflare Workers (<https://digress.neejweej.workers.dev/>; the old GitHub Pages address only redirects there), so the demo always matches the code. Without a model, the sample reading's suggested questions get replies written in `demo/replies.js`, and anything else gets the closest passages of the document; a visitor can also connect their own Gemini API key, which the browser uses directly. `tests/test_demo.py` checks it.
+
+### The walkthrough
+
+Open `/tour.html` on the local static server above, or [the tour](https://digress.neejweej.workers.dev/tour) on the published site. The page shares the app’s Appearance menu, stylesheet, fonts and sandboxed Wiki viewer. Tour selections last until reload. Its screenshots follow light and dark mode, and PDF looks apply to the printed pages within each reading screenshot. The walkthrough never starts the app or reads saved conversations or settings. Both sunset buttons open a new tab at the built-in branch using the regular conversation address.
+
+The build generates both `sky.digress` and the sky conversation in the demo's built `seed.json` from one example. Keep its conversation, branch and reply IDs stable for links. Its content hash lets existing browsers pick up a revised example without reinstalling the PDF and HTTPS samples. The checked-in `demo/seed.json` stays the output of `demo/make_sample.py`, which starts from an empty seed.
+
+Edit the titles and steps in `demo/tour/chapters.mjs`. They appear both on the site and in the example's Wiki. The conversation comes from `demo/tour/sample.mjs` and the interactive Wiki page from `demo/tour/sky.html`. The sample and Demo replies both import the first answer and sunset diagram from `demo/tour/answers.js`. Add a matching action and check in `demo/tour/capture.py` for each new frame. Pass a Playwright locator to `shot` to highlight a control. Pass `pdf=True` for screenshots with a PDF pane. The recorder saves only the position and size of the highlighted control and visible pages in `demo/tour/frames/focus.json`.
+
+```sh
+uv pip install --python .venv/bin/python pillow   # only needed to write images
+.venv/bin/python demo/tour/capture.py --write
+.venv/bin/python tests/run_all.py demo tour
+```
+
+Capture uses the real demo with a fresh browser profile and a local build. Requests outside the build fail. Keep all example content synthetic. Review every light and dark frame for legibility and private details before publishing. The recorder exports only lossless WebP pixels. Tests check the files for metadata and replay the actions in both browser engines in CI. They don't compare pixels or regenerate images. Recapture and review when the UI changes.
 
 ## README screenshots and GIF
 

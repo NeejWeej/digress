@@ -1,0 +1,122 @@
+<style>
+  #wikiRoot { padding: 0; }
+  .study { overflow: hidden; background: var(--panel); color: var(--ink); }
+  .study svg { display: block; width: 100%; touch-action: pan-y; cursor: ew-resize; }
+  .study label { display: flex; align-items: center; padding: 0 5%; gap: 12px; height: 54px; font: 500 13px var(--sans); }
+  .study input { flex: 1; min-width: 32px; height: 36px; margin: 0; cursor: ew-resize; }
+</style>
+<div class="study">
+  <svg id="lake" viewBox="0 0 760 380" role="img" aria-label="Sunlight over a mountain lake">
+    <defs>
+      <linearGradient id="sky" x2="0" y2="1">
+        <stop id="high"/><stop id="air" offset=".54"/><stop id="low" offset=".9"/>
+      </linearGradient>
+      <linearGradient id="water" x2="0" y2="1">
+        <stop id="edge"/><stop offset="1" id="deep"/>
+      </linearGradient>
+      <radialGradient id="halo">
+        <stop stop-color="#fff4ae" stop-opacity=".9"/><stop offset=".28" stop-color="#ffda75" stop-opacity=".48"/>
+        <stop offset="1" stop-color="#ffdc99" stop-opacity="0"/>
+      </radialGradient>
+      <path id="fir" d="M-1 0V-7L-12-4-7-11-10-10-5-18-8-16-3-25-6-22-2-32-4-30 0-44 4-30 2-31 7-22 4-23 9-15 6-16 11-9 8-10 12-4 1-7V0Z"/>
+      <path id="bird" d="M-11-3Q-2-3 0 3Q2-3 12-5Q2-4 0 0Q-4-5-11-3"/>
+    </defs>
+    <path fill="url(#sky)" d="M0 0H760V280H0Z"/>
+    <g fill="#fff5dd" opacity=".32">
+      <path d="M0 70Q70 71 98 80L241 91 54 90 0 86ZM48 108L308 111 139 117ZM512 79L665 59 760 55V73Z"/>
+      <path d="M369 142L545 132 669 138 719 135 760 136V144Z"/>
+    </g>
+    <g id="sun">
+      <circle r="163" fill="url(#halo)"/>
+      <circle r="40" fill="#fff3be" opacity=".32"/>
+      <circle r="34" fill="#fff9d6"/>
+    </g>
+    <g id="birds" fill="#41394a">
+      <use href="#bird" transform="translate(270 86) scale(.8)"/>
+      <use href="#bird" transform="translate(236 103) rotate(14)"/>
+      <use href="#bird" transform="translate(219 90) scale(.6)"/>
+      <use href="#bird" transform="translate(292 67) scale(.55)"/>
+    </g>
+    <path id="distant" d="M0 204L58 153 113 187 203 126 219 139 233 136 300 189 330 181 364 199 398 191 426 214 465 210 498 225 575 197 593 198 651 157 670 175 740 143 760 173V270H0Z"/>
+    <path fill="#ffefd6" opacity=".68" d="M151 161L203 126 219 139 233 136 278 172 237 149 225 156 202 137 195 150 193 145ZM618 180L651 157 670 175 650 165Z"/>
+    <path id="middle" d="M0 127L34 144 65 132 106 162 160 172 215 207 301 217 328 239 375 230 410 245 452 246 522 230 561 227 637 197 694 184 760 163V270H0Z"/>
+    <path id="hills" d="M0 176L116 188 197 228 276 242 402 268 455 262 518 257 611 248 696 209 760 201V287H0Z"/>
+    <path fill="url(#water)" d="M0 267H760V380H0Z"/>
+    <g id="reflection" fill="#fff6c5"></g>
+    <g id="pines">
+      <path d="M0 178L57 204 148 259 302 281 372 288 289 291 149 287 0 304ZM760 182L698 238 589 267 517 278 608 280 760 275Z"/>
+    </g>
+    <g id="ripples"></g>
+    <g id="near">
+      <path d="M0 270Q55 273 104 304L226 330 276 353 382 375 417 380H0ZM760 256L634 316 599 324 560 344 389 380H760Z"/>
+    </g>
+  </svg>
+  <label>Noon <input aria-label="Time of day" id="hour" type="range" min="0" max="100" value="90"> Sunset</label>
+</div>
+<script>
+  (function () {
+    const byId = id => document.getElementById(id);
+    const lake = byId('lake'), slider = byId('hour');
+    let seed = 31;
+    const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    function plant(id, x, y, scale) {
+      byId(id).insertAdjacentHTML('beforeend', '<use href="#fir" transform="translate(' + x + ' ' + y + ') scale(' + scale + ')"/>');
+    }
+    for (let i = 0; i < 145; i++) {
+      const x = rand() * 255;
+      plant('pines', x, Math.min(247 + x * .14, 285), (.4 + rand()) * (1 - x / 272));
+      plant('pines', 760 - x * .7, Math.min(243 + x * .15, 274), (.3 + rand()) * (1 - x / 268));
+    }
+    for (let i = 0; i < 48; i++) {
+      const x = rand() * 258;
+      plant('near', x, 294 + x * .28, (.38 + rand()) * (2 - x / 136));
+      plant('near', 760 - x * .8, 291 + x * .3, (.35 + rand()) * (2.5 - x / 106));
+    }
+    [[25,314,3.9],[72,325,2.5],[116,330,2.9],[731,326,4.8],[669,324,2.8],[624,343,2.1]].forEach(p => plant('near', ...p));
+    function glint(id, x, y, w, alpha) {
+      byId(id).insertAdjacentHTML('beforeend', '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="1.4" opacity="' + alpha + '" rx="1"/>');
+    }
+    for (let i = 0; i < 80; i++) {
+      const y = rand() * 108;
+      glint('reflection', (rand() - .75) * (24 + y), 268 + y, 4 + rand() * (28 + y * .35), rand() * .9);
+      glint('ripples', rand() * 760, 269 + y, 8 + rand() * 60, rand() * .3);
+    }
+    function paint() {
+      const a = +slider.value / 100, x = 314 + 201 * a, y = 53 + 167 * a * a;
+      byId('sun').setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+      byId('reflection').setAttribute('transform', 'translate(' + x + ' 0)');
+      function tint(id, day, dusk, stop) {
+        const rgb = day.map((v,i) => Math.round(v + (dusk[i] - v) * a * a));
+        byId(id).setAttribute(stop ? 'stop-color' : 'fill', 'rgb(' + rgb.join(',') + ')');
+      }
+      tint('high', [59,137,196], [139,84,120], true);
+      tint('air', [141,203,228], [244,127,76], true);
+      tint('low', [241,237,204], [255,206,104], true);
+      tint('distant', [139,179,189], [202,105,85]);
+      tint('middle', [104,153,164], [152,75,87]);
+      tint('hills', [68,125,141], [113,62,86]);
+      tint('edge', [152,207,225], [255,184,107], true);
+      tint('deep', [59,122,156], [145,75,103], true);
+      tint('ripples', [17,83,102], [114,53,72]);
+      tint('pines', [37,94,103], [78,51,76]);
+      tint('near', [18,57,62], [41,34,55]);
+      slider.setAttribute('aria-valuetext', a === 0 ? 'Noon' : a === 1 ? 'Sunset' : Math.round(100 * a) + '% of the way to sunset');
+    }
+    let grab = 0;
+    function drag(e) {
+      const r = lake.getBoundingClientRect();
+      const x = (e.clientX - r.left) * 760 / r.width;
+      if (e.type === 'pointerdown') {
+        // Keep the sun under the finger when picked up anywhere on its disc.
+        const offset = x - (314 + 201 * slider.value / 100);
+        grab = Math.abs(offset) <= 40 ? offset : 0;
+      }
+      slider.value = Math.round(100 * (x - grab - 314) / 201);
+      paint();
+    }
+    lake.onpointerdown = e => { if (e.isPrimary) { lake.setPointerCapture(e.pointerId); drag(e); } };
+    lake.onpointermove = e => { if (lake.hasPointerCapture(e.pointerId)) drag(e); };
+    slider.oninput = paint;
+    paint();
+  })();
+</script>

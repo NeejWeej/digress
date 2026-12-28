@@ -337,7 +337,7 @@ label.sel{display:flex;align-items:center;gap:4px;background:var(--user-bg);bord
 .thmenu .thgrp+.thlist+.thgrp,.thmenu button[data-theme=system]+.thgrp{border-top:1px solid var(--line);border-radius:0 0 8px 8px}
 .thmenu .thgrp .thgn{font-weight:600;color:var(--ink)}
 .thmenu .thgrp .thcur{color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.thmenu .thgrp .thmini{display:inline-flex;gap:3px;margin-left:auto;flex:none}
+.thmenu .thgrp .thmini{display:inline-flex;gap:3px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .thmenu .thgrp[aria-expanded=true] .thmini{display:none}
 .thmenu .thgrp .chev{flex:none;display:inline-flex;color:var(--faint);transform:rotate(-90deg);transition:transform .15s}
 .thmenu .thgrp .chev svg.i{width:13px;height:13px}
@@ -350,7 +350,7 @@ label.sel{display:flex;align-items:center;gap:4px;background:var(--user-bg);bord
 .pdsw[data-p=dark]{background:#1c1c1c;color:#ddd}.pdsw[data-p=dim]{background:#c7c7c7;color:#1a1a1a}.pdsw[data-p=sepia]{background:#f3ead6;color:#3b2f1e}
 /* the menu keeps its own font: previewing a font that's bigger or wider would move its rows under the pointer, which
    then previews another one, back and forth. Each font's "Aa" shows it instead. */
-.thmenu.thapp{--sans:'Inter Variable',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;font-family:var(--sans)}
+.thmenu.thapp{--sans:'Inter Variable',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;font-family:var(--sans);max-width:calc(100vw - 16px)}
 .fnsw{display:inline-flex;width:34px;height:20px;border-radius:4px;border:1px solid var(--line2);flex:none;align-items:center;justify-content:center;font-size:12px;background:var(--panel-2);color:var(--ink)}
 .fnsw.thdot{width:10px;height:10px;border-radius:50%;font-size:0}
 .fnsw[data-f=default]{font-family:'Source Serif 4 Variable',Georgia,serif}.fnsw[data-f=sans]{font-family:'Inter Variable',system-ui,sans-serif}.fnsw[data-f=serif]{font-family:'Source Serif 4 Variable',Georgia,serif}
@@ -601,6 +601,7 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .citem:hover{background:var(--user-bg);color:var(--ink)}
 .citem.cur{background:var(--user-bg);color:var(--ink);font-weight:500}
 .citem .t{font-family:var(--you);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.citem button.t{text-align:start;min-width:0}
 .citem .cbadge{flex:none;display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--faint)}
 .citem .cbadge .i{width:12px;height:12px}
 .citem .cbadge.due{color:var(--accent);font-weight:600}

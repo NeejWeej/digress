@@ -2,8 +2,8 @@
 // Builds the demo site: the real page (web/) with demo/demo.js in front of it answering /api/* in the browser.
 //   node demo/build.mjs [out-dir]      (default: _site)
 // The page's own code isn't changed, only two <script> tags added at the top of <head>, so the demo is
-// whatever web/ is now. .github/workflows/demo.yml runs this on every push to main and publishes it to GitHub
-// Pages; tests/test_demo.py builds it into a temp folder and drives it.
+// whatever web/ is now. The product tour is a separate document. .github/workflows/demo.yml
+// publishes the site to Cloudflare after Tests passes on main.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { guideDocs } from '../server/guide.mjs';
 import { libPaths, libFile } from '../server/libs.mjs';
 import { ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES } from '../server/doctools.mjs';
+import { buildTour } from './tour/build.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, '_site'));
@@ -22,14 +23,25 @@ fs.mkdirSync(path.join(OUT, 'demo'), { recursive: true });
 let html = fs.readFileSync(from('web', 'index.html'), 'utf8');
 const at = html.indexOf('<head>');
 if (at < 0) throw new Error('web/index.html has no <head> to put the demo scripts in');
-html = html.slice(0, at + 6) + '\n<script src="demo/replies.js"></script>\n<script src="demo/demo.js"></script>' + html.slice(at + 6);
+html = html.slice(0, at + 6) + '\n<script type="module" src="demo/replies.js"></script>\n<script src="demo/demo.js"></script>' + html.slice(at + 6);
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
+// Build the download and the built-in conversation from the same authored material.
+// Version it separately so an edit to a Wiki lesson doesn't reset the PDF or HTTPS.
+const sky = buildTour(OUT, html, process.argv.includes('--record-tour'));
+const seed = JSON.parse(fs.readFileSync(from('demo', 'seed.json'), 'utf8'));
+if (seed.v !== 0) { // make_sample.py needs a completely empty browser to record the other samples.
+  const key = 'convs/' + sky.id;
+  if (Object.hasOwn(seed.store, key)) throw new Error('Duplicate demo conversation ' + sky.id);
+  seed.store[key] = { ...sky, folder: 'Demo conversations', rev: 1 };
+  seed.revisions = { [sky.id]: crypto.createHash('sha256').update(JSON.stringify(seed.store[key])).digest('hex') };
+}
+fs.writeFileSync(path.join(OUT, 'demo', 'seed.json'), JSON.stringify(seed));
 
 // the rest of web/, except the service worker: the demo has its own (demo/sw.js), which keeps nothing offline and
 // only makes a visit after a deploy get the new page
 for (const f of fs.readdirSync(from('web'))) if (f !== 'index.html' && f !== 'sw.js') fs.cpSync(from('web', f), path.join(OUT, f), { recursive: true });
 fs.copyFileSync(from('demo', 'sw.js'), path.join(OUT, 'sw.js'));
-for (const f of ['demo.js', 'replies.js', 'sample.pdf', 'sample-diagram.png', 'seed.json']) fs.copyFileSync(from('demo', f), path.join(OUT, 'demo', f));
+for (const f of ['demo.js', 'replies.js', 'sample.pdf', 'sample-diagram.png']) fs.copyFileSync(from('demo', f), path.join(OUT, 'demo', f));
 // the server's Gemini code, its tools' sessions and its request checks, which demo.js runs as they are (no copies)
 fs.mkdirSync(path.join(OUT, 'demo', 'server'), { recursive: true });
 for (const f of ['gemini.mjs', 'doctools.mjs', 'content.mjs']) fs.copyFileSync(from('server', f), path.join(OUT, 'demo', 'server', f));
