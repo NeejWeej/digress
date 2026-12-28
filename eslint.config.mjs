@@ -5,7 +5,7 @@ export default [
     ignores: ['node_modules/**', '_site/**', 'data/**', 'tests/.artifacts/**', 'evals/out/**'],
   },
   {
-    files: ['web/js/**/*.js'],
+    files: ['web/js/**/*.js', 'demo/tour/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -53,7 +53,7 @@ export default [
     },
   },
   {
-    files: ['server/**/*.mjs', 'demo/build.mjs'],
+    files: ['server/**/*.mjs', 'demo/build.mjs', 'demo/tour/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

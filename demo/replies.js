@@ -6,6 +6,8 @@
 //    links, and a line saying a real model would explain them. Takeaways, flashcards, "Describe it instead" and
 //    "Ask about Digress" get the same kind of treatment, in the format the page asks for.
 // Nothing here pretends to be a model: every fallback says it's the demo.
+import { overview, sunset } from './tour/answers.js';
+
 (() => {
   const SAMPLE = 'Bayes’ Rule and the Base-Rate Fallacy';
   // the sample reading, known by its text (its file name and title could be anything)
@@ -178,8 +180,13 @@ Two things to try:
 *This diagram is a small program the model wrote for the answer. It runs sealed, in a separate JavaScript engine with no network and no access to this page, your conversations or your API key: all it can do is draw in its box, and playing with it costs nothing. The shield under it says so, and the code button shows every line.*`,
   };
 
-  // the sample conversation without a document (how HTTPS works), keyed the same way
+  // A fresh chat can repeat the questions from the tour and film without a key.
   const PREPARED_CHAT = {
+    'why is the sky blue': overview,
+    'why are sunsets red': sunset,
+    'then why are sunsets red': sunset,
+    'what about the moon': 'The sky looks **black on the Moon**, even in the middle of the lunar day. There’s almost no air to scatter sunlight into your eyes. The ground can be dazzlingly bright while the sky above it stays dark.',
+    'where did the blue go': 'The blue light changed direction. Some of it reaches people looking at other parts of the sky. Less of it stays in the beam coming straight from the low Sun, so that light looks **orange or red**.',
     'how does https keep my connection private': `HTTPS is ordinary HTTP sent through an encrypted tunnel called **TLS**. Setting up the tunnel solves two problems before any of your data moves:
 
 1. **Who am I talking to?** The server proves it really is \`example.com\` with a **certificate**.

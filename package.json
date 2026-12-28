@@ -12,7 +12,7 @@
     "start": "node server/server.mjs",
     "dev": "DEV=1 node --watch-path=server server/server.mjs",
     "chatgpt": "node server/chatgpt.mjs",
-    "lint": "eslint web/js server demo/build.mjs",
+    "lint": "eslint web/js server demo/build.mjs demo/tour",
     "test": "python3 tests/run_all.py"
   },
   "dependencies": {

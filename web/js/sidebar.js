@@ -1024,7 +1024,8 @@ function renderConvList(){
     const uncached=!!(io.offline&&io.store&&io.store.isCached&&!io.store.isCached(c.id));
     const d=document.createElement('div');d.className='citem'+(state.conv&&c.id===state.conv.id?' cur':'')+(uncached?' uncached':'');d.dataset.conv=c.id;if(uncached)d.title='Not cached offline yet';
     const k=kc[c.id],kt=k&&`Flashcards from this conversation: ${k.due?k.due+' due':'none due'}${k.inbox?`, ${k.inbox} in the inbox`:''}`;
-    d.innerHTML=`${c.doc?`<span class="docico" style="color:var(--faint)">${ic('doc').replace('class="i"','class="i" style="width:13px;height:13px"')}</span>`:''}<span class="t"></span>${extra||''}`+
+    // A real tap target keeps touch WebKit from redirecting title taps to a nearby fold button.
+    d.innerHTML=`${c.doc?`<span class="docico" style="color:var(--faint)">${ic('doc').replace('class="i"','class="i" style="width:13px;height:13px"')}</span>`:''}<button type="button" class="t"></button>${extra||''}`+
       (c.marked&&!c.archived?`<span class="mmark" title="Marked (Library → Marked)">${ic('mark')}</span>`:'')+
       (k?`<span class="cbadge${k.due?' due':''}" title="${esc(kt)}">${ic('cards')}${k.due||''}</span>`:'')+`<span class="acts">`+
       (k?`<button class="ib${k.due?' kdue':''}" data-cardsconv="${esc(c.id)}" title="${esc(kt+'. Click to review them.')}">${ic('cards')}</button>`:'')+
@@ -1348,9 +1349,11 @@ async function restoreConv(id){await setConvFlag(id,{trashed:0,dropCards:false})
    The title is shared content: the open conversation saves (and merges) as usual, another is PATCHed. */
 let convRenaming=null;
 function renameInSide(row){
-  const id=row.dataset.conv,t=row.querySelector('.t');if(!t||convRenaming)return;
+  const id=row.dataset.conv,title=row.querySelector('.t');if(!title||convRenaming)return;
   const m=state.convList.find(c=>c.id===id)||(state.conv&&state.conv.id===id?metaOf(state.conv):null);if(!m)return;
   const was=m.title||'';convRenaming={id};row.classList.add('renaming');
+  // Editing needs a plain text host. renderConvList restores the button on finish or cancel.
+  const t=document.createElement('span');t.className='t';title.replaceWith(t);
   t.contentEditable='plaintext-only';t.spellcheck=false;t.textContent=was;t.focus();document.getSelection().selectAllChildren(t);
   let done=false;
   const end=async keep=>{

@@ -42,7 +42,7 @@ async def main():
         build_site(site)
         html = open(os.path.join(site, 'index.html'), encoding='utf-8').read()
         page = open(os.path.join(os.path.dirname(__file__), '..', 'web', 'index.html'), encoding='utf-8').read()
-        check('the build is the real page plus the demo’s two scripts', html.replace('\n<script src="demo/replies.js"></script>\n<script src="demo/demo.js"></script>', '', 1) == page)
+        check('the build is the real page plus the demo’s two scripts', html.replace('\n<script type="module" src="demo/replies.js"></script>\n<script src="demo/demo.js"></script>', '', 1) == page)
         sw = os.path.join(site, 'sw.js')
         check('…with its own service worker, not the app’s, the documentation and the sample', os.path.exists(sw)
               and open(sw, encoding='utf-8').read() == open(os.path.join(os.path.dirname(__file__), '..', 'demo', 'sw.js'), encoding='utf-8').read()
@@ -65,9 +65,11 @@ async def main():
                   fp and fp['last'].startswith('Then a positive result means') and await cut.count() == 1, fp)
             check('…one of them a snip of Figure 1 (the tree), answered with a written reply', snip and snip['page'] == 0 and '990 healthy' in snip['text'] and snip['reply'].startswith('Read it from the top down'), snip and {k: str(v)[:80] for k, v in snip.items()})
             n0 = conv['msgs']
-            check('…and the conversation without a document is in the sidebar too', await pg.locator('#clist .citem[data-conv]').count() == 2)
-            check('…both in the “Demo conversations” folder', await pg.locator('#flist .fgrp[data-folder="Demo conversations"] .citem[data-conv]').count() == 2
-                  and await pg.locator('#flist .fgrp').count() == 1)
+            check('the three samples are in the sidebar', await pg.locator('#clist .citem[data-conv]').count() == 3)
+            folder = pg.locator('#flist .fgrp[data-folder="Demo conversations"] .citem[data-conv]')
+            check('the PDF, HTTPS and sky samples share one folder',
+                  await folder.count() == 3 and await pg.locator('#flist .fgrp').count() == 1
+                  and await folder.filter(has_text='Why is the sky blue?').count() == 1)
             check('flashcards are off, as they are unless you turn them on', not await pg.locator('#reviewBtn').is_visible())
             check('the tab says it’s the demo', (await pg.title()).startswith('Demo · ') and (await pg.title()).endswith(' · Digress'), await pg.title())
             note = pg.locator('#demoNote')
@@ -160,7 +162,7 @@ async def main():
                 await note.locator('[data-demo=reset]').first.click()
             await pg.wait_for_function("!!window.__booted&&!!window.__digress&&!!__digress.conv&&__digress.conv.title.startsWith('Bayes')", timeout=30000)
             got = [await pg.evaluate("Object.keys(__digress.conv.msgs).length"), await pg.evaluate("document.querySelectorAll('#clist .citem[data-conv]').length")]
-            check('Start over brings back the sample as it was', got == [n0, 2] and not await pg.locator('#reviewBtn').is_visible(), [got, n0])
+            check('Start over brings back the samples as they were', got == [n0, 3] and not await pg.locator('#reviewBtn').is_visible(), [got, n0])
 
             # a shared .digress file opens in the demo, kept only in this browser: nothing but GETs leaves the page
             sent = []; pg.on('request', lambda r: sent.append((r.method, r.url)) if r.method != 'GET' else None)
@@ -452,10 +454,16 @@ async def main():
                   [pause_res, pause_errs[:2]])
             await pause_pg.close()
 
-            # a phone: the note can be made small
+            # On phones, start compact and allow the visitor to expand and minimize the note.
             ph = await b.new_page(viewport={'width': 390, 'height': 800})
             ph.on('pageerror', lambda e: errs.append(str(e)))
             await goto_site(ph, site); await booted(ph)
+            short = ph.locator('#demoNote .short')
+            check('on a phone the tour is available before opening the note',
+                  await short.locator('a[href="tour.html"]').is_visible())
+            await short.locator('[data-demo=open]').click()
+            check('the expanded note explains the demo and offers a personal copy',
+                  await ph.locator('#demoNote .full [data-demo=copy]').is_visible())
             await ph.locator('#demoNote .x').click()
             box = await ph.locator('#demoNote').bounding_box()
             check('on a phone the note can be made small', box and box['height'] < 40, box)

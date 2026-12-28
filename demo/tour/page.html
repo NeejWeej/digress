@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; font-src 'self'; style-src 'self'; frame-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color">
+  <title>A tour of Digress · Branching chat for learning</title>
+  <meta name="description" content="Ask about a sentence, play with a diagram and find your way back. Explore a real Digress conversation and its Wiki.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="demo/tour/appearance.js"></script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="demo/tour/tour.css">
+  <script type="module" src="demo/tour/tour.js"></script>
+</head>
+<body id="start">
+  <a class="tour-skip" href="#{{first}}">Skip to walkthrough</a>
+  <header class="mast">
+    <div class="wrap-tour">
+      <a class="wordmark" href="#start">
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2.2" stroke-linecap="round">
+          <path d="M3.5 20.5C8 16 12 12 15 4.8"/><circle cx="15.2" cy="4.3" r="1.1" fill="currentColor"/>
+          <g stroke="var(--accent)"><path d="M10.6 13.7c3-.4 5.7.3 8.9 2m-4.3-1.7c1.1-1.6 2.7-2.6 5-3.1"/><circle cx="19.8" cy="15.9" r=".8"/><circle cx="20.4" cy="10.5" r=".7"/></g>
+        </svg>
+        Digress
+      </a>
+      <span class="tour-name">Tour</span>
+      <button type="button" class="ib" id="themeB" title="Appearance: theme, PDF pages, font" aria-label="Appearance" aria-haspopup="true" aria-expanded="false"></button>
+      <a class="open-app" href="./" target="_blank" rel="noopener noreferrer">Open Digress <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="wrap-tour">
+    <section class="intro-tour">
+      <div>
+        <p class="eyebrow">A branching chat for learning</p>
+        <h1>Follow the tangent.<br><em>Keep the thread.</em></h1>
+        <p>Why is the sky blue? One question leads to sunsets, clouds and the view from the Moon. Explore the conversation without a key.</p>
+        <div class="hero-actions">
+          <a href="#{{first}}" class="primary-tour">Start the tour <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="{{example}}" target="_blank" rel="noopener noreferrer">Try the sunset ↗</a>
+        </div>
+      </div>
+      <figure class="study-card">
+        <template id="landscape">{{sky}}</template>
+        <iframe id="sky" sandbox="allow-scripts" title="Sky study, an interactive Digress Wiki page"></iframe>
+        <figcaption><span>Drag the sun</span> <span>Interactive Wiki page</span></figcaption>
+      </figure>
+    </section>
+    <div class="journey">
+      <nav id="contents" aria-label="Tour chapters">
+        <button type="button" id="chapter-toggle" aria-expanded="false" aria-controls="chapter-list">Chapters</button>
+        <div id="chapter-list">
+          <p>In this tour</p>
+          {{nav}}
+          <a class="try-link" href="#try"><span>↳</span>Try it yourself</a>
+        </div>
+      </nav>
+      <div id="lessons">
+        {{lessons}}
+        <section id="try" aria-labelledby="try-title">
+          <p class="caption">Try it yourself</p>
+          <h2 id="try-title">Why are sunsets red?</h2>
+          <p class="lead">Open the sunset branch and move the slider from noon to dusk. Choose <strong>Ask about diagram</strong> and ask “Where did the blue go?”</p>
+          <p class="aside">You’ll find <strong>Why is the sky blue?</strong> in <strong>Demo conversations</strong>. Choose <strong>Make a copy</strong> to keep your experiments when the samples change.</p>
+          <div class="hero-actions">
+            <a href="{{example}}" class="primary-tour" id="open-example" target="_blank" rel="noopener noreferrer">Open the sunset branch <span aria-hidden="true">↗</span></a>
+            <a class="text-link" href="demo/tour/sky.digress" download="sky.digress">Download sample (.digress)</a>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer><div class="wrap-tour"><a href="#start">↑ Back to top</a><a href="https://github.com/NeejWeej/digress/blob/main/docs/guide.md" target="_blank" rel="noopener noreferrer">Feature guide ↗</a><a href="https://github.com/NeejWeej/digress" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></footer>
+  <dialog id="viewer" aria-label="Enlarged tour screenshot">
+    <div class="viewer-head"><strong></strong><button type="button" id="magnify" aria-pressed="false">Zoom in</button><button type="button" id="dismiss">Close</button></div>
+    <div class="pan"><div class="screen"><img alt="" width="1120" height="680"><span class="cue" aria-hidden="true" hidden></span></div></div>
+    <div class="viewer-steps"><button type="button" class="before" aria-label="Previous step">←</button><p aria-live="polite"></p><button type="button" class="after" aria-label="Next step">→</button></div>
+  </dialog>
+</body>
+</html>

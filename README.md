@@ -1,10 +1,14 @@
 # <img src="docs/media/logo.svg" alt="" width="36" height="36" align="top"> Digress
 
-**A branching chat for learning.** Highlight any words in an answer or document, ask about them, and the reply opens in its own thread beside the one it came from. Follow a tangent as far as you like, carry the takeaway back, and pick up right where you left off.
+**A branching chat for learning.** Highlight any words in an answer or document, ask about them, and the reply opens in its own thread beside the one it came from. Follow a tangent as far as you like, then jump back to the exact sentence where you left off.
 
 https://github.com/user-attachments/assets/4435b865-4ed3-46e9-b086-07de01d6515c
 
-**[Try the demo](https://digress.neejweej.workers.dev/)** in your browser (nothing to install; pre-written sample replies, or connect your own Google Gemini API key straight from your browser — no Digress backend stores your data) — or run it locally with your Claude, ChatGPT, or Gemini account in 30 seconds.
+**[Take the tour](https://digress.neejweej.workers.dev/tour)** · **[Try the demo](https://digress.neejweej.workers.dev/)** · **[Run locally](#quick-start)**
+
+**[Why are sunsets red?](https://digress.neejweej.workers.dev/#c=demo-sky&t=sunset&m=asunset)** Move the sun toward the horizon, choose **Ask about diagram**, and ask “Where did the blue go?” The demo has a reply ready. You can try it without a key, or connect your own Gemini key for live answers.
+
+The demo saves your work in this browser. Choose **Make a copy** to keep edits when the examples change. To continue on another device, [export a `.digress` file or copy a shareable link](https://digress.neejweej.workers.dev/tour#export). Anyone with the full shareable link can read the snapshot.
 
 ## Quick start
 
@@ -33,12 +37,13 @@ Digress keeps them apart. Every question about a passage becomes a **branch** an
 
 ## What it does
 
-### Highlight → branch, then carry the takeaway back
+### Ask about a passage and find your way back
 
 ![Selecting a phrase in an answer, typing a question, and a new branch opening beside it](docs/media/branching.gif)
 
 - **Branch from any passage:** select text in a reply or document and ask (or pick a quick chip like *Explain simpler*, *Example*, *Why?*, *Go deeper*, *Quiz me*). The model gets the conversation up to the fork plus your highlight—never sibling branches or later main-thread messages.
-- **Jump back and forth:** numbered markers mark where each branch starts; **Show in source** flashes the exact words it came from.
+- **[Sections and navigation](https://digress.neejweej.workers.dev/tour#sections)** let you jump to a heading, fold a section, or use **Show in source** to return to the exact words behind a branch.
+- **[Interactive diagrams](https://digress.neejweej.workers.dev/tour#diagram)** let you change a value or step through an animation. **Ask about diagram** keeps a snapshot in the branch, so you can keep experimenting without losing the moment you asked about.
 - **Takeaways:** choose **Takeaway** from a branch's ⋯ menu to distill 2–4 bullets back into the parent thread so your main discussion builds on what you learned.
 - **Non-destructive editing & rewinding:** **Redo**, **Edit**, **Start over**, and **Move what follows into a branch** never overwrite answers—they create another version beside the original so you can compare and switch with **Use this version**.
 

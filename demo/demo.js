@@ -225,7 +225,6 @@
     };
   }
   const publicMeta = ({ _refs, _bytes, ...m }) => m;
-  const putConv = (id, c) => kv.batch((s) => { s.put(c, 'convs/' + id); s.put(convSummary(id, c), 'meta/convs/' + id); });
   const txConvWrite = async (id, fn) => {
     const d = await db();
     return new Promise((ok, no) => {
@@ -258,7 +257,10 @@
       t.onerror = t.onabort = () => no(t.error || new Error('the demo’s storage refused it'));
     });
   };
-  const delConv = (id) => kv.batch((s) => { s.delete('convs/' + id); s.delete('meta/convs/' + id); s.delete('layout/' + id); s.delete('index/' + id); s.delete('share_sync/' + id); });
+  const removeConv = (s, id) => {
+    for (const prefix of ['convs/', 'meta/convs/', 'layout/', 'index/', 'share_sync/']) s.delete(prefix + id);
+  };
+  const delConv = (id) => kv.batch((s) => removeConv(s, id));
   const putFile = (id, rec) => kv.batch((s) => { s.put(rec, 'file/' + id); s.put({ type: rec.type, size: fileBytesOf(rec), at: rec.at || 0 }, 'meta/file/' + id); });
   const delFile = (id) => kv.batch((s) => { s.delete('file/' + id); s.delete('meta/file/' + id); });
 
@@ -356,40 +358,151 @@
   }
   const checkGeminiKey = async (key) => (await shared()).G.checkKey(key);
 
-  // ---- the sample conversation, loaded once (again when a newer seed is published) ----
+  // ---- built-in conversations, refreshed only when their published content changes ----
   let seeding = null;
+  // Older releases recorded every key in the snapshot. Only its conversation IDs
+  // establish ownership. Never replay arbitrary keys (prefs, credentials, etc.).
+  const sampleIds = keys => new Set((keys || []).filter(k => k.startsWith('convs/')).map(k => k.slice(6)));
+  let installed = new Set();
   const seed = () => seeding || (seeding = (async () => {
-    let s; try { s = await (await realFetch('demo/seed.json', { cache: 'no-cache' })).json(); } catch (e) { console.warn('demo: no sample conversation', e); return; }
-    if ((await kv.get('seeded')) === s.v) return;
-    // a newer sample replaces the old one: its conversations, and every card made from them (not only the cards it
-    // came with), since a card whose conversation is gone has nothing to open. Not its files: the sample PDF keeps
-    // its id from one sample to the next (make_sample.py), and a conversation kept from the old sample (the copy a
-    // tab that had it open saves when it's gone) still uses it; sweepFiles below removes it only if nothing does.
-    const old = (await kv.get('seededKeys')) || [], gone = new Set(old.filter((k) => k.startsWith('convs/')).map((k) => k.slice(6)));
-    for (const k of old) {
-      if (k.startsWith('convs/')) await delConv(k.slice(6));
-      else if (!k.startsWith('file/')) await kv.del(k);
+    const [prior, previous, s] = await Promise.all([
+      kv.get('seeded'), kv.get('seededRevisions'),
+      realFetch('demo/seed.json', { cache: 'no-cache' }).then(r => r.json()),
+    ]);
+    // The captured conversations and their files follow s.v. Authored examples can
+    // change independently. Older browsers have just the captured version.
+    const revisions = s.revisions || {};
+    const before = JSON.stringify(previous || {});
+    if (prior === s.v && before === JSON.stringify(revisions)) return;
+    const ids = sampleIds(Object.keys(s.store));
+    if (!ids.size) {
+      if (s.v === 0) return; // make_sample.py starts with an empty browser
+      throw new Error('empty demo sample');
     }
-    for (const [id, c] of await kv.list('cards/')) if (c && gone.has(c.conv)) await kv.del('cards/' + id);
-    for (const [id, f] of Object.entries(s.files || {})) {
-      await putFile(id, { type: f.type, buf: await (await realFetch(f.src)).arrayBuffer(), at: 0 });
+    for (const id of ids) if (!id || s.store['convs/' + id]?.id !== id) throw new Error('invalid sample ID');
+    // Finish all network work first. A failed download must leave the old reading usable.
+    const files = new Map();
+    const assets = s.files || {};
+    if (prior !== s.v) for (const [id, f] of Object.entries(assets)) {
+      const res = await realFetch(f.src);
+      if (!res.ok) throw new Error('missing demo file');
+      files.set(id, { type: f.type, buf: await res.arrayBuffer(), at: 0 });
     }
-    for (const [k, v] of Object.entries(s.store || {})) {
-      if (k.startsWith('convs/')) await putConv(k.slice(6), v);
-      else await kv.put(k, v);
-    }
-    await kv.put('seededKeys', [...Object.keys(s.store || {}), ...Object.keys(s.files || {}).map((id) => 'file/' + id)]);
-    await kv.put('seeded', s.v);
-    if (old.length) await sweepFiles();   // the old sample's files, if nothing uses them any more
-  })());
+    // Recheck the installed version under the write lock in case a second tab
+    // got there first. add() aborts the whole refresh on any personal ID collision.
+    let oldFiles;
+    await kv.batch(store => {
+      const version = store.get('seeded'), versions = store.get('seededRevisions'), keys = store.get('seededKeys');
+      keys.onsuccess = () => {
+        if (version.result !== prior || JSON.stringify(versions.result || {}) !== before) return;
+        const remove = sampleIds(keys.result), insert = new Set(ids);
+        for (const id of ids) {
+          if (remove.has(id) && (previous?.[id] ?? prior) === (revisions[id] ?? s.v)) {
+            remove.delete(id);
+            insert.delete(id);
+          }
+        }
+        if (prior !== s.v) oldFiles = new Set((keys.result || []).filter(k => k.startsWith('file/')).map(k => k.slice(5)));
+        for (const id of remove) removeConv(store, id);
+        const addCards = () => {
+          for (const [key, card] of Object.entries(s.store)) {
+            if (key.startsWith('cards/') && key === 'cards/' + card.id && insert.has(card.conv)) store.add(card, key);
+          }
+        };
+        // Adding a new example alone doesn't need to walk the visitor's cards.
+        if (!remove.size) addCards();
+        else {
+          const cards = store.openCursor(IDBKeyRange.bound('cards/', 'cards/\ufffd'));
+          cards.onsuccess = () => {
+            const row = cards.result;
+            if (!row) return addCards();
+            if (remove.has(row.value.conv)) row.delete();
+            row.continue();
+          };
+        }
+        for (const id of insert) {
+          const c = s.store['convs/' + id];
+          store.add(c, 'convs/' + id);
+          store.add(convSummary(id, c), 'meta/convs/' + id);
+          for (const k of ['layout/' + id, 'index/' + id]) if (s.store[k]) store.add(s.store[k], k);
+        }
+        for (const [id, f] of files) {
+          // A personal copy can still be using this PDF or diagram.
+          const exists = store.getKey('file/' + id);
+          exists.onsuccess = () => {
+            if (exists.result) return;
+            store.add(f, 'file/' + id);
+            store.put({ type: f.type, size: fileBytesOf(f), at: 0 }, 'meta/file/' + id);
+          };
+        }
+        store.put([...ids].map(id => 'convs/' + id).concat(Object.keys(assets).map(id => 'file/' + id)), 'seededKeys');
+        store.put(revisions, 'seededRevisions');
+        store.put(s.v, 'seeded');
+      };
+    });
+    if (oldFiles?.size) { await ensureMeta(); await sweepFiles(oldFiles); }
+  })().catch(e => console.warn('demo: the sample couldn’t be loaded', e)).finally(async () => {
+    installed = sampleIds(await kv.get('seededKeys'));
+  }));
+
+  // A personal copy has its own ID, independent of the list of replaceable sample keys.
+  // As for a recovered conversation, message IDs are local to the copy. Keeping them
+  // intact preserves the Wiki, card and document anchors. Shared files stay referenced.
+  let client, copying = false;
+  const onSample = () => client?.state.conv && !client.state.conv.trashed && installed.has(client.state.conv.id);
+  function showCopyActions() {
+    for (const el of document.querySelectorAll('#demoNote [data-sample], #demoSide [data-sample]')) el.hidden = !onSample();
+  }
+  async function copySample() {
+    if (!onSample() || copying) return;
+    const { app, io, state, streaming } = client;
+    const src = state.conv;
+    copying = true;
+    try {
+      await app.flushNow(src);
+      if (state.conv !== src || !onSample()) return;
+      if (state.dirty || streaming.size) return app.toast('Wait for the sample to finish saving, then try again.');
+      const id = 'c' + randHex(12);
+      const ui = JSON.parse(JSON.stringify(src.ui));
+      const copy = { ...app.contentOf(src), id, title: src.title + ' (copy)', titleKept: true,
+        created: Date.now(), updated: Date.now(), rev: 1 };
+      delete copy.folder;
+      delete copy.archived;
+      for (const m of Object.values(copy.msgs)) delete m.run;
+      const cards = (await kv.list('cards/')).filter(([, c]) => c.conv === src.id).map(([, c]) =>
+        ({ ...c, id: 'k' + randHex(12), conv: id, convTitle: copy.title }));
+      // One insert-only transaction. Quota failure or a collision leaves no partial copy.
+      const meta = convSummary(id, copy);
+      await kv.batch(store => {
+        store.add(copy, 'convs/' + id);
+        store.add(meta, 'meta/convs/' + id);
+        for (const card of cards) store.add(card, 'cards/' + card.id);
+      });
+      for (const card of cards) app.CARDS.set(card.id, card);
+      try {
+        await io.layout?.put(id, ui).catch(() => {});
+        await app.idxWrite(copy);
+        await app.loadList();
+        if (state.conv === src && !streaming.size) await app.openConv(id);
+      } catch {
+        return app.toast('Copy saved. Reload Digress to find it in your library.');
+      }
+      app.toast('Personal copy saved in this browser. Sample updates won’t replace it.');
+    } catch {
+      app.toast('Couldn’t make a copy. Check browser storage and try again.');
+    } finally { copying = false; }
+  }
 
   // ---- as the real server: files nothing uses go (not ones just uploaded: the page uploads before it saves), and
   // the trash empties after TRASH_DAYS ----
-  async function sweepFiles() {
+  async function sweepFiles(only) {
     const used = new Set();
     for (const [, m] of await kv.list('meta/convs/')) if (m && Array.isArray(m._refs)) for (const id of m._refs) used.add(id);
     for (const [, d] of await kv.list('cards/')) for (const id of assetRefs(d)) used.add(id);
-    for (const [id, f] of await kv.list('meta/file/')) if (!used.has(id) && Date.now() - ((f && f.at) || 0) > 10 * 60e3) await delFile(id);
+    for (const [id, f] of await kv.list('meta/file/')) {
+      if (only && !only.has(id)) continue;
+      if (!used.has(id) && Date.now() - ((f && f.at) || 0) > 10 * 60e3) await delFile(id);
+    }
   }
   const TRASH_DAYS = 7;
   let purged = null;
@@ -778,7 +891,6 @@
 #demoNote .x{position:absolute;right:6px;top:5px;border:0;background:none;color:var(--faint);font-size:15px;cursor:pointer;padding:2px 5px}
 #demoNote.small{padding:4px 10px;max-width:none}#demoNote.small .full,#demoNote:not(.small) .short{display:none}
 #demoNote.hidden{display:none}
-@media (max-width:700px){#demoNote{bottom:auto;top:52px;left:8px;right:8px;max-width:none}#demoNote.small{right:auto}}
 #demoNote{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}#demoNote.dragging{cursor:grabbing;opacity:.92}#demoNote a,#demoNote button{cursor:pointer}
 #demoSide{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:12px/1.3 var(--sans,system-ui);color:var(--muted)}
 #demoSide button{border:1px solid var(--line2);background:none;color:var(--ink);border-radius:6px;padding:3px 7px;font:inherit;cursor:pointer}
@@ -786,6 +898,35 @@
 #demoSide .ds-main{font-weight:600;margin-right:auto;border-color:transparent;padding-left:2px;color:var(--muted)}
 #demoSide .ds-main:hover{color:var(--ink);border-color:transparent}
 #demoSide .ds-on{color:var(--accent)}
+#demoSide a{color:var(--ink);text-decoration:none;padding:4px 2px}
+#demoSide a:hover{text-decoration:underline}
+#demoNote [data-sample],#demoSide [data-sample]{display:block;flex-basis:100%;margin-top:4px}
+#demoNote [data-sample][hidden],#demoSide [data-sample][hidden]{display:none}
+#demoSide [data-sample]{background:var(--panel-2);padding:6px}
+#demoNote .demo-heading,#demoNote .demo-links,#demoNote [data-sample]{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#demoNote .demo-heading{margin-bottom:5px}
+#demoNote .demo-heading a{font-weight:550}
+#demoNote .demo-links{margin-top:7px}
+#demoNote .demo-links a{margin-right:auto}
+#demoNote .demo-links button,#demoNote .demo-links a{color:var(--muted);text-decoration:none}
+#demoNote .demo-links button:hover,#demoNote .demo-links a:hover{color:var(--ink);text-decoration:underline}
+#demoNote [data-sample]{margin-top:8px;gap:7px}
+#demoNote [data-sample] button{padding:5px 10px;background:var(--ink);color:var(--panel);border-radius:7px;text-decoration:none;font-weight:550}
+#demoNote.small .short{display:flex;align-items:center;gap:12px}
+#demoNote .short [data-sample]{flex-basis:auto;margin:0;font-weight:550}
+@media (max-width:760px){
+  /* The drawer sits above the note. On first visit the compact row has its own
+     space below the top bar, clear of New chat, pane titles and PDF controls. */
+  body{--demo-row:38px}
+  #demoNote{bottom:auto;top:52px;left:8px;right:8px;max-width:none;z-index:30}
+  #app.zen ~ #demoNote{display:none}
+  #demoNote.small{inset:48px 0 auto!important;height:var(--demo-row);padding:0 12px;box-shadow:none;border:0;border-bottom:1px solid var(--line);border-radius:0;cursor:default;touch-action:auto}
+  #demoNote.small .short{height:100%;justify-content:space-between;gap:6px}
+  #demoNote.small .short :is(a,button):not([hidden]){display:inline-flex;align-items:center;min-height:36px;text-decoration:none}
+  #demoNote.small .short button[data-demo=open]{color:var(--ink);font-weight:600}
+  #demoNote.small .short button[data-demo=dismiss]{color:var(--muted)}
+  body:has(> #demoNote.small:not(.hidden)) #app:not(.zen) #stage{margin-top:var(--demo-row)}
+}
 .demo-byok-box{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:12px/1.45 var(--sans,system-ui);color:var(--muted)}
 .demo-byok-box b{color:var(--ink)}
 .demo-byok-box ul{margin:4px 0 0;padding-left:16px}
@@ -806,7 +947,7 @@
   }
 
   async function doReset() {
-    if (!confirm('Start the demo over? This removes everything you did here (including any saved API key) and brings back the sample.')) return;
+    if (!confirm('Start the demo over? This clears all conversations in this browser’s demo, including your personal copies, cards, files and saved API keys. Only the built-in samples will come back.')) return;
     resetting = true;
     activeKey = null; savedMeta = null;
     await kv.clear();
@@ -919,7 +1060,7 @@
   function syncDemoUi() {
     if (sideEl) {
       const m = sideEl.querySelector('.ds-main'), k = sideEl.querySelector('[data-demo=conn]');
-      if (m) m.textContent = noteEl && noteEl.classList.contains('hidden') ? 'Demo note' : 'Demo';
+      if (m) m.setAttribute('aria-expanded', String(!noteEl?.classList.contains('hidden')));
       if (k) {
         k.classList.toggle('ds-on', !!activeKey);
         k.textContent = activeKey ? `Gemini …${activeKey.slice(-4)}` : (savedMeta ? 'Unlock key' : 'API key');
@@ -934,18 +1075,27 @@
     // Floating demo note (can be minimized on phones, dragged anywhere, or hidden completely into the sidebar)
     const n = document.createElement('div'); n.id = 'demoNote'; noteEl = n;
     n.title = 'Drag to move it out of the way';
-    n.innerHTML = `<div class="full"><b>This is a demo of Digress.</b> Replies are pre-written unless you <button class="lk" data-demo="conn">connect your own Gemini key</button> (sent straight from your browser to Google). No Digress server stores your data—conversations stay in this browser unless you share a link. <button class="lk" data-demo="reset">Start over</button> · <button class="lk" data-demo="dismiss" title="Hide this floating box (you can bring it back from the sidebar)">Hide</button> · <a href="https://github.com/NeejWeej/digress#readme" target="_blank" rel="noopener">Get Digress</a></div>
-<div class="short"><button class="lk" data-demo="open">Demo</button> · <button class="lk" data-demo="reset">Start over</button> · <button class="lk" data-demo="dismiss" title="Hide this floating box (you can bring it back from the sidebar)">Hide</button></div><button class="x full" data-demo="hide" title="Make this smaller">×</button>`;
-    let small = false; try { small = sessionStorage.getItem('digress:demo-note') === 'small'; } catch { /* no storage */ }
-    n.classList.toggle('small', small);
+    n.innerHTML = `<div class="full"><div class="demo-heading"><b>This is a demo of Digress.</b><a href="tour.html" target="_blank" rel="noopener noreferrer">Take the tour ↗</a></div>
+Try prepared replies or <button class="lk" data-demo="conn">use your Gemini key</button> to ask Google directly. Chats are saved in this browser.
+<span data-sample hidden><button class="lk" data-demo="copy">Make a copy</button>Keep edits when samples change.</span>
+<div class="demo-links"><a href="https://github.com/NeejWeej/digress#readme" target="_blank" rel="noopener noreferrer">Get Digress ↗</a><button class="lk" data-demo="reset">Start over…</button><button class="lk" data-demo="dismiss" title="Hide this floating box (you can bring it back from the sidebar)">Hide</button></div></div>
+<div class="short"><button class="lk" data-demo="open">Demo ▾</button><a href="tour.html" target="_blank" rel="noopener noreferrer">Tour ↗</a><button class="lk" data-sample hidden data-demo="copy">Make a copy</button><button class="lk" data-demo="dismiss" title="Hide this floating box (you can bring it back from the sidebar)">Hide</button></div><button class="x full" data-demo="hide" title="Make this smaller">×</button>`;
+    const narrow = matchMedia('(max-width:760px)');
+    let size;
+    try { size = sessionStorage.getItem('digress:demo-note'); } catch { /* no storage */ }
+    const fitNote = () => n.classList.toggle('small', size ? size === 'small' : narrow.matches);
+    fitNote();
+    narrow.addEventListener('change', fitNote);
     n.classList.toggle('hidden', isNoteHidden());
     n.addEventListener('click', async (e) => {
       const a = e.target.closest('[data-demo]'); if (!a) return;
       if (a.dataset.demo === 'reset') return doReset();
+      if (a.dataset.demo === 'copy') return copySample();
       if (a.dataset.demo === 'conn') return openConnectionsUi();
       if (a.dataset.demo === 'dismiss') return setNoteHidden(true);
-      const s = a.dataset.demo === 'hide'; n.classList.toggle('small', s);
-      try { sessionStorage.setItem('digress:demo-note', s ? 'small' : 'big'); } catch { /* no storage */ }
+      size = a.dataset.demo === 'hide' ? 'small' : 'big';
+      fitNote();
+      try { sessionStorage.setItem('digress:demo-note', size); } catch { /* no storage */ }
     });
     const KEY = 'digress:demo-note-at', clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const place = (x, y) => {
@@ -955,7 +1105,7 @@
     };
     let drag = null, at = null;
     n.addEventListener('pointerdown', (e) => {
-      if (e.button || e.target.closest('a,button')) return;
+      if (e.button || e.target.closest('a,button') || (narrow.matches && n.classList.contains('small'))) return;
       const r = n.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
       n.setPointerCapture(e.pointerId); n.classList.add('dragging'); e.preventDefault();
     });
@@ -973,21 +1123,35 @@
     const side = document.getElementById('side');
     if (side) {
       const bar = document.createElement('div'); bar.id = 'demoSide'; sideEl = bar;
-      bar.innerHTML = '<button type="button" class="ds-main" data-demo="toggle-note" title="Show or hide the floating demo note">Demo</button>'
+      bar.innerHTML = '<button type="button" class="ds-main" data-demo="toggle-note" title="Show or hide the floating demo note" aria-controls="demoNote">Demo</button>'
+        + '<a href="tour.html" target="_blank" rel="noopener noreferrer">Tour ↗</a>'
         + '<button type="button" data-demo="conn" title="Connect or manage your Google Gemini API key (runs directly in your browser)">API key</button>'
-        + '<button type="button" data-demo="reset" title="Clear this browser’s data and bring back the sample">Start over</button>';
+        + '<button type="button" data-demo="reset" title="Clear this browser’s data and bring back the sample">Start over</button>'
+        + '<button type="button" data-sample hidden data-demo="copy" title="Keep a personal copy outside Demo conversations">Make a copy</button>';
       bar.addEventListener('click', (e) => {
         const a = e.target.closest('[data-demo]'); if (!a) return;
         if (a.dataset.demo === 'reset') return doReset();
+        if (a.dataset.demo === 'copy') return copySample();
         if (a.dataset.demo === 'conn') return openConnectionsUi();
         if (a.dataset.demo === 'toggle-note') {
           const nowHidden = noteEl && noteEl.classList.contains('hidden');
           setNoteHidden(!nowHidden);
-          if (nowHidden && noteEl) noteEl.classList.remove('small');
+          if (nowHidden && noteEl) {
+            noteEl.classList.remove('small');
+            document.querySelector('#app.sideopen #tSide')?.click();
+          }
         }
       });
       side.appendChild(bar);
     }
+
+    // The real app has loaded by DOMContentLoaded. Observe title redraws, including
+    // navigation between two conversations with the same title. Never identify one by text.
+    import(new URL('../js/state.js', here).href).then(mod => {
+      client = mod;
+      new MutationObserver(showCopyActions).observe(document.getElementById('cTitle'), { childList: true });
+      showCopyActions();
+    });
 
     // Watch #connModal (created by web/index.html) and enhance Gemini's row with browser-BYOK controls & notices
     const attachConn = (m) => {
