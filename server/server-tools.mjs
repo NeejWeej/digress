@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
 import { MAX_IMAGE_BYTES, isImage } from './content.mjs';
-import { cardsSuggest, folderSourcesOf, getWebRefs, pathRefCids, resumeSourceLists } from '../web/js/context.js';
+import { cardsSuggest, folderSourcesOf, getWebRefs, pathRefCids, pathsSuggest, resumeSourceLists } from '../web/js/context.js';
 import {
-  allowedSources, execDocSearch, execReadPages, execSourceTool, execSuggestCard,
+  allowedSources, execDocSearch, execReadPages, execSourceTool, execSuggestCard, execSuggestPaths,
 } from '../web/js/tool-exec.js';
 
 const execFileAsync = promisify(execFile);
@@ -104,6 +104,13 @@ export function makeServerToolExec({ db, filesDir, convId, msgId, sourceLists })
         enabled: cardsSuggest(conv),
         makeId: () => 'k' + crypto.randomBytes(6).toString('hex'),
         putCard: (card) => { db.putDoc('cards', card.id, card); },
+      });
+    }
+
+    if (name === 'suggest_paths') {
+      return execSuggestPaths(input, {
+        enabled: pathsSuggest(conv),
+        makeId: () => 'p' + crypto.randomBytes(4).toString('hex'),
       });
     }
 

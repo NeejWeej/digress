@@ -209,8 +209,9 @@ function renderCanvas(){
       const ask=document.createElement('div');ask.className='cask';
       const ph=io.offline?'Offline — reconnect to ask…':(t.parent?'Ask a follow-up in this branch…':'Ask anything…');
       ask.innerHTML=`<textarea rows="1" placeholder="${ph}"></textarea><button class="ib refb" type="button" data-cact="addref" title="Reference another conversation, branch, or mark (@)">${ic('at')}</button><button class="sendb" data-cact="ask" title="Send (Enter). Shift+Enter adds a new line.">${ic('send')}</button>`;
-      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(getPendingRefs(t.id).length)queueMicrotask(()=>renderPendingRefs(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>syncMarksButton(t.id));
-      const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta)});
+      n.appendChild(ask);if(getPending(t.id).length)queueMicrotask(()=>renderPending(t.id));if(getPendingRefs(t.id).length)queueMicrotask(()=>renderPendingRefs(t.id));if(app.getBranchTarget(t.id))queueMicrotask(()=>app.renderBranchTarget(t.id));queueMicrotask(()=>{app.renderComposerPaths(t.id);syncMarksButton(t.id)});
+      const cta=ask.querySelector('textarea');cta.addEventListener('input',()=>{autosizeCask(cta);setDraft(t.id,cta.value,cta);app.renderComposerPaths(t.id)});
+      cta.addEventListener('beforeinput',e=>{if(e.inputType==='insertText'&&e.data===' '&&!cta.value&&app.acceptFirstComposerPath(t.id,cta,true))e.preventDefault()});
       const k=keep[t.id],dv=k&&k.v||draftOf(t.id);if(dv){cta.value=dv;requestAnimationFrame(()=>autosizeCask(cta))}
       const upd=(fromScroll)=>{n.classList.toggle('away',full.scrollHeight-full.scrollTop-full.clientHeight>100);
         n.classList.toggle('scrolled',full.scrollTop>100);
@@ -781,6 +782,8 @@ function canvasAction(act,tid,btn){
     const i=e.target.closest('.cask textarea');if(!i||e.isComposing)return;
     const tid=i.closest('.cnode').dataset.ctid;
     if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key==='Enter'){e.preventDefault();app.branchKeyAction(tid,i,true);return}
+    if(e.key==='Tab'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!i.value&&app.acceptFirstComposerPath(tid,i,true)){e.preventDefault();return}
+    if(e.key===' '&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!i.value&&app.acceptFirstComposerPath(tid,i,true)){e.preventDefault();return}
     if(e.key==='Escape'&&app.clearBranchTarget(tid,{focus:true})){e.preventDefault();e.stopPropagation();return}
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();canvasAction('ask',tid,i)}
   });

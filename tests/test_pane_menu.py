@@ -263,7 +263,7 @@ async def main():
         await pg.wait_for_selector('.pane[data-tid=doc]')
         await pg.wait_for_selector('.pane[data-tid=wiki]')
         await soon(pg, "!document.querySelector('#convMenu [data-act=checkupdate]').classList.contains('off')")
-        conv_acts = {'wiki', 'cards', 'export', 'checkupdate', 'pin', 'mark', 'delconv'}
+        conv_acts = {'wiki', 'cards', 'paths', 'export', 'checkupdate', 'pin', 'mark', 'delconv'}
         # pane menus on main, doc, and wiki hold only their own pane-specific actions
         for tid, expected in (('main', ['restart', 'swap']), ('doc', ['newfromdoc']), ('wiki', ['askwiki', 'catchup', 'newwin', 'delpage', 'delwiki'])):
             await pane_menu(pg, tid)
@@ -275,7 +275,7 @@ async def main():
         await conv_menu(pg)
         top_rows = await pg.evaluate(ROWS, 'top')
         top_acts = [r['act'] for r in top_rows if r['tag'] == 'BUTTON']
-        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'export', 'checkupdate', 'pin', 'mark', 'delconv'], top_acts)
+        check('top-bar #convMenu exposes all conversation-wide actions', top_acts == ['wiki', 'cards', 'paths', 'export', 'checkupdate', 'pin', 'mark', 'delconv'], top_acts)
         check('…every row has a title, description and tooltip', all(r['b'] and r['small'] and r['title'] for r in top_rows if r['tag'] == 'BUTTON'), top_rows)
         await pg.keyboard.press('Escape')
         check('Esc closes #convMenu and returns focus to #convMore', await soon(pg, "!document.querySelector('#convMenu.open')") and await pg.evaluate("document.activeElement && document.activeElement.id") == 'convMore')

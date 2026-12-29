@@ -101,7 +101,11 @@ function enableMsgCheckboxes(body,m){
     if(li){li.classList.add('md-task');li.classList.toggle('md-done',cb.checked)}
   });
 }
-function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${checksKey(m)}|${marksKey(m)}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
+function pathsKey(m){
+  if(!m||!Array.isArray(m.paths)||!m.paths.length)return '';
+  return m.paths.map(p=>p&&p.id?p.id:'').join(',');
+}
+function msgKey(m){return `${m.ver}|${m.pending?1:0}|${state.mathReady?1:0}|${checksKey(m)}|${marksKey(m)}|${pathsKey(m)}|${m.role==='user'?editKeep(m.id)+versionPills(m.id).map(p=>p.tid+p.label+(p.active?1:0)).join(','):m.role==='assistant'?redoKeep(m.id):''}|${m.role!=='user'?anchorsKey(m):''}|${m.role==='note'?[takeawaySource(m),T(takeawaySource(m))?.title].join('|'):''}|${m.role==='assistant'?replyMenuItems(m).length+movedOn(m.id).map(t=>t.id+t.title).join(','):''}`}
 function msgEl(m){
   const key=msgKey(m);
   const c=msgCache.get(m.id);if(c&&c.key===key)return c.el;
@@ -340,7 +344,12 @@ function paneEl(tid){
   ta.addEventListener('keydown',e=>{
     if(e.isComposing)return;
     if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key==='Enter'){e.preventDefault();branchKeyAction(tid,ta,false);return}
+    if(e.key==='Tab'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!ta.value&&acceptFirstComposerPath(tid,ta,false)){e.preventDefault();return}
+    if(e.key===' '&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!ta.value&&acceptFirstComposerPath(tid,ta,false)){e.preventDefault();return}
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit(tid)}
+  });
+  ta.addEventListener('beforeinput',e=>{
+    if(e.inputType==='insertText'&&e.data===' '&&!ta.value&&acceptFirstComposerPath(tid,ta,false))e.preventDefault();
   });
   el.querySelector('.refb').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();openRefPopFromButton(tid,e.currentTarget,ta)});
   el.querySelector('form').addEventListener('submit',e=>{
@@ -813,11 +822,130 @@ function jumpToBranchTarget(tid){
   }
   revealMsg(tid,mid);
 }
+const pickedPaths=new Map();
+function latestComposerPaths(tid){
+  const conv=state.conv;
+  if(!conv||!tid||tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||streaming.has(tid))return null;
+  const ord=conv.order&&conv.order[tid];
+  if(!Array.isArray(ord)||!ord.length)return null;
+  const mid=ord[ord.length-1],m=conv.msgs&&conv.msgs[mid];
+  if(!m||m.role!=='assistant'||m.pending||!Array.isArray(m.paths)||!m.paths.length)return null;
+  const cached=msgCache.get(mid)||cvMsgCache.get(mid);
+  const body=cached&&cached.el&&cached.el.querySelector(':scope>.body');
+  const matchedStr=body&&body.dataset?body.dataset.matchedPaths||'':'';
+  const matched=new Set(matchedStr?matchedStr.split(',').filter(Boolean):[]);
+  const items=m.paths.filter(p=>p&&p.question&&(!p.quote||!matched.has(p.id))).slice(0,3);
+  return items.length?{mid,paths:items}:null;
+}
+function renderComposerPaths(tid){
+  const info=latestComposerPaths(tid);
+  const picked=pickedPaths.get(branchTargetKey(tid));
+  const hosts=[];
+  const pe=paneEls.get(tid);
+  if(pe){
+    const form=pe.querySelector('.composer');
+    if(form)hosts.push({barHost:form,before:form.querySelector(':scope>.csq')||form.firstElementChild,ta:form.querySelector('textarea')});
+  }
+  const card=document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"]`);
+  if(card){
+    const ask=card.querySelector('.cask');
+    if(ask)hosts.push({barHost:card,before:card.querySelector(':scope>.csq')||card.querySelector(':scope>.cimgs')||ask,ta:ask.querySelector('textarea')});
+  }
+  for(const h of hosts){
+    let bar=h.barHost.querySelector(':scope>.cpaths');
+    if(!info){
+      if(bar)bar.remove();
+      continue;
+    }
+    const empty=!(h.ta&&h.ta.value.trim());
+    if(!bar){
+      bar=document.createElement('div');bar.className='cpaths';
+      h.barHost.insertBefore(bar,h.before);
+    }else if(bar.nextSibling!==h.before){
+      h.barHost.insertBefore(bar,h.before);
+    }
+    bar.dataset.mid=info.mid;
+    const html=info.paths.map((p,idx)=>{
+      const isBr=p.kind==='branch';
+      const isPicked=!!(picked&&picked.mid===info.mid&&picked.pid===p.id&&!empty);
+      const lbl=p.label||trunc(p.question,44);
+      const tip=`${p.question}\n${isBr?'Click to fill as side question':'Click to fill composer'}${idx===0&&empty?' (or press Tab / Space)':''}`;
+      const kbd=idx===0&&empty?'<kbd class="cpath-key"><span class="k-desk">Tab</span><span class="k-touch">Space</span></kbd>':'';
+      return `<div class="cpath${isPicked?' picked':''}" data-pid="${esc(p.id)}" data-kind="${isBr?'branch':'continue'}">`+
+        `<button type="button" class="cpath-go" title="${esc(tip)}"><span class="cpath-ico">${isBr?ic('branch'):'→'}</span><span class="cpath-lbl">${esc(lbl)}</span>${kbd}</button>`+
+        `<button type="button" class="cpath-x" aria-label="Dismiss suggestion" title="Dismiss suggestion">${ic('x')}</button>`+
+        `</div>`;
+    }).join('')+(info.paths.length>1?`<button type="button" class="cpaths-clear" title="Clear all follow-up suggestions">Clear</button>`:'');
+    if(bar.innerHTML!==html)bar.innerHTML=html;
+  }
+}
+function applyComposerPath(tid,mid,pid,fromCanvas=false){
+  const m=state.conv&&state.conv.msgs&&state.conv.msgs[mid];
+  const p=m&&Array.isArray(m.paths)&&m.paths.find(x=>x&&x.id===pid);
+  if(!m||!p)return false;
+  pickedPaths.set(branchTargetKey(tid),{mid,pid});
+  setDraft(tid,p.question);
+  if(p.kind==='branch'){
+    setBranchTarget(tid,mid,{focus:true});
+  }else{
+    clearBranchTarget(tid,{focus:false});
+    const ta=fromCanvas
+      ?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`)
+      :paneEls.get(tid)&&paneEls.get(tid).querySelector('.composer textarea');
+    if(ta){ta.focus({preventScroll:true});ta.setSelectionRange(ta.value.length,ta.value.length)}
+  }
+  const ta=fromCanvas
+    ?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(tid)}"] .cask textarea`)
+    :paneEls.get(tid)&&paneEls.get(tid).querySelector('.composer textarea');
+  if(ta)ta.setSelectionRange(ta.value.length,ta.value.length);
+  renderComposerPaths(tid);
+  return true;
+}
+function acceptFirstComposerPath(tid,ta,fromCanvas=false){
+  if(ta&&ta.value)return false;
+  const info=latestComposerPaths(tid);
+  if(!info||!info.paths.length)return false;
+  return applyComposerPath(tid,info.mid,info.paths[0].id,fromCanvas);
+}
+function dismissPath(mid,pid,opts={}){
+  const m=state.conv&&state.conv.msgs&&state.conv.msgs[mid];
+  if(!m||!Array.isArray(m.paths))return false;
+  const next=m.paths.filter(x=>x&&x.id!==pid);
+  if(next.length===m.paths.length)return false;
+  if(next.length)m.paths=next;else delete m.paths;
+  m.ver=(m.ver||0)+1;
+  const k=branchTargetKey(m.thread),pk=pickedPaths.get(k);
+  if(pk&&pk.mid===mid&&pk.pid===pid)pickedPaths.delete(k);
+  if(paneEls.has(m.thread))renderPane(m.thread,false,{keepPlace:true});
+  if(state.conv.ui.view==='canvas')invalidate('canvas');
+  if(!opts.silent)save();
+  return true;
+}
+function clearComposerPaths(mid){
+  const m=state.conv&&state.conv.msgs&&state.conv.msgs[mid];
+  if(!m||!Array.isArray(m.paths))return false;
+  const cached=msgCache.get(mid)||cvMsgCache.get(mid);
+  const body=cached&&cached.el&&cached.el.querySelector(':scope>.body');
+  const matchedStr=body&&body.dataset?body.dataset.matchedPaths||'':'';
+  const matched=new Set(matchedStr?matchedStr.split(',').filter(Boolean):[]);
+  const keep=m.paths.filter(p=>p&&p.quote&&matched.has(p.id));
+  if(keep.length===m.paths.length)return false;
+  if(keep.length)m.paths=keep;else delete m.paths;
+  m.ver=(m.ver||0)+1;
+  pickedPaths.delete(branchTargetKey(m.thread));
+  if(paneEls.has(m.thread))renderPane(m.thread,false,{keepPlace:true});
+  if(state.conv.ui.view==='canvas')invalidate('canvas');
+  save();
+  return true;
+}
 function submitAsBranch(tid,mid,ta,fromCanvas){
   const text=ta.value.trim();
   const imgs=takePending(tid);
   const refs=takePendingRefs(tid);
   if(!text&&!imgs.length&&!refs.length)return false;
+  const pkKey=branchTargetKey(tid),pk=pickedPaths.get(pkKey);
+  pickedPaths.delete(pkKey);
+  if(pk&&pk.mid===mid)dismissPath(mid,pk.pid,{silent:true});
   ta.value='';
   if(fromCanvas)autosizeCask(ta);else autosize(ta);
   setDraft(tid,'');
@@ -905,6 +1033,7 @@ function updateComposer(tid){
   const el=paneEls.get(tid);if(!el)return;const b=el.querySelector('.sendb');const s=streaming.has(tid);
   const target=getBranchTarget(tid);
   const hasContent=!!(el.querySelector('textarea').value.trim()||getPending(tid).length||getPendingRefs(tid).length);
+  renderComposerPaths(tid);
   if(target&&(hasContent||!s)){b.innerHTML=ic('branch');b.title='Ask side question (Enter)';b.disabled=!hasContent;return}
   b.innerHTML=s?ic('stop'):ic('send');b.title=s?'Stop':'Send';b.disabled=!s&&!hasContent;
 }
@@ -2101,6 +2230,6 @@ document.addEventListener('change', (e) => {
 $('#panes').addEventListener('toggle',e=>{if(e.target&&e.target.tagName==='DETAILS')wiresSoon()},true);
 
   return {
-    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, flushLiveSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
+    msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto, webSources, queueStream, updateJump, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, autosize, submit, draftOf, setDraft, updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, renderComposerPaths, applyComposerPath, acceptFirstComposerPath, dismissPath, clearComposerPaths, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope, paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth, captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout, closeRailStack, restorePaneSpots, flushPaneSpots, flushLiveSpots, get drag() { return drag; }, set drag(v) { drag = v; }, wiresSoon, wires,
   };
 }

@@ -27,6 +27,7 @@
 // @property {Object} [ui]                      // per-device layout (saved separately, stripped on export)
 // @property {{kind:string, name:string, assetId?:string, text?:string, source?:string, mark?:Array, marks?:Object<string,{at:Array,auto?:string,label?:string,pct?:number,created?:number}>}} [doc]
 // @property {{on:boolean, auto?:boolean, suggest?:boolean, done?:Object<string,string>}} [cards]
+// @property {boolean} [suggestPaths]           // AI path suggestions (on unless explicitly false)
 // @property {string} [folder]
 // @property {boolean} [pinned]
 // @property {boolean} [marked]
@@ -68,6 +69,7 @@
 // @property {string} [upTo]                    // last msg id seen when takeaway was made
 // @property {Object<string, boolean>} [checks] // personal task-list checkbox overrides (keyed by 0-based index; stripped on export)
 // @property {Object<string, boolean>} [marks]  // personal question/section marks ('q' on user msgs or 0-based heading index on assistant msgs; stripped on export)
+// @property {Array<{id:string, question:string, label?:string, kind:'continue'|'branch', quote?:string}>} [paths] // AI-suggested follow-ups & hollow detours (stripped on export)
 // @property {string} [model]
 // @property {string} [effort]
 // @property {Object} [usage]
@@ -324,7 +326,7 @@ const ThreadOps = (() => {
         if (!mGood && tGood) { win = t; lose = m; }
         else if (!mGood && !tGood && String(t.content || '').length > String(m.content || '').length) { win = t; lose = m; }
         const merged = copy(win);
-        for (const k of ['checks', 'marks', 'diagramEdits']) {
+        for (const k of ['checks', 'marks', 'diagramEdits', 'paths']) {
           if (has(lose, k) && !has(merged, k)) merged[k] = copy(lose[k]);
           else if (has(lose, k) && has(merged, k)) merged[k] = merge3(b && b[k], m[k], t[k]);
         }

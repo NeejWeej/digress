@@ -1871,7 +1871,7 @@ async function runSourceTool(name,input,trail,expectedConvId,tid='main',excludeM
   });
 }
 async function runDocTool(name,input,trail,expectedConvId,tid='main',excludeMid=null){
-  if(name==='suggest_card')return {error:'Not in this request: it is a task with its own instructions (drafting flashcards or writing a takeaway). Do what it asks instead.'};
+  if(name==='suggest_card'||name==='suggest_paths')return {error:'Not in this request: it is a task with its own instructions (drafting flashcards or writing a takeaway). Do what it asks instead.'};
   if(name==='list_sources'||name==='search_sources'||name==='read_source')return await runSourceTool(name,input||{},trail,expectedConvId,tid,excludeMid);
   const st=docState;
   if(expectedConvId&&(!state.conv||state.conv.id!==expectedConvId||!st||st.key!==expectedConvId)){

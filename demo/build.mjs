@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { guideDocs } from '../server/guide.mjs';
 import { libPaths, libFile } from '../server/libs.mjs';
-import { ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES } from '../server/doctools.mjs';
+import { ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_SUGGESTED_PATHS, MAX_WIKI_WRITES } from '../server/doctools.mjs';
 import { buildTour } from './tour/build.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,7 +56,7 @@ for (const l of libPaths()) {
 const docs = guideDocs().filter(([f]) => fs.existsSync(from(f))).map(([file, name]) => ({ name, file, text: fs.readFileSync(from(file), 'utf8') }));
 fs.writeFileSync(path.join(OUT, 'demo', 'guide.json'), JSON.stringify({ docs }));
 // the tools the model can be given, for the Prompts page (GET /api/tools on the real server)
-fs.writeFileSync(path.join(OUT, 'demo', 'tools.json'), JSON.stringify({ tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxWikiWrites: MAX_WIKI_WRITES }));
+fs.writeFileSync(path.join(OUT, 'demo', 'tools.json'), JSON.stringify({ tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxPaths: MAX_SUGGESTED_PATHS, maxWikiWrites: MAX_WIKI_WRITES }));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
 // Cloudflare Workers static-asset headers: strict CSP without 'unsafe-inline' for scripts
 // (exact SHA-256 hashes of the fixed inline boot scripts in web/index.html are computed at build time),

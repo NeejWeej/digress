@@ -3,8 +3,9 @@ import { trunc, plain, mathPlain } from './text.js';
 import { textWalker, nonWs } from './anchors.js';
 import {
   getWebRefs, resumeSourceLists, pathRefCids, DOC_TOOL_NAMES, SOURCE_TOOL_NAMES, WIKI_READ_TOOL_NAMES, isDocBranch, isWikiBranch, joinParts,
-  appendText, buildContext as buildContextPure, cardsSuggest,
+  appendText, buildContext as buildContextPure, cardsSuggest, pathsSuggest,
 } from './context.js';
+import { execSuggestPaths } from './tool-exec.js';
 import { runId } from './connectors.js';
 import {
   state, app, io, settings, CUSTOM, paneEls, msgCache, streaming, unread, newConv, modelLabel,
@@ -139,7 +140,7 @@ async function generate(m,ctx,lockTid,o={}){
       sendModel=resolveModelId(settings.model);sendEffort=settings.effort;   // capture concrete model once before context, Web, save, and dispatch
       if(typeof ctx==='function')ctx=ctx(sendModel);
       const canWeb=io.llm.supportsWebFor?io.llm.supportsWebFor(sendModel):!!io.llm.supportsWeb;
-      web=!!(settings.web&&canWeb);if(web)m.web=true;else delete m.web;delete m.searches;delete m.sources;delete m.reads;delete m.toolNow;delete m.cut;
+      web=!!(settings.web&&canWeb);if(web)m.web=true;else delete m.web;delete m.searches;delete m.sources;delete m.reads;delete m.paths;delete m.toolNow;delete m.cut;
       if(io.llm.supportsEffort)m.effort=sendEffort;else delete m.effort;
       stickLlm(m.thread,false,sendModel);   // a thread keeps the concrete model it started with
       if(ctx.docSeen)m.docSeen=ctx.docSeen;else delete m.docSeen;
@@ -151,19 +152,21 @@ async function generate(m,ctx,lockTid,o={}){
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
     const step=(icon,text,done)=>{const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
-    const toolText=(name,input)=>name==='get_web_refs'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='list_sources'?'listed accessible sources':name==='search_sources'?`searched sources for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
+    const toolText=(name,input)=>name==='get_web_refs'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='suggest_paths'?'suggested follow-up paths':name==='list_sources'?'listed accessible sources':name==='search_sources'?`searched sources for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
-    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, sources, or suggesting a card: run the call here, show what it's doing
+    const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, sources, or suggesting a card/path: run the call here, show what it's doing
       if(name==='get_web_refs')return getWebRefs(ctx.sourceLists,input);
       if(WIKI_READ_TOOL_NAMES.includes(name)){try{return await app.runWikiReadTool(name,input,st.conv)}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
       if(name==='suggest_card'){try{const r=await suggestCard(st.conv,m,input);if(!r.error)nCards++;return r}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
+      if(name==='suggest_paths'){try{const r=execSuggestPaths(input,{enabled:pathsSuggest(st.conv),makeId:()=>'p'+rid()});if(!r.error&&r.paths&&r.paths.length)m.paths=r.paths;return r}finally{const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}
       try{if(name==='search'||name==='read_pages'||name==='view_page')await docReady();return await runDocTool(name,input,trail,targetConvId,m.thread,m.id)}finally{m.reads=[...trail];const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)}}}:undefined;
     let nq=0;
     const keepSearch=(x)=>{if(x.searches&&x.searches.length){m.searches=[...x.searches];for(;nq<x.searches.length;nq++)step('globe',`searched the web for “${x.searches[nq]}”`,false)}if(x.sources&&x.sources.length)m.sources=x.sources.slice(0,30)};
     const onTool=(call,done,ev)=>{
       if(ev&&Array.isArray(ev.trail)&&ev.trail.length){trail.push(...ev.trail);m.reads=[...trail]}
       if(ev&&ev.card&&ev.card.id&&!app.CARDS.has(ev.card.id)){app.CARDS.set(ev.card.id,ev.card);app.syncCardsUI&&app.syncCardsUI();nCards++}
-      step(call.name==='suggest_card'?'cards':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':SOURCE_TOOL_NAMES.includes(call.name)?'folder':'doc',toolText(call.name,call.input||{}),done);
+      if(ev&&Array.isArray(ev.paths)&&ev.paths.length){m.paths=ev.paths}
+      step(call.name==='suggest_card'?'cards':call.name==='suggest_paths'?'branch':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':SOURCE_TOOL_NAMES.includes(call.name)?'folder':'doc',toolText(call.name,call.input||{}),done);
     };
     const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
@@ -200,7 +203,7 @@ async function generate(m,ctx,lockTid,o={}){
         // Server already saved the finished reply (via saveOrphan or another device): adopt it cleanly,
         // even if follow-up turns were already added after it.
         m.content=rm.content||'';
-        for(const k of ['model','effort','usage','searches','sources','reads','docSeen','error','cut']){
+        for(const k of ['model','effort','usage','searches','sources','reads','paths','docSeen','error','cut']){
           if(rm[k]!==undefined)m[k]=rm[k];else delete m[k];
         }
         recovered=true;
@@ -286,7 +289,7 @@ function resumeRuns(){
     if(streaming.has(m.thread))continue;
     const prefix=(m.content||'').slice(0,m.runFrom||0);m.content=prefix;m.pending=true;m.ver++;
     const hasSources=folderSources(state.conv)||pathRefCids(state.conv,m.thread,m.id,ThreadOps).length>0;
-    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(hasSources?SOURCE_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[])]:[];
+    const names=io.llm&&io.llm.supportsTools?[...(state.conv.doc?DOC_TOOL_NAMES:[]),...(hasSources?SOURCE_TOOL_NAMES:[]),...(cardsSuggest(state.conv)?['suggest_card']:[]),...(pathsSuggest(state.conv)?['suggest_paths']:[])]:[];
     let sourceLists;
     if(Array.isArray(m.runSourceIds)&&m.runSourceIds.length){
       names.push('get_web_refs');

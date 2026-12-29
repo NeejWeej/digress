@@ -571,6 +571,7 @@ const TOOL_INFO=[
   ['Other Digress sources',['list_sources','search_sources','read_source'],'When you @-reference another conversation, branch, or mark on this thread, or when Folder sources is on.','Read-only lookup across referenced conversations and/or sibling items in the same folder.'],
   ['Saved web references',['get_web_refs'],'An earlier reply on this path has web references.','Looks up a saved list of web URLs even when Web is off.'],
   ['Suggesting flashcards',['suggest_card'],'Flashcards on in the conversation.','Adds a card to your inbox when the model judges something has landed.'],
+  ['Suggesting paths',['suggest_paths'],'Suggest paths on in the conversation (on by default).','Optionally suggests follow-up questions above the composer and hollow margin detours on specific phrases.'],
   ['Reading the Wiki & branches',['list_branches','read_branch','search_conversation','wiki_list_pages','wiki_read_page'],'Inside the Wiki editor, in branches started from a Wiki page, and when building a floating widget.','Read-only look across this conversation’s threads (including pasted images) and current Wiki pages.'],
   ['Editing the Wiki',['wiki_write_page','wiki_patch_page','wiki_delete_page','wiki_reorder_pages'],'Inside the Wiki editor.','Creates, updates, reorders, or removes pages in this conversation’s Wiki.'],
 ];
@@ -650,10 +651,10 @@ function exportScope(raw,branch){
 async function digressFile(id,o={}){
   const raw=await convFull(id),c=exportScope(raw,o.branch),files={},withImgs=o.images!==false;
   const grab=async(assetId,type)=>{if(!assetId||files[assetId])return;const buf=await io.files.fetch(assetId);files[assetId]={type:type||'application/octet-stream',data:await blobB64(new Blob([buf]))}};
-  for(const k of ['trashed','archived','pinned','folder','dropCards','cards','originShares'])delete c[k];
+  for(const k of ['trashed','archived','pinned','folder','dropCards','cards','suggestPaths','originShares'])delete c[k];
   for(const t of Object.values(c.threads)){delete t.pinned;delete t.marked;delete t.resolved}
   for(const m of Object.values(c.msgs)){
-    delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;
+    delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.checks;delete m.marks;delete m.paths;
     if(!withImgs)delete m.images;
     if(Array.isArray(m.refs)&&m.refs.length){
       m.refs=m.refs.map(r=>({kind:r.kind||'conv',title:r.title||'Referenced source',...(r.sub?{sub:r.sub}:{}),...(r.snap?{snap:r.snap}:{})}));

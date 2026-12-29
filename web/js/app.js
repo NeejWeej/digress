@@ -2,7 +2,7 @@ import { createAppearance } from './appearance.js';
 import { captureSnipBox } from './doc-snip-box.js';
 import { esc, trunc, plain, mathPlain } from './text.js';
 import { textWalker, charPos, selectionInfo } from './anchors.js';
-import { isDocBranch, isWholePage, cropRef } from './context.js';
+import { isDocBranch, isWholePage, cropRef, pathsSuggest } from './context.js';
 import { hostedParts } from './hosted-share.js';
 import { parseShareHash } from './share.js';
 import {
@@ -287,6 +287,55 @@ function applyAnchors(root,m){
       box.appendChild(wrap);
     }
   }
+  applyPathFootnotes(root,m);
+}
+function matchQuoteInFlat(flat,needle){
+  const nd=(needle||'').replace(/\s+/g,'');if(!nd)return null;
+  const lo=flat.toLowerCase(),ln=nd.toLowerCase();
+  let idx=lo.indexOf(ln),len=ln.length;
+  if(idx<0){
+    let st=-1,en=-1;
+    for(let L=Math.min(40,ln.length);L>=6&&st<0;L--){const k=lo.indexOf(ln.slice(0,L));if(k>=0)st=k}
+    if(st>=0)for(let L=Math.min(40,ln.length);L>=6&&en<0;L--){const k=lo.indexOf(ln.slice(-L),st);if(k>=0)en=k+L}
+    if(st>=0&&en>st&&(en-st)<=ln.length*1.5+20){idx=st;len=en-st}
+  }
+  return idx>=0&&len>0?{idx,len}:null;
+}
+function applyPathFootnotes(root,m){
+  const list=m&&Array.isArray(m.paths)?m.paths.filter(p=>p&&p.quote):[];
+  if(!list.length){delete root.dataset.matchedPaths;return}
+  const matched=[];
+  for(const p of list){
+    const w=textWalker(root);
+    let flat='',map=[],n;
+    while((n=w.nextNode())){const s=n.nodeValue;for(let i=0;i<s.length;i++){if(/\s/.test(s[i]))continue;flat+=s[i];map.push([n,i])}}
+    const hit=matchQuoteInFlat(flat,p.quote);
+    if(!hit)continue;
+    const {idx,len}=hit;
+    const segs=new Map();
+    for(let k=idx;k<idx+len;k++){const [node,off]=map[k];const s=segs.get(node);if(s)s.to=off+1;else segs.set(node,{from:off,to:off+1})}
+    let lastEl=null;
+    const tip=`Suggested detour: ${p.question}`;
+    for(const [node,{from,to}] of segs){
+      if(!node.nodeValue.slice(from,to).trim())continue;
+      const existing=node.parentElement&&node.parentElement.closest('.anchor,.pquote');
+      if(existing){lastEl=existing;continue}
+      const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);
+      const sp=document.createElement('span');sp.className='pquote';sp.dataset.pid=p.id;sp.dataset.mid=m.id;
+      sp.dataset.ps=String(idx);sp.dataset.pe=String(idx+len);sp.title=tip;
+      try{r.surroundContents(sp);lastEl=sp}catch(_){}
+    }
+    if(!lastEl)continue;
+    const sup=document.createElement('sup');sup.className='fn pfn';sup.setAttribute('role','button');sup.tabIndex=0;
+    sup.dataset.pid=p.id;sup.dataset.mid=m.id;sup.dataset.ps=String(idx);sup.dataset.pe=String(idx+len);
+    sup.textContent='↳';sup.title=tip;
+    let tail=lastEl;
+    while(tail.nextSibling&&tail.nextSibling.nodeType===1&&tail.nextSibling.matches('sup.fn'))tail=tail.nextSibling;
+    tail.after(sup);
+    matched.push(p.id);
+  }
+  if(matched.length)root.dataset.matchedPaths=matched.join(',');
+  else delete root.dataset.matchedPaths;
 }
 // Anchor offset measurement (textWalker, nonWs, flatLen, charPos) lives in ./anchors.js.
 function wrapText(root,needle,t,opts){
@@ -369,7 +418,7 @@ const PANES_MOD = createPanes();
 const {
   msgKey, enableMsgCheckboxes, versionBarHtml, openUsage, closeUsage, buildFoot, makeBranchChip, branchChips, streamInto,
   webSources, queueStream, updateJump, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, autosize,
-  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, renderComposerPaths, applyComposerPath, acceptFirstComposerPath, dismissPath, clearComposerPaths, fitOrigin, originRO, updateHeader, syncConvMenus, altLine, sysScope,
   paneZoom, applyPaneZoom, editZoom, setPaneZoom, stepPaneZoom, stepPaneWidth, resetPaneWidth,
   captureScrollSpot, restoreScrollSpot, renderPane, refreshAnchorsFor, docInDock, placeDocPane, layout,
   wiresSoon, closeRailStack, draftOf, setDraft, restorePaneSpots, flushPaneSpots, flushLiveSpots,
@@ -1055,8 +1104,33 @@ function checkSelection(){
   const r=sel.getRangeAt(0).getBoundingClientRect();
   showPopAt(r);
 }
+function openPathPop(mid,pid,anchorEl){
+  const m=conv&&conv.msgs&&conv.msgs[mid];
+  const p=m&&Array.isArray(m.paths)&&m.paths.find(x=>x&&x.id===pid);
+  if(!m||!p)return;
+  const s=anchorEl&&anchorEl.dataset&&anchorEl.dataset.ps!=null?+anchorEl.dataset.ps:-1;
+  const e=anchorEl&&anchorEl.dataset&&anchorEl.dataset.pe!=null?+anchorEl.dataset.pe:-1;
+  const msgElNode=anchorEl&&anchorEl.closest('.msg[data-mid]');
+  const qSpans=msgElNode?[...msgElNode.querySelectorAll(`.pquote[data-pid="${CSS.escape(pid)}"]`)]:[];
+  const matchedText=qSpans.map(x=>x.textContent).join(' ').replace(/\s+/g,' ').trim()||p.quote||'';
+  popState={mid,text:matchedText.slice(0,1500),range:s>=0&&e>s?{s,e}:null,pathId:pid};
+  renderMathText($('#popQ'),matchedText||p.label||'Suggested detour',{});
+  popIn.value=p.question;
+  popIn.style.height='auto';
+  pop.style.setProperty('--c',PALETTE[conv.nextColor%PALETTE.length]);
+  $('#popChips').hidden=true;
+  const hint=$('#popHint');
+  hint.classList.add('has-dismiss');
+  hint.innerHTML=`<span>Suggested detour · Edit or press Enter to branch</span><button type="button" class="pop-dismiss" data-popdismiss="1" title="Dismiss this suggested detour">${ic('x')} Dismiss</button>`;
+  syncPopMode();
+  showPopAt(anchorEl.getBoundingClientRect());
+  popIn.style.height='auto';popIn.style.height=Math.min(popIn.scrollHeight+2,200)+'px';
+  const r=pop.getBoundingClientRect();if(r.bottom>innerHeight-8)pop.style.top=Math.max(8,innerHeight-8-r.height)+'px';
+  if(!matchMedia('(hover:none)').matches){popIn.focus();popIn.setSelectionRange(popIn.value.length,popIn.value.length)}
+}
 function showPopAt(r){
   if(!popState||!popState.wiki){const pm=$('#popMode');if(pm)pm.hidden=true;pop.classList.remove('wiki-edit');if($('#popChips').firstElementChild&&$('#popChips').firstElementChild.dataset.q===WIKI_EDIT_CHIPS[0][1])fillPopChips(false)}
+  if(!popState||!popState.pathId){$('#popChips').hidden=false;$('#popHint').classList.remove('has-dismiss')}
   pop.classList.add('show');$('#popQ').scrollTop=0;
   const pw=pop.offsetWidth,ph=pop.offsetHeight;
   let left=Math.min(Math.max(8,r.left+r.width/2-pw/2),innerWidth-pw-8);
@@ -1140,7 +1214,7 @@ function openDiagramPop(box,button){
   showPopAt(rect);
   if(!matchMedia('(hover:none)').matches)popIn.focus();
 }
-function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
+function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();$('#popChips').hidden=false;$('#popHint').classList.remove('has-dismiss');pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
 async function popSubmit(q,chip){
   if(!popState)return;const st=popState,{mid,text,range,doc,page,region,regionText:rt,image,imgP,shot,near}=st;
   if(st.diagram){
@@ -1172,8 +1246,18 @@ async function popSubmit(q,chip){
     createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})},null,refs);
     return;
   }
+  if(st.pathId)dismissPath(mid,st.pathId,{silent:true});
   createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null,null,refs);
 }
+$('#popHint').addEventListener('click',e=>{
+  const d=e.target.closest('[data-popdismiss]');if(!d||!popState||!popState.pathId)return;
+  const {mid,pathId}=popState;hidePop();dismissPath(mid,pathId);
+});
+document.addEventListener('keydown',e=>{
+  if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.matches&&e.target.matches('sup.fn.pfn')){
+    e.preventDefault();openPathPop(e.target.dataset.mid,e.target.dataset.pid,e.target);
+  }
+});
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{
   popIn.style.height='auto';popIn.style.height=Math.min(popIn.scrollHeight+2,200)+'px';
@@ -1319,6 +1403,31 @@ document.addEventListener('click',e=>{
     toggleHeadingFold(secH);
     return;
   }
+  const cpathX=e.target.closest('.cpath-x');
+  if(cpathX){
+    e.stopPropagation();
+    const row=cpathX.closest('.cpath'),bar=cpathX.closest('.cpaths');
+    if(row&&bar)dismissPath(bar.dataset.mid,row.dataset.pid);
+    return;
+  }
+  const cpathClear=e.target.closest('.cpaths-clear');
+  if(cpathClear){
+    e.stopPropagation();
+    const bar=cpathClear.closest('.cpaths');
+    if(bar)clearComposerPaths(bar.dataset.mid);
+    return;
+  }
+  const cpathGo=e.target.closest('.cpath-go');
+  if(cpathGo){
+    e.stopPropagation();
+    const row=cpathGo.closest('.cpath'),bar=cpathGo.closest('.cpaths'),host=cpathGo.closest('.pane[data-tid], .cnode[data-ctid]');
+    if(row&&bar&&host)applyComposerPath(host.dataset.tid||host.dataset.ctid,bar.dataset.mid,row.dataset.pid,host.classList.contains('cnode'));
+    return;
+  }
+  const pfn=e.target.closest('sup.fn.pfn');
+  if(pfn){e.stopPropagation();openPathPop(pfn.dataset.mid,pfn.dataset.pid,pfn);return}
+  const pq=e.target.closest('.pquote');
+  if(pq&&window.getSelection().isCollapsed&&!e.target.closest('a,button,sup.fn,.anchor')){openPathPop(pq.dataset.mid,pq.dataset.pid,pq);return}
   const csqAct=e.target.closest('.csq [data-act]');
   if(csqAct){
     const host=csqAct.closest('.pane[data-tid], .cnode[data-ctid]');
@@ -1963,11 +2072,21 @@ const { themeB, themeMenu, closeThemes } = createAppearance({
 document.body.appendChild(viewMenu);
 /* The top bar keeps what fits. The rest moves, in this order, into the "more" menu (⋯): the same controls,
    moved, not copied, so they keep working the same way. Rechecked whenever the bar's size or contents change. */
+function toggleSuggestPaths(){
+  if(!conv)return;
+  const next=!pathsSuggest(conv);
+  if(next)delete conv.suggestPaths;
+  else conv.suggestPaths=false;
+  syncConvMenus();
+  save();
+  toast(next?'Suggest paths is on for this conversation.':'Suggest paths is off for future replies in this conversation.');
+}
 function runConvAct(actName){
   if(!conv)return false;
   switch(actName){
     case 'wiki':openWikiPane();return true;
     case 'cards':openCards('conv');return true;
+    case 'paths':toggleSuggestPaths();return true;
     case 'export':openExport(conv.id,undefined);return true;
     case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
     case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
@@ -2125,7 +2244,7 @@ Object.assign(app, {
   trashLeft, openConv, restoreConv, dockCard, openDocPane, goToPage, focusCard,
   revealAnchor, openThread, revealPane, revealMsg,
   clearHit, docImgRef, regionRef,
-  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
+  updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, renderComposerPaths, applyComposerPath, acceptFirstComposerPath, dismissPath, clearComposerPaths, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
   hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
   searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,

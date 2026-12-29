@@ -76,6 +76,8 @@ export const toolsWantedOf = (conv, io, o) => !!(conv && conv.doc && io && io.ll
 export const cardsAuto = (conv) => !!(conv && conv.cards && conv.cards.on && conv.cards.auto !== false);
 export const cardsSuggest = (conv) => !!(conv && conv.cards && conv.cards.on && conv.cards.suggest !== false);
 export const cardToolOf = (conv, io, o) => cardsSuggest(conv) && io && io.llm && io.llm.supportsTools && !(o && o.tools === false) ? ['suggest_card'] : [];
+export const pathsSuggest = (conv) => !!(conv && conv.suggestPaths !== false);
+export const pathToolOf = (conv, io, o) => pathsSuggest(conv) && io && io.llm && io.llm.supportsTools && !(o && o.tools === false) ? ['suggest_paths'] : [];
 
 export const partsText = (parts) => parts.filter(p => p.type === 'text').map(p => p.text).join('');
 export function joinParts(parts) {   // neighbouring text parts become one; all-text becomes a string
@@ -363,7 +365,7 @@ export function buildContext(env, tid, excludeMid, opts) {
     docSeen = pre.docSeen;
   }
   const wikiReadTools = canLookup && ancestorsOf(conv, tid).some(isWikiBranch) ? WIKI_READ_TOOL_NAMES : [];
-  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...wikiReadTools, ...sTools, ...cardToolOf(conv, io, opts)];
+  const names = [...(tools && conv.doc && docState && docState.loaded ? DOC_TOOL_NAMES : []), ...wikiReadTools, ...sTools, ...cardToolOf(conv, io, opts), ...pathToolOf(conv, io, opts)];
   if (lists.length && canLookup) names.push('get_web_refs');
   // Callers that execute tools can collect the snapshot. The preview and provider messages contain only the markers.
   const snapshot = opts?.captureSources && canLookup && lists.length ? { sourceLists: lists } : {};

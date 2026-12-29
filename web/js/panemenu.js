@@ -17,6 +17,7 @@ export const pmSep = '<div class="pmsep" role="separator"></div>';
 export function convMenuItems() {
   return pmi('data-act="wiki"', 'wiki', 'Wiki', 'Open or build this chat’s living Wiki', 'Open or build the living Wiki for this conversation')
     + pmi('data-act="cards"', 'cards', 'Flashcards', 'Review, draft or turn them on', 'Flashcards for this conversation', 'kicon')
+    + '<button type="button" class="pmi" role="menuitem" data-act="paths"></button>'
     + pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)')
     + pmi('data-act="checkupdate"', 'versions', 'Check for updates', 'Pull updates from the shared link', 'Check whether the shared link for this conversation has newer updates', 'off')
     + '<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
@@ -35,6 +36,18 @@ export function syncConvMenu(root, { conv, shareSync, cardCount = 0 } = {}) {
     cb.innerHTML = pmiBody('cards',
       cardCount ? `Flashcards · ${cardCount}` : 'Flashcards',
       cardCount ? 'Review, search, draft or manage' : 'Review, draft or turn them on');
+  }
+  const sp = menu.querySelector('[data-act="paths"]');
+  if (sp) {
+    const on = conv.suggestPaths !== false;
+    sp.innerHTML = pmiBody('branch',
+      on ? 'Suggest paths · On' : 'Suggest paths · Off',
+      on ? 'AI can offer follow-ups & margin detours' : 'Turn on so the AI can offer follow-ups & detours');
+    sp.classList.toggle('on', on);
+    sp.setAttribute('aria-checked', on ? 'true' : 'false');
+    sp.title = on
+      ? 'Turn off AI path suggestions for future replies in this conversation (existing ones stay until dismissed)'
+      : 'Allow the AI to suggest follow-up questions and hollow margin detours in this conversation';
   }
   const cu = menu.querySelector('[data-act="checkupdate"]');
   if (cu) {
