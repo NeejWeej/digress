@@ -1439,12 +1439,13 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .pzoom .ib svg.i{width:12px;height:12px}
 .pzoom .pzl{min-width:32px;height:22px;padding:0 2px;border:0;background:none;color:var(--muted);font:500 11.5px var(--sans);font-variant-numeric:tabular-nums;border-radius:6px;cursor:pointer}
 .pzoom .pzl:hover{background:var(--user-bg);color:var(--ink)}
-.pzoom .pzf{margin-left:1px;padding-left:2px;width:23px;border-left:1px solid var(--line);border-radius:0 6px 6px 0}
-.pzoom .pzf svg.i{width:13px;height:13px}
+.pzoom .pzt{margin-left:1px;padding-left:2px;width:23px;border-left:1px solid var(--line);border-radius:0 6px 6px 0}
+.pzoom .pzt svg.i{width:13px;height:13px}
+.pzoom .pzt.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.pzoom .pzt.on:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .zin{width:38px;height:20px;border:1px solid var(--line2);border-radius:5px;background:var(--panel);color:var(--ink);font:11.5px var(--sans);text-align:center;padding:0 2px;outline:none}
 .zin:focus{border-color:var(--faint)}
 .czoom .zin{width:38px;height:20px;font-size:11px}
-.pzoom .pzf:disabled{opacity:.35;cursor:default}
 .pane .msgs,.pane .docwrap{zoom:var(--pz,1)}
 .pane.rail .ph .pzoom{display:none}
 .pwidth{display:none;align-items:center;gap:0;margin:0 2px;padding:1px;border:1px solid var(--line);border-radius:8px}
@@ -2294,6 +2295,8 @@ table.pptools code{font-size:11.5px;color:var(--muted)}
 .docico svg.i{width:16px;height:16px}
 .docwrap{display:flex;flex-direction:column;align-items:safe center;gap:22px;padding-bottom:20px}
 .dpage{position:relative;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.04);border-radius:2px;flex:none}
+.dpage .dclip{position:absolute;inset:0;overflow:hidden;border-radius:inherit;background:inherit}
+.dpage .dfull{position:absolute;left:0;top:0}
 .dpage canvas{position:absolute;inset:0;border-radius:2px}
 .dpage .dlayer{position:absolute;left:0;top:0;transform-origin:0 0}   /* a page's drawing and text layer, at the scale it's drawn at (data-s); scaled by CSS until drawn again */
 /* PDF pages: Original (as printed), Dark (inverted, hues turned back, not quite black), Dim, Sepia; "Match the

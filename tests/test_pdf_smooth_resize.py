@@ -19,7 +19,7 @@ def check(name, ok, detail=''):
 # every frame until the drawings are sharp again (or 3 s): the page at the reading line, how far down it, its box
 # width, the width its drawing shows at, whether it has one, and which pages got a new drawing, in order
 SAMPLE = """()=>new Promise(res=>{const out=[],swaps=[],t0=performance.now(),pb=document.querySelector('.docpane .pb'),wrap=document.querySelector('.docpane .docwrap');
-  const mo=new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.classList&&n.classList.contains('dlayer'))swaps.push(+m.target.dataset.page)});
+  const mo=new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.classList&&n.classList.contains('dlayer')){const pg=m.target.closest&&m.target.closest('.dpage');if(pg)swaps.push(+pg.dataset.page)}});
   mo.observe(wrap,{childList:true,subtree:true});
   const f=()=>{const y=pb.getBoundingClientRect().top+pb.clientHeight*0.15;const pg=[...document.querySelectorAll('.docpane .dpage')].find(p=>p.getBoundingClientRect().bottom>=y);
     const r=pg.getBoundingClientRect(),c=pg.querySelector('canvas'),ly=pg.querySelector('.dlayer');

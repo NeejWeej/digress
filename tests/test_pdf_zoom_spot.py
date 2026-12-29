@@ -97,8 +97,10 @@ async def main():
         check('several zoom steps in a row keep it too', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
         await doc.locator('.pzl').click(); await doc.locator('.zin').fill('170'); await zoom(doc.locator('.zin').press('Enter'))
         check('typing a zoom level keeps it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
-        await zoom(doc.locator('[data-act=zfit]').click())
-        check('fitting the width again keeps it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
+        await zoom(doc.locator('[data-act=ztrim]').click())
+        check('trimming margins keeps it', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
+        await doc.locator('[data-act=ztrim]').click(); await pdf_drawn(pg); await settle(pg)
+        check('…and turning trim margins off keeps it too', same(w0, await pg.evaluate(WHERE)), f'{w0} -> {await pg.evaluate(WHERE)}')
         await pg.screenshot(path=OUT + '/pdf_zoom_spot.png')
 
         # collapsing and expanding the document pane

@@ -83,15 +83,28 @@ async def main():
         pw1, cw = await doc.locator('.dpage').first.evaluate("e=>[e.offsetWidth, e.querySelector('canvas') && e.querySelector('canvas').width]")
         check('PDF zoom in re-renders the pages larger, at full sharpness', abs(pw1 / pw0 - 1.1) < 0.02 and cw and cw >= pw1 - 2, f'{pw0}->{pw1} canvas {cw}')
         check('the PDF is not CSS-scaled (no blur)', await doc.evaluate("e=>getComputedStyle(e.querySelector('.docwrap')).zoom") == '1')
-        check('the fit button only shows on the PDF', await doc.locator('.pzf').is_visible() and await main.locator('.pzf').count() == 0)
+        check('the trim-margins button only shows on the PDF', await doc.locator('.pzt').is_visible() and await main.locator('.pzt').count() == 0)
         await pdf_zoom(pg, doc.locator('[data-act=zin]').click())
         for _ in range(3): await pdf_zoom(pg, doc.locator('[data-act=zin]').click())
-        sx = await doc.evaluate("e=>{const pb=e.querySelector('.pb');return [pb.scrollWidth>pb.clientWidth, e.querySelector('.dpage').getBoundingClientRect().left>=pb.getBoundingClientRect().left-1]}")
-        check('a page wider than the pane scrolls sideways and its left edge stays reachable', sx[0] and sx[1], str(sx))
-        await pdf_zoom(pg, doc.locator('[data-act=zfit]').click())
-        check('the fit button goes back to fitting the width', await doc.locator('.pzl').text_content() == '100%' and abs(await doc.locator('.dpage').first.evaluate('e=>e.offsetWidth') - pw0) <= 2)
-        check('and is greyed out while already fitting', await doc.locator('.pzf').is_disabled())
+        sx = await doc.evaluate("""e=>{const pb=e.querySelector('.pb'),d=e.querySelector('.dpage');
+          const centered=pb.scrollLeft>0 && Math.abs((d.getBoundingClientRect().left+d.getBoundingClientRect().width/2)-(pb.getBoundingClientRect().left+pb.clientWidth/2))<6;
+          pb.scrollLeft=0;
+          const leftOk=d.getBoundingClientRect().left>=pb.getBoundingClientRect().left-1;
+          return [pb.scrollWidth>pb.clientWidth, centered, leftOk]}""")
+        check('a page wider than the pane scrolls sideways, centers on zoom, and its left edge stays reachable', sx[0] and sx[1] and sx[2], str(sx))
+        await doc.locator('[data-act=ztrim]').click()
+        await pdf_drawn(pg)
+        check('trim margins resets zoom to 100%, activates the toggle, and keeps pages fitted without sideways overflow',
+              await doc.locator('.pzl').text_content() == '100%'
+              and await doc.locator('.pzt').evaluate("e=>e.classList.contains('on')&&e.getAttribute('aria-pressed')==='true'")
+              and await doc.evaluate("e=>{const pb=e.querySelector('.pb');return pb.scrollWidth<=pb.clientWidth+1}"))
         await pg.screenshot(path=OUT + '/pane_zoom_pdf_fit.png')
+        await doc.locator('[data-act=ztrim]').click()
+        await pdf_drawn(pg)
+        check('toggling trim margins off returns to full-page width',
+              await doc.locator('.pzl').text_content() == '100%'
+              and await doc.locator('.pzt').evaluate("e=>!e.classList.contains('on')")
+              and abs(await doc.locator('.dpage').first.evaluate('e=>e.offsetWidth') - pw0) <= 2)
         await pdf_zoom(pg, doc.locator('[data-act=zout]').click())
         await doc.locator('.pzl').click(); await doc.locator('.zin').fill('100'); await pdf_zoom(pg, doc.locator('.zin').press('Enter'))
         check('typing 100 into the percentage goes back to fitting the width', await doc.locator('.pzl').text_content() == '100%' and abs(await doc.locator('.dpage').first.evaluate('e=>e.offsetWidth') - pw0) <= 2)

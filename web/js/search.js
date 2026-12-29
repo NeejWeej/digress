@@ -552,7 +552,7 @@ function showHit(root,scroller,terms,scale,before,near){
 const BACK=[];
 function markBack(){
   if(!state.conv)return;
-  const scroll={};for(const [tid,el] of paneEls){const pb=el.querySelector('.pb');if(pb)scroll[tid]=pb.scrollTop}
+  const scroll={};for(const [tid,el] of paneEls){const pb=el.querySelector('.pb');if(pb)scroll[tid]=[pb.scrollTop,pb.scrollLeft]}
   BACK.push({cid:state.conv.id,view:state.conv.ui.view,layout:state.conv.ui.layout,open:[...state.conv.ui.open],collapsed:[...state.conv.ui.collapsed],swap:state.conv.ui.swap,scroll,
     panesLeft:$('#panes').scrollLeft,panesTop:$('#panes').scrollTop,cam:{...app.cam},cvOpen:[...((state.conv.ui.cv||{}).open||[])]});
   if(BACK.length>10)BACK.shift();renderBack();
@@ -574,7 +574,7 @@ async function goBack(){
   if(s.view==='canvas'){if(state.conv.ui.view!=='canvas')setView('canvas');else invalidate('canvas');Object.assign(app.cam,s.cam);applyCam()}
   else{if(state.conv.ui.view==='canvas'||state.conv.ui.layout!==s.layout)setView(s.layout);else invalidate('panes')}
   invalidate('map');save();
-  const put=()=>{for(const [tid,top] of Object.entries(s.scroll)){const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');if(pb)app.jumpScrollTo(pb,{top,behavior:'instant'},400)}$('#panes').scrollLeft=s.panesLeft;$('#panes').scrollTop=s.panesTop;invalidate('wires-soon')};
+  const put=()=>{for(const [tid,pos] of Object.entries(s.scroll)){const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');if(pb){const top=Array.isArray(pos)?pos[0]:pos,left=Array.isArray(pos)?pos[1]:undefined;app.jumpScrollTo(pb,{top,...(typeof left==='number'?{left}:{}),behavior:'instant'},400)}}$('#panes').scrollLeft=s.panesLeft;$('#panes').scrollTop=s.panesTop;invalidate('wires-soon')};
   requestAnimationFrame(put);setTimeout(put,300);   // again once the document's pages have their sizes
 }
 (()=>{

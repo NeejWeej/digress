@@ -400,7 +400,7 @@ const DOC_MOD = createDoc();
 const {
   DOC_STARTERS, docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
   loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
-  buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
+  buildPdfPages, pdfTrimOn, togglePdfTrim, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, flushDocSpot,
   sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, closeMarkMenu, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
   revealDocAnchor, linkPages, peekFolderRef, runDocTool, trailText,
   docReads, storeDocFile, addFilesToFolder, openDocModal, closeDocModal, docImgRef, docImgAlt, shotDiagram, shotDocRegion,
@@ -700,8 +700,8 @@ function applyContent(c,next){
 // redraw the panes without losing where each was scrolled: Safari resets a pane's scroll to the top when the layout
 // moves it (Chrome keeps it), so a pane that came back at the top is put back where it was
 function keepPaneTops(f){
-  const tops=[];for(const [tid,el] of paneEls){if(tid==='doc')continue;const pb=el.querySelector(':scope>.pb');if(pb&&pb.scrollTop>0)tops.push([el,pb,pb.scrollTop])}
-  f();for(const [el,pb,t] of tops)if(el.isConnected&&pb.scrollTop===0)holdScroll(pb,t);
+  const tops=[];for(const [tid,el] of paneEls){if(tid==='doc')continue;const pb=el.querySelector(':scope>.pb');if(pb&&(pb.scrollTop>0||pb.scrollLeft>0))tops.push([el,pb,pb.scrollTop,pb.scrollLeft])}
+  f();for(const [el,pb,t,l] of tops)if(el.isConnected){if(t>0&&pb.scrollTop===0)holdScroll(pb,t);if(l>0&&pb.scrollLeft===0)pb.scrollLeft=l}
 }
 // put a pane's scroll back to `top`, and keep it there for a moment while the pane is still being laid out (content
 // that renders a frame later, math, would otherwise leave it short: the first try is clamped to a shorter pane).
@@ -1385,7 +1385,7 @@ document.addEventListener('click',e=>{
       case 'wnarrow':stepPaneWidth(tid,-1);break;
       case 'wwide':stepPaneWidth(tid,1);break;
       case 'wreset':if(innerWidth<=760&&!(act.__dragged&&Date.now()-act.__dragged<250))resetPaneWidth(tid);break;
-      case 'zfit':setPaneZoom(tid,1);break;
+      case 'ztrim':togglePdfTrim();break;
       case 'snip':setSnip(!pane.classList.contains('snipping'));break;
       case 'foldwiki':if(tid&&tid!=='doc'&&tid!=='wiki'&&tid!=='wiki-chat'&&tid!=='slot')foldBranchIntoWiki(tid);break;
       case 'mkcards':makeCardsFor(tid);break;
@@ -2133,7 +2133,7 @@ Object.assign(app, {
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
   setConv, setView, showQuote, matchQuote, citeInfo, clickCite, updateHeader, syncConvMenus, updateJump, wrapText,
   DOC_STARTERS, READ_LINE, REDO_WHY, altLine, applyAnchors, askConfirm, branchChips,
-  bringBack, buildFoot, buildPdfPages, closeThread, continueReply, createBranch,
+  bringBack, buildFoot, buildPdfPages, pdfTrimOn, togglePdfTrim, closeThread, continueReply, createBranch,
   docBranches, docPagesLabel, docPaneEl, docReads, sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, docThumbUrl, docView,
   docViewReady, editKeep, editZoom, holdScroll, joinable, markCardButtons,
   markCur, movedOn, msgKey, enableMsgCheckboxes, versionBarHtml, openReplyMenu, openUsage, ownSys, placeDocPane,
@@ -2176,10 +2176,10 @@ window.__mathReady=()=>{
   const restoring=[];
   for(const el of paneEls.values())if(el.__restoring){
     const pb=el.querySelector(':scope>.pb');
-    if(pb)restoring.push([pb,pb.scrollTop]);
+    if(pb)restoring.push([pb,pb.scrollTop,pb.scrollLeft]);
   }
   hydrateRich();
-  for(const [pb,top] of restoring)if(pb.scrollTop!==top)pb.scrollTop=top;
+  for(const [pb,top,left] of restoring){if(pb.scrollTop!==top)pb.scrollTop=top;if(pb.scrollLeft!==left)pb.scrollLeft=left}
 };
 // Keep #app sized to the real visual viewport when unzoomed (catches stale 100dvh after Android Chrome PWA
 // reloads or resuming from background, as well as soft keyboards on browsers without interactive-widget).

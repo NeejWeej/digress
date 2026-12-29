@@ -298,7 +298,8 @@ export function regionText(pageNo, r) {
   const pg = paneEls.get('doc') && paneEls.get('doc').querySelector(`.dpage[data-page="${pageNo}"]`);
   const tl = pg && pg.querySelector('.textLayer');
   if (!tl) return '';
-  const b = pg.getBoundingClientRect();
+  const full = pg.querySelector(':scope > .dclip > .dfull') || pg;
+  const b = full.getBoundingClientRect();
   const L = b.left + r.x * b.width, T_ = b.top + r.y * b.height, R = L + r.w * b.width, B = T_ + r.h * b.height;
   const out = [];
   for (const sp of tl.querySelectorAll('span')) {
@@ -345,8 +346,17 @@ function startSnip(e) {
     if (rect) snipUpAt = Date.now();
     if (!rect || rect.w < 12 || rect.h < 12) { box.remove(); return; }
     setSnip(false);
+    const full = !pg.classList.contains('docbody') && (pg.querySelector(':scope > .dclip > .dfull') || pg);
+    if (full) {
+      const b = pg.getBoundingClientRect(), fb = full.getBoundingClientRect(), clamp = (v) => Math.min(1, Math.max(0, v));
+      const x = clamp((b.left + rect.x - fb.left) / fb.width);
+      const y = clamp((b.top + rect.y - fb.top) / fb.height);
+      const x2 = clamp((b.left + rect.x + rect.w - fb.left) / fb.width);
+      const y2 = clamp((b.top + rect.y + rect.h - fb.top) / fb.height);
+      app.openImagePop(+pg.dataset.page, { x, y, w: x2 - x, h: y2 - y }, box);
+      return;
+    }
     const reg = { x: rect.x / rect.W, y: rect.y / rect.H, w: rect.w / rect.W, h: rect.h / rect.H };
-    if (!pg.classList.contains('docbody')) { app.openImagePop(+pg.dataset.page, reg, box); return; }
     const b = pg.getBoundingClientRect(), L = b.left + rect.x, T_ = b.top + rect.y, R_ = L + rect.w, B_ = T_ + rect.h;
     const w = [...pg.querySelectorAll('.dimg')].find((el) => {
       const q = el.getBoundingClientRect();
