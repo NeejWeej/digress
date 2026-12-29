@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
   DOC_FIRST, DOC_TOOL_NAMES, SOURCE_TOOL_NAMES,
-  fullSysOf, buildContext, cardToolOf, cardsAuto, cardsSuggest, getWebRefs, pathRefCids, resumeSourceLists, joinParts, appendText, safeDocSource,
+  fullSysOf, buildContext, cardToolOf, cardsAuto, cardsSuggest, pathToolOf, pathsSuggest, getWebRefs, pathRefCids, resumeSourceLists, joinParts, appendText, safeDocSource,
 } from '../web/js/context.js';
+import { execSuggestPaths, MAX_SUGGESTED_PATHS, MAX_COMPOSER_PATHS } from '../web/js/tool-exec.js';
 
 // Load real web/prompts.js and web/threads.js (classic browser globals) into a sandboxed VM.
 const sandbox = { window: {} };
@@ -84,7 +85,7 @@ test('prompt-cache prefix stability: system prompt is identical across main, rep
   assert.equal(cMain.system, cDoc.system);
   assert.equal(cMain.system, cClip.system);
   assert.deepEqual(cMain.docSeen, { of: 3, all: true, tools: true });
-  assert.deepEqual(cMain.tools, [...DOC_TOOL_NAMES, 'suggest_card']);
+  assert.deepEqual(cMain.tools, [...DOC_TOOL_NAMES, 'suggest_card', 'suggest_paths']);
 });
 
 test('a frozen diagram view enters only its branch and the general question names the same widget', () => {
@@ -132,6 +133,43 @@ test('cardsAuto and cardsSuggest: each needs cards on and its own field not fals
     assert.equal(cardsSuggest({ cards: { ...cards, on: false } }), false);
   }
   for (const c of [{}, { cards: {} }, null, undefined]) { assert.equal(cardsAuto(c), false); assert.equal(cardsSuggest(c), false); }
+});
+
+test('pathToolOf & pathsSuggest: on by default for tool-capable models, off when suggestPaths === false or tools:false', () => {
+  const io = { llm: { supportsTools: true } };
+  assert.equal(pathsSuggest({}), true);
+  assert.equal(pathsSuggest({ suggestPaths: true }), true);
+  assert.equal(pathsSuggest({ suggestPaths: false }), false);
+  assert.equal(pathsSuggest(null), false);
+  assert.deepEqual(pathToolOf({}, io), ['suggest_paths']);
+  assert.deepEqual(pathToolOf({ suggestPaths: true }, io), ['suggest_paths']);
+  assert.deepEqual(pathToolOf({ suggestPaths: false }, io), []);
+  assert.deepEqual(pathToolOf({}, { llm: { supportsTools: false } }), []);
+  assert.deepEqual(pathToolOf({}, io, { tools: false }), []);
+});
+
+test('execSuggestPaths: validates, dedupes, caps unquoted composer pills at 3 and total paths at 10', () => {
+  assert.ok(execSuggestPaths({ paths: [{ question: 'Next?' }] }, { enabled: false }).error);
+  assert.ok(execSuggestPaths({ paths: [] }, { enabled: true }).error);
+  const input = {
+    paths: [
+      { question: 'First continuation?', label: 'Next step', kind: 'continue' },
+      { question: 'First continuation?', label: 'Duplicate' },
+      { question: 'Second branch?', label: 'Side check', kind: 'branch' },
+      { question: 'Third pill?' },
+      { question: 'Fourth unquoted pill should be dropped?' },
+      ...Array.from({ length: 10 }, (_, i) => ({ question: `Detour ${i}?`, quote: `exact phrase ${i}` })),
+    ],
+  };
+  let n = 0;
+  const r = execSuggestPaths(input, { enabled: true, makeId: () => `p${++n}` });
+  assert.equal(r.error, undefined);
+  assert.equal(r.paths.length, MAX_SUGGESTED_PATHS);
+  assert.equal(r.paths.filter((p) => !p.quote).length, MAX_COMPOSER_PATHS);
+  assert.equal(r.paths[0].kind, 'continue');
+  assert.equal(r.paths[1].kind, 'branch');
+  assert.equal(r.paths[3].kind, 'branch');
+  assert.equal(r.paths[3].quote, 'exact phrase 0');
 });
 
 test('prompt-cache stability: toggling Web only affects excludeMid, never earlier turns', () => {
@@ -359,7 +397,7 @@ for (const c of ACTIVITY_CASES) {
       assert.ok(!JSON.stringify(ctx.messages).includes('47'));
     } else {
       const receipt = c.id === 'web-source' ? 'web search returned 1 reference (S1)' : 'viewed an image of p. 47';
-      if (c.id === 'web-source') baseline.tools = ['get_web_refs'];
+      if (c.id === 'web-source') baseline.tools = ['suggest_paths', 'get_web_refs'];
       const reply = baseline.messages.find(m => m.content === conv.msgs.reply.content);
       reply.content += '\n\n[Digress activity for this reply: ' + receipt + ']';
       assert.deepEqual(ctx, baseline);
@@ -394,7 +432,7 @@ test('source lookup defaults across empty turns, resolves earlier origins, and r
     const env = makeEnv({conv});
     const {sourceLists:lists} = buildContext(env, tid, null, {captureSources:true});
     const ctx = buildContext(env, tid);
-    assert.deepEqual(ctx.tools, ['get_web_refs']);
+    assert.deepEqual(ctx.tools, ['suggest_paths', 'get_web_refs']);
     // Changing every source title and URL must leave the visible request identical.
     const alternate = structuredClone(conv);
     for (const m of Object.values(alternate.msgs)) {
@@ -419,7 +457,7 @@ test('source lists follow the fork boundary and skip pending and excluded replie
   const {conv, tid} = sourceCase('source-sibling');
   const env = makeEnv({conv});
   const sibling = buildContext(env, tid, null, {captureSources:true});
-  assert.equal(sibling.tools, false);
+  assert.deepEqual(sibling.tools, ['suggest_paths']);
   assert.ok(getWebRefs(sibling.sourceLists, {reply:'S1'}).error);
   const id = conv.order.left.at(-1);
   conv.threads.child = { id:'child', parent:'left', anchorMsg:id };
@@ -430,9 +468,9 @@ test('source lists follow the fork boundary and skip pending and excluded replie
   conv.order.left.push('later');
   conv.msgs.later = { id:'later', thread:'left', role:'assistant', content:'Later answer', sources:[{url:'https://later.example/'}] };
   assert.deepEqual(buildContext(env, 'child', null, {captureSources:true}).sourceLists, lists);
-  assert.equal(buildContext(env, 'child', id).tools, false);
+  assert.deepEqual(buildContext(env, 'child', id).tools, ['suggest_paths']);
   conv.msgs[id].pending = true;
-  assert.equal(buildContext(env, 'child').tools, false);
+  assert.deepEqual(buildContext(env, 'child').tools, ['suggest_paths']);
 });
 
 test('handles are request scoped, exact URLs survive, and tool-free connections get count only', () => {
@@ -493,7 +531,7 @@ test('whole-Wiki branch gets compact TOC + active page note and read tools witho
   });
 
   const mainCtx = buildContext(env, 'main');
-  assert.equal(mainCtx.tools, false, 'main thread does not receive Wiki tools');
+  assert.deepEqual(mainCtx.tools, ['suggest_paths'], 'main thread does not receive Wiki tools');
 
   const wholeCtx = buildContext(env, 'wWhole');
   assert.ok(Array.isArray(wholeCtx.tools) && wholeCtx.tools.includes('wiki_read_page') && wholeCtx.tools.includes('wiki_list_pages'));
@@ -536,8 +574,8 @@ test('cross-conversation @ references unlock unified source tools without mutati
   const sibCtx = buildContext(env, 'bOther');
 
   assert.equal(refCtx.system, mainCtx.system, 'system prompt stays cache-identical when @ refs are used');
-  assert.deepEqual(refCtx.tools, SOURCE_TOOL_NAMES, 'unified source tools enabled on ref path');
-  assert.equal(sibCtx.tools, false, 'sibling branch without @ refs does not get source tools');
+  assert.deepEqual(refCtx.tools, [...SOURCE_TOOL_NAMES, 'suggest_paths'], 'unified source tools enabled on ref path');
+  assert.deepEqual(sibCtx.tools, ['suggest_paths'], 'sibling branch without @ refs does not get source tools');
   assert.deepEqual(pathRefCids(env.conv, 'bRef', null, ThreadOps), ['c_coase']);
   assert.deepEqual(pathRefCids(env.conv, 'bOther', null, ThreadOps), []);
 
@@ -557,7 +595,7 @@ test('cross-conversation @ references unlock unified source tools without mutati
   env.conv.msgs.u3.refs = [{ cid: 'c_cur', kind: 'branch', tid: 'bRef', title: 'With ref', sub: 'This conversation', snap: 'User:\nCompare with Coase' }];
   const sameCtx = buildContext(env, 'bOther');
   assert.equal(sameCtx.system, mainCtx.system, 'same-conversation @ ref keeps system prompt cache-identical');
-  assert.deepEqual(sameCtx.tools, SOURCE_TOOL_NAMES, 'same-conversation @ ref enables unified source tools');
+  assert.deepEqual(sameCtx.tools, [...SOURCE_TOOL_NAMES, 'suggest_paths'], 'same-conversation @ ref enables unified source tools');
   assert.deepEqual(pathRefCids(env.conv, 'bOther', null, ThreadOps), ['c_cur']);
   assert.ok(sameCtx.messages.at(-1).content.includes('<referenced-source source="c_cur"'));
 });

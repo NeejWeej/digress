@@ -400,3 +400,46 @@ export async function execSuggestCard(input, { conv, msg, existingCards, pages, 
   await putCard(card);
   return { parts: [{ type: 'text', text: 'Added to the learner’s flashcard inbox.' }], card };
 }
+
+export const MAX_SUGGESTED_PATHS = 10;
+export const MAX_COMPOSER_PATHS = 3;
+
+export function execSuggestPaths(input, { enabled, makeId }) {
+  if (!enabled) return { error: 'Path suggestions are off in this conversation, so none were saved. Don’t mention it to the learner.' };
+  const raw = input && Array.isArray(input.paths) ? input.paths : null;
+  if (!raw || !raw.length) return { error: 'suggest_paths needs "paths": a non-empty list of { question, label?, kind?, quote? } items.' };
+  const str = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+  const norm = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const seen = new Set();
+  const out = [];
+  let unquoted = 0;
+  for (const item of raw) {
+    if (out.length >= MAX_SUGGESTED_PATHS) break;
+    if (!item || typeof item !== 'object') continue;
+    const question = str(item.question, 400);
+    if (!question) continue;
+    const key = norm(question);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const label = str(item.label, 60);
+    const rawQuote = str(item.quote, 160);
+    const quote = rawQuote && rawQuote.replace(/\s+/g, '').length >= 4 ? rawQuote : '';
+    if (!quote) {
+      if (unquoted >= MAX_COMPOSER_PATHS) continue;
+      unquoted++;
+    }
+    const kind = quote ? 'branch' : (item.kind === 'branch' ? 'branch' : 'continue');
+    out.push({
+      id: makeId ? makeId() : 'p' + Math.random().toString(36).slice(2, 10),
+      question,
+      ...(label ? { label } : {}),
+      kind,
+      ...(quote ? { quote } : {}),
+    });
+  }
+  if (!out.length) return { error: 'None of the suggested paths had a valid "question".' };
+  return {
+    parts: [{ type: 'text', text: `Saved ${out.length} path suggestion${out.length === 1 ? '' : 's'} for the learner. Your answer is already shown—stop here without adding more text unless you still have more of your answer to write.` }],
+    paths: out,
+  };
+}

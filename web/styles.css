@@ -1330,6 +1330,10 @@ img.dg-node{-webkit-user-drag:none}
 .anchor:hover,.anchor.hot{background:color-mix(in srgb,var(--c) 32%,transparent)}
 sup.fn{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;margin:0 1px 0 2px;border-radius:8px;background:var(--c);color:#fff;font:600 10px/1 var(--sans);vertical-align:super;cursor:pointer;user-select:none;transition:transform .12s}
 sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
+.pquote{border-bottom:1.5px dotted color-mix(in srgb,var(--muted) 58%,transparent);border-radius:2px;cursor:pointer;transition:border-color .14s,background .14s}
+.pquote:hover{border-bottom-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+sup.fn.pfn{background:transparent;color:var(--muted);border:1.5px dashed color-mix(in srgb,var(--muted) 68%,transparent);padding:0 3.5px;font:600 10px/1 var(--sans)}
+sup.fn.pfn:hover,sup.fn.pfn:focus-visible{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);outline:none}
 @keyframes flash{0%,100%{background:color-mix(in srgb,var(--c) 15%,transparent)}30%{background:color-mix(in srgb,var(--c) 55%,transparent)}}
 .anchor.flash{animation:flash 1.1s ease 2}
 @keyframes mflash{0%,100%{background:transparent}30%{background:color-mix(in srgb,var(--c) 14%,transparent)}}
@@ -1638,6 +1642,34 @@ sup.fn:hover,sup.fn.hot{transform:scale(1.18)}
 .csq-snip{color:var(--muted)}
 .csq-x{width:24px;height:24px;flex:none;color:var(--muted)}
 .csq-x:hover{color:var(--ink)}
+.cpaths{max-width:760px;margin:0 auto 7px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cnode>.cpaths{max-width:none;margin:0;padding:6px 10px 4px;border-top:1px solid var(--line)}
+.cpath{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line2);border-radius:999px;background:var(--panel-2);color:var(--muted);font:12px/1.3 var(--sans);transition:border-color .14s,background .14s,color .14s}
+.cpath[data-kind=branch]{border-style:dashed}
+.cpath:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line2));color:var(--ink)}
+.cpath.picked{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel-2));color:var(--ink)}
+.cpath-go{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;padding:4px 6px 4px 9px;background:none;border:0;color:inherit;cursor:pointer;text-align:left}
+.cpath-ico{display:inline-flex;align-items:center;color:var(--faint);flex:none;font-size:11.5px;line-height:1}
+.cpath-ico .i{width:12px;height:12px}
+.cpath:hover .cpath-ico,.cpath.picked .cpath-ico{color:var(--accent)}
+.cpath-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cpath-key{display:inline-flex;align-items:center;flex:none;margin-left:2px;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--faint);font:500 10px/1.1 var(--sans)}
+.cpath-key .k-touch{display:none}
+.cpath-x{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:2px;border:0;border-radius:999px;background:none;color:var(--faint);cursor:pointer;flex:none;padding:0}
+.cpath-x .i{width:11px;height:11px}
+.cpath-x:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.cpaths-clear{border:0;background:none;color:var(--faint);font:11.5px/1.2 var(--sans);padding:4px 6px;border-radius:6px;cursor:pointer}
+.cpaths-clear:hover{color:var(--ink);background:var(--user-bg)}
+#popHint.has-dismiss{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pop-dismiss{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--muted);font:11.5px/1 var(--sans);padding:3px 7px;cursor:pointer;flex:none}
+.pop-dismiss .i{width:11px;height:11px}
+.pop-dismiss:hover{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,var(--line))}
+@media (hover:none),(pointer:coarse){
+  .cpath-key .k-desk{display:none}
+  .cpath-key .k-touch{display:inline}
+  .cpath-go{padding:6px 6px 6px 11px}
+  .cpath-x{width:28px;height:28px}
+}
 .cnode>.csq{max-width:none;margin:0;border-radius:0;border-left:3px solid var(--accent);border-right:0;border-bottom:0;border-top:1px solid var(--line);padding:5px 8px 5px 10px}
 .cnode.branching .cask textarea{border-color:color-mix(in srgb,var(--accent) 55%,var(--line2))}
 .mfoot .tb.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel));border-radius:6px;opacity:1}

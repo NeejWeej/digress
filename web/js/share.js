@@ -288,7 +288,7 @@ export function remapConvIds(c, makeId) {
 }
 
 const TRANSIENT_MSG_FIELDS = ['pending', 'ver', 'live', 't0', 'toolNow', 'run', 'runFrom', 'runSourceIds'];
-const PERSONAL_CONV_FIELDS = ['rev', 'ui', 'trashed', 'archived', 'pinned', 'folder', 'dropCards', 'cards', 'originShares'];
+const PERSONAL_CONV_FIELDS = ['rev', 'ui', 'trashed', 'archived', 'pinned', 'folder', 'dropCards', 'cards', 'suggestPaths', 'originShares'];
 const cloneJson = (v) => JSON.parse(JSON.stringify(v));
 
 function collectSubtreeIds(c, tid) {
@@ -647,6 +647,7 @@ export function canonicalConvForSync(c) {
     for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
     delete m.checks;
     delete m.marks;
+    delete m.paths;
   }
   if (out.wiki && typeof out.wiki === 'object') delete out.wiki.state;
   return out;
@@ -679,7 +680,7 @@ export function preserveLocalDocOnUpdate(mine, theirs) {
 // Apply personal fields from the recipient's existing copy onto an updated/merged conversation.
 export function applyPersonalFields(mine, target) {
   if (!mine || !target) return target;
-  for (const k of ['folder', 'pinned', 'archived', 'cards']) {
+  for (const k of ['folder', 'pinned', 'archived', 'cards', 'suggestPaths']) {
     if (mine[k] !== undefined) target[k] = cloneJson(mine[k]);
   }
   if (mine.doc && mine.doc.mark && target.doc) target.doc.mark = cloneJson(mine.doc.mark);
@@ -715,7 +716,7 @@ export function mergeSharedUpdate(base, mine, theirs, threadOps, opts = {}) {
     if (obj.doc) { delete obj.doc.mark; delete obj.doc.marks; delete obj.doc.unsaved; }
   }
   // Keep recipient's personal fields constant across B/M/Th so merge3 never conflicts on them.
-  for (const k of ['folder', 'pinned', 'archived', 'trashed', 'dropCards', 'cards', 'originShares']) {
+  for (const k of ['folder', 'pinned', 'archived', 'trashed', 'dropCards', 'cards', 'suggestPaths', 'originShares']) {
     for (const obj of [B, M, Th]) delete obj[k];
   }
   // Detect incompatible reorganization (zero shared message IDs with base) or same-page Wiki edit conflicts

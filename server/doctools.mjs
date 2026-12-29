@@ -69,10 +69,41 @@ export const CARD_TOOL = {
     required: ['front', 'back'], additionalProperties: false,
   },
 };
-// Silent side-effect tools (currently suggest_card): when every tool call in a round is silent,
+export const MAX_PATH_CALLS = 1;
+export const MAX_SUGGESTED_PATHS = 10;
+export const MAX_COMPOSER_PATHS = 3;
+export const PATHS_TOOL = {
+  name: 'suggest_paths',
+  description: `Optionally suggest concrete follow-up questions or side detours for the learner after you have finished writing your answer (never mid-answer; at most once per reply). Skipping it is completely fine—only call it when there is a specific, rewarding next step, edge case, hidden assumption, or deeper side tangent the learner might not notice on their own. Never echo generic prompts the UI already offers (such as "explain simpler", "give an example", "why?", "go deeper", or "quiz me"). Pass "paths" (typically 1 to 3; hard cap ${MAX_SUGGESTED_PATHS} for long, dense replies): each item has "question" (a concrete question written in the learner's voice), optional short "label" (2 to 5 words for a compact button), optional "kind" ("continue" to keep going in this thread, or "branch" for a side question), and optional "quote" (an exact 3 to 12 word verbatim phrase copied from your reply to attach a hollow margin footnote there). Items without "quote" appear as compact pills above the composer (at most ${MAX_COMPOSER_PATHS}; put the single most likely continuation first, since Tab/Space accepts it). It only works while path suggestions are on for this conversation.`,
+  schema: {
+    type: 'object',
+    properties: {
+      paths: {
+        type: 'array',
+        minItems: 1,
+        maxItems: MAX_SUGGESTED_PATHS,
+        description: 'Follow-up questions or anchored side detours (typically 1–3; up to 10 on long replies).',
+        items: {
+          type: 'object',
+          properties: {
+            question: { type: 'string', description: 'Concrete follow-up or side question in the learner’s voice.' },
+            label: { type: 'string', description: 'Short 2–5 word label for a compact button (optional).' },
+            kind: { type: 'string', enum: ['continue', 'branch'], description: '"continue" for this thread or "branch" for a side question.' },
+            quote: { type: 'string', description: 'Exact 3–12 word verbatim phrase from your reply to anchor a hollow footnote there (optional).' },
+          },
+          required: ['question'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['paths'],
+    additionalProperties: false,
+  },
+};
+// Silent side-effect tools (suggest_card, suggest_paths): when every tool call in a round is silent,
 // every call succeeds without error, and the reply already has visible text, providers end the
 // turn right away instead of running another round just to acknowledge success. Errors still go back.
-export const isSilentTool = (name) => name === CARD_TOOL.name;
+export const isSilentTool = (name) => name === CARD_TOOL.name || name === PATHS_TOOL.name;
 const WEB_REFS_TOOL = {
   name: 'get_web_refs',
   description: 'Get saved web URL references and their originating question from an earlier reply on this path. Defaults to the latest list on this path. Pass a marker such as S1 for an earlier reply. No new web search. Shares the reading-tool budget.',
@@ -215,7 +246,7 @@ export const WIKI_WRITE_TOOLS = [
 ];
 const WIKI_WRITE_NAMES = new Set(WIKI_WRITE_TOOLS.map((t) => t.name));
 export const WIKI_TOOLS = [...WIKI_READ_TOOLS, ...WIKI_WRITE_TOOLS];
-export const ALL_TOOLS = [...DOC_TOOLS, ...SOURCE_TOOLS, ...WIKI_TOOLS, CARD_TOOL, WEB_REFS_TOOL];
+export const ALL_TOOLS = [...DOC_TOOLS, ...SOURCE_TOOLS, ...WIKI_TOOLS, CARD_TOOL, PATHS_TOOL, WEB_REFS_TOOL];
 // what the page asked for: true (older pages) is the document tools; a list names them; anything else, none
 export function pickTools(want) {
   if (want === true) return DOC_TOOLS;
@@ -232,10 +263,10 @@ const failed = (text) => ({ error: true, parts: [{ type: 'text', text }] });
 // tools: the ones this reply offers (pickTools); none, no session.
 export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
   if (typeof chatId !== 'string' || !/^[a-f0-9]{32}$/.test(chatId) || byChat.has(chatId) || !tools.length) return null;
-  const s = { chatId, token: randHex(24), calls: 0, cards: 0, wikiWrites: 0, tools, pending: new Map(), closed: false, out: null };
-  const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name, isWikiWrite = (name) => WIKI_WRITE_NAMES.has(name);
+  const s = { chatId, token: randHex(24), calls: 0, cards: 0, paths: 0, wikiWrites: 0, tools, pending: new Map(), closed: false, out: null };
+  const NAMES = new Set(tools.map((t) => t.name)), isCard = (name) => name === CARD_TOOL.name, isPaths = (name) => name === PATHS_TOOL.name, isWikiWrite = (name) => WIKI_WRITE_NAMES.has(name);
   const withBudget = (name, r) => {
-    const left = isCard(name) ? 99 : isWikiWrite(name) ? MAX_WIKI_WRITES - s.wikiWrites : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
+    const left = (isCard(name) || isPaths(name)) ? 99 : isWikiWrite(name) ? MAX_WIKI_WRITES - s.wikiWrites : MAX_TOOL_CALLS - s.calls;   // running low: say so in the result, so the model can plan its last reads
     if (left <= 3) r = { ...r, parts: [...r.parts, { type: 'text', text: left ? `(${left} ${isWikiWrite(name) ? 'wiki edit' : 'reading tool'} call${left > 1 ? 's' : ''} left for this answer.)` : (isWikiWrite(name) ? '(That was the last wiki edit call for this answer: summarize what you updated now.)' : '(That was the last reading tool call for this answer: answer now with what you have, and say what you didn’t get to read.)') }] };
     return r;
   };
@@ -243,6 +274,7 @@ export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
     if (s.closed) return failed('The reader stopped this reply.');
     if (!NAMES.has(name)) return failed(`There is no tool called "${name}". The tools are: ${[...NAMES].join(', ')}.`);
     if (isCard(name)) { if (++s.cards > MAX_CARD_CALLS) return failed(`That is the limit of ${MAX_CARD_CALLS} suggested cards for one answer.`); }
+    else if (isPaths(name)) { if (++s.paths > MAX_PATH_CALLS) return failed(`suggest_paths can only be called once per answer (pass all suggestions together in "paths").`); }
     else if (isWikiWrite(name)) { if (++s.wikiWrites > MAX_WIKI_WRITES) return failed(`That is the limit of ${MAX_WIKI_WRITES} wiki edit calls for one answer.`); }
     else if (++s.calls > MAX_TOOL_CALLS) return failed(`That is the limit of ${MAX_TOOL_CALLS} reading tool calls for one answer. Answer now with what you have, and say plainly which evidence you could not retrieve.`);
     if (!s.out) return failed('The tools are not connected for this reply.');
@@ -258,7 +290,7 @@ export function openSession(chatId, tools = DOC_TOOLS, opts = {}) {
           const parts = checkParts(sr.parts);
           res = parts ? { error: false, parts } : failed('The tool returned something that could not be read, so this result is missing.');
         }
-        s.out({ toolDone: { id, name, input: cleanInput }, ...(sr.trail && sr.trail.length ? { trail: sr.trail } : {}), ...(sr.card ? { card: sr.card } : {}) });
+        s.out({ toolDone: { id, name, input: cleanInput }, ...(sr.trail && sr.trail.length ? { trail: sr.trail } : {}), ...(sr.card ? { card: sr.card } : {}), ...(sr.paths && sr.paths.length ? { paths: sr.paths } : {}) });
         return withBudget(name, res);
       }
     }

@@ -50,7 +50,7 @@ import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImag
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
-import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, isSilentTool, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
+import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, isSilentTool, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_SUGGESTED_PATHS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
 import { openDb } from './db.mjs';
 import { makeServerToolExec } from './server-tools.mjs';
 
@@ -911,6 +911,7 @@ async function saveOrphan({ conv, msg }, runId, r) {
     if (r.searches.length) m.searches = r.searches;
     if (r.sources.length) m.sources = r.sources.slice(0, 30);
     if (r.reads && r.reads.length) m.reads = [...(m.reads || []), ...r.reads];
+    if (r.paths && r.paths.length) m.paths = r.paths;
     if (r.error) m.error = r.error;
     else if (r.cut) { m.cut = true; m.error = 'Cut off before it finished: no page came back to it within ' + Math.round(DETACH_MS / 60000) + ' minutes.'; }
     else if (r.truncated) m.error = 'Reply was cut off (length limit).';
@@ -1494,7 +1495,7 @@ async function route(req, res) {
   }
   // GET /api/tools: the tools the model can be given (doctools.mjs), as it sees them, for the Prompts page
   if (parts[1] === 'tools' && req.method === 'GET') {
-    return send(res, 200, { tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxWikiWrites: MAX_WIKI_WRITES });
+    return send(res, 200, { tools: ALL_TOOLS.map((t) => ({ name: t.name, description: t.description, schema: t.schema })), maxCalls: MAX_TOOL_CALLS, maxCards: MAX_CARD_CALLS, maxPaths: MAX_SUGGESTED_PATHS, maxWikiWrites: MAX_WIKI_WRITES });
   }
   // PUT /api/prefs {defaultModel?: id | null, routes?: {google?, claude?}}
   if (parts[1] === 'prefs' && parts.length === 2) {
