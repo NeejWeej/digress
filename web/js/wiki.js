@@ -726,6 +726,7 @@ export function createWiki() {
     el.__wkLag = false;
     el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
     el.__wkSpotTop = viewEl.scrollTop;
+    el.__wkSpotLeft = viewEl.scrollLeft;
     keepWikiSpot(pageId, viewEl.scrollTop);
   }
   function noteWikiSpot(el) {
@@ -746,6 +747,7 @@ export function createWiki() {
       if (mdBody && viewEl.clientWidth > 100) {
         el.__wkSpot = app.captureScrollSpot(viewEl, mdBody);
         el.__wkSpotTop = viewEl.scrollTop;
+        el.__wkSpotLeft = viewEl.scrollLeft;
       }
       keepWikiSpot(pageId, viewEl.scrollTop);
     }, 120);
@@ -761,6 +763,7 @@ export function createWiki() {
         clearTimeout(el.__wkSpotT);
         el.__wkSpotT = 0;
         el.__wkLag = false;
+        el.__wkSpotLeft = viewEl.scrollLeft;
         if (keepWikiSpot(pageId, viewEl.scrollTop)) dirty = true;
       }
     }
@@ -782,14 +785,17 @@ export function createWiki() {
     const pid = pageId || activeWikiPageId(c);
     if (!pid) return;
     if (el.__stopWkHold) el.__stopWkHold();
+    const targetLeft = Number(el.__wkSpotLeft) || 0;
     const target = Number(c.ui && c.ui.wspot && c.ui.wspot[pid]) || 0;
     if (target <= 2) {
       viewEl.scrollTop = 0;
+      if (targetLeft > 1) viewEl.scrollLeft = targetLeft;
       return;
     }
     el.__wkRestoring = true;
     clearTimeout(el.__wkSpotT);
     viewEl.scrollTop = target;
+    if (targetLeft > 1) viewEl.scrollLeft = targetLeft;
     let last = viewEl.scrollTop;
     let stopped = false;
     const end = performance.now() + 900;

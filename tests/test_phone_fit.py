@@ -26,7 +26,7 @@ def check(name, ok, detail=''):
 
 # the document pane's zoom buttons are drawn, and inside both the window and the box given (pane or card)
 ZOOM_SHOWN = """(box)=>{const b=document.querySelector(box).getBoundingClientRect();
-  return ['zout','zin','zfit'].every(a=>{const e=document.querySelector('.pane.docpane .ph [data-act='+a+']');if(!e||!e.getClientRects().length)return false;
+  return ['zout','zin','ztrim'].every(a=>{const e=document.querySelector('.pane.docpane .ph [data-act='+a+']');if(!e||!e.getClientRects().length)return false;
     const r=e.getBoundingClientRect();return r.width>0&&r.left>=b.left-1&&r.right<=Math.min(b.right,innerWidth)+1&&r.top>=b.top-1})}"""
 CARD = "(()=>{const c=document.querySelector('#dock .docpanecard').getBoundingClientRect(),v=document.getElementById('cv').getBoundingClientRect();return [Math.round(c.width),Math.round(v.width)]})()"
 

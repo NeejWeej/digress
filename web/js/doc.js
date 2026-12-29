@@ -74,8 +74,143 @@ export function createDoc() {
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
 const DOC_STARTERS=['Give me an overview of this document','What\'s the main contribution or argument?','Outline the sections with page references','What background do I need to follow this?'];
 let docState=null;
-const docView={scale:1,width:0,current:1,rendered:new Map(),visible:new Set(),obs:null,ro:null,sharpT:0,built:null,laid:null,w1:0};   // laid: the docState its pages are laid out for; w1: page 1's width at scale 1
+const docView={scale:1,width:0,current:1,rendered:new Map(),visible:new Set(),obs:null,ro:null,sharpT:0,built:null,laid:null,w1:0,trimKey:''};   // laid: the docState its pages are laid out for; w1: page 1's width at scale 1
 const docViewReady=()=>!!(docState&&(docState.loaded||docState.pdfReady));
+const pdfTrimOn=()=>!!(state.conv&&state.conv.doc&&state.conv.doc.kind==='pdf'&&state.conv.ui&&state.conv.ui.pdfTrim);
+const TRIM_PAD=0.025,TRIM_MIN_W=0.25;
+function detectCanvasHorizontalBounds(cv){
+  if(!cv||!cv.width||!cv.height)return null;
+  let data;
+  try{data=cv.getContext('2d',{willReadFrequently:true}).getImageData(0,0,cv.width,cv.height).data}catch(_){return null}
+  const cw=cv.width,ch=cv.height;
+  // Estimate background RGB from the page's outer edge (handles white, cream, and tinted/dark pages).
+  const rs=[],gs=[],bs=[];
+  const sample=(x,y)=>{const o=(y*cw+x)*4;if(data[o+3]>20){rs.push(data[o]);gs.push(data[o+1]);bs.push(data[o+2])}};
+  const ix=Math.min(1,cw-1),iy=Math.min(1,ch-1),ex=Math.max(0,cw-1-ix),ey=Math.max(0,ch-1-iy);
+  for(let k=0;k<5;k++){
+    const px=Math.round(ix+(ex-ix)*k/4),py=Math.round(iy+(ey-iy)*k/4);
+    sample(px,iy);sample(px,ey);sample(ix,py);sample(ex,py);
+  }
+  const med=a=>a.length?a.sort((x,y)=>x-y)[a.length>>1]:255;
+  const bgR=med(rs),bgG=med(gs),bgB=med(bs);
+  const edgeX=Math.max(2,Math.floor(cw*0.008)),edgeY=Math.max(2,Math.floor(ch*0.008));
+  const stepX=Math.max(1,Math.floor(cw/260)),stepY=Math.max(1,Math.floor(ch/340));
+  const colHasInk=(x)=>{
+    for(let y=edgeY;y<ch-edgeY;y+=stepY){
+      const o=(y*cw+x)*4;
+      if(data[o+3]>20&&(Math.abs(data[o]-bgR)>18||Math.abs(data[o+1]-bgG)>18||Math.abs(data[o+2]-bgB)>18))return true;
+    }
+    return false;
+  };
+  let minX=cw,maxX=-1;
+  for(let x=edgeX;x<cw-edgeX;x+=stepX){if(colHasInk(x)){minX=x;break}}
+  if(minX>=cw)return null;
+  for(let x=cw-1-edgeX;x>=minX;x-=stepX){if(colHasInk(x)){maxX=x;break}}
+  if(maxX<minX)return null;
+  return [Math.max(0,minX/cw),Math.min(1,(maxX+stepX)/cw)];
+}
+async function probePageHorizontalBounds(st,pageNum){
+  if(!st||!st.pdf||pageNum<1||pageNum>st.n)return null;
+  const cache=st.pageBounds||(st.pageBounds=new Map());
+  if(cache.has(pageNum))return cache.get(pageNum);
+  const existing=docState===st&&docView.rendered.get(pageNum);
+  if(existing&&existing.canvas&&existing.canvas.width>0&&!existing.task){
+    const b=detectCanvasHorizontalBounds(existing.canvas);
+    cache.set(pageNum,b);return b;
+  }
+  let page=null,cv=null;
+  try{
+    page=await st.pdf.getPage(pageNum);
+    if(docState!==st)return null;
+    const v1=page.getViewport({scale:1});
+    const sc=Math.min(1,240/Math.max(1,v1.width));
+    const vp=page.getViewport({scale:sc});
+    cv=document.createElement('canvas');
+    cv.width=Math.max(1,Math.round(vp.width));cv.height=Math.max(1,Math.round(vp.height));
+    const ctx=cv.getContext('2d',{willReadFrequently:true});
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+    await page.render({canvasContext:ctx,viewport:vp}).promise;
+    if(docState!==st)return null;
+    const b=detectCanvasHorizontalBounds(cv);
+    cache.set(pageNum,b);
+    return b;
+  }catch(_){return null}
+  finally{
+    if(cv){cv.width=0;cv.height=0}
+    if(page&&!docView.visible.has(pageNum)&&!docView.rendered.has(pageNum)){try{page.cleanup()}catch(_){}}
+  }
+}
+async function ensurePdfTrim(st){
+  if(!st||!st.pdf)return null;
+  if(st.trim)return st.trim;
+  if(st.trimP)return st.trimP;
+  st.trimP=(async()=>{
+    const n=st.n||st.pdf.numPages||1,cur=Math.min(n,Math.max(1,docView.current||1));
+    const cand=[cur,cur<n?cur+1:cur-1,1,2,3,Math.round(n/3),Math.round(2*n/3),n];
+    const sample=[];
+    for(const p of cand)if(p>=1&&p<=n&&!sample.includes(p)&&sample.length<8)sample.push(p);
+    let oMin=1,oMax=0,eMin=1,eMax=0;
+    const checked=new Set();
+    for(const p of sample){
+      if(docState!==st)return null;
+      const b=await probePageHorizontalBounds(st,p);
+      checked.add(p);
+      if(!b)continue;
+      if(p%2===1){oMin=Math.min(oMin,b[0]);oMax=Math.max(oMax,b[1])}
+      else{eMin=Math.min(eMin,b[0]);eMax=Math.max(eMax,b[1])}
+    }
+    if(docState!==st)return null;
+    const hasO=oMax>oMin,hasE=eMax>eMin;
+    let res;
+    if(!hasO&&!hasE){
+      res={w:1,odd:[0,1],even:[0,1],pages:new Map(),checked};
+    }else{
+      const oL=Math.max(0,(hasO?oMin:eMin)-TRIM_PAD),oR=Math.min(1,(hasO?oMax:eMax)+TRIM_PAD);
+      const eL=Math.max(0,(hasE?eMin:oMin)-TRIM_PAD),eR=Math.min(1,(hasE?eMax:oMax)+TRIM_PAD);
+      const w=Math.min(1,Math.max(TRIM_MIN_W,oR-oL,eR-eL));
+      if(w>=0.96){
+        res={w:1,odd:[0,1],even:[0,1],pages:new Map(),checked};
+      }else{
+        const fitWin=(l,r)=>{
+          const c=(l+r)/2;let a=c-w/2,b=c+w/2;
+          if(a<0){b-=a;a=0}
+          if(b>1){a=Math.max(0,a-(b-1));b=1}
+          return [Math.round(a*10000)/10000,Math.round(b*10000)/10000];
+        };
+        res={w:Math.round(w*10000)/10000,odd:fitWin(oL,oR),even:fitWin(eL,eR),pages:new Map(),checked};
+      }
+    }
+    st.trim=res;
+    return res;
+  })().finally(()=>{st.trimP=null});
+  return st.trimP;
+}
+function pageCrop(st,pageNum){
+  if(!pdfTrimOn()||!st||!st.trim)return [0,1];
+  const ov=st.trim.pages.get(pageNum);
+  if(ov)return ov;
+  return pageNum%2===1?st.trim.odd:st.trim.even;
+}
+function applyPageBox(pg,st,s){
+  const fw=+pg.dataset.w1*s,fh=+pg.dataset.h1*s;
+  const [cl,cr]=pageCrop(st,+pg.dataset.page),cw=Math.max(0.05,cr-cl);
+  pg.style.width=(fw*cw)+'px';pg.style.height=fh+'px';
+  const df=pg.querySelector(':scope>.dclip>.dfull');
+  if(df){df.style.width=fw+'px';df.style.height=fh+'px';df.style.left=(-cl*fw)+'px'}
+}
+function togglePdfTrim(){
+  if(!state.conv||!state.conv.doc||state.conv.doc.kind!=='pdf')return;
+  const ui=state.conv.ui,next=!ui.pdfTrim;
+  if(next){
+    ui.pdfTrim=true;
+    if(paneZoom('doc')!==1&&ui.pz){delete ui.pz.doc;if(!Object.keys(ui.pz).length)delete ui.pz}
+  }else{
+    delete ui.pdfTrim;
+  }
+  applyPaneZoom('doc');save();
+  const el=paneEls.get('doc');
+  if(el&&docViewReady()&&docState&&docState.pdf)buildPdfPages(el,el.querySelector('.docwrap'),{resetX:next});
+}
 const MAX_PDF_PAGES=16;
 const MAX_PDF_PIXELS=24_000_000;   // ~96 MiB raw RGBA canvas backing store across cached offscreen pages
 const PDF_CACHE_DB='digress-pdf-cache',PDF_CACHE_VER=1,PDF_CACHE_MAX=40;
@@ -223,7 +358,7 @@ function startDoc(){
   if(docState&&docState.key===key)return docState.ready;
   destroyDoc(docState);
   if(docView.obs)docView.obs.disconnect();
-  clearPdfRendered();docView.visible=new Set();docView.current=1;docView.width=0;docView.stale=false;docView.built=null;docView.laid=null;
+  clearPdfRendered();docView.visible=new Set();docView.current=1;docView.width=0;docView.stale=false;docView.built=null;docView.laid=null;docView.trimKey='';
   const st=docState={key,kind:d.kind,name:d.name,pages:null,n:d.pages||0,error:null,loaded:false,pdfReady:false,progress:0};
   st.mathDefs=articleDefinitions(d.mathDefinitions);
   st.ready=(async()=>{
@@ -295,7 +430,7 @@ async function docReady(){if(state.conv&&state.conv.doc&&docState)await docState
 function docPaneEl(){
   const el=document.createElement('section');el.className='pane docpane';el.dataset.tid='doc';
   el.innerHTML=`<div class="ph"><span class="pgrip" title="Drag to reorder panes"></span><span class="docico">${ic('doc')}</span><div class="ph-main"><div class="ph-title"></div><div class="ph-orow"><div class="ph-origin"></div><button class="pox" data-act="oexp" title="Show the whole line"></button></div></div>
-    <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><button class="ib" data-act="jsearch" title="Search this document">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzf" data-act="zfit" title="Fit the pages to the pane’s width (100%)">${ic('fitw')}</button></div>${paneWidth()}${paneMenu(
+    <div class="ph-act"><button class="ib" data-act="snip" title="Snip: drag a box over part of a page (a figure, a table, an equation) to ask about it. Esc cancels.">${ic('snip')}</button><button class="ib" data-act="jsearch" title="Search this document">${ic('search')}</button><div class="pzoom"><button class="ib" data-act="zout" title="Zoom out">${ic('minus')}</button><button class="pzl" data-act="zedit"></button><button class="ib" data-act="zin" title="Zoom in">${ic('plus')}</button><button class="ib pzt" data-act="ztrim" aria-pressed="false" title="Trim side margins to fit the text">${ic('trim')}</button></div>${paneWidth()}${paneMenu(
       pmi('data-act="newfromdoc"','docnew','New chat from this document','A fresh conversation on the same file','New conversation from this document: a fresh conversation on the same file. This one stays as it is.'))}</div>
     ${paneWin('Close the document’s pane. Its row at the top of Branches in the sidebar brings it back (so do page links and Show in source).')}</div>
     <div class="pb"><div class="docwrap"></div></div>
@@ -314,8 +449,8 @@ function docPaneEl(){
     if(!docState.pdf||paneEls.get('doc')!==el||!el.isConnected)return;
     // laid out at the new width at once, what's drawn scaled to it; drawn sharp once the resize settles (buildPdfPages).
     // A pane that was hidden (its scroll may have been reset) goes back to the last spot noted, not where it is now
-    const was=docView.stale,cur=docView.current,sp=was?docSpotNow():null;
-    buildPdfPages(el,el.querySelector('.docwrap'),{settle:true}).then(()=>{if(was&&!putDocSpot(sp))scrollDocToPage(cur,false)});
+    const was=docView.stale,cur=docView.current,sp=was?docSpotNow():null,spx=was?docSpotXNow():undefined;
+    buildPdfPages(el,el.querySelector('.docwrap'),{settle:true}).then(()=>{if(was&&!putDocSpot(sp,undefined,spx))scrollDocToPage(cur,false)});
   });
   docView.ro.observe(pb);
   paneEls.set('doc',el);app.originRO.observe(el);return el;
@@ -430,14 +565,31 @@ function renderDocPane(force,opts={}){
 function buildPdfPages(el,wrap,opts){
   const st=docState;
   // pages already shown: the same pixel offset is somewhere else once they're resized, so note where the reading line
-  // is now, page and how far down it, and put it back on the resized pages
-  const pb0=el.querySelector('.pb'),keep=wrap.querySelector('.dpage')&&pb0&&pb0.clientHeight?readingSpot():null;
-  if(st&&st.pdf&&docView.laid===st&&wrap.querySelector('.dpage')&&pb0.clientWidth>=100){
+  // is now, page and how far down it (and horizontal center when overflowing), and put it back on the resized pages
+  const pb0=el.querySelector('.pb'),hasPages=!!wrap.querySelector('.dpage');
+  const keep=hasPages&&pb0&&pb0.clientHeight?readingSpot():null;
+  const sp=docView.spot&&state.conv&&docView.spot.conv===state.conv.id?docView.spot:null;
+  const spX=docSpotXNow();
+  const reuseZoomX=!!(sp&&Number.isFinite(sp.x)&&pb0&&sp.left!=null&&Math.abs(pb0.scrollLeft-sp.left)<=2);
+  const keepX=(opts&&opts.resetX)?null
+    :(docView.restoring||docView.stale||reuseZoomX)&&Number.isFinite(spX)?spX
+    :(hasPages&&pb0&&pb0.clientHeight?(pb0.scrollWidth>pb0.clientWidth+1?readingSpotX():0.5):spX);
+  const rescaleNow=()=>{
+    if(!st||docState!==st||!el.isConnected||pb0.clientWidth<100)return;
     docView.width=pb0.clientWidth;docView.stale=false;
-    const scale=Math.max(260,pb0.clientWidth-44-2)/docView.w1*paneZoom('doc');
-    if(Math.abs(scale-docView.scale)>1e-6){
-      docView.scale=scale;rescalePdfPages(el);
-      if(keep)putDocSpot(keep);
+    const trim=pdfTrimOn()?st.trim:null;
+    const trimW=trim?trim.w:1;
+    const trimKey=trim?`${trim.w}:${trim.odd}:${trim.even}`:'';
+    const scale=Math.max(260,pb0.clientWidth-44-2)/(docView.w1*trimW)*paneZoom('doc');
+    if(Math.abs(scale-docView.scale)>1e-6||trimKey!==docView.trimKey){
+      docView.scale=scale;docView.trimKey=trimKey;rescalePdfPages(el);
+      if(keep)putDocSpot(keep,undefined,keepX);
+      else if(opts&&opts.resetX)pb0.scrollLeft=0;
+      const curX=pb0.scrollWidth>pb0.clientWidth+1?(Number.isFinite(keepX)?keepX:readingSpotX()):null;
+      if(state.conv&&state.conv.ui){
+        if(opts&&opts.resetX||curX===null)delete state.conv.ui.dx;
+        else if(Number.isFinite(curX))state.conv.ui.dx=curX;
+      }
       placeMark();invalidate('wires-soon');
       // the old drawings kept to show meanwhile: only near the view, and within half the pixel budget, nearest the page
       // you're on first (that one always), since each page is drawn a second time before its old drawing goes
@@ -450,6 +602,12 @@ function buildPdfPages(el,wrap,opts){
     }
     clearTimeout(docView.sharpT);docView.sharpT=0;
     if(opts&&opts.settle)docView.sharpT=setTimeout(()=>{docView.sharpT=0;sharpenPdf()},250);else sharpenPdf();
+  };
+  if(st&&st.pdf&&docView.laid===st&&hasPages&&pb0.clientWidth>=100){
+    if(pdfTrimOn()&&!st.trim){
+      return docView.built=ensurePdfTrim(st).then(()=>{rescaleNow()});
+    }
+    rescaleNow();
     return docView.built=Promise.resolve();
   }
   const p=(async()=>{
@@ -463,10 +621,15 @@ function buildPdfPages(el,wrap,opts){
     try{first=await pdf.getPage(1)}catch(e){if(docState!==st)return;throw e}
     if(docState!==st)return;
     const v1=first.getViewport({scale:1});
+    if(pdfTrimOn()&&!st.trim){await ensurePdfTrim(st);if(docState!==st)return}
     if(pb.clientWidth<100){docView.stale=true;return}   // (hidden while the page was fetched)
     docView.stale=false;
+    const trim=pdfTrimOn()?st.trim:null;
+    const trimW=trim?trim.w:1;
     const W=Math.max(260,pb.clientWidth-44-2);   // the padding, and nothing else: the scrollbar's space is already reserved (scrollbar-gutter)
-    docView.scale=W/v1.width*paneZoom('doc');docView.width=pb.clientWidth;docView.w1=v1.width;docView.laid=st;clearTimeout(docView.sharpT);docView.sharpT=0;
+    docView.scale=W/(v1.width*trimW)*paneZoom('doc');docView.width=pb.clientWidth;docView.w1=v1.width;docView.laid=st;
+    docView.trimKey=trim?`${trim.w}:${trim.odd}:${trim.even}`:'';
+    clearTimeout(docView.sharpT);docView.sharpT=0;
     if(docView.obs)docView.obs.disconnect();
     clearPdfRendered();docView.visible=new Set();wrap.innerHTML='';
     docView.obs=new IntersectionObserver(ents=>{
@@ -485,20 +648,21 @@ function buildPdfPages(el,wrap,opts){
     for(let i=1;i<=pdf.numPages;i++){
       const pg=document.createElement('div');pg.className='dpage';pg.dataset.page=i;
       pg.dataset.w1=v1.width;pg.dataset.h1=v1.height;   // its size at scale 1 (page 1's until it's drawn), so every new size comes from it
-      pg.style.width=(v1.width*docView.scale)+'px';pg.style.height=(v1.height*docView.scale)+'px';
-      pg.innerHTML=`<div class="pnum">${i}</div><button class="pask" data-pask="${i}" title="Open a side branch about this whole page; the AI gets an image of it">Ask about p. ${i}</button>`;wrap.appendChild(pg);docView.obs.observe(pg);
+      pg.innerHTML=`<div class="dclip"><div class="dfull"></div></div><div class="pnum">${i}</div><button class="pask" data-pask="${i}" title="Open a side branch about this whole page; the AI gets an image of it">Ask about p. ${i}</button>`;
+      applyPageBox(pg,st,docView.scale);
+      wrap.appendChild(pg);docView.obs.observe(pg);
     }
-    if(keep)putDocSpot(keep);
+    if(keep)putDocSpot(keep,undefined,keepX);
     placeMark();resumeDoc();setTimeout(offerMark,300);
   })();
   docView.built=p;return p;
 }
 // every page box at docView.scale, from its size at scale 1; what's drawn on it scaled to match until it's drawn again
 function rescalePdfPages(el){
-  const s=docView.scale;
+  const s=docView.scale,st=docState;
   for(const pg of el.querySelectorAll('.dpage')){
-    pg.style.width=(+pg.dataset.w1*s)+'px';pg.style.height=(+pg.dataset.h1*s)+'px';
-    const ly=pg.querySelector(':scope>.dlayer');
+    applyPageBox(pg,st,s);
+    const ly=pg.querySelector('.dfull>.dlayer');
     if(ly){const k=s/+ly.dataset.s,off=Math.abs(k-1)>=1e-4;ly.style.transform=off?`scale(${k})`:'';ly.classList.toggle('scaled',off)}
     for(const f of pg.querySelectorAll(':scope>sup.fn'))if(f.dataset.y1)f.style.top=(+f.dataset.y1*s)+'px';   // a branch's marker, in the margin
   }
@@ -613,10 +777,26 @@ function renderPdfPage(i,force){
     ly.style.width=vp.width+'px';ly.style.height=vp.height+'px';ly.append(cv,tl);
     const swap=()=>{
       if(!isCurrent()||!pg.isConnected){cv.width=0;cv.height=0;entry.canvas=null;return}
-      pg.dataset.w1=vp.width/scale;pg.dataset.h1=vp.height/scale;pg.style.width=vp.width+'px';pg.style.height=vp.height+'px';
+      pg.dataset.w1=vp.width/scale;pg.dataset.h1=vp.height/scale;
+      // Self-heal horizontal trim on wide figures/tables that weren't in the initial page sample.
+      if(pdfTrimOn()&&st.trim&&!st.trim.checked.has(i)){
+        st.trim.checked.add(i);
+        const b=detectCanvasHorizontalBounds(cv);
+        if(b){
+          const cache=st.pageBounds||(st.pageBounds=new Map());cache.set(i,b);
+          const nl=Math.max(0,b[0]-TRIM_PAD),nr=Math.min(1,b[1]+TRIM_PAD);
+          const [cl,cr]=pageCrop(st,i);
+          if(nl<cl-0.005||nr>cr+0.005){
+            st.trim.pages.set(i,[Math.round(Math.min(cl,nl)*10000)/10000,Math.round(Math.max(cr,nr)*10000)/10000]);
+          }
+        }
+      }
+      applyPageBox(pg,st,scale);
+      const df=pg.querySelector(':scope>.dclip>.dfull')||pg;
       pg.querySelectorAll('canvas').forEach(c=>{c.width=0;c.height=0});
-      pg.querySelectorAll(':scope>.dlayer,:scope>canvas,:scope>.textLayer,:scope>sup.fn,:scope>.dregion').forEach(n=>n.remove());
-      pg.appendChild(ly);applyDocAnchorsPdf(pg,tl,i-1);invalidate('wires-soon');
+      df.querySelectorAll(':scope>.dlayer,:scope>canvas,:scope>.textLayer,:scope>.dregion').forEach(n=>n.remove());
+      pg.querySelectorAll(':scope>sup.fn').forEach(n=>n.remove());
+      df.appendChild(ly);applyDocAnchorsPdf(pg,tl,i-1);invalidate('wires-soon');
       evictPdfPages();
     };
     if(selectingOn(pg))pendingSwaps.set(i,swap);else swap();
@@ -643,7 +823,7 @@ function applyDocAnchorsPdf(pg,tl,pageIdx){
     let y=6;
     if(t.anchorRegion){
       const r=t.anchorRegion;
-      if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion';d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;pg.appendChild(d);y=r.y*pg.offsetHeight}
+      if(!isWholePage(r)){const d=document.createElement('div');d.className='dregion';d.dataset.tid=t.id;d.style.cssText=`--c:${color(t)};left:${r.x*100}%;top:${r.y*100}%;width:${r.w*100}%;height:${r.h*100}%`;(pg.querySelector(':scope>.dclip>.dfull')||pg).appendChild(d);y=r.y*pg.offsetHeight}
     }else{
       const first=wrapText(tl,t.anchorText,t,{noMarker:true,passages});
       if(first){
@@ -745,10 +925,10 @@ async function refreshDocAnchors(page,anchorTid){
     el.querySelectorAll('.dpage[data-cont]').forEach(p=>more.add(+p.dataset.page));pages=[...more];
   }
   for(const i of pages){
-    const pg=el.querySelector(`.dpage[data-page="${i}"]`),ly=pg&&pg.querySelector(':scope>.dlayer');if(!ly||!ly.querySelector('.textLayer'))continue;
+    const pg=el.querySelector(`.dpage[data-page="${i}"]`),df=pg&&(pg.querySelector(':scope>.dclip>.dfull')||pg),ly=df&&df.querySelector(':scope>.dlayer');if(!ly||!ly.querySelector('.textLayer'))continue;
     const page_=await docState.pdf.getPage(i);const vp=page_.getViewport({scale:+ly.dataset.s});   // the scale its drawing is at
     const tl=await makeTextLayer(page_,vp);if(!ly.isConnected)continue;
-    ly.querySelectorAll('.textLayer').forEach(n=>n.remove());pg.querySelectorAll(':scope>sup.fn,:scope>.dregion').forEach(n=>n.remove());ly.appendChild(tl);applyDocAnchorsPdf(pg,tl,i-1);
+    ly.querySelectorAll('.textLayer').forEach(n=>n.remove());df.querySelectorAll(':scope>.dregion').forEach(n=>n.remove());pg.querySelectorAll(':scope>sup.fn').forEach(n=>n.remove());ly.appendChild(tl);applyDocAnchorsPdf(pg,tl,i-1);
   }
   invalidate('wires-soon');
 }
@@ -874,14 +1054,50 @@ function docSpotStale(){
   if(docView.restoring)return false;
   const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb'),sp=docView.spot;
   if(!pb||!sp||!state.conv||sp.conv!==state.conv.id)return true;
-  return sp.top!=null&&Math.abs(pb.scrollTop-sp.top)>2;
+  if(sp.top!=null&&Math.abs(pb.scrollTop-sp.top)>2)return true;
+  if(sp.left!=null&&Math.abs(pb.scrollLeft-sp.left)>2)return true;
+  return false;
+}
+function readingSpotX(){
+  const el=paneEls.get('doc');if(!el||!docViewReady()||docState.kind!=='pdf')return null;
+  const pb=el.querySelector('.pb');
+  if(!pb||pb.clientWidth<100||pb.scrollWidth<=pb.clientWidth+1)return null;
+  const pr=pb.getBoundingClientRect(),y=pr.top+pb.clientHeight*READ_LINE;
+  let pg=null;for(const p of el.querySelectorAll('.dpage')){if(p.getBoundingClientRect().bottom>=y){pg=p;break}}
+  pg=pg||el.querySelector('.dpage');if(!pg)return null;
+  const r=pg.getBoundingClientRect();if(!r.width)return null;
+  const fx=(pr.left+pb.clientWidth/2-r.left)/r.width;
+  return Math.round(Math.min(1,Math.max(0,fx))*10000)/10000;
+}
+function docSpotXNow(){
+  const sp=docView.spot;
+  if(sp&&state.conv&&sp.conv===state.conv.id&&Number.isFinite(sp.x))return sp.x;
+  const dx=state.conv&&state.conv.ui&&state.conv.ui.dx;
+  return Number.isFinite(dx)?dx:null;
+}
+function putDocScrollX(pb,fx){
+  if(!pb)return;
+  if(fx===null){pb.scrollLeft=0;return}
+  if(!Number.isFinite(fx))return;
+  if(pb.scrollWidth<=pb.clientWidth+1){pb.scrollLeft=0;return}
+  const el=paneEls.get('doc');if(!el)return;
+  const pr=pb.getBoundingClientRect(),y=pr.top+pb.clientHeight*READ_LINE;
+  let pg=null;for(const p of el.querySelectorAll('.dpage')){if(p.getBoundingClientRect().bottom>=y){pg=p;break}}
+  pg=pg||el.querySelector('.dpage');if(!pg)return;
+  const r=pg.getBoundingClientRect();if(!r.width)return;
+  const dx=(r.left+fx*r.width)-(pr.left+pb.clientWidth/2);
+  if(Math.abs(dx)>=0.5)pb.scrollLeft+=dx;
 }
 function sampleDocSpot(){
   clearTimeout(docSpotT);docSpotT=0;
   const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
   if(docView.restoring||!el?.isConnected||!pb?.clientHeight)return;
   const m=readingSpot();
-  if(m){docView.spot={conv:state.conv&&state.conv.id,m,top:pb.scrollTop};keepDocSpot(m)}
+  if(m){
+    const x=readingSpotX();
+    docView.spot={conv:state.conv&&state.conv.id,m,top:pb.scrollTop,left:pb.scrollLeft,...(Number.isFinite(x)?{x}:{})};
+    keepDocSpot(m,x);
+  }
 }
 function noteDocSpot(){
   const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
@@ -894,7 +1110,19 @@ function noteDocSpot(){
    conversation's content isn't serialized again for it. A device opening it for the first time takes another
    device's layout, spot included (a page and how far down it doesn't depend on the screen). */
 let dspotT=0;
-function keepDocSpot(m){const c=state.conv;if(!c||!c.doc||!c.ui)return;const same=JSON.stringify(c.ui.dspot)===JSON.stringify(m);c.ui.dspot=m;if(same)return;clearTimeout(dspotT);dspotT=setTimeout(()=>{dspotT=0;app.saveLayoutNow()},2000)}
+function keepDocSpot(m,x){
+  const c=state.conv;if(!c||!c.doc||!c.ui)return;
+  const sameM=JSON.stringify(c.ui.dspot)===JSON.stringify(m);
+  c.ui.dspot=m;
+  let sameX=true;
+  if(x!==undefined){
+    const nextX=Number.isFinite(x)?x:undefined;
+    sameX=c.ui.dx===nextX;
+    if(nextX!==undefined)c.ui.dx=nextX;else delete c.ui.dx;
+  }
+  if(sameM&&sameX)return;
+  clearTimeout(dspotT);dspotT=setTimeout(()=>{dspotT=0;app.saveLayoutNow()},2000);
+}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushDocSpot()});
 // the same before another conversation opens: a save later would be of that one's layout
 function flushDocSpot(){
@@ -906,16 +1134,17 @@ function resumeDoc(){
   if(!docState||docState.resumed)return;
   const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb'),m=state.conv&&state.conv.ui&&state.conv.ui.dspot;
   if(!pb)return;
-  if(!Array.isArray(m)||pb.scrollTop>2||!(m[0]==='p'&&m[1]>=1&&m[1]<=(docState.n||0)||m[0]==='o'&&m[1]>=0&&docState.kind!=='pdf')){docState.resumed=true;return}
+  if(!Array.isArray(m)||pb.scrollTop>2||pb.scrollLeft>2||!(m[0]==='p'&&m[1]>=1&&m[1]<=(docState.n||0)||m[0]==='o'&&m[1]>=0&&docState.kind!=='pdf')){docState.resumed=true;return}
   if(putDocSpot(m))docState.resumed=true;   // not yet when the pane has no height (hidden): the next build tries again
 }
 function docSpotNow(){const sp=docView.spot;return sp&&state.conv&&sp.conv===state.conv.id?sp.m:null}
-function putDocSpot(m,y){
+function putDocSpot(m,y,x){
   const el=paneEls.get('doc');if(!m||!el)return false;const pb=el.querySelector('.pb');
   const sp=markSpot(m);if(!sp||!pb.clientHeight)return false;
   clearTimeout(docSpotT);docSpotT=0;
   const gen=(docView.restGen=(docView.restGen||0)+1);
   docView.restoring=true;
+  const prevLeft=docView.spot&&state.conv&&docView.spot.conv===state.conv.id?docView.spot.left:0;
   const pbRect=pb.getBoundingClientRect(),elTop=el.getBoundingClientRect().top,r=sp.host.getBoundingClientRect();
   if(m[0]==='o'&&Number.isFinite(y)){
     const maxY=Math.max(pbRect.top+8,pbRect.bottom-Math.min(80,pbRect.height*0.25));
@@ -926,8 +1155,12 @@ function putDocSpot(m,y){
     const dy=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*READ_LINE;
     if(Math.abs(dy)>=0.5)pb.scrollTop+=dy;
   }
-  docView.spot={conv:state.conv.id,m,top:pb.scrollTop,...(Number.isFinite(y)?{y}:{})};
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen){docView.restoring=false;if(docView.spot&&docView.spot.conv===state.conv?.id)docView.spot.top=pb.scrollTop}}));
+  const fx=x!==undefined?x:docSpotXNow();
+  if(docState&&docState.kind==='pdf')putDocScrollX(pb,fx);
+  else if(prevLeft>1)pb.scrollLeft=prevLeft;
+  const keepX=docState&&docState.kind==='pdf'&&pb.scrollWidth>pb.clientWidth+1&&Number.isFinite(fx)?fx:undefined;
+  docView.spot={conv:state.conv.id,m,top:pb.scrollTop,left:pb.scrollLeft,...(keepX!==undefined?{x:keepX}:{}),...(Number.isFinite(y)?{y}:{})};
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(docView.restGen===gen){docView.restoring=false;if(docView.spot&&docView.spot.conv===state.conv?.id){docView.spot.top=pb.scrollTop;docView.spot.left=pb.scrollLeft}}}));
   return true;
 }
 function keepDocZoom(apply){
@@ -2341,7 +2574,7 @@ async function openPdfFromBlob(blob,name,source){
     DOC_STARTERS, get docState() { return docState; }, set docState(v) { docState = v; },
     docView, docViewReady, docBlobCache, cacheDocBlob, destroyDoc, docPagesLabel, docBranches,
     loadScript, docThumbUrl, startDoc, docReady, docPaneEl, updateDocHeader, renderDocPane,
-    buildPdfPages, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
+    buildPdfPages, pdfTrimOn, togglePdfTrim, refreshDocAnchors, openDocPane, scrollDocToPage, READ_LINE, noteDocSpot, flushDocSpot,
     sampleDocSpot, docSpotPending, docSpotStale, docSpotNow, putDocSpot, keepDocZoom, placeMark, markButton, closeMarkMenu, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, goToPage, goToDocPart, goToEarlier, citeInfo,
     revealDocAnchor, linkPages, peekFolderRef, get lastDocSeen() { return lastDocSeen; }, set lastDocSeen(v) { lastDocSeen = v; },
     pageText, docTooLong, runDocTool, trailText,

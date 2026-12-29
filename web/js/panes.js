@@ -443,12 +443,14 @@ function restoreScrollSpot(scroller,spot,scale=1){
   return ok;
 }
 function paneSpotNow(pb,{allowBottom=true}={}){
-  if(allowBottom&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return {bottom:true};
+  const left=pb.scrollLeft>1?pb.scrollLeft:0;
+  if(allowBottom&&pb.scrollHeight-pb.scrollTop-pb.clientHeight<4)return left?{bottom:true,left}:{bottom:true};
   const pbRect=pb.getBoundingClientRect(),top=pbRect.top,y=top+pb.clientHeight*app.READ_LINE,msgs=[...pb.querySelectorAll(':scope .msgs>.msg')];
   const m=msgs.find(x=>{const r=x.getBoundingClientRect();return r.bottom>y})||msgs[msgs.length-1];if(!m)return null;
   const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS));
   const host=blocks.find(b=>b.getBoundingClientRect().bottom>y)||m,r=host.getBoundingClientRect();
   const sp={mid:m.dataset.mid,i:host===m?-1:blocks.indexOf(host),f:r.height?Math.max(0,Math.min(1,(y-r.top)/r.height)):0};
+  if(left)sp.left=left;
   // exactly: the character at the reading line, and how far below its line's top the reading line is
   let probeY=y;
   const bar=m.querySelector(':scope>.sec-bar');
@@ -482,7 +484,7 @@ function notePaneSpot(el){if(el.__restoring)return;const pb=el.querySelector('.p
   // resize is handled), not the reader: it mustn't replace the spot that's about to be put back
   if(pb&&pb.__tw&&Math.abs(pb.clientWidth-pb.__tw)>1)return;
   if(pb&&pb.clientWidth>100){el.__lag=true;el.__atEnd=pb.scrollHeight-pb.scrollTop-pb.clientHeight<4}
-  clearTimeout(el.__spotT);el.__spotT=setTimeout(()=>{if(pb&&pb.clientWidth>100&&!el.__restoring){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}},120)}
+  clearTimeout(el.__spotT);el.__spotT=setTimeout(()=>{if(pb&&pb.clientWidth>100&&!el.__restoring){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft;el.__lag=false;keepPaneSpot(el,el.__spot)}},120)}
 function putPaneSpot(el,sp){
   const pb=el.querySelector('.pb');if(!sp||!pb)return;
   if(el.__stopHold)el.__stopHold(true);
@@ -501,8 +503,9 @@ function putPaneSpot(el,sp){
   }else{const m=pb.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`);if(m){
     const blocks=[...m.querySelectorAll(PANE_BLOCKS)].filter(b=>!b.parentElement.closest(PANE_BLOCKS)),host=sp.i>=0&&blocks[sp.i]||m,r=host.getBoundingClientRect();
     const dy=r.top+sp.f*r.height-pbRect.top-pb.clientHeight*app.READ_LINE;if(Math.abs(dy)>=0.5)pb.scrollTop+=dy}}
-  pb.__lastTop=pb.scrollTop;el.__spotTop=pb.scrollTop;
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop}}));
+  if(Number.isFinite(sp.left))pb.scrollLeft=sp.left;
+  pb.__lastTop=pb.scrollTop;el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(el.__restGen===gen){el.__restoring=false;el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft}}));
 }
 /* Where each pane was, kept per conversation in this window's layout (ui.pspot[tid]: saved with api/layout, never with
    the conversation, so another window or device keeps its own), so coming back to the conversation, here or after a
@@ -513,6 +516,7 @@ function putPaneSpot(el,sp){
 function savedSpot(el,sp,round=true){
   if(!sp||sp.bottom||!sp.mid)return null;
   const out={mid:sp.mid,i:sp.i,f:Math.round(sp.f*1000)/1000};
+  if(Number.isFinite(sp.left)&&sp.left>1)out.l=Math.round(sp.left);
   const m=el.querySelector(`.msgs>.msg[data-mid="${CSS.escape(sp.mid)}"]`),t=sp.text;
   if(m&&t&&t.node.isConnected&&m.contains(t.node)){
     // a character that's there, on this line: the caret can sit at the end of a text node (the reading line past the
@@ -560,7 +564,7 @@ function flushPaneSpots(){
   let dirty=false;
   for(const [tid,el] of paneEls){
     if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||el.__restoring||isCollapsed(tid))continue;const pb=el.querySelector(':scope>.pb');
-    if(pb&&pb.clientWidth>100&&pb.clientHeight&&el.__lag){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+    if(pb&&pb.clientWidth>100&&pb.clientHeight&&el.__lag){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft;el.__lag=false;keepPaneSpot(el,el.__spot)}
   }
   clearTimeout(pscrollT);pscrollT=0;
   if(samplePanesScroll())dirty=true;
@@ -589,16 +593,19 @@ function holdPaneSpot(el,s,ms=1200){
   const pb=el.querySelector('.pb');if(!pb)return false;
   if(el.__stopHold)el.__stopHold(true);
   const first=spotScroll(el,s);if(first==null)return false;
-  el.__restoring=true;clearTimeout(el.__spotT);pb.scrollTop=first;let last=pb.scrollTop,aim=first,stopped=false;
+  el.__restoring=true;clearTimeout(el.__spotT);pb.scrollTop=first;
+  const wantLeft=Number.isFinite(s.l)?s.l:(Number.isFinite(s.left)?s.left:null);
+  if(wantLeft!=null)pb.scrollLeft=wantLeft;
+  let last=pb.scrollTop,aim=first,stopped=false;
   const w0=pb.clientWidth;
-  if(w0>100){el.__spot=s.bottom?{bottom:true}:paneSpotNow(pb);el.__spotTop=pb.scrollTop}
+  if(w0>100){el.__spot=s.bottom?(wantLeft?{bottom:true,left:wantLeft}:{bottom:true}):paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft}
   const end=performance.now()+ms,evs=['wheel','touchstart','pointerdown','keydown'];
   const done=(keep)=>{
     if(stopped)return;stopped=true;
     if(el.__stopHold===done)el.__stopHold=null;
     for(const t of evs)pb.removeEventListener(t,quit);
     el.__restoring=false;
-    if(!keep&&pb.isConnected&&pb.clientWidth>100){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop}
+    if(!keep&&pb.isConnected&&pb.clientWidth>100){el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft}
   };
   const quit=()=>done();
   el.__stopHold=done;
@@ -673,8 +680,10 @@ function jumpScrollTo(scroller,opts,ms=900){
   if(!scroller)return;
   const pe=scroller.closest('.pane');
   if(pe)markJumping(pe,ms);
-  if(opts&&opts.behavior==='instant'&&typeof opts.top==='number')scroller.scrollTop=opts.top;
-  else scroller.scrollTo(opts);
+  if(opts&&opts.behavior==='instant'&&(typeof opts.top==='number'||typeof opts.left==='number')){
+    if(typeof opts.top==='number')scroller.scrollTop=opts.top;
+    if(typeof opts.left==='number')scroller.scrollLeft=opts.left;
+  }else scroller.scrollTo(opts);
 }
 function jumpScrollBy(scroller,opts,ms=900){
   if(!scroller)return;
@@ -1113,12 +1122,12 @@ const PZ=[0.5,0.67,0.75,0.8,0.9,1,1.1,1.25,1.5,1.75,2,2.5,3];
 function paneZoom(tid){const v=state.conv.ui.pz&&state.conv.ui.pz[tid];return typeof v==='number'&&v>=PZ[0]&&v<=PZ[PZ.length-1]?v:1}
 const isPdfPane=(tid)=>tid==='doc'&&state.conv.doc&&state.conv.doc.kind==='pdf';
 function applyPaneZoom(tid){
-  const el=paneEls.get(tid);if(!el)return;const v=paneZoom(tid),pdf=isPdfPane(tid);
+  const el=paneEls.get(tid);if(!el)return;const v=paneZoom(tid),pdf=isPdfPane(tid),trimmed=pdf&&app.pdfTrimOn();
   if(pdf||v===1)el.style.removeProperty('--pz');else el.style.setProperty('--pz',v);
-  const l=el.querySelector('.pzl');if(l){l.textContent=Math.round(v*100)+'%';l.title=pdf?'Click to type a zoom level (100% fits the page to the width)':'Click to type a zoom level'}
+  const l=el.querySelector('.pzl');if(l){l.textContent=Math.round(v*100)+'%';l.title=pdf?(trimmed?'Click to type a zoom level (100% fits the trimmed text width)':'Click to type a zoom level (100% fits the page to the width)'):'Click to type a zoom level'}
   el.classList.toggle('zoomed',v!==1);
   const sn=el.querySelector('[data-act=snip]');if(sn)sn.style.display=tid==='doc'&&state.conv.doc?'':'none';
-  const f=el.querySelector('.pzf');if(f){f.style.display=pdf?'':'none';f.disabled=v===1;f.title='Fit the width'}
+  const t=el.querySelector('.pzt');if(t){t.style.display=pdf?'':'none';t.classList.toggle('on',trimmed);t.setAttribute('aria-pressed',trimmed?'true':'false');t.title=trimmed?'Showing trimmed side margins · Click to show full page':'Trim side margins to fit the text'}
 }
 // Click a zoom percentage to type one instead of stepping with − / +: Enter or clicking away applies it
 // (kept within 50–300%), Esc cancels.
@@ -1138,8 +1147,9 @@ function setPaneZoom(tid,v){
   if(typeof v==='number')v=Math.round(v*100)/100;
   const pz=state.conv.ui.pz||(state.conv.ui.pz={});if(v===1)delete pz[tid];else pz[tid]=v;
   if(isPdfPane(tid)){
-    applyPaneZoom(tid);save();
+    applyPaneZoom(tid);
     if(docViewReady()&&state.docState.pdf)rebuildPdf();
+    save();
     return;
   }
   if(tid==='doc'){
@@ -1467,7 +1477,7 @@ function flushLiveSpots(){
   if(dEl&&!inDock&&!docWasFolded&&dEl.parentNode===wrap&&!dEl.__jumping&&(isCollapsed('doc')||app.docSpotPending()||app.docSpotStale()||!docSpotNow()))app.sampleDocSpot();
   if(wEl&&!wikiWasFolded&&wEl.parentNode===wrap){
     const wv=wEl.querySelector('.wk-view');
-    const wkStale=isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot||(!wEl.__wkRestoring&&wv&&(Math.abs(wv.scrollTop-(wEl.__wkSpotTop??-1))>2||(wEl.__wkSpot.node&&!wEl.__wkSpot.node.isConnected)));
+    const wkStale=isCollapsed('wiki')||wEl.__wkLag||!wEl.__wkSpot||(!wEl.__wkRestoring&&wv&&(Math.abs(wv.scrollTop-(wEl.__wkSpotTop??-1))>2||Math.abs(wv.scrollLeft-(wEl.__wkSpotLeft??0))>2||(wEl.__wkSpot.node&&!wEl.__wkSpot.node.isConnected)));
     if(wkStale)app.sampleWikiSpot();
     if(isCollapsed('wiki'))app.flushWikiSpot();
   }
@@ -1475,8 +1485,8 @@ function flushLiveSpots(){
     if(tid==='doc'||tid==='wiki'||tid==='wiki-chat'||tid==='slot'||el.classList.contains('rail')||el.parentNode!==wrap||el.__restoring||el.__jumping)continue;
     const pb=el.querySelector(':scope>.pb');
     if(!pb||pb.clientWidth<=100||!pb.clientHeight)continue;
-    const stale=el.__lag||!el.__spot||Math.abs(pb.scrollTop-(el.__spotTop??-1))>2||(el.__spot.text&&!el.__spot.text.node.isConnected);
-    if(stale){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+    const stale=el.__lag||!el.__spot||Math.abs(pb.scrollTop-(el.__spotTop??-1))>2||Math.abs(pb.scrollLeft-(el.__spotLeft??0))>2||(el.__spot.text&&!el.__spot.text.node.isConnected);
+    if(stale){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft;el.__lag=false;keepPaneSpot(el,el.__spot)}
   }
 }
 
@@ -1525,7 +1535,7 @@ function layout(){
         const isNew=!paneEls.has(rtid);const el=paneEl(rtid);
         if(!isNew&&!el.classList.contains('rail')&&rtid!=='doc'&&rtid!=='wiki'&&rtid!=='slot'&&!el.__restoring&&el.__lag){
           const pb=el.querySelector(':scope>.pb');
-          if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__lag=false;keepPaneSpot(el,el.__spot)}
+          if(pb&&pb.clientWidth>100&&pb.clientHeight){clearTimeout(el.__spotT);el.__spot=paneSpotNow(pb);el.__spotTop=pb.scrollTop;el.__spotLeft=pb.scrollLeft;el.__lag=false;keepPaneSpot(el,el.__spot)}
         }
         el.classList.add('rail');el.classList.remove('sized');el.style.flex='';el.title='Click to expand · Drag to reorder';
         if(isNew)fresh.push(rtid);else updateHeader(rtid);
@@ -1819,9 +1829,10 @@ const PANE_HOLD_MS=380;   // how long a finger rests on a pane's header or colla
     for(const x of state.conv.ui.open)order.push(visSet.has(x)?visOrder[vi++]:x);
     while(vi<visOrder.length)order.push(visOrder[vi++]);
     if(order.join()!==state.conv.ui.open.join()){
-      const pb=st.isRail?null:st.el.querySelector(':scope>.pb'),stTop=pb?pb.scrollTop:0;
+      const pb=st.isRail?null:st.el.querySelector(':scope>.pb'),stTop=pb?pb.scrollTop:0,stLeft=pb?pb.scrollLeft:0;
       state.conv.ui.open=order;layout();
       if(pb&&stTop&&pb.scrollTop!==stTop)pb.scrollTop=stTop;
+      if(pb&&stLeft&&pb.scrollLeft!==stLeft)pb.scrollLeft=stLeft;
     }
   }
   const EDGE=48,MIN_SPD=180,MAX_SPD=900;

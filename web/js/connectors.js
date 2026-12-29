@@ -279,6 +279,8 @@ export function otherScreen(ui) {
   delete u.sizes;
   delete u.pz;
   delete u.pscroll;
+  delete u.dx;
+  delete u.pdfTrim;
   if (u.cv) { delete u.cv.dock; delete u.cv.pre; delete u.cv.cz; }
   return u;
 }
