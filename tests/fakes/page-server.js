@@ -484,6 +484,36 @@
       files.sort((a, b) => b.bytes - a.bytes);
       return json({ totalBytes: convBytes + fileBytes, convBytes, fileBytes, unreferencedFileBytes, convs, files });
     }
+    if (p[1] === 'links' && p.length === 3) {
+      if (method !== 'GET') return json({ error: 'Method not allowed' }, 405);
+      const targetId = decodeURIComponent(p[2]);
+      let extractConvLinks = null;
+      try { ({ extractConvLinks } = await import(new URL('js/text.js', document.baseURI).href)); } catch (_) {}
+      if (!extractConvLinks) return json({ incoming: [] });
+      const incoming = [];
+      for (const ck of keys(KEY + 'store/convs/')) {
+        const id = ck.slice((KEY + 'store/convs/').length);
+        if (id === targetId) continue;
+        let c = null;
+        try { c = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (_) {}
+        if (!c || c.trashed) continue;
+        for (const l of extractConvLinks(c.id ? c : { ...c, id }, { externalOnly: true })) {
+          if (l.toCid !== targetId) continue;
+          incoming.push({
+            fromCid: id,
+            fromConvTitle: c.title || 'Conversation',
+            fromConvFolder: c.folder || '',
+            fromConvUpdated: Number(c.updated || 0),
+            fromConvArchived: !!c.archived,
+            fromTid: l.fromTid, fromMid: l.fromMid, fromWiki: l.fromWiki, fromTitle: l.fromTitle,
+            toCid: targetId, toTid: l.toTid, toMid: l.toMid, toPage: l.toPage, toWiki: l.toWiki, toKind: l.toKind,
+            via: l.via, quote: l.quote, ts: l.ts,
+          });
+        }
+      }
+      incoming.sort((a, b) => (b.ts - a.ts) || (b.fromConvUpdated - a.fromConvUpdated));
+      return json({ incoming: incoming.slice(0, 200) });
+    }
     if (p[1] === 'files') {
       if (method === 'POST') {
         const bytes = await readBody(init.body);

@@ -8,7 +8,7 @@ import path from 'node:path';
 
 // the ranking rules (and the boost per kind of entry) are shared with the page's search, which can't import from here
 import { KIND, rankHits } from '../web/js/searchrank.js';
-import { convPreviewStats, extractConvMarks, extractConvPins } from '../web/js/text.js';
+import { convPreviewStats, extractConvLinks, extractConvMarks, extractConvPins } from '../web/js/text.js';
 
 // Bounded Damerau-Levenshtein distance (returns > maxD early when strings can't match).
 function editDistBounded(a, b, maxD) {
@@ -197,6 +197,53 @@ export function openDb(dataDir, opts = {}) {
       INSERT INTO passages_fts(passages_fts, rowid, x) VALUES ('delete', old.rowid, old.x);
     END;
   `);
+    const hadLinksTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conv_links'").get();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS conv_links (
+        from_cid TEXT NOT NULL,
+        to_cid TEXT NOT NULL,
+        from_tid TEXT NOT NULL DEFAULT '',
+        from_mid TEXT NOT NULL DEFAULT '',
+        from_wiki TEXT NOT NULL DEFAULT '',
+        from_title TEXT NOT NULL DEFAULT '',
+        to_tid TEXT NOT NULL DEFAULT '',
+        to_mid TEXT NOT NULL DEFAULT '',
+        to_page INTEGER NOT NULL DEFAULT 0,
+        to_wiki TEXT NOT NULL DEFAULT '',
+        to_kind TEXT NOT NULL DEFAULT '',
+        via TEXT NOT NULL DEFAULT '',
+        quote TEXT NOT NULL DEFAULT '',
+        ts INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_conv_links_to ON conv_links(to_cid);
+      CREATE INDEX IF NOT EXISTS idx_conv_links_from ON conv_links(from_cid);
+    `);
+    if (!hadLinksTable) {
+      const stInsLink = db.prepare(`
+        INSERT INTO conv_links (from_cid, to_cid, from_tid, from_mid, from_wiki, from_title,
+                                to_tid, to_mid, to_page, to_wiki, to_kind, via, quote, ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of db.prepare('SELECT id, data FROM convs').all()) {
+          let parsed = null;
+          try { parsed = JSON.parse(r.data); } catch { /* ignore */ }
+          if (!parsed || typeof parsed !== 'object') continue;
+          if (!parsed.id) parsed.id = r.id;
+          for (const l of extractConvLinks(parsed, { externalOnly: true })) {
+            stInsLink.run(
+              r.id, l.toCid, l.fromTid, l.fromMid, l.fromWiki, l.fromTitle,
+              l.toTid, l.toMid, l.toPage, l.toWiki, l.toKind, l.via, l.quote, l.ts
+            );
+          }
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw e;
+      }
+    }
     const shareCols = new Set(db.prepare('PRAGMA table_info(hosted_shares)').all().map((c) => c.name));
     if (!shareCols.has('key')) db.exec("ALTER TABLE hosted_shares ADD COLUMN key TEXT NOT NULL DEFAULT ''");
     if (!shareCols.has('conv_id')) db.exec("ALTER TABLE hosted_shares ADD COLUMN conv_id TEXT NOT NULL DEFAULT ''");
@@ -315,6 +362,22 @@ export function openDb(dataDir, opts = {}) {
       wiki_pages=excluded.wiki_pages, model_id=excluded.model_id, snippet=excluded.snippet, data=excluded.data
   `);
   const stDeleteConv = db.prepare('DELETE FROM convs WHERE id = ?');
+  const stDeleteConvLinks = db.prepare('DELETE FROM conv_links WHERE from_cid = ?');
+  const stInsertConvLink = db.prepare(`
+    INSERT INTO conv_links (from_cid, to_cid, from_tid, from_mid, from_wiki, from_title,
+                            to_tid, to_mid, to_page, to_wiki, to_kind, via, quote, ts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const stBacklinksOf = db.prepare(`
+    SELECT l.from_cid, l.from_tid, l.from_mid, l.from_wiki, l.from_title,
+           l.to_tid, l.to_mid, l.to_page, l.to_wiki, l.to_kind, l.via, l.quote, l.ts,
+           c.title AS conv_title, c.folder AS conv_folder, c.updated AS conv_updated, c.archived AS conv_archived
+    FROM conv_links l
+    JOIN convs c ON c.id = l.from_cid
+    WHERE l.to_cid = ? AND c.trashed = 0
+    ORDER BY l.ts DESC, c.updated DESC
+    LIMIT 200
+  `);
   const stExpiredTrash = db.prepare('SELECT id, trashed, drop_cards FROM convs WHERE trashed > 0 AND trashed <= ?');
 
   const stListDocs = db.prepare('SELECT id, data FROM docs WHERE coll = ?');
@@ -381,6 +444,18 @@ export function openDb(dataDir, opts = {}) {
     }
   }
 
+  function syncConvLinks(id, d) {
+    stDeleteConvLinks.run(id);
+    if (!d || typeof d !== 'object') return;
+    const links = extractConvLinks(d.id ? d : { ...d, id }, { externalOnly: true });
+    for (const l of links) {
+      stInsertConvLink.run(
+        id, l.toCid, l.fromTid, l.fromMid, l.fromWiki, l.fromTitle,
+        l.toTid, l.toMid, l.toPage, l.toWiki, l.toKind, l.via, l.quote, l.ts
+      );
+    }
+  }
+
   function writeConvRow(id, d) {
     const m = extractConvMeta(id, d);
     stUpsertConv.run(
@@ -388,6 +463,7 @@ export function openDb(dataDir, opts = {}) {
       m.folder, m.has_doc, m.doc_name, m.asset, m.system_text, m.pins_json, m.marks_json,
       m.msg_count, m.branch_count, m.wiki_pages, m.model_id, m.snippet, JSON.stringify(d)
     );
+    syncConvLinks(id, d);
   }
 
   // Make cid's passages equal the index's entries, touching only the ones that changed: a save that adds one
@@ -587,6 +663,7 @@ export function openDb(dataDir, opts = {}) {
     tx(() => {
       if (coll === 'convs') {
         stDeleteConv.run(id);
+        stDeleteConvLinks.run(id);
         stDeleteLayout.run(id);
         stDeleteDoc.run('index', id);
         stDeleteDoc.run('share_sync', id);
@@ -846,6 +923,30 @@ export function openDb(dataDir, opts = {}) {
     return pages;
   }
 
+  function getBacklinks(toCid) {
+    if (!toCid) return [];
+    return stBacklinksOf.all(toCid).map((r) => ({
+      fromCid: r.from_cid,
+      fromConvTitle: r.conv_title || 'Conversation',
+      fromConvFolder: r.conv_folder || '',
+      fromConvUpdated: Number(r.conv_updated || 0),
+      fromConvArchived: !!r.conv_archived,
+      fromTid: r.from_tid || '',
+      fromMid: r.from_mid || '',
+      fromWiki: r.from_wiki || '',
+      fromTitle: r.from_title || '',
+      toCid,
+      toTid: r.to_tid || '',
+      toMid: r.to_mid || '',
+      toPage: Number(r.to_page || 0) || 0,
+      toWiki: r.to_wiki || '',
+      toKind: r.to_kind || 'conv',
+      via: r.via || 'ref',
+      quote: r.quote || '',
+      ts: Number(r.ts || 0) || 0,
+    }));
+  }
+
   return {
     db,
     dbPath,
@@ -912,6 +1013,7 @@ export function openDb(dataDir, opts = {}) {
     searchPassages,
     getDocPages,
     getAllDocPages,
+    getBacklinks,
     close: () => db.close(),
   };
 }

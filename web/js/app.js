@@ -8,7 +8,7 @@ import { parseShareHash } from './share.js';
 import {
   shareConnector, memoryStore, noLlm, noFiles, findServer, okOrThrow, offlineCards, serverStore,
   otherScreen, DEVICE, layoutKey, serverLayout, WINDOWS, toldWindows,
-  serverFiles, serverStorage, runId, serverLlm,
+  serverFiles, serverStorage, serverLinks, runId, serverLlm,
   cachedStore, cachedFiles, cachedLayout, cachedSimpleStore,
 } from './connectors.js';
 import { openLocalCache, FILE_CAP_PRESETS_MB } from './localcache.js';
@@ -163,6 +163,7 @@ async function initConnectors(){
     io.prompts=cache?cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline}):serverStore('prompts');
     io.shareSync=serverStore('share_sync');
     io.storage=serverStorage();
+    io.links=serverLinks(cache,{offline:()=>!!io.offline});
     if(cache&&io.store.flushDirty){
       const drain=()=>io.store.flushDirty(mergeOfflineConv).then((ok)=>{if(ok)loadList()}).catch(()=>{});
       drain();
@@ -192,6 +193,7 @@ async function offlineMode(){
   io.prompts=cachedSimpleStore(serverStore('prompts'),cache,'prompts:all',{offline:()=>!!io.offline});
   io.shareSync=memoryStore();
   io.storage=null;
+  io.links=serverLinks(cache,{offline:()=>true,localOnly:true});
   syncOfflineUI();
   toast(
     hasCached?'Offline — showing cached copy. Edits sync when back.':'Offline — flashcards still work from Review.',
@@ -218,7 +220,7 @@ async function offlineMode(){
   const t=setInterval(tryBack,15000);addEventListener('online',tryBack);
 }
 // opened without its server (e.g. the HTML file on its own): nothing is saved and there's no model
-function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.storage=null;io.files=noFiles;showBanner(true,NO_SERVER)}
+function noServer(){io.llm=noLlm(NO_SERVER);io.store=io.store||memoryStore();io.index=io.index||memoryStore();io.cards=io.cards||memoryStore();io.shareSync=io.shareSync||memoryStore();io.storage=null;io.links=null;io.files=noFiles;showBanner(true,NO_SERVER)}
 const NO_SERVER='Digress needs its server: run `npm start` in the digress folder and open the address it prints.';
 
 /* ---------- images (web/js/media.js) & @ references (web/js/refs.js) ---------- */
@@ -678,8 +680,8 @@ function flushJob(j){
 async function saveContent(j,c,content){
   for(let tries=0;tries<4;tries++){
     const r=await io.store.save(c.id,content,j.rev||null,{base:j.base});
-    if(r.offline){j.sent=contentKey(content);if(c===conv)setStatus('Saved offline');return true}
-    if(r.rev){c.rev=r.rev;j.rev=r.rev;j.base=content;j.sent=contentKey(content);if(c===conv)showInUrl();return true}
+    if(r.offline){j.sent=contentKey(content);if(io.links)io.links.invalidate();if(c===conv)setStatus('Saved offline');return true}
+    if(r.rev){c.rev=r.rev;j.rev=r.rev;j.base=content;j.sent=contentKey(content);if(io.links)io.links.invalidate();if(c===conv)showInUrl();return true}
     if(r.deleted){await deletedElsewhere(j,c,contentOf(c));return false}
     if(!r.current)throw new Error('unexpected answer from the store');
     // Use current live content on c so edits made while the save was in flight are never lost.

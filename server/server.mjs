@@ -24,6 +24,7 @@
 //   GET  /api/search?q=&scope=&cid=&tid=&folder=&limit=   {results}: FTS5 search (db.mjs), ranked by web/js/searchrank.js,
 //                                      as the page's own search is (tests/search_parity.mjs keeps them agreeing)
 //   GET  /api/doc-pages/:id?from=&to=  {total, pages}: reassembled indexed document pages (db.mjs)
+//   GET  /api/links/:id                {incoming}: cross-conversation backlinks targeting :id (db.mjs)
 //   GET|PUT /api/layout/:conv[?device=]  per-device layout
 //   POST /api/files?type=...           raw body -> {id}
 //   GET|DELETE /api/files/:id
@@ -1685,6 +1686,11 @@ async function fetchClaudeLimits() {
     const from = Math.max(1, Number(url.searchParams.get('from') || 1) || 1);
     const to = Math.max(from, Number(url.searchParams.get('to') || from) || from);
     return sendJson(req, res, 200, db.getDocPages(id, from, to));
+  }
+  if (parts[1] === 'links' && req.method === 'GET' && parts.length === 3) {
+    const id = parts[2];
+    if (!validId(id)) return fail(res, 400, 'Bad id');
+    return sendJson(req, res, 200, { incoming: db.getBacklinks(id) });
   }
 
   if (parts[1] === 'store') {

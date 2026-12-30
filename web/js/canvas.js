@@ -444,7 +444,18 @@ function cvArrive(tid){
   if(!seen)panToCard(n);
   n.classList.remove('flash');void n.offsetWidth;n.classList.add('flash');
 }
-for(const t of ['pointerdown','focusin','wheel'])$('#panes').addEventListener(t,e=>{const p=e.target.closest&&e.target.closest('.pane[data-tid]');if(p&&state.conv&&(t==='pointerdown'||!p.classList.contains('rail'))){const changed=!lastPane||lastPane.cid!==state.conv.id||lastPane.tid!==p.dataset.tid;lastPane={cid:state.conv.id,tid:p.dataset.tid};noteBranch(p.dataset.tid);if(changed&&!p.classList.contains('rail')&&app.recordVisit)app.recordVisit({tid:p.dataset.tid});markCur()}},{passive:true,capture:true});
+const DISMISS_PANE_ACT='[data-act="close"],[data-act="collapse"],[data-act="hide"],.pclose';
+for(const t of ['pointerdown','focusin','wheel'])$('#panes').addEventListener(t,e=>{
+  const p=e.target.closest&&e.target.closest('.pane[data-tid]');
+  if(!p||!state.conv)return;
+  if((t==='pointerdown'||t==='focusin')&&e.target.closest&&e.target.closest(DISMISS_PANE_ACT))return;
+  if(t!=='pointerdown'&&p.classList.contains('rail'))return;
+  if(t==='wheel'&&!(e.target.closest&&e.target.closest('.pb')))return;
+  lastPane={cid:state.conv.id,tid:p.dataset.tid};
+  noteBranch(p.dataset.tid);
+  if(!p.classList.contains('rail')&&app.recordVisit)app.recordVisit({tid:p.dataset.tid});
+  markCur();
+},{passive:true,capture:true});
 // The pane the keyboard acts on (⌘\ collapse, ⌘⇧\ close): the one last clicked, typed in or scrolled. A strip
 // counts, so ⌘\ again expands what it just collapsed. Outlined faintly (.cur) when there's more than one pane.
 function curPane(){

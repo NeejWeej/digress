@@ -1,6 +1,6 @@
 import { HOSTED_LIMIT, boundedBytes, shareId } from './hosted-share.js';
 import { PUBLIC_DEMO_URL } from './share.js';
-import { convPreviewStats, extractConvMarks, extractConvPins } from './text.js';
+import { convPreviewStats, extractConvLinks, extractConvMarks, extractConvPins } from './text.js';
 
 export function shareConnector(config = {}) {
   const metaHdr = (meta) => (meta && typeof meta === 'object' ? { 'X-Share-Meta': encodeURIComponent(JSON.stringify(meta)) } : {});
@@ -231,6 +231,80 @@ export function offlineCards(base) {
 export function serverStorage() {
   return {
     usage: async () => (await okOrThrow(await fetch('api/storage', { cache: 'no-store' }))).json(),
+  };
+}
+
+export function serverLinks(cache, opts = {}) {
+  const isOff = () => (typeof opts.offline === 'function' ? !!opts.offline() : !!opts.offline);
+  const mem = new Map();
+  const linkKey = (l) => [l.fromCid, l.fromTid || '', l.fromMid || '', l.fromWiki || '', l.toTid || '', l.toMid || '', l.toPage || 0, l.toWiki || '', l.via || ''].join('|');
+  const scanCache = async (targetId) => {
+    if (!cache || !cache.listConvs) return [];
+    const rows = await cache.listConvs();
+    const out = [];
+    for (const { id, data: c } of rows) {
+      if (!c || c.trashed || id === targetId) continue;
+      for (const l of extractConvLinks(c.id ? c : { ...c, id }, { externalOnly: true })) {
+        if (l.toCid !== targetId) continue;
+        out.push({
+          fromCid: id,
+          fromConvTitle: c.title || 'Conversation',
+          fromConvFolder: c.folder || '',
+          fromConvUpdated: Number(c.updated || 0),
+          fromConvArchived: !!c.archived,
+          fromTid: l.fromTid, fromMid: l.fromMid, fromWiki: l.fromWiki, fromTitle: l.fromTitle,
+          toCid: targetId, toTid: l.toTid, toMid: l.toMid, toPage: l.toPage, toWiki: l.toWiki, toKind: l.toKind,
+          via: l.via, quote: l.quote, ts: l.ts,
+        });
+      }
+    }
+    out.sort((a, b) => (b.ts - a.ts) || (b.fromConvUpdated - a.fromConvUpdated));
+    return out;
+  };
+  return {
+    peek: (cid) => (cid ? mem.get(cid) || null : null),
+    invalidate: (cid) => { if (cid) mem.delete(cid); else mem.clear(); },
+    async incoming(cid, o = {}) {
+      if (!cid) return { incoming: [], source: 'empty' };
+      const timeout = o.timeout || 2500;
+      if (!isOff() && !opts.localOnly) {
+        try {
+          const r = await fetch('api/links/' + encodeURIComponent(cid), { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+          if (r.ok) {
+            const j = await r.json();
+            const incoming = Array.isArray(j && j.incoming) ? j.incoming : [];
+            const res = { incoming, source: 'server', offline: false, at: Date.now() };
+            mem.set(cid, res);
+            if (cache && cache.putMeta) cache.putMeta('links:' + cid, { incoming, at: res.at }).catch(() => {});
+            return res;
+          }
+        } catch (_) { /* fall back to local cache */ }
+      }
+      const [meta, scanned] = await Promise.all([
+        cache && cache.getMeta ? cache.getMeta('links:' + cid) : Promise.resolve(null),
+        scanCache(cid),
+      ]);
+      const seen = new Set();
+      const merged = [];
+      const scannedFrom = new Set(scanned.map((x) => x.fromCid));
+      for (const item of scanned) {
+        const k = linkKey(item);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        merged.push(item);
+      }
+      for (const item of (meta && Array.isArray(meta.incoming) ? meta.incoming : [])) {
+        if (!item || scannedFrom.has(item.fromCid)) continue;
+        const k = linkKey(item);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        merged.push(item);
+      }
+      merged.sort((a, b) => (b.ts - a.ts) || ((b.fromConvUpdated || 0) - (a.fromConvUpdated || 0)));
+      const res = { incoming: merged, source: 'cache', offline: true, at: Date.now() };
+      mem.set(cid, res);
+      return res;
+    },
   };
 }
 
