@@ -819,6 +819,12 @@ function recordVisit(info={}){
   let count=1,keptMid=mid;
   if(existingIdx>=0){
     const prev=list[existingIdx];
+    // Already the most recently focused item and no narrower target arrived: refresh at most every 15s to avoid localStorage thrash.
+    if(existingIdx===0&&!mid&&!page&&!wikiSlug&&(ts-(prev.ts||0))<15000){
+      const el0=paneEls.get(tid),pb0=el0&&el0.querySelector('.pb');
+      if(pb0)visitSnaps.set(`${cid}|${key}`,{top:pb0.scrollTop,left:pb0.scrollLeft});
+      return;
+    }
     count=(prev.count||1)+(ts-(prev.ts||0)>5000?1:0);
     if(!keptMid&&prev.mid&&(ts-(prev.ts||0))<1500)keptMid=prev.mid;
     list.splice(existingIdx,1);

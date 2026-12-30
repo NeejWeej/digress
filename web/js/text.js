@@ -685,6 +685,10 @@ export function parseWikiRef(href) {
   }
   const pm = /^p\/(\d+)$/.exec(pathPart);
   if (pm) return { kind: 'doc', page: Number(pm[1]), q };
+  const cpm = /^c\/([^/]+)\/p\/(\d+)$/.exec(pathPart);
+  if (cpm) return { kind: 'conv', cid: safeDecode(cpm[1]), page: Number(cpm[2]), tid: '', mid: '', diagram: 0, q };
+  const cwm = /^c\/([^/]+)\/w\/([^/]+)$/.exec(pathPart);
+  if (cwm) return { kind: 'conv', cid: safeDecode(cwm[1]), wiki: safeDecode(cwm[2]), tid: '', mid: '', diagram: 0, q };
   const cm = /^c\/([^/]+)(?:\/t\/([^/]+)(?:\/m\/([^/]+)(?:\/d\/(\d+))?)?)?$/.exec(pathPart);
   if (cm) {
     return {
@@ -697,6 +701,200 @@ export function parseWikiRef(href) {
     };
   }
   return null;
+}
+
+const INLINE_REF_RE = /#ref=([ctp]\/[^\s)"'<>`]+)/g;
+
+function cleanRefToken(raw) {
+  let s = String(raw || '');
+  while (s.length && /[.,;!?]$/.test(s)) s = s.slice(0, -1);
+  return s;
+}
+
+// Extract all structured cross-links from a conversation (explicit `@` refs, inline `#ref=...` links in
+// replies and Wiki pages, and takeaway `fromThread` notes). Pure and zero-DOM so server SQLite, client
+// Links tab, offline cache fallback, and Share/Export inspection stay 100% in sync.
+export function extractConvLinks(conv, opts = {}) {
+  if (!conv || typeof conv !== 'object') return [];
+  const externalOnly = !!opts.externalOnly;
+  const fromCid = String(conv.id || '');
+  const threads = conv.threads || {};
+  const msgs = conv.msgs || {};
+  const order = conv.order || {};
+  const out = [];
+  const seen = new Map();
+
+  const branchTitleOf = (tid) => {
+    if (!tid || tid === 'main') return 'Main';
+    if (tid === 'doc') return (conv.doc && conv.doc.name) || 'Document';
+    if (tid === 'wiki') return (conv.wiki && conv.wiki.title) || 'Wiki';
+    const t = threads[tid];
+    return (t && t.title) || 'Branch';
+  };
+
+  const add = (entry) => {
+    const toCid = String(entry.toCid || fromCid);
+    if (externalOnly && (!toCid || toCid === fromCid)) return;
+    const key = [
+      entry.fromTid || '', entry.fromMid || '', entry.fromWiki || '',
+      toCid, entry.toTid || '', entry.toMid || '', entry.toPage || 0, entry.toWiki || '', entry.via || '',
+    ].join('|');
+    const prev = seen.get(key);
+    if (prev) {
+      if (!prev.quote && entry.quote) prev.quote = entry.quote;
+      if (!prev.hasSnap && entry.hasSnap) prev.hasSnap = true;
+      if (!prev.toTitle && entry.toTitle) prev.toTitle = entry.toTitle;
+      if (!prev.toSub && entry.toSub) prev.toSub = entry.toSub;
+      prev.count = (prev.count || 1) + 1;
+      return;
+    }
+    const item = {
+      fromCid,
+      fromTid: String(entry.fromTid || ''),
+      fromMid: String(entry.fromMid || ''),
+      fromWiki: String(entry.fromWiki || ''),
+      fromTitle: String(entry.fromTitle || ''),
+      toCid,
+      toTid: String(entry.toTid || ''),
+      toMid: String(entry.toMid || ''),
+      toPage: Number(entry.toPage || 0) || 0,
+      toWiki: String(entry.toWiki || ''),
+      toKind: String(entry.toKind || 'conv'),
+      toTitle: String(entry.toTitle || ''),
+      toSub: String(entry.toSub || ''),
+      via: String(entry.via || 'ref'),
+      quote: trunc(String(entry.quote || ''), 240),
+      hasSnap: !!entry.hasSnap,
+      ts: Number(entry.ts || 0) || 0,
+      count: 1,
+    };
+    seen.set(key, item);
+    out.push(item);
+  };
+
+  const scanTextRefs = (text, ctx) => {
+    if (typeof text !== 'string' || !text.includes('#ref=')) return;
+    INLINE_REF_RE.lastIndex = 0;
+    let m;
+    while ((m = INLINE_REF_RE.exec(text))) {
+      const parsed = parseWikiRef('#ref=' + cleanRefToken(m[1]));
+      if (!parsed) continue;
+      if (parsed.kind === 'conv') {
+        const toCid = parsed.cid || '';
+        if (!toCid) continue;
+        const sameConv = toCid === fromCid;
+        if (sameConv && !parsed.page && !parsed.wiki && parsed.tid && parsed.tid === ctx.fromTid) continue;
+        if (sameConv && !parsed.page && !parsed.wiki && !parsed.tid) continue;
+        const toKind = parsed.page ? 'doc' : parsed.wiki ? 'wiki' : parsed.mid ? 'msg' : parsed.tid ? 'branch' : 'conv';
+        add({
+          ...ctx,
+          toCid,
+          toTid: parsed.tid || '',
+          toMid: parsed.mid || '',
+          toPage: parsed.page || 0,
+          toWiki: parsed.wiki || '',
+          toKind,
+          toTitle: sameConv ? branchTitleOf(parsed.page ? 'doc' : parsed.wiki ? 'wiki' : parsed.tid) : '',
+          toSub: parsed.page ? `p. ${parsed.page}` : parsed.wiki ? parsed.wiki : '',
+          quote: parsed.q || '',
+        });
+      } else if (!externalOnly && parsed.kind === 'thread') {
+        if (!parsed.tid || parsed.tid === ctx.fromTid) continue;
+        add({
+          ...ctx,
+          toCid: fromCid,
+          toTid: parsed.tid,
+          toMid: parsed.mid || '',
+          toKind: parsed.mid ? 'msg' : 'branch',
+          toTitle: branchTitleOf(parsed.tid),
+          quote: parsed.q || '',
+        });
+      } else if (!externalOnly && parsed.kind === 'doc') {
+        add({
+          ...ctx,
+          toCid: fromCid,
+          toTid: 'doc',
+          toPage: parsed.page || 0,
+          toKind: 'doc',
+          toTitle: branchTitleOf('doc'),
+          toSub: parsed.page ? `p. ${parsed.page}` : '',
+          quote: parsed.q || '',
+        });
+      }
+    }
+  };
+
+  for (const [tid, mids] of Object.entries(order)) {
+    const t = threads[tid];
+    if (tid !== 'main' && (!t || t.alt || t.hidden)) continue;
+    const fromTitle = branchTitleOf(tid);
+    for (const mid of Array.isArray(mids) ? mids : []) {
+      const m = msgs[mid];
+      if (!m) continue;
+      const ts = Number(m.ts || 0) || 0;
+      if (Array.isArray(m.refs) && m.refs.length) {
+        for (const r of m.refs) {
+          if (!r || typeof r !== 'object') continue;
+          const toCid = String(r.cid || fromCid);
+          const sameConv = toCid === fromCid;
+          if (sameConv && r.kind !== 'doc' && r.kind !== 'wiki' && r.kind !== 'conv' && r.tid === tid) continue;
+          add({
+            fromTid: tid,
+            fromMid: mid,
+            fromTitle,
+            toCid,
+            toTid: r.tid || (r.kind === 'doc' ? 'doc' : r.kind === 'wiki' ? 'wiki' : ''),
+            toMid: r.mid || '',
+            toPage: Number(r.p || 0) || 0,
+            toWiki: r.wiki || '',
+            toKind: r.kind || 'conv',
+            toTitle: r.title || (sameConv ? branchTitleOf(r.tid || r.kind) : ''),
+            toSub: r.sub || (r.p ? `p. ${r.p}` : ''),
+            via: 'at',
+            quote: r.q || '',
+            hasSnap: !!r.snap,
+            ts,
+          });
+        }
+      }
+      if (!externalOnly && m.role === 'note' && m.fromThread && m.fromThread !== tid) {
+        add({
+          fromTid: tid,
+          fromMid: mid,
+          fromTitle,
+          toCid: fromCid,
+          toTid: m.fromThread,
+          toKind: 'branch',
+          toTitle: branchTitleOf(m.fromThread),
+          toSub: 'Takeaway',
+          via: 'takeaway',
+          quote: trunc(plain(m.content || ''), 140),
+          ts,
+        });
+      }
+      if (typeof m.content === 'string') {
+        scanTextRefs(m.content, { fromTid: tid, fromMid: mid, fromTitle, via: 'ref', ts });
+      }
+    }
+  }
+
+  const wikiPages = conv.wiki && conv.wiki.pages && typeof conv.wiki.pages === 'object' ? conv.wiki.pages : null;
+  if (wikiPages) {
+    for (const [slug, pg] of Object.entries(wikiPages)) {
+      if (!pg || typeof pg !== 'object') continue;
+      const fromTitle = pg.title || slug || 'Wiki';
+      const ts = Number(pg.updated || conv.updated || 0) || 0;
+      if (typeof pg.content === 'string') {
+        scanTextRefs(pg.content, { fromTid: 'wiki', fromWiki: slug, fromTitle, via: 'wiki', ts });
+      }
+      if (typeof pg.html === 'string') {
+        scanTextRefs(pg.html, { fromTid: 'wiki', fromWiki: slug, fromTitle, via: 'wiki', ts });
+      }
+    }
+  }
+
+  out.sort((a, b) => (b.ts - a.ts));
+  return out;
 }
 
 function widgetHint(src) {

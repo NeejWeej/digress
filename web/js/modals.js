@@ -1,7 +1,7 @@
 // Modals & secondary panels: Activity, Prompts & skills, Export/Import/Share, and Connections/Model picker.
 import { hostedParts, sealSnapshot, openSnapshot } from './hosted-share.js';
 import { DAY, fsrsNext } from './fsrs.js';
-import { esc, trunc, plain, sigOf, stripCiteQuotes } from './text.js';
+import { esc, trunc, plain, sigOf, stripCiteQuotes, extractConvLinks } from './text.js';
 import {
   formatBytes, FILE_MAX_DECODED, SHARE_MAX_LEN, gunzipBytesCapped, encodeSharePayload, decodeSharePayload,
   buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
@@ -829,6 +829,37 @@ async function openExport(id,branch){
   const srcNote=defaultDocSrc?`${esc(docSrcHost||docSource)}. Lets whoever opens it download their own copy.`:`${esc(docSrcHost||docSource)} — this URL has query parameters or credentials that may grant private access.`;
   const fileOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nFloat?1:0)+(nCards?1:0);
   const linkOptN=(hasDoc?1:0)+(wikiPages?1:0)+(nFloat?1:0)+(hasImgs?1:0)+(nCards?1:0);
+  const exportLinksHtml=(()=>{
+    const targetConv=scope||raw;
+    if(!targetConv)return '';
+    const convMap=new Map((state.convList||[]).map(x=>[x.id,x]));
+    const allLinks=extractConvLinks(targetConv);
+    const extMap=new Map(),sliceMap=new Map();
+    for(const l of allLinks){
+      if(l.toCid&&l.toCid!==id){
+        const cur=extMap.get(l.toCid)||{cid:l.toCid,title:(convMap.get(l.toCid)?.title)||l.toTitle||'Conversation',at:0,snap:0,ref:0};
+        if(l.via==='at'){cur.at++;if(l.hasSnap)cur.snap++}else cur.ref++;
+        extMap.set(l.toCid,cur);
+      }else if(branch&&l.toTid&&l.toTid!=='doc'&&l.toTid!=='wiki'&&scope&&scope.threads&&!scope.threads[l.toTid]){
+        const cur=sliceMap.get(l.toTid)||{tid:l.toTid,title:(raw&&raw.threads&&raw.threads[l.toTid]?.title)||l.toTitle||'Branch',n:0};
+        cur.n++;
+        sliceMap.set(l.toTid,cur);
+      }
+    }
+    const extGroups=[...extMap.values()],sliceGroups=[...sliceMap.values()];
+    const total=extGroups.length+sliceGroups.length;
+    if(!total)return '';
+    const rows=[
+      ...extGroups.map(g=>{
+        const bits=[];
+        if(g.at)bits.push(g.snap?`${g.at} @ ref${g.at===1?'':'s'} (excerpt kept)`:`${g.at} @ ref${g.at===1?'':'s'}`);
+        if(g.ref)bits.push(`${g.ref} inline cite${g.ref===1?'':'s'}`);
+        return `<li><strong>${esc(trunc(g.title,48))}</strong><span>${esc(bits.join(' · ')||'Other conversation')}</span></li>`;
+      }),
+      ...sliceGroups.map(g=>`<li><strong>${esc(trunc(g.title,48))}</strong><span>Outside this branch slice (${g.n})</span></li>`),
+    ];
+    return `<details class="xlinks" id="xLinksBox"${total<=4?' open':''}><summary>${ic('link')}<span>Cross-links in this share · ${total}</span></summary><ul class="xlinks-list">${rows.join('')}</ul><p class="xlinks-note">Other conversations aren’t bundled here: <code>@</code> quotes keep their frozen excerpts, while links to chats or branches outside this share won’t open for recipients.</p></details>`;
+  })();
   const hostedSelectHtml=trackedShares.length&&io.sharing.update?`<div class="xhosted-box off" id="xHostedBox">
     <label><span>Hosted link target</span><select id="xHostedMode">
       ${directShare?`<option value="${esc(directShare.id)}" selected>Update existing link — “${esc(trunc(directShare.title,44))}”${directShare.expired?' (expired)':''}</option>`:''}
@@ -861,6 +892,7 @@ async function openExport(id,branch){
     </div>
     <label class="xopt"><input type="radio" name="xfmt" value="md"><span><span><b>Markdown</b> <i class="xext">.md</i></span><small>To read in another app: ${wikiPages?'the Wiki pages plus ':''}each branch a section, under the passage it came from.</small></span></label>
     ${kept?`<label class="xopt"><input type="radio" name="xfmt" value="anki"><span><span><b>Flashcards for Anki</b> <i class="xext">.csv</i></span><small>Your ${kept} kept card${kept>1?'s':''}, with the sentence each came from. In Anki: File → Import.</small></span></label>`:''}
+    ${exportLinksHtml}
     <div class="xnote">${ic('check')}Made in your browser and saved to this device. Nothing is uploaded.</div></div>`,
   async()=>{const f=document.querySelector('[name=xfmt]:checked')?.value;
     if(!f)return;

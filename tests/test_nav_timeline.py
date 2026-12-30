@@ -246,7 +246,7 @@ async def main():
               len(vis_titles) == len(set(vis_titles)) and len(vis_titles) >= 2 and vis_titles[0] == 'Growth Lab', vis_titles)
         vis_prev = await pg.locator('#brPalPrev').inner_text()
         check('Visited preview displays the selected visited branch/turn',
-              'Growth Lab' in vis_prev and 'Visited' in vis_prev, vis_prev[:200])
+              'Growth Lab' in vis_prev and 'Last focused' in vis_prev, vis_prev[:200])
         await pg.keyboard.press('Escape'); await frames(pg)
 
         # Reload and confirm Visited survives in localStorage

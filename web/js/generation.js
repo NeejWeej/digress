@@ -844,10 +844,12 @@ function toggleSwap(tid){
   }
   invalidate('panes');save();
 }
-function openThread(tid,from){
+function openThread(tid,from,ancestor=false){
   const ui=state.conv.ui;
-  noteBranch(tid);
-  if(app.recordVisit)app.recordVisit({tid});
+  if(!ancestor){
+    noteBranch(tid);
+    if(app.recordVisit)app.recordVisit({tid});
+  }
   revealedAt.set(tid,performance.now());
   if(unread.delete(tid))syncUnreadStore();
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
@@ -862,7 +864,7 @@ function openThread(tid,from){
     return;
   }
   const t=T(tid),src=from||(t&&isDocBranch(t)?'doc':t&&isWikiBranch(t)?'wiki':t&&t.parent);
-  if(src&&src!=='main'&&src!=='doc'&&src!=='wiki'&&src!=='wiki-chat'&&!ui.open.includes(src))openThread(src);   // a closed main, doc, or wiki stays closed: you closed it
+  if(src&&src!=='main'&&src!=='doc'&&src!=='wiki'&&src!=='wiki-chat'&&!ui.open.includes(src))openThread(src,undefined,true);   // a closed main, doc, or wiki stays closed: you closed it
   let i=ui.open.indexOf(src);
   if(tid==='main')i=ui.open.indexOf('doc');   // main comes back first (after the document)
   else if(i<0)i=ui.open.length-1;
