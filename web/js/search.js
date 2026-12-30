@@ -1,7 +1,8 @@
 // Search & navigation: per-conversation index, Cmd+K palette, Describe-it-instead, hit landing, and Back stack.
 import { esc, trunc, plain, indexEntries, idxPages, sigOf, linedText } from './text.js';
 import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards, cardMatchesFront } from './searchrank.js';
-import { state, app, io, settings, saveSettings, paneEls, $, ic, T, color, ancestors, hiddenNow } from './state.js';
+import { state, app, io, settings, saveSettings, paneEls, $, ic, qid, T, color, ancestors, hiddenNow } from './state.js';
+import { screenScale } from './media.js';
 import { invalidate } from './redraw.js';
 
 export function createSearch() {
@@ -272,21 +273,65 @@ async function openFolderHit(ref){
   if(!ref||!ref.cid)return;
   markBack();
   PAL.marked=true;
-  if(ref.wiki){
-    if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
-    if(state.conv&&state.conv.id===ref.cid){app.openWikiPane();if(ref.wiki&&ref.wiki!=='list')app.selectWikiPage(ref.wiki)}
+  try{
+    if(ref.wiki){
+      if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+      if(state.conv&&state.conv.id===ref.cid){app.openWikiPane();if(ref.wiki&&ref.wiki!=='list')app.selectWikiPage(ref.wiki)}
+      return;
+    }
+    if(ref.kind==='doc'&&!ref.p&&!ref.tid){
+      if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+      if(state.conv&&state.conv.id===ref.cid&&state.conv.doc)app.openDocPane();
+      return;
+    }
+    if(ref.p&&ref.q){
+      if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+      if(state.conv&&state.conv.id===ref.cid&&state.conv.doc){
+        recordVisit({tid:'doc',page:ref.p,sub:`p. ${ref.p}`});
+        await goToPage(ref.p,ref.q);
+      }
+      return;
+    }
+    if(ref.tid&&ref.mid&&ref.q){
+      if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
+      if(!state.conv||state.conv.id!==ref.cid)return;
+      if(!T(ref.tid)){toast('That part of the conversation no longer exists.');return}
+      const q=String(ref.q||'').trim();
+      const highlightIn=(body,scroller,scale)=>!!(body&&app.showQuote&&(
+        app.showQuote(body,scroller,q,scale,{exact:true,sticky:true,at:app.READ_LINE})||
+        app.showQuote(body,scroller,q,scale,{exact:false,sticky:true,at:app.READ_LINE})
+      ));
+      recordVisit({tid:ref.tid,mid:ref.mid});
+      if(state.conv.ui.view==='canvas'){
+        focusCard(ref.tid,ref.mid);
+        setTimeout(()=>{
+          const n=$('#cv')?.querySelector(`.cnode[data-ctid="${qid(ref.tid)}"]`);if(!n)return;
+          const body=n.querySelector(`.cfull .msg[data-mid="${qid(ref.mid)}"] .body`),sc=n.querySelector('.cfull');
+          if(!highlightIn(body,sc,contentScale(n))){
+            const terms=matchTerms({q},q);
+            showHit(body,sc,terms,contentScale(n),null,q);
+          }
+        },350);
+        return;
+      }
+      openThread(ref.tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==ref.tid);invalidate('panes');revealPane(ref.tid);
+      requestAnimationFrame(()=>{
+        const pe=paneEls.get(ref.tid),b=pe&&pe.querySelector(`.msg[data-mid="${qid(ref.mid)}"] .body`),pb=pe&&pe.querySelector('.pb');
+        if(!pe||!pb){revealMsg(ref.tid,ref.mid);return}
+        if(pe.__stopHold)pe.__stopHold();
+        rememberSpot(pe);
+        if(highlightIn(b,pb,b?screenScale(b):1))return;
+        const terms=matchTerms({q},q);
+        if(b&&showHit(b,pb,terms,b?screenScale(b):1,null,q))return;
+        revealMsg(ref.tid,ref.mid);
+      });
+      return;
+    }
+    const r=ref.p?{cid:ref.cid,k:'d',p:ref.p,q:ref.q||''}:ref.tid?{cid:ref.cid,k:'a',tid:ref.tid,mid:ref.mid||'',q:ref.q||''}:{cid:ref.cid,k:'ct',tid:'main',jump:true};
+    await openResult(r,true);
+  }finally{
     PAL.marked=false;
-    return;
   }
-  if(ref.kind==='doc'&&!ref.p&&!ref.tid){
-    if(!state.conv||state.conv.id!==ref.cid)await openConv(ref.cid);
-    if(state.conv&&state.conv.id===ref.cid&&state.conv.doc)app.openDocPane();
-    PAL.marked=false;
-    return;
-  }
-  const r=ref.p?{cid:ref.cid,k:'d',p:ref.p,q:ref.q||''}:ref.tid?{cid:ref.cid,k:'a',tid:ref.tid,mid:ref.mid||'',q:ref.q||''}:{cid:ref.cid,k:'ct',tid:'main',jump:true};
-  await openResult(r,true);
-  PAL.marked=false;
 }
 async function idxLoadOfflineCache(){
   if(!io.cache)return;

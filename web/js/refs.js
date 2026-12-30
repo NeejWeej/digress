@@ -195,6 +195,9 @@ async function buildRefSnap(r) {
       lines.push(`Main thread (${mainMsgs.length} messages). Latest exchange:\n` + trunc(mainMsgs.slice(-2).map(formatMsgBlock).join('\n\n'), 1000));
     }
   }
+  if (isSame && r.kind === 'conv') {
+    lines.push(`(This refers to the whole current conversation “${target.title || 'This conversation'}”. Use list_sources, search_sources, or read_source with source="${cid}" to inspect any branch or Wiki page, and cite passages inline with #ref=c/${encodeURIComponent(cid)}/t/<tid>/m/<mid>?q=exact+verbatim+quote.)`);
+  }
   return lines.join('\n\n') || '(Empty conversation)';
 }
 
@@ -305,9 +308,20 @@ function buildLocalCandidates(query) {
     arr.push({ ...item, _sc: sc });
   };
 
-  // Items inside the current conversation: its document, doc/message marks, other branches, and Wiki pages
+  // Items inside the current conversation: all branches (whole conversation), document, marks, other branches, and Wiki pages
   if (cur) {
     const curTitle = cur.title || 'This conversation';
+    const otherThreads = Object.values(cur.threads || {}).filter((t) => t && !t.hidden && !t.alt && t.id !== RP.tid);
+    if (otherThreads.length) {
+      pushTo(here, {
+        cid: cur.id, kind: 'conv',
+        title: 'All branches',
+        sub: `${curTitle} · ${otherThreads.length + 1} threads`,
+        updated: (cur.updated || 0) + 950,
+        searchBlob: [curTitle, 'this conversation', 'all branches', 'whole conversation', 'other branches'].filter(Boolean).join(' '),
+        _badge: 'Conversation', _prio: 5, _same: true,
+      });
+    }
     if (cur.doc) {
       const docName = cur.doc.name || curTitle || 'Document';
       const nPages = cur.doc.pages || (state.docState && state.docState.loaded ? state.docState.pages.length : 0);

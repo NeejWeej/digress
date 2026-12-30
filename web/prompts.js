@@ -68,7 +68,7 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
 
   // Linked folder background (v1), folder-as-project sources (v2), and cross-conversation @ references.
   folderPreamble: (folder, text) => `<folder-background name="${folder}">\nThe learner set this shared background for every conversation in the “${folder}” folder. Keep it in mind across your replies:\n\n${text}\n</folder-background>`,
-  folderSources: (folder) => `Folder sources: this conversation is in the “${folder}” folder, and the learner enabled access to its other conversations and documents as read-only sources. You have list_sources, search_sources, and read_source (they share your reading-tool call budget). Use them when the learner asks about other material in this folder or when checking a related note or document helps; don't guess what another chat or document says. Every search_sources or read_source result gives you a link target (like #ref=...). When you rely on another conversation or document, cite it inline as a Markdown link using that exact link target, e.g. [Guyton Ch. 9, p. 12](#ref=...) or [Frank–Starling · Afterload](#ref=...).`,
+  folderSources: (folder) => `Folder sources: this conversation is in the “${folder}” folder, and the learner enabled access to its other conversations and documents as read-only sources. You have list_sources, search_sources, and read_source (they share your reading-tool call budget). Use them when the learner asks about other material in this folder or when checking a related note or document helps; don't guess what another chat or document says. Every search_sources or read_source result gives you a link target (like #ref=...). When you rely on another conversation or document, cite it inline as a Markdown link using that exact link target—appending ?q=exact+verbatim+quote (5–10 verbatim words) when pointing to a specific passage so clicking highlights it, e.g. [Guyton Ch. 9, p. 12](#ref=...) or [Frank–Starling · Afterload](#ref=...?q=exact+quote).`,
   refsBlock: (refs, { canTools = false } = {}) => {
     const items = (refs || []).map((r) => {
       const attrs = [
@@ -83,7 +83,7 @@ Your reply: the learner sees it as one message, as you write it. Text you write 
       return `<referenced-source ${attrs}>\n${r.snap || '(No inline excerpt available.)'}\n</referenced-source>`;
     });
     const toolNote = canTools
-      ? `\n\n[The learner referenced the source${items.length > 1 ? 's' : ''} above. You have read-only tools (\`list_sources\`, \`search_sources\`, \`read_source\`) scoped to these referenced conversations (and this folder if Folder sources is on) to read full branches, surrounding threads, document pages, or Wiki pages whenever needed — look them up rather than guessing. Cite them inline as Markdown links using their \`#ref=...\` targets.]`
+      ? `\n\n[The learner referenced the source${items.length > 1 ? 's' : ''} above. You have read-only tools (\`list_sources\`, \`search_sources\`, \`read_source\`) scoped to these referenced conversations (and this folder if Folder sources is on) to read full branches, surrounding threads, document pages, or Wiki pages whenever needed — look them up rather than guessing. Cite them inline as Markdown links using their \`#ref=...\` targets (append \`?q=exact+verbatim+quote\` when quoting a specific passage so clicking highlights it).]`
       : '';
     return items.join('\n\n') + toolNote + '\n\n';
   },
