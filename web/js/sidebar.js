@@ -374,6 +374,28 @@ function tlFmtStamp(ts){
   const day=tlFmtDay(ts),clk=tlFmtClock(ts);
   return day&&clk?`${day} · ${clk}`:(day||clk);
 }
+function exchangeMarkInfo(uMsg,rMsg){
+  const qMarked=!!(uMsg&&uMsg.marks&&typeof uMsg.marks==='object'&&uMsg.marks.q);
+  const rKeys=rMsg&&rMsg.marks&&typeof rMsg.marks==='object'?Object.keys(rMsg.marks).filter(k=>rMsg.marks[k]):[];
+  const uExtra=uMsg&&uMsg.role!=='user'&&uMsg.marks&&typeof uMsg.marks==='object'?Object.keys(uMsg.marks).filter(k=>uMsg.marks[k]):[];
+  const secCount=rKeys.length+uExtra.length;
+  const markCount=(qMarked?1:0)+secCount;
+  let markBadge='',markTitle='';
+  if(qMarked&&secCount){
+    markBadge=`Marked Q · ${secCount}§`;
+    markTitle=`Marked question and ${secCount} marked section${secCount===1?'':'s'}`;
+  }else if(qMarked){
+    markBadge='Marked Q';
+    markTitle='Marked question';
+  }else if(secCount===1){
+    markBadge='Marked §';
+    markTitle='Marked section in reply';
+  }else if(secCount>1){
+    markBadge=`${secCount} marked §`;
+    markTitle=`${secCount} marked sections in reply`;
+  }
+  return {qMarked,secCount,markCount,markBadge,markTitle};
+}
 function collectConvExchanges(conv){
   if(!conv||!conv.threads)return [];
   const out=[];
@@ -394,7 +416,7 @@ function collectConvExchanges(conv){
         const ts=Number(m.ts||reply?.ts||t.created||0);
         const qTxt=mathPlain(plain(m.content||'')).replace(/\s+/g,' ').trim();
         const aTxt=reply&&!reply.pending?mathPlain(plain(reply.content||'')).replace(/\s+/g,' ').trim():'';
-        const mk=!!(m.marks&&m.marks.length)||!!(reply&&reply.marks&&reply.marks.length);
+        const mkInfo=exchangeMarkInfo(m,reply);
         out.push({
           key:`${t.id}:${m.id}`,
           tid:t.id,
@@ -407,13 +429,15 @@ function collectConvExchanges(conv){
           pending:!!(reply&&reply.pending),
           model:reply&&reply.model?reply.model:'',
           isFirst:firstInThread,
-          marked:mk,
+          marked:mkInfo.markCount>0,
+          ...mkInfo,
           hasImgs:Array.isArray(m.images)&&m.images.length>0,
         });
         firstInThread=false;
       }else if(m.role==='assistant'||m.role==='note'){
         const ts=Number(m.ts||t.created||0);
         const aTxt=!m.pending?mathPlain(plain(m.content||'')).replace(/\s+/g,' ').trim():'';
+        const mkInfo=exchangeMarkInfo(m,null);
         out.push({
           key:`${t.id}:${m.id}`,
           tid:t.id,
@@ -426,7 +450,8 @@ function collectConvExchanges(conv){
           pending:!!m.pending,
           model:m.model||'',
           isFirst:firstInThread,
-          marked:!!(m.marks&&m.marks.length),
+          marked:mkInfo.markCount>0,
+          ...mkInfo,
           hasImgs:false,
         });
         firstInThread=false;
@@ -566,10 +591,16 @@ function renderBrPalPreview(){
     const anchorHtml=anchorRaw?`<div class="brp-sec"><div class="brp-lbl">Anchored to</div><div class="brp-quote">${esc(trunc(mathPlain(plain(anchorRaw)),900))}</div></div>`:'';
     const qFull=uMsg&&uMsg.role==='user'?mathPlain(plain(uMsg.content||'')):'';
     const aFull=rMsg&&!rMsg.pending?mathPlain(plain(rMsg.content||'')):(uMsg&&uMsg.role!=='user'&&!uMsg.pending?mathPlain(plain(uMsg.content||'')):'');
+    const secMarks=ex.replyMid?collectThreadMarks(ex.tid,paneEls.get(ex.tid)).filter(mk=>mk.mid===ex.replyMid&&!mk.isQ):[];
+    const secMarksHtml=secMarks.length
+      ?`<div class="brp-sec"><div class="brp-lbl">Marked section${secMarks.length===1?'':'s'} in this reply</div><ul class="brp-list">${secMarks.slice(0,6).map(mk=>`<li><strong>${esc(mk.label)}</strong><span>Section</span></li>`).join('')}</ul></div>`
+      :'';
+    const qMarkPill=ex.qMarked?`<span class="brp-mkpill">${ic('mark')}<span>Marked question</span></span>`:'';
+    const aMarkPill=ex.secCount?`<span class="brp-mkpill">${ic('mark')}<span>${ex.secCount===1?'Marked section':`${ex.secCount} marked sections`}</span></span>`:'';
     const actsHtml=ex.tid==='main'
       ?`<button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open turn</button>`
       :`<button type="button" class="ib${t.marked?' marked':''}" data-brp-mark="${esc(ex.tid)}" title="${t.marked?'Remove branch mark':'Mark this branch'}">${ic('mark')}</button><button type="button" class="ib${t.pinned?' pinned':''}" data-brp-pin="${esc(ex.tid)}" title="${t.pinned?'Unpin branch':'Pin branch'}">${ic('pin')}</button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open turn</button>`;
-    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(crumb)}${esc(stamp||'Exchange')}</span>${ex.model?`<span class="brp-mod">${esc(ex.model)}</span>`:''}</div><h3>${esc(ex.tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${anchorHtml}<div class="brp-msgs">${qFull?`<div class="brp-msg user"><b>You</b><p>${esc(trunc(qFull,2200))}</p>${imgHtml}</div>`:(imgHtml?`<div class="brp-msg user"><b>You</b>${imgHtml}</div>`:'')}${rMsg&&rMsg.pending?'<div class="brp-msg assistant"><b>Reply</b><p class="brp-note">Writing reply…</p></div>':aFull?`<div class="brp-msg assistant"><b>${uMsg&&uMsg.role==='note'?'Takeaway':'Reply'}</b><p>${esc(trunc(aFull,3200))}</p></div>`:''}</div></div>`;
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(crumb)}${esc(stamp||'Exchange')}</span>${ex.model?`<span class="brp-mod">${esc(ex.model)}</span>`:''}</div><h3>${esc(ex.tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${anchorHtml}${secMarksHtml}<div class="brp-msgs">${qFull?`<div class="brp-msg user"><b class="brp-mb"><span>You</span>${qMarkPill}</b><p>${esc(trunc(qFull,2200))}</p>${imgHtml}</div>`:(imgHtml?`<div class="brp-msg user"><b class="brp-mb"><span>You</span>${qMarkPill}</b>${imgHtml}</div>`:'')}${rMsg&&rMsg.pending?'<div class="brp-msg assistant"><b>Reply</b><p class="brp-note">Writing reply…</p></div>':aFull?`<div class="brp-msg assistant"><b class="brp-mb"><span>${uMsg&&uMsg.role==='note'?'Takeaway':'Reply'}</span>${aMarkPill}</b><p>${esc(trunc(aFull,3200))}</p></div>`:''}</div></div>`;
     if(imgs.length&&autoImgs)brPalPrevImgTimer=setTimeout(()=>loadBrPalImages(tok,imgs),160);
     return;
   }
@@ -897,7 +928,7 @@ function renderTimelineExchanges(q){
   if(!items.length)return wrap;
   const openSet=new Set((state.conv.ui.open||[]).filter(id=>!isCollapsed(id)));
   const unSet=new Set(unreadBranchIds()),wrSet=new Set(writingBranchIds());
-  let prevDay='',prevTs=0,curTid=null,curGrp=null,curRail=null,curCnt=0,curGrpId='',curFirstEx=null,curLastEx=null;
+  let prevDay='',prevTs=0,curTid=null,curGrp=null,curRail=null,curCnt=0,curMarks=0,curGrpId='',curFirstEx=null,curLastEx=null;
   const finishGrp=()=>{
     if(curGrp&&curCnt>1){
       brPalTlGrpIds.push(curGrpId);
@@ -906,6 +937,7 @@ function renderTimelineExchanges(q){
       const cEl=curGrp.querySelector('.tl-gcnt');
       const chevEl=curGrp.querySelector('.tl-chev');
       const spanEl=curGrp.querySelector('.tl-gspan');
+      const gmkEl=curGrp.querySelector('.tl-gmk');
       const tA=curFirstEx&&curFirstEx.ts?tlFmtClock(curFirstEx.ts):'';
       const tB=curLastEx&&curLastEx.ts?tlFmtClock(curLastEx.ts):'';
       const spanTxt=tA&&tB&&tA!==tB?(brPalTlDesc?`${tB} – ${tA}`:`${tA} – ${tB}`):(tA||tB);
@@ -923,12 +955,13 @@ function renderTimelineExchanges(q){
           gh.dataset.tlGrpCnt=String(curCnt);
           gh.dataset.tlGrpSpan=spanTxt;
           if(curFirstEx)gh.dataset.tlFirstKey=curFirstEx.key;
+          if(gmkEl&&curMarks>0){gmkEl.innerHTML=`${ic('mark')}<span>${curMarks} marked</span>`;gmkEl.hidden=false}
           if(spanEl&&spanTxt){spanEl.textContent=spanTxt;spanEl.hidden=false}
           if(curRail)curRail.remove();
         }
       }
     }
-    curTid=null;curGrp=null;curRail=null;curCnt=0;curGrpId='';curFirstEx=null;curLastEx=null;
+    curTid=null;curGrp=null;curRail=null;curCnt=0;curMarks=0;curGrpId='';curFirstEx=null;curLastEx=null;
   };
   for(const ex of items){
     const dk=tlDayKey(ex.ts);
@@ -955,7 +988,7 @@ function renderTimelineExchanges(q){
       const gh=document.createElement('div');gh.className='tl-gh';
       const dotCls=t&&t.marked?'tl-dot marked':'tl-dot';
       const stateTag=wrSet.has(ex.tid)?'<span class="tl-tag writing">Writing</span>':unSet.has(ex.tid)?'<span class="tl-tag ready">Ready</span>':openSet.has(ex.tid)?'<span class="tl-tag open">Open</span>':'';
-      gh.innerHTML=`<span class="tl-chev" hidden>${ic('chev')}</span><span class="${dotCls}">${t&&t.marked?ic('mark'):''}</span><span class="tl-gt"></span><span class="tl-gcnt" hidden></span>${stateTag}<span class="tl-gspan" hidden></span>`;
+      gh.innerHTML=`<span class="tl-chev" hidden>${ic('chev')}</span><span class="${dotCls}">${t&&t.marked?ic('mark'):''}</span><span class="tl-gt"></span><span class="tl-gcnt" hidden></span><span class="tl-mkbadge tl-gmk" hidden></span>${stateTag}<span class="tl-gspan" hidden></span>`;
       gh.querySelector('.tl-gt').textContent=ex.tid==='main'?'Main':(t?.title||'Branch');
       curGrp.appendChild(gh);
       curRail=document.createElement('div');curRail.className='tl-rail';
@@ -964,13 +997,15 @@ function renderTimelineExchanges(q){
     }
     curLastEx=ex;
     curCnt++;
+    curMarks+=ex.markCount||0;
     const row=document.createElement('div');row.className='tl-row'+(ex.marked?' marked':'');
     row.dataset.tlKey=ex.key;row.dataset.tlTid=ex.tid;row.dataset.tlMid=ex.mid;
     if(ex.replyMid)row.dataset.tlRmid=ex.replyMid;
     const clk=tlFmtClock(ex.ts);
     const head=ex.q||(ex.hasImgs?'(Image attachment)':ex.a||'(Empty)');
     const snip=ex.pending?'Writing reply…':(ex.q&&ex.a?trunc(ex.a,120):'');
-    row.innerHTML=`<span class="tl-time">${esc(clk)}</span><div class="tl-body"><div class="tl-q"></div>${snip?'<div class="tl-a"></div>':''}</div>${ex.marked?`<span class="tl-mk" title="Contains a saved mark">${ic('mark')}</span>`:''}`;
+    const mkBadgeHtml=ex.markBadge?`<span class="tl-mkbadge" title="${esc(ex.markTitle)}">${ic('mark')}<span>${esc(ex.markBadge)}</span></span>`:'';
+    row.innerHTML=`<span class="tl-time">${esc(clk)}</span><div class="tl-body"><div class="tl-qrow"><div class="tl-q"></div>${mkBadgeHtml}</div>${snip?'<div class="tl-a"></div>':''}</div>`;
     row.querySelector('.tl-q').textContent=trunc(head,130);
     if(snip)row.querySelector('.tl-a').textContent=snip;
     curRail.appendChild(row);
@@ -997,8 +1032,16 @@ function renderTimelineVisited(q){
     const ico=v.tid==='doc'?`<span class="tl-vico">${ic('doc')}</span>`
       :v.tid==='wiki'?`<span class="tl-vico">${ic('wiki')}</span>`
       :`<span class="${t&&t.marked?'tl-dot marked':'tl-dot'}">${t&&t.marked?ic('mark'):''}</span>`;
+    let visMk='';
+    if(v.mid&&state.conv.msgs&&state.conv.msgs[v.mid]){
+      const m0=state.conv.msgs[v.mid],ord=(state.conv.order&&state.conv.order[v.tid])||[],mi=ord.indexOf(v.mid);
+      const uM=m0.role==='user'?m0:(mi>0&&state.conv.msgs[ord[mi-1]]?.role==='user'?state.conv.msgs[ord[mi-1]]:null);
+      const rM=m0.role==='assistant'?m0:(m0.role==='user'&&mi>=0&&mi+1<ord.length&&state.conv.msgs[ord[mi+1]]?.role==='assistant'?state.conv.msgs[ord[mi+1]]:null);
+      const mkI=exchangeMarkInfo(uM||m0,rM);
+      if(mkI.markBadge)visMk=`<span class="tl-mkbadge" title="${esc(mkI.markTitle)}">${ic('mark')}<span>${esc(mkI.markBadge)}</span></span>`;
+    }
     const badge=v.page?`<span class="tl-tag">p. ${v.page}</span>`:openSet.has(v.tid)?'<span class="tl-tag open">Open</span>':'';
-    row.innerHTML=`${ico}<div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt"></span>${badge}<span class="tl-vrel">${esc(tlFmtRel(v.ts))}</span></div>${v.sub?'<div class="tl-vsub"></div>':''}</div>`;
+    row.innerHTML=`${ico}<div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt"></span>${visMk}${badge}<span class="tl-vrel">${esc(tlFmtRel(v.ts))}</span></div>${v.sub?'<div class="tl-vsub"></div>':''}</div>`;
     row.querySelector('.tl-vt').textContent=v.title||(v.tid==='main'?'Main':'Branch');
     if(v.sub)row.querySelector('.tl-vsub').textContent=v.sub;
     wrap.appendChild(row);

@@ -1758,7 +1758,7 @@ function linkFolderRefs(root){
     if(tid)a.dataset.ftid=tid;
     if(mid)a.dataset.fmid=mid;
     if(q)a.dataset.fq=q;
-    a.title=`${meta.title||'Conversation'}${p?`, p. ${p}`:wiki?` · Wiki: ${wiki}`:''} · Click to peek beside · ⌘/Ctrl-click for a new window`;
+    a.title=`${meta.title||'Conversation'}${p?`, p. ${p}`:wiki?` · Wiki: ${wiki}`:''}${q?` · “${trunc(q,80)}”`:''} · Click to peek beside · ⌘/Ctrl-click for a new window`;
   }
 }
 async function peekFolderRef(ref,srcEl,opts){
@@ -1789,6 +1789,11 @@ async function peekFolderRef(ref,srcEl,opts){
   const hlText=(text,q)=>{
     const s=String(text||'');
     if(!q)return esc(s);
+    const ws=quoteWords(q);
+    if(ws.length>=2){
+      const m=quoteRe(ws).exec(s.toLowerCase());
+      if(m)return esc(s.slice(0,m.index))+`<mark>${esc(s.slice(m.index,m.index+m[0].length))}</mark>`+esc(s.slice(m.index+m[0].length));
+    }
     const words=q.trim().split(/\s+/).filter(w=>w.length>2).slice(0,8);
     if(!words.length)return esc(s);
     const re=new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi');

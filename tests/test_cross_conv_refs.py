@@ -15,7 +15,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FAKE = r"""window.fakeTools=true;window.__calls=[];window.__toolCalls=[];window.fakeLLM={use:async(n)=>n!=='sample'?null:async(msgs,opts)=>{
   window.__calls.push(JSON.parse(JSON.stringify(msgs)));
-  const out='Compared with [Coase Wiki](#ref=c/cCoase/w/overview) and [Foundries branch](#ref=c/cCoase/t/bFoundry/m/fa2).';
+  const last=msgs[msgs.length-1],txt=typeof last?.content==='string'?last.content:'';
+  const out=txt.includes('Summarize across all branches')
+    ?'See [foundry note](#ref=c/cCoase/t/bFoundry/m/fa2?q=Pure-play+neutrality+prevents+competitive) for details.'
+    :'Compared with [Coase Wiki](#ref=c/cCoase/w/overview) and [Foundries branch](#ref=c/cCoase/t/bFoundry/m/fa2).';
   opts.onText&&opts.onText({text:out});
   return {text:out,truncated:false};
 }};"""
@@ -403,9 +406,9 @@ async def main():
         await ta2.type('@')
         await pg.locator('#refPop.open .refp-row').first.wait_for()
         here_txt = await pg.locator('#refPop .refp-list').text_content()
-        check('Same-conversation @ picker shows In this conversation group with current document and sibling branch',
-              'In this conversation' in here_txt and 'coase.md' in here_txt and 'Semiconductor Foundries' in here_txt,
-              here_txt[:350])
+        check('Same-conversation @ picker shows In this conversation group with All branches, current document, and sibling branch',
+              'In this conversation' in here_txt and 'All branches' in here_txt and 'coase.md' in here_txt and 'Semiconductor Foundries' in here_txt,
+              here_txt[:400])
         # Eye preview on current document shows page 1 excerpt
         await pg.locator('#refPop .refp-eye').first.dispatch_event('mousedown')
         await soon(pg, "()=>document.querySelector('#refPop .refp-prev:not([hidden])') && document.querySelector('#refPop .refp-pvbod').textContent.includes('Page 1: Coase intro')")
@@ -445,6 +448,40 @@ async def main():
         r_same_read = await pg.evaluate("()=>__digress.runDocTool('read_source', {source:'cCoase', thread:'bFoundry'}, [], 'cCoase', 'main')")
         check('Client read_source reads same-conversation branch when @-referenced',
               'Pure-play neutrality' in r_same_read['parts'][0]['text'], r_same_read)
+
+        # 11. @All branches attaches whole current conversation and #ref=...&q=... highlights exact quote in peek & jump
+        await pg.locator('.pane[data-tid=main] .composer .refb').click()
+        await pg.locator('#refPop.open.with-in .refp-in').wait_for()
+        await pg.locator('#refPop .refp-in').fill('All branches')
+        await soon(pg, "()=>document.querySelector('#refPop .refp-list').textContent.includes('All branches')")
+        await pg.locator('#refPop .refp-pick').first.dispatch_event('mousedown')
+        await soon(pg, "()=>!document.querySelector('#refPop.open')")
+        all_chip = await pg.locator('.pane[data-tid=main] .composer .crefs .cref').first.text_content()
+        check('@All branches attaches a chip for the whole current conversation', 'All branches' in all_chip, all_chip)
+        await ta2.fill('Summarize across all branches')
+        await answered(pg, ta2.press('Enter'))
+        await frames(pg)
+        all_sent = await pg.evaluate("""() => {
+          const ord = __digress.conv.order.main;
+          const u = __digress.conv.msgs[ord[ord.length - 2]];
+          return u && u.refs && u.refs[0];
+        }""")
+        check('@All branches hydrates whole-conversation snapshot listing branches',
+              bool(all_sent) and all_sent.get('kind') == 'conv' and 'Semiconductor Foundries' in (all_sent.get('snap') or ''),
+              all_sent)
+
+        # Verify the streamed #ref=c/cCoase/t/bFoundry/m/fa2?q=... link highlights exact quote in peek & jump
+        fref = pg.locator('.pane[data-tid=main] a.fref', has_text='foundry note').last
+        await fref.click()
+        await pg.locator('.dg-side.dg-peek .fpeek-msg mark').first.wait_for()
+        peek_mark = await pg.locator('.dg-side.dg-peek .fpeek-msg mark').first.text_content()
+        check('Peeking a quoted #ref= link highlights the continuous exact phrase',
+              'Pure-play neutrality prevents competitive' in peek_mark, peek_mark)
+        await pg.locator('.dg-side.dg-peek .fpeek-bar .fpeek-btn', has_text='Jump to branch').click()
+        await soon(pg, "() => { const h = CSS.highlights.get('digress-hit'); return !!h && [...h].some(r => r.toString().includes('Pure-play neutrality prevents competitive')); }")
+        jump_hl = await pg.evaluate("(()=>{const h=CSS.highlights.get('digress-hit');return h?[...h].map(r=>r.toString()).join(' '):''})()")
+        check('Jumping from a quoted #ref= link highlights the exact phrase via sticky digress-hit',
+              'Pure-play neutrality prevents competitive' in jump_hl, jump_hl)
 
         check('no page errors', not errs, errs[:3])
         await b.close()

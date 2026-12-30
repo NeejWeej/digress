@@ -42,11 +42,13 @@ def build_conv(with_widget=True):
     # Yesterday in main
     add('m1', 'main', 'user', 'Yesterday main question about optics', NOW - DAY - 2 * HR)
     add('m2', 'main', 'assistant', 'Optics reply explaining refraction and waves.', NOW - DAY - 2 * HR + 5000)
-    # Today morning in br_a (2 consecutive turns = 2-turn burst)
+    # Today morning in br_a (2 consecutive turns = 2-turn burst; a1 marked question, a4 marked section)
     add('a1', 'br_a', 'user', 'First aphantasia question in branch A', NOW - 3 * HR)
+    msgs['a1']['marks'] = {'q': True}
     add('a2', 'br_a', 'assistant', 'Branch A first reply on mental imagery.', NOW - 3 * HR + 4000)
     add('a3', 'br_a', 'user', 'Second aphantasia follow-up in branch A', NOW - 3 * HR + 2 * MIN)
-    add('a4', 'br_a', 'assistant', 'Branch A second reply on spatial memory.', NOW - 3 * HR + 2 * MIN + 5000)
+    add('a4', 'br_a', 'assistant', '## Spatial memory\n\nBranch A second reply on spatial memory.\n\n## Imagery\n\nMore.\n\n## Summary\n\nEnd.', NOW - 3 * HR + 2 * MIN + 5000)
+    msgs['a4']['marks'] = {'0': True}
     # Today later (>45m gap) in br_b (with optional widget)
     add('b1', 'br_b', 'user', 'Show me a compound growth interactive simulation', NOW - 20 * MIN)
     w_reply = (f'Here is an interactive model:\n\n```widget\n{WIDGET_SRC}\n```\n' if with_widget else 'A plain text reply about compound growth.')
@@ -129,15 +131,29 @@ async def main():
               await pg.locator('#brPalList .tl-day').count() == 2
               and await pg.locator('#brPalList .tl-gap').count() >= 1)
 
-        # Collapsing a multi-turn branch burst hides its rows and shows time span; clicking again expands it
+        # Verify per-question and per-section mark badges inside Timeline Exchanges
+        a1_badge = await pg.locator('#brPalList .tl-row[data-tl-mid="a1"] .tl-mkbadge').inner_text()
+        a3_badge = await pg.locator('#brPalList .tl-row[data-tl-mid="a3"] .tl-mkbadge').inner_text()
+        check('Timeline exchange rows show Marked Q and Marked § badges for marked turns',
+              'Marked Q' in a1_badge and 'Marked §' in a3_badge, (a1_badge, a3_badge))
+
+        # Collapsing a multi-turn branch burst hides its rows and shows time span + marked count; clicking again expands it
         await pg.locator('#brPalList .tl-gh.can-fold').first.click(); await frames(pg)
-        check('Clicking a multi-turn burst header collapses its turns',
+        folded_hdr = await pg.locator('#brPalList .tl-gh.folded').first.inner_text()
+        check('Clicking a multi-turn burst header collapses its turns and notes contained marks',
               await pg.locator('#brPalList .tl-grp.folded').count() == 1
-              and await pg.locator('#brPalList .tl-row').count() == 3)
+              and await pg.locator('#brPalList .tl-row').count() == 3
+              and '2 marked' in folded_hdr, folded_hdr)
         await pg.locator('#brPalList .tl-gh.folded').first.click(); await frames(pg)
         check('Clicking a collapsed burst header expands its turns again',
               await pg.locator('#brPalList .tl-grp.folded').count() == 0
               and await pg.locator('#brPalList .tl-row').count() == 5)
+        # Selecting the marked exchange previews the marked section / question pills
+        await pg.locator('#brPalList .tl-row[data-tl-mid="a3"]').click(); await frames(pg)
+        mk_prev = await pg.locator('#brPalPrev').inner_text()
+        check('Timeline preview shows marked section note for selected exchange',
+              'Marked section' in mk_prev and 'Spatial memory' in mk_prev, mk_prev[:260])
+        await pg.locator('#brPalList .tl-row[data-tl-mid="m3"]').click(); await frames(pg)
         # Fold bursts / Expand all button toggles all multi-turn bursts at once
         await pg.locator('#brPalTlFold').click(); await frames(pg)
         check('Fold bursts collapses multi-turn bursts and switches label to Expand all',

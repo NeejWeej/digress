@@ -361,7 +361,7 @@ export async function execSourceTool(name, input, { conv, sources, searchSources
     const bTail = branches.length ? `\n\nBranches in “${title}” (pass "thread" to read one):\n` + branches.slice(0, 30).join('\n') : '';
     const wTail = wikiPages.length ? `\n\nWiki pages in “${title}” (pass "wiki" to read one):\n` + wikiPages.slice(0, 20).join('\n') : '';
     trail.push({ t: 'sread', cid: src, title, tid, btitle: tObj.parent ? tObj.title : 'main' });
-    return { parts: [{ type: 'text', text: `Conversation “${title}” — ${tObj.parent ? `branch “${tObj.title || tid}”` : 'main thread'} (source: ${src}, link: ${refLink(src, { tid })}):${more}\n\n${lines.length ? lines.join('\n\n') : '(No messages in this thread yet.)'}${docNote}${bTail}${wTail}` }] };
+    return { parts: [{ type: 'text', text: `Conversation “${title}” — ${tObj.parent ? `branch “${tObj.title || tid}”` : 'main thread'} (source: ${src}, link: ${refLink(src, { tid })}):${more}\n(To cite and highlight a specific passage inline, append ?q=exact+verbatim+quote to any #ref=... link below.)\n\n${lines.length ? lines.join('\n\n') : '(No messages in this thread yet.)'}${docNote}${bTail}${wTail}` }] };
   }
   return { error: `There’s no tool called ${name}.` };
 }
