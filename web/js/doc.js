@@ -11,7 +11,7 @@ import {
 import { normalizePageIndex } from './share.js';
 import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
 import {
-  state, app, io, paneEls, $, ic, rid, memoSet,
+  state, app, io, paneEls, $, ic, qid, rid, memoSet,
   color, hiddenNow, branchNum, isCollapsed, resetThreadIdx, newConv, folderSources, defaultSys,
   readDocMarks, ensureDocMarks, validDocPos,
 } from './state.js';
@@ -934,6 +934,7 @@ async function refreshDocAnchors(page,anchorTid){
 }
 function openDocPane(){
   if(!state.conv.doc)return;
+  if(app.recordVisit)app.recordVisit({tid:'doc'});
   if(state.conv.ui.view==='canvas'&&!docInDock())setView(state.conv.ui.layout);
   if(!state.conv.ui.open.includes('doc'))state.conv.ui.open.unshift('doc');
   state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!=='doc');
@@ -1493,6 +1494,7 @@ async function goToPage(n,quote){
   if(docState.kind!=='pdf'){revealPane('doc');return}
   n=Math.min(Math.max(1,n),docState.n);rememberSpot(el);
   if(quote){
+    if(app.recordVisit)app.recordVisit({tid:'doc',page:n,sub:`p. ${n}`});
     await scrollDocToPage(n,false);await renderPdfPage(n);revealPane('doc');
     const pg=el.querySelector(`.dpage[data-page="${n}"]`),pb=el.querySelector('.pb');
     if(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
@@ -1608,10 +1610,15 @@ function goToEarlier(fromMid,quote){
   const hit=findEarlierHit(fromMid,quote);
   if(!hit){toast('Couldn’t find that earlier passage.');return}
   const same=hit.thread===from.thread;
+  if(app.recordVisit)app.recordVisit({tid:hit.thread,mid:hit.id});
+  const highlightIn=(body,scroller,scale)=>!!(body&&(
+    showQuote(body,scroller,quote,scale,{exact:true,sticky:true,at:READ_LINE})||
+    showQuote(body,scroller,quote,scale,{exact:false,sticky:true,at:READ_LINE})
+  ));
   if(state.conv.ui.view==='canvas'){markBack();
     focusCard(hit.thread,hit.id);
-    setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${hit.thread}"]`);if(!n)return;
-      showQuote(n.querySelector(`.cfull .msg[data-mid="${hit.id}"] .body`),n.querySelector('.cfull'),quote,contentScale(n),{exact:true,sticky:true})},350);
+    setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${qid(hit.thread)}"]`);if(!n)return;
+      highlightIn(n.querySelector(`.cfull .msg[data-mid="${qid(hit.id)}"] .body`),n.querySelector('.cfull'),contentScale(n))},350);
     return;
   }
   // In another thread (a parent's): show it there and leave the thread you're reading where it is; the top bar's
@@ -1619,9 +1626,10 @@ function goToEarlier(fromMid,quote){
   if(!same)markBack();
   openThread(hit.thread);   // opens it, or expands it if it's a strip, and brings it into view
   requestAnimationFrame(()=>{
-    const pe=paneEls.get(hit.thread),b=pe&&pe.querySelector(`.msg[data-mid="${hit.id}"] .body`);if(!pe)return;
+    const pe=paneEls.get(hit.thread),b=pe&&pe.querySelector(`.msg[data-mid="${qid(hit.id)}"] .body`);if(!pe)return;
+    if(pe.__stopHold)pe.__stopHold();
     rememberSpot(pe,same);
-    if(b&&showQuote(b,pe.querySelector('.pb'),quote,1,{exact:true,sticky:true}))return;
+    if(highlightIn(b,pe.querySelector('.pb'),b?screenScale(b):1))return;
     revealMsg(hit.thread,hit.id);
   });
 }

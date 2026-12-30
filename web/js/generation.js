@@ -111,7 +111,8 @@ async function send(tid,text,imgs,onAccepted,rawRefs){
   if(t.autoTitle&&!state.conv.order[tid].length){t.title=trunc(text||fallbackBrTitle,48);delete t.autoTitle;refreshAnchorsFor(tid)}
   // asked in main with the PDF open beside it: the question keeps the page it was asked on (PROMPTS.lookingAt)
   if(tid==='main'&&state.docState&&state.docState.kind==='pdf'&&state.conv.ui.open.includes('doc')&&!isCollapsed('doc')&&app.docView.current)extra={...extra,lookAt:app.docView.current};
-  addMsg(tid,'user',text,extra);
+  const um=addMsg(tid,'user',text,extra);
+  if(um&&app.recordVisit)app.recordVisit({tid,mid:um.id});
   onAccepted?.();
   const am=addMsg(tid,'assistant','');am.pending=true;
   renderPane(tid,true);invalidate('map');save();
@@ -846,6 +847,7 @@ function toggleSwap(tid){
 function openThread(tid,from){
   const ui=state.conv.ui;
   noteBranch(tid);
+  if(app.recordVisit)app.recordVisit({tid});
   revealedAt.set(tid,performance.now());
   if(unread.delete(tid))syncUnreadStore();
   if(ui.open.includes(tid)){ui.collapsed=ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);return}
@@ -1124,6 +1126,7 @@ function syncVisibleSource(tid){
   });
 }
 function revealMsg(tid,mid){
+  if(app.recordVisit)app.recordVisit({tid,mid});
   const pe=paneEls.get(tid);if(!pe)return;
   requestAnimationFrame(()=>{const m=pe.querySelector(`.msg[data-mid="${qid(mid)}"]`);if(!m)return;const pb=pe.querySelector('.pb');rememberSpot(pe);
     app.jumpScrollBy(pb,{top:m.getBoundingClientRect().top-pb.getBoundingClientRect().top-20,behavior:'smooth'});

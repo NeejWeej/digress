@@ -1,7 +1,7 @@
 // Search & navigation: per-conversation index, Cmd+K palette, Describe-it-instead, hit landing, and Back stack.
-import { esc, trunc, indexEntries, idxPages, sigOf, linedText } from './text.js';
+import { esc, trunc, plain, indexEntries, idxPages, sigOf, linedText } from './text.js';
 import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards, cardMatchesFront } from './searchrank.js';
-import { state, app, io, settings, saveSettings, paneEls, $, ic, T, color, ancestors } from './state.js';
+import { state, app, io, settings, saveSettings, paneEls, $, ic, T, color, ancestors, hiddenNow } from './state.js';
 import { invalidate } from './redraw.js';
 
 export function createSearch() {
@@ -497,10 +497,11 @@ async function openResult(r,keep){
   if(!state.conv||state.conv.id!==r.cid)await openConv(r.cid);
   if(!state.conv||state.conv.id!==r.cid)return;
   const terms=hitTerms(r);
-  if(r.k==='d'){await goToPage(r.p||1);setTimeout(()=>{const el=paneEls.get('doc');if(!el)return;
+  if(r.k==='d'){recordVisit({tid:'doc',page:r.p||1,sub:`p. ${r.p||1}`});await goToPage(r.p||1);setTimeout(()=>{const el=paneEls.get('doc');if(!el)return;
     const root=el.querySelector(`.dpage[data-page="${r.p||1}"]`)||el.querySelector('.pb');showHit(root,el.querySelector('.pb'),terms,1,null,r.x)},450);return}
-  if(r.k==='ct'||r.jump){if(state.conv.ui.view==='canvas')focusCard(state.conv.doc?'doc':'main');else revealPane('main');return}
+  if(r.k==='ct'||r.jump){recordVisit({tid:state.conv.doc?'doc':'main'});if(state.conv.ui.view==='canvas')focusCard(state.conv.doc?'doc':'main');else revealPane('main');return}
   const tid=r.tid;if(!T(tid)){toast('That part of the conversation no longer exists.');return}
+  recordVisit({tid,mid:r.mid||''});
   if(state.conv.ui.view==='canvas'){focusCard(tid,r.mid);if(r.mid)setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${tid}"]`);if(!n)return;
     showHit(n.querySelector(`.cfull .msg[data-mid="${r.mid}"] .body`),n.querySelector('.cfull'),terms,contentScale(n),null,r.x)},350);return}
   if(r.k==='h'){openThread(tid);revealAnchor(tid);return}
@@ -548,34 +549,306 @@ function showHit(root,scroller,terms,scale,before,near){
   hitTimer=setTimeout(clearHit,6000);
   return true;
 }
-/* ---------- Back: to where you were before a search (or a pinned branch) took you somewhere ---------- */
+/* ---------- Navigation history (Back / Forward) & Recent cognitive visits ---------- */
 const BACK=[];
-function markBack(){
-  if(!state.conv)return;
-  const scroll={};for(const [tid,el] of paneEls){const pb=el.querySelector('.pb');if(pb)scroll[tid]=[pb.scrollTop,pb.scrollLeft]}
-  BACK.push({cid:state.conv.id,view:state.conv.ui.view,layout:state.conv.ui.layout,open:[...state.conv.ui.open],collapsed:[...state.conv.ui.collapsed],swap:state.conv.ui.swap,scroll,
-    panesLeft:$('#panes').scrollLeft,panesTop:$('#panes').scrollTop,cam:{...app.cam},cvOpen:[...((state.conv.ui.cv||{}).open||[])]});
-  if(BACK.length>10)BACK.shift();renderBack();
+const FWD=[];
+const NAV_MAX=25;
+let navRestoring=false;
+const VISITS_KEY='digress:visits';
+const MAX_VISITS_CONV=40;
+const MAX_VISITS_CONVS=30;
+let visitsStore=null;
+const visitSnaps=new Map();
+
+function navLabelFor(conv,tid){
+  if(!conv||!tid)return '';
+  if(tid==='doc')return (conv.doc&&conv.doc.name)||'Document';
+  if(tid==='wiki'||tid==='wiki-chat')return (conv.wiki&&conv.wiki.title)||'Wiki';
+  if(tid==='main')return 'Main';
+  const t=conv.threads&&conv.threads[tid];
+  return (t&&t.title)||'';
+}
+function captureNav(meta={}){
+  if(!state.conv)return null;
+  const scroll={};
+  for(const [tid,el] of paneEls){
+    const pb=el.querySelector('.pb');
+    if(pb)scroll[tid]=[pb.scrollTop,pb.scrollLeft];
+  }
+  const activeTid=meta.tid||(state.conv.ui.view==='canvas'?(cvState().sel||''):(curPane()||''));
+  const label=meta.label||navLabelFor(state.conv,activeTid);
+  return {
+    cid:state.conv.id,
+    view:state.conv.ui.view,
+    layout:state.conv.ui.layout,
+    open:[...state.conv.ui.open],
+    collapsed:[...state.conv.ui.collapsed],
+    swap:state.conv.ui.swap,
+    scroll,
+    panesLeft:$('#panes').scrollLeft,
+    panesTop:$('#panes').scrollTop,
+    cam:{...app.cam},
+    cvOpen:[...((state.conv.ui.cv||{}).open||[])],
+    tid:activeTid,
+    label,
+    ts:Date.now(),
+  };
+}
+function sameNavPlace(a,b){
+  if(!a||!b)return false;
+  if(a.cid!==b.cid||a.view!==b.view||a.layout!==b.layout||a.tid!==b.tid)return false;
+  if(a.open.join(',')!==b.open.join(',')||a.collapsed.join(',')!==b.collapsed.join(','))return false;
+  if(Math.abs((a.panesLeft||0)-(b.panesLeft||0))>40||Math.abs((a.panesTop||0)-(b.panesTop||0))>40)return false;
+  const sa=a.tid&&a.scroll&&a.scroll[a.tid],sb=b.tid&&b.scroll&&b.scroll[b.tid];
+  const ta=Array.isArray(sa)?sa[0]:(sa||0),tb=Array.isArray(sb)?sb[0]:(sb||0);
+  return Math.abs(ta-tb)<=48;
+}
+function markBack(meta){
+  if(!state.conv||navRestoring)return;
+  const snap=captureNav(meta);
+  if(!snap)return;
+  const prev=BACK.at(-1);
+  if(prev&&sameNavPlace(prev,snap)&&(snap.ts-prev.ts)<1500){
+    BACK[BACK.length-1]=snap;
+  }else if(!(prev&&sameNavPlace(prev,snap))){
+    BACK.push(snap);
+    if(BACK.length>NAV_MAX)BACK.shift();
+  }
+  FWD.length=0;
+  renderBack();
+}
+function clearNavHistory(){
+  BACK.length=0;
+  FWD.length=0;
+  renderBack();
+}
+function pruneNavStack(arr){
+  while(arr.length&&!(state.conv&&state.conv.id===arr.at(-1).cid)&&!state.convList.some(c=>c.id===arr.at(-1).cid))arr.pop();
 }
 function renderBack(){
-  const b=$('#backChip');while(BACK.length&&!(state.conv&&state.conv.id===BACK.at(-1).cid)&&!state.convList.some(c=>c.id===BACK.at(-1).cid))BACK.pop();
-  if(!BACK.length){b.classList.remove('show');return}
-  const s=BACK.at(-1),title=(state.conv&&state.conv.id===s.cid?state.conv.title:(state.convList.find(c=>c.id===s.cid)||{}).title)||'New conversation';
-  b.querySelector('.bt').textContent=state.conv&&state.conv.id===s.cid?'Back to where you were':'Back to “'+trunc(title,40)+'”';
-  b.title='Go back to where you were before the search'+(state.conv&&state.conv.id===s.cid?'':' (in “'+title+'”)');b.classList.add('show');
+  const b=$('#backChip'),f=$('#fwdChip');
+  pruneNavStack(BACK);
+  pruneNavStack(FWD);
+  const mac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
+  const backK=mac?'⌥←':'Alt+←',fwdK=mac?'⌥→':'Alt+→';
+  if(b){
+    if(!BACK.length){b.classList.remove('show')}
+    else{
+      const s=BACK.at(-1),sameConv=!!(state.conv&&state.conv.id===s.cid);
+      const cTitle=(sameConv?state.conv.title:(state.convList.find(c=>c.id===s.cid)||{}).title)||'New conversation';
+      const curTid=sameConv&&state.conv.ui.view!=='canvas'?(curPane()||''):'';
+      const lbl=sameConv
+        ?(s.label&&s.tid&&s.tid!==curTid?`Back to “${trunc(s.label,26)}”`:'Back to where you were')
+        :`Back to “${trunc(cTitle,36)}”`;
+      b.querySelector('.bt').textContent=lbl;
+      b.title=`${lbl}${BACK.length>1?` (${BACK.length} steps)`:''} (${backK})`;
+      b.classList.add('show');
+    }
+  }
+  if(f){
+    if(!FWD.length){f.classList.remove('show')}
+    else{
+      const s=FWD.at(-1),sameConv=!!(state.conv&&state.conv.id===s.cid);
+      const cTitle=(sameConv?state.conv.title:(state.convList.find(c=>c.id===s.cid)||{}).title)||'New conversation';
+      const target=sameConv?(s.label||''):cTitle;
+      f.querySelector('.bt').textContent=target?`Forward · ${trunc(target,22)}`:'Forward';
+      f.title=`Go forward${target?` to “${target}”`:''}${FWD.length>1?` (${FWD.length} steps)`:''} (${fwdK})`;
+      f.classList.add('show');
+    }
+  }
+  if(app.fitTop)app.fitTop();
+}
+async function applyNavSnapshot(s){
+  if(!s)return;
+  navRestoring=true;
+  clearHit();
+  try{
+    if(!state.conv||state.conv.id!==s.cid){await openConv(s.cid);if(!state.conv||state.conv.id!==s.cid)return}
+    const ok=id=>id==='doc'?!!state.conv.doc:id==='wiki'||id==='wiki-chat'?!!state.conv.wiki:id==='slot'?true:!!T(id);
+    const open=s.open.filter(ok);if(open.length){state.conv.ui.open=open;state.conv.ui.collapsed=s.collapsed.filter(ok)}
+    if(s.swap&&state.conv.ui.open.includes(s.swap))state.conv.ui.swap=s.swap;else delete state.conv.ui.swap;
+    if(state.conv.ui.cv&&s.cvOpen)state.conv.ui.cv.open=s.cvOpen.filter(ok);
+    if(s.view==='canvas'){if(state.conv.ui.view!=='canvas')setView('canvas');else invalidate('canvas');Object.assign(app.cam,s.cam);applyCam()}
+    else{if(state.conv.ui.view==='canvas'||state.conv.ui.layout!==s.layout)setView(s.layout);else invalidate('panes')}
+    invalidate('map');save();
+    if(s.tid&&state.conv.ui.open.includes(s.tid)&&!state.conv.ui.collapsed.includes(s.tid)){
+      if(app.setLastPane)app.setLastPane(state.conv.id,s.tid);
+      markCur();
+    }
+    const put=()=>{
+      for(const [tid,pos] of Object.entries(s.scroll||{})){
+        const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');
+        if(pb){
+          const top=Array.isArray(pos)?pos[0]:pos,left=Array.isArray(pos)?pos[1]:undefined;
+          app.jumpScrollTo(pb,{top,...(typeof left==='number'?{left}:{}),behavior:'instant'},400);
+        }
+      }
+      $('#panes').scrollLeft=s.panesLeft||0;$('#panes').scrollTop=s.panesTop||0;invalidate('wires-soon');
+    };
+    requestAnimationFrame(put);setTimeout(put,300);   // again once the document's pages have their sizes
+  }finally{
+    navRestoring=false;
+    renderBack();
+  }
 }
 async function goBack(){
-  const s=BACK.pop();renderBack();if(!s)return;clearHit();
-  if(!state.conv||state.conv.id!==s.cid){await openConv(s.cid);if(!state.conv||state.conv.id!==s.cid)return}
-  const ok=id=>id==='doc'?!!state.conv.doc:id==='slot'?true:!!T(id);
-  const open=s.open.filter(ok);if(open.length){state.conv.ui.open=open;state.conv.ui.collapsed=s.collapsed.filter(ok)}
-  if(s.swap&&state.conv.ui.open.includes(s.swap))state.conv.ui.swap=s.swap;else delete state.conv.ui.swap;
-  if(state.conv.ui.cv&&s.cvOpen)state.conv.ui.cv.open=s.cvOpen.filter(ok);
-  if(s.view==='canvas'){if(state.conv.ui.view!=='canvas')setView('canvas');else invalidate('canvas');Object.assign(app.cam,s.cam);applyCam()}
-  else{if(state.conv.ui.view==='canvas'||state.conv.ui.layout!==s.layout)setView(s.layout);else invalidate('panes')}
-  invalidate('map');save();
-  const put=()=>{for(const [tid,pos] of Object.entries(s.scroll)){const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');if(pb){const top=Array.isArray(pos)?pos[0]:pos,left=Array.isArray(pos)?pos[1]:undefined;app.jumpScrollTo(pb,{top,...(typeof left==='number'?{left}:{}),behavior:'instant'},400)}}$('#panes').scrollLeft=s.panesLeft;$('#panes').scrollTop=s.panesTop;invalidate('wires-soon')};
-  requestAnimationFrame(put);setTimeout(put,300);   // again once the document's pages have their sizes
+  pruneNavStack(BACK);
+  if(!BACK.length){renderBack();return false}
+  const cur=captureNav();
+  const s=BACK.pop();
+  if(cur){
+    FWD.push(cur);
+    if(FWD.length>NAV_MAX)FWD.shift();
+  }
+  renderBack();
+  await applyNavSnapshot(s);
+  return true;
+}
+async function goForward(){
+  pruneNavStack(FWD);
+  if(!FWD.length){renderBack();return false}
+  const cur=captureNav();
+  const s=FWD.pop();
+  if(cur){
+    BACK.push(cur);
+    if(BACK.length>NAV_MAX)BACK.shift();
+  }
+  renderBack();
+  await applyNavSnapshot(s);
+  return true;
+}
+
+/* ---------- Recent cognitive visits (per-device attention order in localStorage) ---------- */
+function loadVisits(){
+  if(visitsStore)return visitsStore;
+  try{
+    const raw=JSON.parse(localStorage.getItem(VISITS_KEY)||'{}');
+    visitsStore=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  }catch(_){visitsStore={}}
+  return visitsStore;
+}
+function saveVisits(){
+  if(!visitsStore)return;
+  const entries=Object.entries(visitsStore);
+  if(entries.length>MAX_VISITS_CONVS){
+    entries.sort((a,b)=>((b[1]?.[0]?.ts)||0)-((a[1]?.[0]?.ts)||0));
+    visitsStore=Object.fromEntries(entries.slice(0,MAX_VISITS_CONVS));
+  }
+  try{localStorage.setItem(VISITS_KEY,JSON.stringify(visitsStore))}catch(_){}
+}
+function visitSubOf(conv,tid,mid,page,wikiSlug){
+  if(tid==='doc')return page?`p. ${page}`:'';
+  if(tid==='wiki'){
+    const pg=wikiSlug&&conv.wiki?.pages?.[wikiSlug];
+    return pg?(pg.title||wikiSlug):'';
+  }
+  if(mid&&conv.msgs&&conv.msgs[mid]){
+    const m=conv.msgs[mid];
+    return trunc(plain(m.content||'').replace(/\s+/g,' ').trim(),90);
+  }
+  const ord=(conv.order&&conv.order[tid])||[];
+  for(let i=ord.length-1;i>=0;i--){
+    const m=conv.msgs&&conv.msgs[ord[i]];
+    if(m&&m.role==='user'&&(m.content||'').trim())return trunc(plain(m.content).replace(/\s+/g,' ').trim(),90);
+  }
+  const t=conv.threads&&conv.threads[tid];
+  return t&&t.anchorText?trunc(plain(t.anchorText).replace(/\s+/g,' ').trim(),90):'';
+}
+function recordVisit(info={}){
+  if(!state.conv||navRestoring)return;
+  const tid=info.tid;
+  if(!tid||tid==='slot'||tid==='wiki-chat')return;
+  if(tid!=='doc'&&tid!=='wiki'&&!T(tid))return;
+  const cid=state.conv.id;
+  const mid=info.mid||'';
+  const page=Number(info.page||0)||0;
+  const wikiSlug=info.wikiSlug||'';
+  // Key by branch/document-page/wiki-page so visiting a branch and jumping to a specific message inside it
+  // updates one clean entry instead of showing duplicate rows for the same branch.
+  const key=tid==='doc'?(page?`doc:p:${page}`:'doc'):tid==='wiki'?(wikiSlug?`wiki:${wikiSlug}`:'wiki'):tid;
+  const title=info.title||navLabelFor(state.conv,tid)||(tid==='main'?'Main':'Branch');
+  const store=loadVisits();
+  const list=Array.isArray(store[cid])?store[cid]:[];
+  const ts=Date.now();
+  const existingIdx=list.findIndex(x=>x&&x.key===key);
+  let count=1,keptMid=mid;
+  if(existingIdx>=0){
+    const prev=list[existingIdx];
+    count=(prev.count||1)+(ts-(prev.ts||0)>5000?1:0);
+    if(!keptMid&&prev.mid&&(ts-(prev.ts||0))<1500)keptMid=prev.mid;
+    list.splice(existingIdx,1);
+  }
+  const sub=info.sub!=null?String(info.sub):visitSubOf(state.conv,tid,keptMid,page,wikiSlug);
+  const kind=info.kind||(tid==='doc'?'doc':tid==='wiki'?'wiki':keptMid?'msg':'branch');
+  const item={key,tid,mid:keptMid,page,wikiSlug,kind,title,sub,ts,count};
+  list.unshift(item);
+  if(list.length>MAX_VISITS_CONV)list.length=MAX_VISITS_CONV;
+  store[cid]=list;
+  const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');
+  if(pb)visitSnaps.set(`${cid}|${key}`,{top:pb.scrollTop,left:pb.scrollLeft});
+  saveVisits();
+}
+function getConvVisits(cid){
+  const c=state.conv;
+  if(!c||c.id!==cid)return [];
+  const store=loadVisits();
+  const list=Array.isArray(store[cid])?store[cid]:[];
+  return list.filter(v=>{
+    if(!v||!v.tid)return false;
+    if(v.tid==='doc')return !!c.doc;
+    if(v.tid==='wiki')return !!(c.wiki&&Object.keys(c.wiki.pages||{}).length);
+    const t=T(v.tid);
+    if(!t||hiddenNow(v.tid))return false;
+    if(v.mid&&!c.msgs?.[v.mid])return false;
+    return true;
+  }).map(v=>({
+    ...v,
+    title:navLabelFor(c,v.tid)||v.title,
+    sub:v.sub||visitSubOf(c,v.tid,v.mid,v.page,v.wikiSlug),
+  }));
+}
+function jumpToVisit(v){
+  if(!v||!state.conv)return;
+  markBack();
+  const c=state.conv;
+  if(v.tid==='doc'){
+    if(!c.doc)return;
+    if(c.ui.view==='canvas'){focusCard('doc');return}
+    if(v.page){goToPage(v.page);return}
+    if(app.openDocPane)app.openDocPane();
+    revealPane('doc');
+    return;
+  }
+  if(v.tid==='wiki'){
+    if(!c.wiki)return;
+    if(app.openWikiPane)app.openWikiPane();
+    if(v.wikiSlug&&app.selectWikiPage)app.selectWikiPage(v.wikiSlug);
+    return;
+  }
+  if(!T(v.tid))return;
+  if(c.ui.view==='canvas'){
+    focusCard(v.tid,v.mid||undefined);
+    recordVisit({tid:v.tid,mid:v.mid||''});
+    return;
+  }
+  openThread(v.tid);
+  c.ui.collapsed=c.ui.collapsed.filter(x=>x!==v.tid);
+  invalidate('panes');invalidate('map');
+  if(app.setLastPane)app.setLastPane(c.id,v.tid);
+  markCur();
+  revealPane(v.tid);
+  if(v.mid&&c.msgs?.[v.mid]){
+    revealMsg(v.tid,v.mid);
+  }else{
+    const snap=visitSnaps.get(`${c.id}|${v.key}`);
+    if(snap){
+      requestAnimationFrame(()=>{
+        const pe=paneEls.get(v.tid),pb=pe&&pe.querySelector('.pb');
+        if(pb)app.jumpScrollTo(pb,{top:snap.top,left:snap.left,behavior:'instant'},400);
+      });
+    }
+  }
+  recordVisit({tid:v.tid,mid:v.mid||''});
 }
 (()=>{
   const inp=$('#palIn');
@@ -614,6 +887,16 @@ async function goBack(){
     if(state.conv.ui.view==='canvas'){const sel=cvState().sel,b=!e.shiftKey&&sel&&$(`#cv .cnode[data-ctid="${sel}"] [data-cact=exp]`);if(b)b.click();return}
     const tid=curPane();if(!tid)return;
     if(e.altKey)app.toggleFocus(tid);else if(e.shiftKey)keyClose(tid);else{toggleCollapse(tid);markCur()}},true);
+  // Alt+← / Alt+→: Back / Forward in navigation history (yields to text fields and overlays).
+  document.addEventListener('keydown',e=>{
+    if(!e.altKey||e.metaKey||e.ctrlKey||e.shiftKey)return;
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+    const t=e.target;
+    if(t&&t.closest&&t.closest('input,textarea,select,[contenteditable="true"]'))return;
+    if(document.querySelector('.pal.show,.modal.show,#activity.show,#cardsModal.show,#libraryModal.show'))return;
+    if(e.key==='ArrowLeft'&&BACK.length){e.preventDefault();goBack()}
+    else if(e.key==='ArrowRight'&&FWD.length){e.preventDefault();goForward()}
+  },true);
   const mac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
   document.querySelectorAll('.kmod').forEach(k=>k.textContent=mac?'⌘':'Ctrl+');
   document.querySelectorAll('.kshift').forEach(k=>k.textContent=mac?'⇧':'Shift+');
@@ -622,7 +905,9 @@ async function goBack(){
 
 
   return {
-    IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP, clearHit, BACK, markBack, renderBack, goBack,
+    IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP, clearHit,
+    BACK, FWD, markBack, renderBack, goBack, goForward, clearNavHistory,
+    recordVisit, getConvVisits, jumpToVisit,
     searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
   };
 }

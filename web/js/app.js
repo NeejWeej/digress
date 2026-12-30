@@ -2,7 +2,7 @@ import { createAppearance } from './appearance.js';
 import { captureSnipBox } from './doc-snip-box.js';
 import { esc, trunc, plain, mathPlain } from './text.js';
 import { textWalker, charPos, selectionInfo } from './anchors.js';
-import { isDocBranch, isWholePage, cropRef, pathsSuggest } from './context.js';
+import { isDocBranch, isWikiBranch, isWholePage, cropRef, pathsSuggest } from './context.js';
 import { hostedParts } from './hosted-share.js';
 import { parseShareHash } from './share.js';
 import {
@@ -16,7 +16,7 @@ import {
   state, app, io, settings, saveSettings, CUSTOM, quickList,
   MODELS, EFFORTS, modelLabel, PALETTE, ic, $, rid, qid,
   msgCache, cvMsgCache, paneEls, gutEls, streaming, unread,
-  newConv, T, color, isDesc, resetThreadIdx, shownOn, branchNum,
+  newConv, T, color, isDesc, isCollapsed, resetThreadIdx, shownOn, branchNum,
 } from './state.js';
 import { createRenderer } from './render.js';
 import { createCards } from './cards.js';
@@ -460,7 +460,9 @@ const { openShareClip, closeShareClip } = createShareTarget();
 /* ---------- search (web/js/search.js) ---------- */
 const {
   IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP,
-  clearHit, BACK, markBack, renderBack, goBack, searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
+  clearHit, BACK, FWD, markBack, renderBack, goBack, goForward, clearNavHistory,
+  recordVisit, getConvVisits, jumpToVisit,
+  searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
 } = createSearch();
 
 /* ---------- keyboard shortcuts: one list, shown in a small panel in a corner ----------
@@ -483,6 +485,7 @@ const KEYS=[
     [['Mod+\\'],'Collapse the pane you’re in, or expand it again',['Mod+Backslash']],
     [['Mod+Alt+\\'],'Collapse the other panes, or restore them',['Mod+Alt+Backslash']],
     [['Mod+Shift+\\'],'Close the pane you’re in (the toast can undo it)',['Mod+Shift+Backslash']],
+    [['Alt+←','Alt+→'],'Back / forward in navigation history',['Alt+ArrowLeft','Alt+ArrowRight']],
     [['?'],'Show or hide this list',['Shift+Slash']],
   ]],
   ['In Columns and Rows',[
@@ -983,7 +986,7 @@ function showInUrl(){
 addEventListener('hashchange',()=>{const id=urlConv(),p=urlParams();if(!id)return;
   if(conv&&conv.id===id){applyUrlTarget(p);return}
   if(!convList.some(x=>x.id===id)){toast('That conversation isn’t here (it may have been deleted).');showInUrl();return}
-  BACK.length=0;renderBack();openConv(id).then(()=>applyUrlTarget(p))});
+  clearNavHistory();openConv(id).then(()=>applyUrlTarget(p))});
 function setStatus(s){const el=$('#status');el.textContent=s;el.style.visibility='';if(s)requestAnimationFrame(()=>{if(el.scrollWidth>el.clientWidth+1)el.style.visibility='hidden'});   // whole or not at all, never "Sa…"
 clearTimeout(setStatus.t);setStatus.t=setTimeout(()=>el.textContent='',2500)}
 // toast(text) shows a note for 3 s; toast(text,{label,fn}) adds a button and stays 6 s (the button hides it)
@@ -1359,10 +1362,16 @@ document.addEventListener('click',e=>{
     clickCite(pref);
     return;
   }
-  if(state.hitSticky&&e.target.closest('.docpane')&&window.getSelection().isCollapsed)clearHit();
+  if(state.hitSticky&&e.target.closest('.docpane,.pane,.cnode')&&window.getSelection().isCollapsed)clearHit();
   const tf=e.target.closest('[data-tfold]');if(tf){e.stopPropagation();toggleTreeFold(tf.dataset.tfold);return}
-  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
-  const mw=e.target.closest('[data-mapwiki]');if(mw){closeBrList();if(mw.closest('#brPal'))closeBranchesPop();openWikiPane();return}
+  const markJump=(targetTid)=>{
+    if(!conv)return;
+    if(conv.ui.view==='canvas'){if(cvState().sel!==targetTid)markBack();return}
+    const cur=curPane();
+    if(targetTid!==cur||!conv.ui.open.includes(targetTid)||isCollapsed(targetTid))markBack();
+  };
+  const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();markJump('doc');if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
+  const mw=e.target.closest('[data-mapwiki]');if(mw){closeBrList();if(mw.closest('#brPal'))closeBranchesPop();markJump('wiki');openWikiPane();return}
   const ph=e.target.closest('.pane:not(.rail)>.ph');
   if(ph&&matchMedia('(max-width:760px)').matches){
     const pane=ph.parentElement;
@@ -1451,11 +1460,11 @@ document.addEventListener('click',e=>{
     const row=e.target.closest('[data-cmid]');if(row){focusCard(tid,row.dataset.cmid);return}
     return;
   }
-  const fn=e.target.closest('sup.fn');if(fn){openThread(fn.dataset.tid,fn.closest('.pane').dataset.tid);return}
-  const a=e.target.closest('.anchor');if(a&&window.getSelection().isCollapsed){openThread(a.dataset.tid,a.closest('.pane').dataset.tid);return}
-  const chip=e.target.closest('.bchip');if(chip){openThread(chip.dataset.tid,chip.closest('.pane').dataset.tid);return}
-  const crumb=e.target.closest('[data-crumb]');if(crumb){e.stopPropagation();revealAnchor(crumb.dataset.via);return}
-  const back=e.target.closest('[data-back]');if(back&&window.getSelection().isCollapsed){revealAnchor(back.closest('.pane').dataset.tid);return}
+  const fn=e.target.closest('sup.fn');if(fn){markJump(fn.dataset.tid);openThread(fn.dataset.tid,fn.closest('.pane').dataset.tid);return}
+  const a=e.target.closest('.anchor');if(a&&window.getSelection().isCollapsed){markJump(a.dataset.tid);openThread(a.dataset.tid,a.closest('.pane').dataset.tid);return}
+  const chip=e.target.closest('.bchip');if(chip){markJump(chip.dataset.tid);openThread(chip.dataset.tid,chip.closest('.pane').dataset.tid);return}
+  const crumb=e.target.closest('[data-crumb]');if(crumb){e.stopPropagation();const via=T(crumb.dataset.via);if(via)markJump(isDocBranch(via)?'doc':isWikiBranch(via)?'wiki':via.parent);revealAnchor(crumb.dataset.via);return}
+  const back=e.target.closest('[data-back]');if(back&&window.getSelection().isCollapsed){const btid=back.closest('.pane').dataset.tid,bt=T(btid);if(bt)markJump(isDocBranch(bt)?'doc':isWikiBranch(bt)?'wiki':bt.parent);revealAnchor(btid);return}
   const tkf=e.target.closest('[data-tkfrom]');if(tkf){goToTakeawaySource(tkf.dataset.tkfrom);return}
   const tkc=e.target.closest('[data-tknote]');if(tkc){goToTakeaway(tkc.dataset.tknote);return}
   const op=e.target.closest('[data-open]');if(op){openThread(op.dataset.open);return}
@@ -1509,7 +1518,7 @@ document.addEventListener('click',e=>{
   // buttons on a tree row, before the row itself opens its thread
   const pt=e.target.closest('[data-pinthread]');if(pt){e.stopPropagation();toggleBranchPin(pt.dataset.pinthread);return}
   const hb=e.target.closest('[data-hideb]');if(hb){e.stopPropagation();toggleHidden(hb.dataset.hideb);return}
-  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();if(conv.ui.view==='canvas'){focusCard(id);return}
+  const mn=e.target.closest('[data-map]');if(mn){const id=mn.dataset.map;if(mn.closest('.brpop'))closeBrList();if(mn.closest('#brPal'))closeBranchesPop();markJump(id);if(conv.ui.view==='canvas'){focusCard(id);return}
     let fromSwap=null;
     const sw=conv.ui.swap;
     if(sw&&sw!=='slot'&&conv.ui.open.includes(sw)&&!conv.ui.collapsed.includes(sw)&&!conv.ui.open.includes(id)){
@@ -1523,7 +1532,7 @@ document.addEventListener('click',e=>{
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
-  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}BACK.length=0;renderBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
+  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}clearNavHistory();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
   const fch=e.target.closest('[data-fchat]');if(fch){e.stopPropagation();newChatIn(fch.closest('.fgrp').dataset.folder);return}
@@ -1552,7 +1561,7 @@ document.addEventListener('click',e=>{
   const kb=e.target.closest('[data-cardsconv]');if(kb){e.stopPropagation();const id=kb.dataset.cardsconv;(async()=>{if(!conv||conv.id!==id)await openConv(id);if(conv&&conv.id===id){if(innerWidth<760)$('#app').classList.remove('sideopen');openCards('conv')}})();return}
   const ci=e.target.closest('[data-conv]');if(ci&&ci.classList.contains('renaming'))return;
   if(ci&&(e.ctrlKey||e.metaKey)&&ci.matches('.citem')&&!e.target.closest('.acts')){openWindow(ci.dataset.conv);return}
-  if(ci){BACK.length=0;renderBack();openConv(ci.dataset.conv);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
+  if(ci){clearNavHistory();openConv(ci.dataset.conv);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
 });
 // ⌘/Ctrl-click or middle-click a conversation in the sidebar: open it in a new window (#c=ID)
 function openWindow(id){window.open(location.pathname+location.search+'#c='+encodeURIComponent(id),'_blank','noopener')}
@@ -1746,6 +1755,9 @@ $('#brBtn').onclick=()=>openBranchesPop();
 $('#cFilt').addEventListener('click',e=>{const b=e.target.closest('[data-cf]');if(!b)return;e.stopPropagation();SIDEBAR_MOD.convFilt=b.dataset.cf;try{localStorage.setItem('digress:cfilt',SIDEBAR_MOD.convFilt)}catch(e){}renderConvList()});
 $('#backChip .bi').innerHTML=ic('back');
 $('#backGo').addEventListener('click',goBack);$('#backX').addEventListener('click',()=>{BACK.length=0;renderBack()});
+if($('#fwdChip .bi'))$('#fwdChip .bi').innerHTML=ic('back');
+if($('#fwdGo'))$('#fwdGo').addEventListener('click',goForward);
+if($('#fwdX'))$('#fwdX').addEventListener('click',()=>{FWD.length=0;renderBack()});
 // How it works: closed until opened; remembered on this device
 {const h=$('#help');h.querySelector('.chev').innerHTML=ic('back').replace('class="i"','class="i" style="width:12px;height:12px;transform:rotate(180deg)"');
   try{h.open=localStorage.getItem('digress:help')==='1'}catch(e){}
@@ -2246,7 +2258,7 @@ Object.assign(app, {
   clearHit, docImgRef, regionRef,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, renderComposerPaths, applyComposerPath, acceptFirstComposerPath, dismissPath, clearComposerPaths, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
-  hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack,
+  hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack, goForward, clearNavHistory, recordVisit, getConvVisits, jumpToVisit, fitTop, setLastPane: (cid, tid) => { CANVAS_MOD.lastPane = { cid, tid }; },
   searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,
@@ -2265,7 +2277,7 @@ Object.assign(app, {
   docBlobCache, isBlank, keyClose, modelMenuAnchor, metaOf, modelsOpen, openCards,
   openModelMenu, putCard, queueStream, refreshAll, refreshAnchorsFor, setZen,
   stickLlm, suggestCard, tabName, titleModel, toggleCollapse, trailText,
-  BACK, KS, LOCAL_MSG, SIDEBAR_MOD, cardHeld, cardsChoice, closeThemes, contentOf, convInfo,
+  BACK, FWD, KS, LOCAL_MSG, SIDEBAR_MOD, cardHeld, cardsChoice, closeThemes, contentOf, convInfo,
   deleteConv, fillModelPicker, fillPopChips, inInbox, kidsOf, loadCards, loadList,
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
@@ -2907,7 +2919,7 @@ $('#settingsPage').addEventListener('click',async(e)=>{
     if(e.metaKey||e.ctrlKey||e.shiftKey){openWindow(id);return}
     if(!leaveOk())return;
     closeSettingsPage();
-    BACK.length=0;renderBack();
+    clearNavHistory();
     if(innerWidth<760)$('#app').classList.remove('sideopen');
     $('#app').classList.remove('zenside');
     openConv(id);

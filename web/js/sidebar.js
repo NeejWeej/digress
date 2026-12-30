@@ -1,9 +1,9 @@
 // Sidebar: conversation list, folders, tree map, branch list popover, pins, archive, and trash.
-import { esc, trunc, mathPlain, plain, convPreviewStats, clipBodyText, extractConvMarks, extractConvPins, extractMarkdownSection } from './text.js';
+import { esc, trunc, mathPlain, plain, convPreviewStats, clipBodyText, extractConvMarks, extractConvPins, extractMarkdownSection, listMessageDiagrams } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch } from './context.js';
 import {
   state, app, io, compareMarkdownPlace, CUSTOM, defaultSys, paneEls, streaming, unread,
-  PALETTE, $, ic, T, color, ancestors, hiddenNow, isCollapsed, newConv, readDocMarks,
+  PALETTE, $, ic, qid, T, color, ancestors, hiddenNow, isCollapsed, newConv, readDocMarks,
 } from './state.js';
 import { invalidate, onRedraw } from './redraw.js';
 import { collectThreadMarks, countThreadMarks, countConvMarks, toggleMark, jumpToMark } from './sections.js';
@@ -311,7 +311,12 @@ function renderMap(){
   ta.title=any?'Show every branch':'Collapse every thread to its top level, so the tree is easier to scan';
 }
 let brPalIdx=-1;
-let brPalMode='all';       // 'all' | 'marked' | 'unread'
+let brPalMode='all';       // 'all' | 'timeline' | 'marked' | 'unread' | 'widgets'
+let brPalTlSub='exchanges'; // 'exchanges' | 'visited'
+let brPalTlDesc=(()=>{try{return localStorage.getItem('digress:tldir')!=='asc'}catch(_){return true}})();
+let brPalVisList=[];
+let brPalWgList=[];
+let brPalExMap=new Map();
 const brPalTreeFold=new Set();
 const brPalChainExp=new Set();
 let brPalEditDocMark=null;
@@ -329,11 +334,178 @@ function writingBranchIds(){
     return !!(s&&s.conv===state.conv);
   }).map(t=>t.id).sort();
 }
+function tlDayKey(ts){
+  if(!ts)return '';
+  const d=new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+function tlFmtClock(ts){
+  if(!ts)return '';
+  try{return new Date(ts).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch(_){return ''}
+}
+function tlFmtDay(ts){
+  if(!ts)return '';
+  const d=new Date(ts),now=new Date();
+  const dk=tlDayKey(ts),today=tlDayKey(now.getTime());
+  if(dk===today)return 'Today';
+  const y=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+  if(dk===tlDayKey(y.getTime()))return 'Yesterday';
+  try{
+    return d.toLocaleDateString([],d.getFullYear()===now.getFullYear()?{month:'short',day:'numeric'}:{month:'short',day:'numeric',year:'numeric'});
+  }catch(_){return ''}
+}
+function tlFmtGap(ms,desc){
+  const mins=Math.round(ms/60000);
+  const span=mins>=120?`${Math.round(mins/60)} hr`:mins>=60?'1 hr':`${mins} min`;
+  return `${span} ${desc?'earlier':'later'}`;
+}
+function tlFmtRel(ts){
+  if(!ts)return '';
+  const diff=Date.now()-ts;
+  if(diff<45000)return 'just now';
+  if(diff<3600000)return `${Math.max(1,Math.round(diff/60000))}m ago`;
+  if(diff<86400000)return `${Math.round(diff/3600000)}h ago`;
+  return tlFmtDay(ts);
+}
+function tlFmtStamp(ts){
+  if(!ts)return '';
+  const day=tlFmtDay(ts),clk=tlFmtClock(ts);
+  return day&&clk?`${day} · ${clk}`:(day||clk);
+}
+function collectConvExchanges(conv){
+  if(!conv||!conv.threads)return [];
+  const out=[];
+  let seq=0;
+  for(const t of Object.values(conv.threads)){
+    if(!t||hiddenNow(t.id))continue;
+    const ord=(conv.order&&conv.order[t.id])||[];
+    let firstInThread=true;
+    for(let i=0;i<ord.length;i++){
+      const m=conv.msgs&&conv.msgs[ord[i]];
+      if(!m)continue;
+      if(m.role==='user'){
+        let reply=null;
+        if(i+1<ord.length){
+          const next=conv.msgs&&conv.msgs[ord[i+1]];
+          if(next&&next.role==='assistant'){reply=next;i++}
+        }
+        const ts=Number(m.ts||reply?.ts||t.created||0);
+        const qTxt=mathPlain(plain(m.content||'')).replace(/\s+/g,' ').trim();
+        const aTxt=reply&&!reply.pending?mathPlain(plain(reply.content||'')).replace(/\s+/g,' ').trim():'';
+        const mk=!!(m.marks&&m.marks.length)||!!(reply&&reply.marks&&reply.marks.length);
+        out.push({
+          key:`${t.id}:${m.id}`,
+          tid:t.id,
+          mid:m.id,
+          replyMid:reply?reply.id:'',
+          ts,
+          seq:seq++,
+          q:qTxt,
+          a:aTxt,
+          pending:!!(reply&&reply.pending),
+          model:reply&&reply.model?reply.model:'',
+          isFirst:firstInThread,
+          marked:mk,
+          hasImgs:Array.isArray(m.images)&&m.images.length>0,
+        });
+        firstInThread=false;
+      }else if(m.role==='assistant'||m.role==='note'){
+        const ts=Number(m.ts||t.created||0);
+        const aTxt=!m.pending?mathPlain(plain(m.content||'')).replace(/\s+/g,' ').trim():'';
+        out.push({
+          key:`${t.id}:${m.id}`,
+          tid:t.id,
+          mid:m.id,
+          replyMid:m.role==='assistant'?m.id:'',
+          ts,
+          seq:seq++,
+          q:m.role==='note'?'Takeaway':'',
+          a:aTxt,
+          pending:!!m.pending,
+          model:m.model||'',
+          isFirst:firstInThread,
+          marked:!!(m.marks&&m.marks.length),
+          hasImgs:false,
+        });
+        firstInThread=false;
+      }
+    }
+  }
+  out.sort((a,b)=>(a.ts-b.ts)||(a.seq-b.seq));
+  return out;
+}
+function collectConvWidgets(conv){
+  if(!conv||!conv.threads)return [];
+  const out=[];
+  let seq=0;
+  for(const t of Object.values(conv.threads)){
+    if(!t||hiddenNow(t.id))continue;
+    const ord=(conv.order&&conv.order[t.id])||[];
+    let lastQ='';
+    for(const mid of ord){
+      const m=conv.msgs&&conv.msgs[mid];
+      if(!m||m.pending)continue;
+      if(m.role==='user'){lastQ=mathPlain(plain(m.content||'')).replace(/\s+/g,' ').trim();continue}
+      if(m.role!=='assistant')continue;
+      const diags=listMessageDiagrams(m.content||'',{withSrc:true});
+      for(const d of diags){
+        if(d.kind!=='widget')continue;
+        const edited=m.diagramEdits&&m.diagramEdits[d.index];
+        const src=edited||d.src||'';
+        const hint=d.hint||'';
+        const headingMatch=/<(?:h[1-4]|title|b|strong)\b[^>]*>([^<${}]{2,64})<\/(?:h[1-4]|title|b|strong)>/i.exec(src);
+        const commentMatch=/^\s*\/\/\s*([^\n]{2,64})/.exec(src);
+        const rawTitle=(headingMatch&&headingMatch[1].trim())||(commentMatch&&commentMatch[1].trim())||trunc(lastQ||'',64)||`Interactive widget ${d.index}`;
+        const title=trunc(rawTitle.replace(/\s+/g,' ').trim(),68);
+        out.push({
+          key:`${t.id}:${mid}:${d.index}`,
+          tid:t.id,
+          mid,
+          diagIndex:d.index,
+          title,
+          hint,
+          src,
+          question:lastQ,
+          branchTitle:t.id==='main'?'Main':(t.title||'Branch'),
+          ts:Number(m.ts||t.created||0),
+          seq:seq++,
+        });
+      }
+    }
+  }
+  out.sort((a,b)=>(a.ts-b.ts)||(a.seq-b.seq));
+  return out;
+}
+function buildConvVisitsFallback(conv){
+  const list=app.getConvVisits?app.getConvVisits(conv.id):[];
+  if(list.length)return list;
+  const seed=[];
+  const open=conv.ui?.open||[];
+  const now=Date.now();
+  let off=0;
+  for(const id of open){
+    if(id==='slot'||id==='wiki-chat')continue;
+    if(id==='doc'&&conv.doc){
+      seed.push({key:'doc',tid:'doc',mid:'',page:0,wikiSlug:'',kind:'doc',title:conv.doc.name||'Document',sub:'',ts:now-(off++*1000),count:1});
+    }else if(id==='wiki'&&conv.wiki&&Object.keys(conv.wiki.pages||{}).length){
+      const slug=conv.ui.wikiPage||'';
+      const pg=slug&&conv.wiki.pages[slug];
+      seed.push({key:slug?`wiki:${slug}`:'wiki',tid:'wiki',mid:'',page:0,wikiSlug:slug,kind:'wiki',title:conv.wiki.title||'Wiki',sub:pg?(pg.title||slug):'',ts:now-(off++*1000),count:1});
+    }else if(T(id)&&!hiddenNow(id)){
+      const t=T(id);
+      const ord=(conv.order&&conv.order[id])||[];
+      let sub='';
+      for(let i=ord.length-1;i>=0;i--){const m=conv.msgs&&conv.msgs[ord[i]];if(m&&m.role==='user'&&(m.content||'').trim()){sub=trunc(mathPlain(plain(m.content)).replace(/\s+/g,' ').trim(),90);break}}
+      seed.push({key:id,tid:id,mid:'',page:0,wikiSlug:'',kind:'branch',title:id==='main'?'Main':(t.title||'Branch'),sub,ts:now-(off++*1000),count:1});
+    }
+  }
+  return seed;
+}
 let brPalPrevPref=null;try{const v=localStorage.getItem('digress:brprev');if(v==='0'||v==='1')brPalPrevPref=v==='1'}catch(_){}
 const brPalPrevEnabled=()=>brPalPrevPref===null?innerWidth>=760:brPalPrevPref;
 const prevAutoImgsOn=()=>{try{return localStorage.getItem('digress:previmgs')==='1'}catch(_){return false}};
 const setPrevAutoImgs=(on)=>{try{localStorage.setItem('digress:previmgs',on?'1':'0')}catch(_){}};
-let brPalPrevToken=0,brPalPrevImgTimer=0,brPalCurImgs=[];
+let brPalPrevToken=0,brPalPrevImgTimer=0,brPalPrevWgTimer=0,brPalCurImgs=[];
 function syncBrPalPrevLayout(){
   const pal=$('#brPal'),prev=$('#brPalPrev'),tog=$('#brPalPrevTog');
   if(!pal||!prev)return;
@@ -354,9 +526,105 @@ function renderBrPalPreview(){
   const prev=$('#brPalPrev');
   if(!prev||prev.hidden||!state.conv)return;
   clearTimeout(brPalPrevImgTimer);
+  clearTimeout(brPalPrevWgTimer);
   const tok=++brPalPrevToken;
   const rows=brPalRows(),row=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
-  if(!row){prev.innerHTML='<div class="brp-empty">Select a branch or mark to preview it.</div>';return}
+  if(!row){prev.innerHTML='<div class="brp-empty">Select a branch, exchange, or widget to preview it.</div>';return}
+  // 0a. Timeline exchange row
+  if(row.dataset.tlKey){
+    const ex=brPalExMap.get(row.dataset.tlKey);
+    const t=ex&&T(ex.tid);
+    if(!ex||!t){prev.innerHTML='';return}
+    const pc=ex.tid==='main'?'var(--accent)':color(t);
+    const uMsg=state.conv.msgs&&state.conv.msgs[ex.mid];
+    const rMsg=ex.replyMid&&state.conv.msgs&&state.conv.msgs[ex.replyMid];
+    const ps=ancestors(ex.tid).slice(0,-1).map(id=>id==='main'?'Main':trunc(T(id)?.title||'Branch',22));
+    const crumb=ps.length?ps.join(' › ')+' › ':'';
+    const stamp=tlFmtStamp(ex.ts);
+    const imgs=[];
+    if(uMsg&&Array.isArray(uMsg.images))for(const im of uMsg.images)if(im&&(im.asset||im.data))imgs.push(im);
+    brPalCurImgs=imgs;
+    const autoImgs=prevAutoImgsOn();
+    const imgHtml=imgs.length
+      ?`<div class="brp-imgs" data-brp-imgs><div class="brp-imgbar"><button type="button" class="brp-imgbtn" data-brp-loadimgs>${ic('img')}<span>Load ${imgs.length} image${imgs.length===1?'':'s'}</span></button><label class="brp-imgauto" title="Automatically load images in previews"><input type="checkbox" data-brp-autoimgs${autoImgs?' checked':''}><span>Auto</span></label></div></div>`
+      :'';
+    const anchorRaw=ex.isFirst&&(t.anchorText||t.regionText||'').trim();
+    const anchorHtml=anchorRaw?`<div class="brp-sec"><div class="brp-lbl">Anchored to</div><div class="brp-quote">${esc(trunc(mathPlain(plain(anchorRaw)),900))}</div></div>`:'';
+    const qFull=uMsg&&uMsg.role==='user'?mathPlain(plain(uMsg.content||'')):'';
+    const aFull=rMsg&&!rMsg.pending?mathPlain(plain(rMsg.content||'')):(uMsg&&uMsg.role!=='user'&&!uMsg.pending?mathPlain(plain(uMsg.content||'')):'');
+    const actsHtml=ex.tid==='main'
+      ?`<button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open turn</button>`
+      :`<button type="button" class="ib${t.marked?' marked':''}" data-brp-mark="${esc(ex.tid)}" title="${t.marked?'Remove branch mark':'Mark this branch'}">${ic('mark')}</button><button type="button" class="ib${t.pinned?' pinned':''}" data-brp-pin="${esc(ex.tid)}" title="${t.pinned?'Unpin branch':'Pin branch'}">${ic('pin')}</button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open turn</button>`;
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(crumb)}${esc(stamp||'Exchange')}</span>${ex.model?`<span class="brp-mod">${esc(ex.model)}</span>`:''}</div><h3>${esc(ex.tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${anchorHtml}<div class="brp-msgs">${qFull?`<div class="brp-msg user"><b>You</b><p>${esc(trunc(qFull,2200))}</p>${imgHtml}</div>`:(imgHtml?`<div class="brp-msg user"><b>You</b>${imgHtml}</div>`:'')}${rMsg&&rMsg.pending?'<div class="brp-msg assistant"><b>Reply</b><p class="brp-note">Writing reply…</p></div>':aFull?`<div class="brp-msg assistant"><b>${uMsg&&uMsg.role==='note'?'Takeaway':'Reply'}</b><p>${esc(trunc(aFull,3200))}</p></div>`:''}</div></div>`;
+    if(imgs.length&&autoImgs)brPalPrevImgTimer=setTimeout(()=>loadBrPalImages(tok,imgs),160);
+    return;
+  }
+  // 0b. Recently visited location row
+  if(row.dataset.visIdx!=null){
+    const v=brPalVisList[Number(row.dataset.visIdx)];
+    if(!v){prev.innerHTML='';return}
+    const rel=tlFmtRel(v.ts);
+    if(v.tid==='doc'){
+      const doc=state.conv.doc,dms=readDocMarks(doc);
+      prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('doc')}</span><span>Visited ${esc(rel)}${v.page?` · p. ${v.page}`:''}</span></div><h3>${esc(doc?.name||v.title||'Document')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Jump</button></div></div><div class="brp-body"><div class="brp-note">${v.page?`Jump back to page ${v.page} in the document.`:'Open the document pane.'}</div>${dms.length?`<div class="brp-sec"><div class="brp-lbl">Reading marks</div><ul class="brp-list">${dms.slice(0,6).map(m=>{const d=app.docMarkDisplay?app.docMarkDisplay(m):{title:'Mark',pos:''};return `<li><strong>${esc(d.title)}</strong>${d.pos?`<span>${esc(d.pos)}</span>`:''}</li>`}).join('')}</ul></div>`:''}</div>`;
+      return;
+    }
+    if(v.tid==='wiki'){
+      const w=state.conv.wiki||{},pg=v.wikiSlug&&w.pages&&w.pages[v.wikiSlug];
+      const excerpt=pg&&pg.kind!=='html'?trunc(mathPlain(plain(pg.content||'')),1600):'';
+      prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('wiki')}</span><span>Visited ${esc(rel)} · Living Wiki</span></div><h3>${esc(pg?(pg.title||v.wikiSlug):(w.title||'Wiki'))}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button></div></div><div class="brp-body">${excerpt?`<div class="brp-quote">${esc(excerpt)}</div>`:'<div class="brp-note">Open this Wiki page.</div>'}</div>`;
+      return;
+    }
+    const t=T(v.tid);
+    if(!t){prev.innerHTML='';return}
+    const pc=v.tid==='main'?'var(--accent)':color(t);
+    const ord=(state.conv.order&&state.conv.order[v.tid])||[];
+    let pick=[];
+    if(v.mid&&state.conv.msgs&&state.conv.msgs[v.mid]){
+      const idx=ord.indexOf(v.mid);
+      const m0=state.conv.msgs[v.mid];
+      pick.push(m0);
+      if(m0.role==='user'&&idx>=0&&idx+1<ord.length){
+        const nx=state.conv.msgs[ord[idx+1]];
+        if(nx&&nx.role==='assistant'&&!nx.pending)pick.push(nx);
+      }else if(m0.role==='assistant'&&idx>0){
+        const pv=state.conv.msgs[ord[idx-1]];
+        if(pv&&pv.role==='user')pick.unshift(pv);
+      }
+    }else{
+      const all=ord.map(id=>state.conv.msgs&&state.conv.msgs[id]).filter(m=>m&&(m.role==='user'||m.role==='assistant'||m.role==='note')&&!m.pending);
+      pick=all.slice(-2);
+    }
+    const ps=ancestors(v.tid).slice(0,-1).map(id=>id==='main'?'Main':trunc(T(id)?.title||'Branch',22));
+    const crumb=ps.length?ps.join(' › ')+' · ':'';
+    const actsHtml=v.tid==='main'
+      ?`<button type="button" class="mbtn primary brp-open" data-brp-open-sel>Return here</button>`
+      :`<button type="button" class="ib${t.marked?' marked':''}" data-brp-mark="${esc(v.tid)}" title="${t.marked?'Remove branch mark':'Mark this branch'}">${ic('mark')}</button><button type="button" class="ib${t.pinned?' pinned':''}" data-brp-pin="${esc(v.tid)}" title="${t.pinned?'Unpin branch':'Pin branch'}">${ic('pin')}</button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Return here</button>`;
+    const bodyHtml=pick.length
+      ?`<div class="brp-msgs">${pick.map(m=>`<div class="brp-msg ${m.role}"><b>${m.role==='user'?'You':m.role==='note'?'Takeaway':'Reply'}</b><p>${esc(trunc(mathPlain(plain(m.content||'')),1600))}</p></div>`).join('')}</div>`
+      :`<div class="brp-note">No messages in this thread yet.</div>`;
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(crumb)}Visited ${esc(rel)}</span></div><h3>${esc(v.tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${bodyHtml}</div>`;
+    return;
+  }
+  // 0c. Widget shelf row
+  if(row.dataset.wgIdx!=null){
+    const wg=brPalWgList[Number(row.dataset.wgIdx)];
+    const t=wg&&T(wg.tid);
+    if(!wg||!t){prev.innerHTML='';return}
+    const pc=wg.tid==='main'?'var(--accent)':color(t);
+    const stamp=tlFmtStamp(wg.ts);
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(wg.branchTitle)}${stamp?' · '+esc(stamp):''}</span></div><h3>${esc(wg.title)}</h3></div><div class="brp-acts"><button type="button" class="mbtn brp-side" data-brp-wg-beside="${Number(row.dataset.wgIdx)}" title="Open this widget beside the conversation">${ic('side')}<span>Beside</span></button><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Open</button></div></div><div class="brp-body"><div class="brp-wgwrap" data-brp-wghost></div>${wg.question?`<div class="brp-sec"><div class="brp-lbl">Prompt</div><div class="brp-msg user"><p>${esc(trunc(wg.question,600))}</p></div></div>`:''}</div>`;
+    if(wg.src&&app.renderRich&&app.hydrateRich){
+      brPalPrevWgTimer=setTimeout(()=>{
+        if(tok!==brPalPrevToken||prev.hidden)return;
+        const host=prev.querySelector('[data-brp-wghost]');
+        if(!host||!host.isConnected)return;
+        app.renderRich(host,'```widget\n'+wg.src+'\n```',true);
+        app.hydrateRich(host);
+      },90);
+    }
+    return;
+  }
   // 1. Saved message/section mark row
   if(row.dataset.brJumpTid){
     const tid=row.dataset.brJumpTid,mid=row.dataset.brJumpMid,key=row.dataset.brJumpKey;
@@ -482,7 +750,7 @@ async function loadBrPalImages(tok,imgs){
     box.innerHTML=`<div class="brp-imgbar"><span class="brp-imgnote">${skippedOffline?'Images not cached offline.':'Could not load images.'}</span>${autoHtml}</div>`;
   }
 }
-function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain')]}
+function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain, #brPalList .tl-row, #brPalList .tl-vrow, #brPalList .wg-srow')]}
 function paintBrPalSel(scroll){
   const rows=brPalRows();
   if(!rows.length){brPalIdx=-1;renderBrPalPreview();return}
@@ -508,7 +776,15 @@ function updateBrPalFoot(){
   const nu=unIds.length,nw=wrIds.length,nTab=nu+nw;
   const unCnt=$('#brPalUnCnt');
   if(unCnt){unCnt.textContent=nTab?String(nTab):'';unCnt.hidden=!nTab}
-  const parts=[`${total} branch${total===1?'':'es'}`];
+  const parts=[];
+  if(brPalMode==='timeline'){
+    if(brPalTlSub==='visited')parts.push(`${brPalVisList.length} recent location${brPalVisList.length===1?'':'s'}`);
+    else parts.push(`${brPalExMap.size} exchange${brPalExMap.size===1?'':'s'}`);
+  }else if(brPalMode==='widgets'){
+    parts.push(`${brPalWgList.length} widget${brPalWgList.length===1?'':'s'}`);
+  }else{
+    parts.push(`${total} branch${total===1?'':'es'}`);
+  }
   if(mk.total)parts.push(`${mk.total} marked`);
   if(nw)parts.push(`${nw} writing`);
   if(nu)parts.push(`${nu} unread`);
@@ -558,7 +834,7 @@ function makeDocMarkList(items){
   }
   return ul;
 }
-function syncBrPalFilt(mk,nu){
+function syncBrPalFilt(mk,nu,nWg){
   const filt=$('#brPalFilt');if(!filt)return;
   filt.querySelectorAll('[data-brf]').forEach(b=>{
     const on=b.dataset.brf===brPalMode;
@@ -572,6 +848,187 @@ function syncBrPalFilt(mk,nu){
   if(unCnt){
     unCnt.textContent=nu?String(nu):'';unCnt.hidden=!nu;
   }
+  const wgBtn=$('#brPalWgBtn'),wgCnt=$('#brPalWgCnt');
+  if(wgBtn)wgBtn.hidden=!nWg&&brPalMode!=='widgets';
+  if(wgCnt){wgCnt.textContent=nWg?String(nWg):'';wgCnt.hidden=!nWg}
+  const tlSub=$('#brPalTlSub');
+  if(tlSub){
+    tlSub.hidden=brPalMode!=='timeline';
+    tlSub.querySelectorAll('[data-tlsub]').forEach(b=>{
+      const on=b.dataset.tlsub===brPalTlSub;
+      b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
+    });
+  }
+  const inp=$('#brPalIn');
+  if(inp){
+    inp.placeholder=brPalMode==='timeline'
+      ?(brPalTlSub==='visited'?'Filter visited places…':'Filter exchanges or branches…')
+      :brPalMode==='widgets'?'Filter widgets or branches…'
+      :'Filter branches…';
+  }
+}
+function renderTimelineExchanges(q){
+  const wrap=document.createElement('div');wrap.className='tl-wrap';
+  brPalExMap.clear();
+  let items=collectConvExchanges(state.conv);
+  if(q){
+    items=items.filter(ex=>{
+      const t=T(ex.tid),bt=ex.tid==='main'?'main thread':(t?.title||'');
+      return `${bt} ${ex.q} ${ex.a} ${ex.model}`.toLowerCase().includes(q);
+    });
+  }
+  if(brPalTlDesc)items=items.slice().reverse();
+  for(const ex of items)brPalExMap.set(ex.key,ex);
+  if(!items.length)return wrap;
+  const openSet=new Set((state.conv.ui.open||[]).filter(id=>!isCollapsed(id)));
+  const unSet=new Set(unreadBranchIds()),wrSet=new Set(writingBranchIds());
+  let prevDay='',prevTs=0,curTid=null,curGrp=null,curRail=null,curCnt=0;
+  const finishGrp=()=>{
+    if(curGrp&&curCnt>1){
+      const cEl=curGrp.querySelector('.tl-gcnt');
+      if(cEl){cEl.textContent=`${curCnt} turns`;cEl.hidden=false}
+    }
+    curTid=null;curGrp=null;curRail=null;curCnt=0;
+  };
+  for(const ex of items){
+    const dk=tlDayKey(ex.ts);
+    if(dk&&dk!==prevDay){
+      finishGrp();
+      const d=document.createElement('div');d.className='tl-day';
+      d.innerHTML=`<span>${esc(tlFmtDay(ex.ts))}</span>`;
+      wrap.appendChild(d);
+      prevDay=dk;prevTs=ex.ts;
+    }else if(prevTs&&ex.ts&&Math.abs(prevTs-ex.ts)>=45*60*1000){
+      finishGrp();
+      const g=document.createElement('div');g.className='tl-gap';
+      g.innerHTML=`<span>${esc(tlFmtGap(Math.abs(prevTs-ex.ts),brPalTlDesc))}</span>`;
+      wrap.appendChild(g);
+      prevTs=ex.ts;
+    }else if(ex.ts){prevTs=ex.ts}
+    if(ex.tid!==curTid){
+      finishGrp();
+      const t=T(ex.tid),pc=ex.tid==='main'?'var(--accent)':color(t);
+      curTid=ex.tid;
+      curGrp=document.createElement('div');curGrp.className='tl-grp';curGrp.style.setProperty('--c',pc);
+      const gh=document.createElement('div');gh.className='tl-gh';
+      const dotCls=t&&t.marked?'tl-dot marked':'tl-dot';
+      const stateTag=wrSet.has(ex.tid)?'<span class="tl-tag writing">Writing</span>':unSet.has(ex.tid)?'<span class="tl-tag ready">Ready</span>':openSet.has(ex.tid)?'<span class="tl-tag open">Open</span>':'';
+      gh.innerHTML=`<span class="${dotCls}">${t&&t.marked?ic('mark'):''}</span><span class="tl-gt"></span><span class="tl-gcnt" hidden></span>${stateTag}`;
+      gh.querySelector('.tl-gt').textContent=ex.tid==='main'?'Main':(t?.title||'Branch');
+      curGrp.appendChild(gh);
+      curRail=document.createElement('div');curRail.className='tl-rail';
+      curGrp.appendChild(curRail);
+      wrap.appendChild(curGrp);
+    }
+    curCnt++;
+    const row=document.createElement('div');row.className='tl-row'+(ex.marked?' marked':'');
+    row.dataset.tlKey=ex.key;row.dataset.tlTid=ex.tid;row.dataset.tlMid=ex.mid;
+    if(ex.replyMid)row.dataset.tlRmid=ex.replyMid;
+    const clk=tlFmtClock(ex.ts);
+    const head=ex.q||(ex.hasImgs?'(Image attachment)':ex.a||'(Empty)');
+    const snip=ex.pending?'Writing reply…':(ex.q&&ex.a?trunc(ex.a,120):'');
+    row.innerHTML=`<span class="tl-time">${esc(clk)}</span><div class="tl-body"><div class="tl-q"></div>${snip?'<div class="tl-a"></div>':''}</div>${ex.marked?`<span class="tl-mk" title="Contains a saved mark">${ic('mark')}</span>`:''}`;
+    row.querySelector('.tl-q').textContent=trunc(head,130);
+    if(snip)row.querySelector('.tl-a').textContent=snip;
+    curRail.appendChild(row);
+  }
+  finishGrp();
+  return wrap;
+}
+function renderTimelineVisited(q){
+  const wrap=document.createElement('div');wrap.className='tl-wrap tl-vwrap';
+  let items=buildConvVisitsFallback(state.conv);
+  if(q){
+    items=items.filter(v=>`${v.title||''} ${v.sub||''}`.toLowerCase().includes(q));
+  }
+  if(!brPalTlDesc)items=items.slice().reverse();
+  brPalVisList=items;
+  if(!items.length)return wrap;
+  const openSet=new Set((state.conv.ui.open||[]).filter(id=>!isCollapsed(id)));
+  items.forEach((v,i)=>{
+    const t=v.tid!=='doc'&&v.tid!=='wiki'?T(v.tid):null;
+    const pc=v.tid==='doc'||v.tid==='wiki'||v.tid==='main'?'var(--accent)':color(t);
+    const row=document.createElement('div');row.className='tl-vrow';
+    row.style.setProperty('--c',pc);
+    row.dataset.visIdx=String(i);
+    const ico=v.tid==='doc'?`<span class="tl-vico">${ic('doc')}</span>`
+      :v.tid==='wiki'?`<span class="tl-vico">${ic('wiki')}</span>`
+      :`<span class="${t&&t.marked?'tl-dot marked':'tl-dot'}">${t&&t.marked?ic('mark'):''}</span>`;
+    const badge=v.page?`<span class="tl-tag">p. ${v.page}</span>`:openSet.has(v.tid)?'<span class="tl-tag open">Open</span>':'';
+    row.innerHTML=`${ico}<div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt"></span>${badge}<span class="tl-vrel">${esc(tlFmtRel(v.ts))}</span></div>${v.sub?'<div class="tl-vsub"></div>':''}</div>`;
+    row.querySelector('.tl-vt').textContent=v.title||(v.tid==='main'?'Main':'Branch');
+    if(v.sub)row.querySelector('.tl-vsub').textContent=v.sub;
+    wrap.appendChild(row);
+  });
+  return wrap;
+}
+function renderWidgetsShelf(q){
+  const wrap=document.createElement('div');wrap.className='tl-wrap wg-shelf';
+  let items=collectConvWidgets(state.conv);
+  if(q){
+    items=items.filter(w=>`${w.title} ${w.hint} ${w.branchTitle} ${w.question}`.toLowerCase().includes(q));
+  }
+  if(brPalTlDesc)items=items.slice().reverse();
+  brPalWgList=items;
+  if(!items.length)return wrap;
+  items.forEach((w,i)=>{
+    const t=T(w.tid),pc=w.tid==='main'?'var(--accent)':color(t);
+    const row=document.createElement('div');row.className='wg-srow';
+    row.style.setProperty('--c',pc);
+    row.dataset.wgIdx=String(i);
+    const stamp=tlFmtClock(w.ts)||tlFmtDay(w.ts);
+    row.innerHTML=`<span class="wg-sico">${ic('cube')}</span><div class="wg-sbody"><div class="wg-stop"><span class="wg-st"></span><span class="tl-vrel">${esc(stamp)}</span></div><div class="wg-smeta"><span class="tl-dot"></span><span class="wg-sbr"></span></div></div>`;
+    row.querySelector('.wg-st').textContent=w.title;
+    row.querySelector('.wg-sbr').textContent=w.branchTitle;
+    wrap.appendChild(row);
+  });
+  return wrap;
+}
+function jumpToDiagram(tid,mid,diagIndex,beside){
+  if(!state.conv||!T(tid))return;
+  markBack();
+  if(app.recordVisit)app.recordVisit({tid,mid});
+  if(state.conv.ui.view==='canvas'){
+    focusCard(tid,mid);
+    setTimeout(()=>{
+      const n=$('#cv')?.querySelector(`.cnode[data-ctid="${qid(tid)}"]`);
+      const mEl=n&&n.querySelector(`.cfull .msg[data-mid="${qid(mid)}"]`);
+      const sc=n&&n.querySelector('.cfull');
+      const diag=mEl&&mEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[diagIndex-1];
+      if(diag&&sc){
+        const dr=diag.getBoundingClientRect(),sr=sc.getBoundingClientRect();
+        app.jumpScrollBy(sc,{top:(dr.top-sr.top-sr.height/4)/app.contentScale(n),behavior:'smooth'});
+        diag.classList.remove('flash');void diag.offsetWidth;diag.classList.add('flash');
+        if(beside){const sb=diag.querySelector('[data-wga="side"]');if(sb&&!diag.classList.contains('wg-beside'))sb.click()}
+      }
+    },350);
+    return;
+  }
+  openThread(tid);
+  state.conv.ui.collapsed=state.conv.ui.collapsed.filter(id=>id!==tid);
+  invalidate('panes');invalidate('map');
+  if(app.setLastPane)app.setLastPane(state.conv.id,tid);
+  app.markCur();revealPane(tid);
+  const locate=(attempt)=>{
+    const pe=paneEls.get(tid),pb=pe&&pe.querySelector('.pb');
+    const mEl=pe&&pe.querySelector(`.msg[data-mid="${qid(mid)}"]`);
+    if(!pe||!pb||!mEl){app.revealMsg(tid,mid);return}
+    if(pe.__stopHold)pe.__stopHold();
+    const diag=mEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[diagIndex-1];
+    if(diag){
+      const dr=diag.getBoundingClientRect(),br=pb.getBoundingClientRect();
+      app.jumpScrollBy(pb,{top:dr.top-br.top-br.height/4,behavior:'smooth'});
+      diag.classList.remove('flash');void diag.offsetWidth;diag.classList.add('flash');
+      if(beside){
+        const sb=diag.querySelector('[data-wga="side"]');
+        if(sb&&!diag.classList.contains('wg-beside'))sb.click();
+        else if(attempt<4&&diag.classList.contains('wg-wait'))setTimeout(()=>locate(attempt+1),120);
+      }
+      return;
+    }
+    app.revealMsg(tid,mid);
+  };
+  requestAnimationFrame(()=>locate(0));
 }
 function renderBranchesPop(resetSel,force){
   const pal=$('#brPal');if(!pal||(!force&&!pal.classList.contains('show'))||!state.conv)return;
@@ -580,16 +1037,29 @@ function renderBranchesPop(resetSel,force){
   const list=$('#brPalList'),q=($('#brPalIn').value||'').trim().toLowerCase();
   const nThreads=Object.keys(state.conv.threads).length,canSort=nThreads>2;
   const sWrap=$('#brPalSort'),sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
-  if(sWrap){sWrap.style.display=canSort?'':'none';updateSortLabels(sb,sd)}
+  const isChrono=brPalMode==='timeline'||brPalMode==='widgets';
+  if(sWrap){
+    sWrap.style.display=(isChrono||canSort)?'':'none';
+    if(sb)sb.style.display=isChrono?'none':'';
+    if(isChrono&&sd){
+      sd.textContent=brPalTlDesc?'↓ Newest':'↑ Oldest';
+      sd.title=brPalTlDesc?'Newest first — click for oldest first':'Oldest first — click for newest first';
+    }else updateSortLabels(sb,sd);
+  }
   const mk=countConvMarks(state.conv);
   const unIds=unreadBranchIds(),wrIds=writingBranchIds();
   const unSet=new Set([...unIds,...wrIds]);
   brPalUnreadSig=unIds.join(',')+'|'+wrIds.join(',');
-  syncBrPalFilt(mk,unSet.size);
+  const allWgs=collectConvWidgets(state.conv);
+  syncBrPalFilt(mk,unSet.size,allWgs.length);
   const matchThread=(t)=>((t.id==='main'?'main thread':(t.title||''))+' '+(t.anchorText||'')+' '+threadModel(t.id)).toLowerCase().includes(q);
   const matchMark=(it)=>((it.label||'')+' '+(it.qSnip||'')).toLowerCase().includes(q);
   let ul;
-  if(brPalMode==='all'&&!q){
+  if(brPalMode==='timeline'){
+    ul=brPalTlSub==='visited'?renderTimelineVisited(q):renderTimelineExchanges(q);
+  }else if(brPalMode==='widgets'){
+    ul=renderWidgetsShelf(q);
+  }else if(brPalMode==='all'&&!q){
     ul=buildBranchTree().ul;
   }else if(brPalMode==='marked'||brPalMode==='unread'){
     ul=document.createElement('ul');
@@ -733,11 +1203,17 @@ function renderBranchesPop(resetSel,force){
   }
   if(!ul.children.length){
     const emp=document.createElement('div');emp.className='brempty';
-    emp.textContent=brPalMode==='marked'
-      ?(q?'No matching marks':'Nothing marked yet — click a branch’s dot, any question/heading ribbon, or the document’s ribbon to mark it.')
-      :brPalMode==='unread'
-        ?(q?'No matching unread or active branches':'All caught up — no unread or active replies.')
-        :'No matching branches';
+    emp.textContent=brPalMode==='timeline'
+      ?(brPalTlSub==='visited'
+        ?(q?'No matching visited places':'No recent visits yet — open or jump between branches and they will appear here in attention order.')
+        :(q?'No matching exchanges':'No messages in this conversation yet.'))
+      :brPalMode==='widgets'
+        ?(q?'No matching widgets':'No interactive widgets in this conversation yet.')
+        :brPalMode==='marked'
+          ?(q?'No matching marks':'Nothing marked yet — click a branch’s dot, any question/heading ribbon, or the document’s ribbon to mark it.')
+          :brPalMode==='unread'
+            ?(q?'No matching unread or active branches':'All caught up — no unread or active replies.')
+            :'No matching branches';
     list.replaceChildren(emp);
   }else list.replaceChildren(ul);
   const hidBar=$('#brPalHid');
@@ -753,12 +1229,16 @@ function renderBranchesPop(resetSel,force){
   invalidate('badges');
   const rows=brPalRows();
   if(resetSel){
-    const cp=app.curPane&&app.curPane();
-    const cpi=cp&&cp!=='doc'?rows.findIndex(r=>r.dataset.map===cp&&!r.classList.contains('ctx')):-1;
-    const ci=rows.findIndex(r=>r.classList.contains('cur')&&!r.classList.contains('ctx'));
-    const mi=brPalMode!=='all'?rows.findIndex(r=>(r.classList.contains('mnode')&&!r.classList.contains('ctx'))||r.classList.contains('mmark-row')):-1;
-    const bi=rows.findIndex(r=>r.dataset.map&&r.dataset.map!=='main');
-    brPalIdx=cpi>=0?cpi:ci>=0?ci:mi>=0?mi:bi>=0?bi:0;
+    if(brPalMode==='timeline'||brPalMode==='widgets'){
+      brPalIdx=0;
+    }else{
+      const cp=app.curPane&&app.curPane();
+      const cpi=cp&&cp!=='doc'?rows.findIndex(r=>r.dataset.map===cp&&!r.classList.contains('ctx')):-1;
+      const ci=rows.findIndex(r=>r.classList.contains('cur')&&!r.classList.contains('ctx'));
+      const mi=brPalMode!=='all'?rows.findIndex(r=>(r.classList.contains('mnode')&&!r.classList.contains('ctx'))||r.classList.contains('mmark-row')):-1;
+      const bi=rows.findIndex(r=>r.dataset.map&&r.dataset.map!=='main');
+      brPalIdx=cpi>=0?cpi:ci>=0?ci:mi>=0?mi:bi>=0?bi:0;
+    }
   }
   paintBrPalSel(!!resetSel);
   if(brPalEditDocMark){
@@ -791,7 +1271,8 @@ function openBranchesPop(opts={}){
   if(!state.conv)return;
   closeBrList();
   $('#app').classList.remove('sideopen','zenside');
-  brPalMode=opts.mode==='marked'?'marked':opts.mode==='unread'?'unread':'all';
+  brPalMode=['all','timeline','marked','unread','widgets'].includes(opts.mode)?opts.mode:'all';
+  if(opts.tlSub==='visited'||opts.tlSub==='exchanges')brPalTlSub=opts.tlSub;
   brPalTreeFold.clear();
   brPalChainExp.clear();
   brPalEditDocMark=null;
@@ -805,7 +1286,7 @@ function openBranchesPop(opts={}){
 }
 function closeBranchesPop(){
   const pal=$('#brPal');if(!pal||!pal.classList.contains('show'))return;
-  clearTimeout(brPalPrevImgTimer);brPalPrevToken++;
+  clearTimeout(brPalPrevImgTimer);clearTimeout(brPalPrevWgTimer);brPalPrevToken++;
   brPalEditDocMark=null;
   pal.classList.remove('show');
   const list=$('#brPalList');if(list)list.replaceChildren();
@@ -818,12 +1299,30 @@ function closeBranchesPop(){
   if(x){x.innerHTML=ic('x');x.onclick=closeBranchesPop}
   const sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
   if(sb)sb.onclick=toggleBranchSort;
-  if(sd)sd.onclick=toggleBranchDir;
+  if(sd)sd.onclick=()=>{
+    if(brPalMode==='timeline'||brPalMode==='widgets'){
+      brPalTlDesc=!brPalTlDesc;
+      try{localStorage.setItem('digress:tldir',brPalTlDesc?'desc':'asc')}catch(_){}
+      brPalIdx=0;
+      renderBranchesPop(true);
+      return;
+    }
+    toggleBranchDir();
+  };
   const filt=$('#brPalFilt');
   if(filt){
     filt.addEventListener('click',e=>{
+      const sub=e.target.closest('[data-tlsub]');
+      if(sub){
+        const nextSub=sub.dataset.tlsub==='visited'?'visited':'exchanges';
+        if(nextSub===brPalTlSub)return;
+        brPalTlSub=nextSub;
+        brPalIdx=0;
+        renderBranchesPop(true);
+        return;
+      }
       const b=e.target.closest('[data-brf]');if(!b)return;
-      const next=b.dataset.brf==='marked'?'marked':b.dataset.brf==='unread'?'unread':'all';
+      const next=['all','timeline','marked','unread','widgets'].includes(b.dataset.brf)?b.dataset.brf:'all';
       if(next===brPalMode)return;
       brPalMode=next;
       brPalTreeFold.clear();
@@ -852,6 +1351,13 @@ function closeBranchesPop(){
       if(mk){e.stopPropagation();if(app.toggleBranchMark)app.toggleBranchMark(mk.dataset.brpMark);renderBrPalPreview();return}
       const pn=e.target.closest('[data-brp-pin]');
       if(pn){e.stopPropagation();toggleBranchPin(pn.dataset.brpPin);renderBrPalPreview();return}
+      const wgb=e.target.closest('[data-brp-wg-beside]');
+      if(wgb){
+        e.stopPropagation();
+        const wg=brPalWgList[Number(wgb.dataset.brpWgBeside)];
+        if(wg){closeBranchesPop();jumpToDiagram(wg.tid,wg.mid,wg.diagIndex,true)}
+        return;
+      }
       if(e.target.closest('[data-brp-open-sel]')){
         e.stopPropagation();
         const rows=brPalRows(),r=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
@@ -870,9 +1376,10 @@ function closeBranchesPop(){
     // Preview stays strictly locked to the selected row (never switches on hover or scroll past).
     // When Preview is on, clicking an unselected row selects & previews it; clicking the already-selected row,
     // double-clicking, pressing Enter, or clicking Open in the preview pane opens it.
+    const ROW_SEL='.mnode, .mmark-row, .tl-row, .tl-vrow, .wg-srow';
     list.addEventListener('click',e=>{
       if(brPalPrevEnabled()&&!e.target.closest('button,input,a,[data-markbranch]')){
-        const r=e.target.closest('.mnode, .mmark-row');
+        const r=e.target.closest(ROW_SEL);
         if(r&&!r.dataset.brpForceOpen){
           const idx=brPalRows().indexOf(r);
           if(idx>=0&&idx!==brPalIdx){
@@ -887,12 +1394,44 @@ function closeBranchesPop(){
     },true);
     list.addEventListener('dblclick',e=>{
       if(!brPalPrevEnabled()||e.target.closest('button,input,a,[data-markbranch]'))return;
-      const r=e.target.closest('.mnode, .mmark-row');
+      const r=e.target.closest(ROW_SEL);
       if(!r)return;
       const idx=brPalRows().indexOf(r);
       if(idx>=0){brPalIdx=idx;r.dataset.brpForceOpen='1';r.click()}
     });
     list.addEventListener('click',e=>{
+      const tlRow=e.target.closest('.tl-row');
+      if(tlRow){
+        e.stopPropagation();
+        const tid=tlRow.dataset.tlTid,mid=tlRow.dataset.tlMid;
+        closeBranchesPop();
+        if(!state.conv||!T(tid))return;
+        markBack();
+        if(state.conv.ui.view==='canvas'){focusCard(tid,mid);return}
+        openThread(tid);
+        state.conv.ui.collapsed=state.conv.ui.collapsed.filter(id=>id!==tid);
+        invalidate('panes');invalidate('map');
+        if(app.setLastPane)app.setLastPane(state.conv.id,tid);
+        app.markCur();revealPane(tid);
+        if(mid&&state.conv.msgs?.[mid])app.revealMsg(tid,mid);
+        return;
+      }
+      const visRow=e.target.closest('.tl-vrow');
+      if(visRow){
+        e.stopPropagation();
+        const v=brPalVisList[Number(visRow.dataset.visIdx)];
+        closeBranchesPop();
+        if(v&&app.jumpToVisit)app.jumpToVisit(v);
+        return;
+      }
+      const wgRow=e.target.closest('.wg-srow');
+      if(wgRow){
+        e.stopPropagation();
+        const wg=brPalWgList[Number(wgRow.dataset.wgIdx)];
+        closeBranchesPop();
+        if(wg)jumpToDiagram(wg.tid,wg.mid,wg.diagIndex,false);
+        return;
+      }
       const mf=e.target.closest('[data-mkfold]');
       if(mf){
         e.stopPropagation();
@@ -1229,7 +1768,7 @@ function pickFilesForFolder(f){
   fl.addEventListener('dragleave',e=>{const g=e.target.closest('.fgrp');if(g&&!g.contains(e.relatedTarget))g.classList.remove('fdrop')});
   fl.addEventListener('drop',e=>{const g=e.target.closest('.fgrp');if(!g||!e.dataTransfer||!e.dataTransfer.files||!e.dataTransfer.files.length)return;e.preventDefault();e.stopPropagation();g.classList.remove('fdrop');app.addFilesToFolder(g.dataset.folder,e.dataTransfer.files)});
 })();
-async function newChatIn(f){if(!await leaveOk())return;app.BACK.length=0;renderBack();
+async function newChatIn(f){if(!await leaveOk())return;if(app.clearNavHistory)app.clearNavHistory();else{app.BACK.length=0;renderBack()}
   const c=newConv();c.folder=f;const p=folderPrompt(f).trim();if(p&&p!==defaultSys().trim())c.system=p;
   if(folderFolded.has(f)){folderFolded.delete(f);try{localStorage.setItem('digress:ffold',JSON.stringify([...folderFolded]))}catch(e){}}
   setConv(c);if(!isBlank(c))save();   // with a prompt of its own it's kept from the start, like one given a prompt by hand
