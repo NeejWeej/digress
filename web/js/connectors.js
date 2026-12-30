@@ -496,7 +496,7 @@ export function serverLlm(info) {
       await okOrThrow(await fetch('api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ defaultModel: id }) }));
       await llm.loadModels();
     },
-    async complete({ system, messages, model, effort, web, signal, onText, onSearch, onTool, onReconnect, tools, run, save, resume }) {
+    async complete({ system, messages, model, effort, web, signal, onText, onThought, onSearch, onTool, onReconnect, tools, run, save, resume }) {
       if (!info.llm) throw { message: llm.why };
       const useTools = !!(tools && tools.names && tools.names.length && llm.supportsTools), chat = run || runId();
       const st = { text: '', model: null, truncated: false, reason: null, searches: [], sources: [], n: 0, end: false, error: null };
@@ -509,6 +509,7 @@ export function serverLlm(info) {
         if (ev.hb) return;
         st.n++;
         if (ev.d) { st.text += ev.d; onText && onText(st.text); }
+        else if (ev.thought) { onThought && onThought(String(ev.thought)); }
         else if (ev.search) { st.searches.push(String(ev.search)); onSearch && onSearch({ searches: st.searches, sources: st.sources }); }
         else if (ev.sources) {
           for (const x of ev.sources) if (x && /^https?:\/\//i.test(x.url) && !st.sources.some((y) => y.url === x.url)) st.sources.push({ title: String(x.title || x.url), url: String(x.url) });

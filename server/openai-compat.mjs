@@ -239,6 +239,8 @@ export async function chat(payload, res, h) {
           if (!ch) continue;
           if (ch.finish_reason) { finish = ch.finish_reason; complete = true; }
           const delta = ch.delta || {};
+          const th = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : (typeof delta.reasoning === 'string' ? delta.reasoning : '');
+          if (th) out({ thought: th });
           if (typeof delta.content === 'string' && delta.content) {
             st.any = true; st.hasText = true; text += delta.content; out({ d: delta.content });
           }

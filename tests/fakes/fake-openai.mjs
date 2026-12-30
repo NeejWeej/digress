@@ -77,6 +77,7 @@ http.createServer((req, res) => {
     const bad = j.store !== false ? 'store' : j.stream !== true ? 'stream' : 'max_output_tokens' in j ? 'max_output_tokens' : 'temperature' in j ? 'temperature'
       : j.input.some((m) => m.role === 'system') ? 'input' : (j.tools || []).some((t) => t.type !== 'web_search' && t.type !== 'function') ? 'tools' : null;
     if (bad) return json(400, { error: { code: 'subscription_sharing_unsupported_capability', param: bad, message: 'unsupported ' + bad } });
+    if (j.reasoning && j.reasoning.effort === 'auto') return json(400, { error: { message: "Invalid value: 'auto'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'.", param: 'reasoning.effort', code: 'invalid_value' } });
     if (j.model === 'gpt-test-1' && j.reasoning && j.reasoning.effort === 'max') return json(400, { error: { message: "Unsupported value: 'reasoning.effort' does not support 'max' with this model." } });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     let seq = 0;
@@ -142,7 +143,15 @@ http.createServer((req, res) => {
       return res.end();
     }
     if (last.includes('DROP')) { say(0, 'Half a repl'); return res.end(); }
-    if (last.includes('SEARCHME') && (j.tools || []).some((t) => t.type === 'web_search') && (!j.tool_choice || (j.tool_choice.tools || []).some((t) => t.type === 'web_search'))) {
+    if (last.includes('THINKME')) {
+      ev({ type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_t1', summary: [] } });
+      ev({ type: 'response.reasoning_summary_part.added', output_index: 0, summary_index: 0, part: { type: 'summary_text', text: '' } });
+      ev({ type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: '**Checking the proof**' });
+      ev({ type: 'response.reasoning_summary_part.added', output_index: 0, summary_index: 1, part: { type: 'summary_text', text: '' } });
+      ev({ type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 1, delta: '**Writing answer**' });
+      ev({ type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', id: 'rs_t1', summary: [] } });
+      say(1, 'Thought answer.');
+    } else if (last.includes('SEARCHME') && (j.tools || []).some((t) => t.type === 'web_search') && (!j.tool_choice || (j.tool_choice.tools || []).some((t) => t.type === 'web_search'))) {
       say(0, 'Let me check.');
       const sources = [{ type: 'url', url: 'https://example.net/c', title: 'Net source' }, { type: 'url', url: 'javascript:alert(1)' }];
       ev({ type: 'response.output_item.added', output_index: 1, item: { type: 'web_search_call', status: 'in_progress' } });
@@ -150,7 +159,7 @@ http.createServer((req, res) => {
       say(2, 'Found: [net](https://example.net/c).', [{ type: 'url_citation', url: 'https://example.net/d', title: 'Cited', start_index: 0, end_index: 5 }]);
     } else {
       const dev = j.input[0].role === 'developer' ? j.input[0].content.length : 0;
-      say(0, `gpt reply effort=${j.reasoning ? j.reasoning.effort : 'none'} tools=${(j.tools || []).length} dev=${dev} n=${j.input.length}`);
+      say(0, `gpt reply effort=${(j.reasoning && j.reasoning.effort) || 'none'} tools=${(j.tools || []).length} dev=${dev} n=${j.input.length}`);
     }
     ev({ type: 'response.completed', response: { ...resp, status: 'completed', usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 1024 }, output_tokens: 20 } } });
     res.end();

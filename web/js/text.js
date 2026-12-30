@@ -5,6 +5,29 @@ import { TEX_DELIMITERS } from './article-math.js';
 export const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const trunc = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
+// Extracts the latest bold heading (if any) and a muted trailing plain-text snippet from a live thinking stream.
+export function thoughtPreview(raw) {
+  const src = String(raw || '').trim();
+  if (!src) return { head: '', body: '' };
+  let head = '', rest = src;
+  const re = /(?:^|\n)\s*\*\*([^*\n]{2,100})\*\*\s*(?=\n|$)/g;
+  let m, last = null;
+  while ((m = re.exec(src))) last = m;
+  if (last) {
+    head = last[1].replace(/[:.…]+$/, '').trim();
+    rest = src.slice(last.index + last[0].length).trim();
+  }
+  let body = rest
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/\*\*/g, '')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (body.length > 320) body = '…' + body.slice(-319).replace(/^\S*\s+/, '');
+  return { head, body };
+}
+
 // inline LaTeX as readable text: \sqrt{d_k} → √d_k, q \cdot k → q · k, \mathrm{Var} → Var
 export const TEXW = { cdot: '·', times: '×', sqrt: '√', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', to: '→', rightarrow: '→', infty: '∞', pm: '±', sum: 'Σ', int: '∫', in: '∈', iddots: '⋰', adots: '⋰', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', theta: 'θ', vartheta: 'θ', lambda: 'λ', mu: 'μ', pi: 'π', varpi: 'ϖ', rho: 'ρ', varrho: 'ρ', sigma: 'σ', varsigma: 'ς', tau: 'τ', phi: 'φ', varphi: 'φ', omega: 'ω', Delta: 'Δ', Sigma: 'Σ', Omega: 'Ω', partial: '∂', nabla: '∇' };
 export const texText = (t) => t.replace(/\\(?:mathrm|text|mathbf|mathit|operatorname|left|right|big|Big)\b/g, '').replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\([a-zA-Z]+)/g, (m, w) => TEXW[w] ?? w).replace(/[{}]/g, '').replace(/\\[,;! ]/g, ' ');

@@ -45,7 +45,7 @@ process.stdin.on('end', async () => {
   const safe = ['--strict-mcp-config', '--safe-mode', '--disable-slash-commands'].every((f) => args.includes(f));
   const pieces = !args.includes('--safe-mode') && ['--strict-mcp-config', '--disable-slash-commands', '--mcp-config'].every((f) => args.includes(f)) && arg('--setting-sources') === ''
     && /"disableAllHooks":true/.test(arg('--settings') || '') && process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS === '1' && process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === '1';
-  log(JSON.stringify({ model, effort, tools: arg('--tools'), allowed: arg('--allowedTools') || null, mcp: arg('--mcp-config') || null, isolated: safe || pieces, isolatedHow: safe ? 'safe-mode' : pieces ? 'pieces' : 'NO', apiKeyVisible: !!process.env.ANTHROPIC_API_KEY, otherKeysVisible: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY), systemChars: system.length, system, prompt, blocks }));
+  log(JSON.stringify({ model, effort, tools: arg('--tools'), allowed: arg('--allowedTools') || null, mcp: arg('--mcp-config') || null, settings: arg('--settings') || null, isolated: safe || pieces, isolatedHow: safe ? 'safe-mode' : pieces ? 'pieces' : 'NO', apiKeyVisible: !!process.env.ANTHROPIC_API_KEY, otherKeysVisible: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY), systemChars: system.length, system, prompt, blocks }));
   process.on('SIGTERM', () => { log('KILLED'); process.exit(143); });
   if (prompt.includes('UNICODE')) {
     // a reply full of multi-byte characters, written a few bytes at a time so characters split between chunks
@@ -158,6 +158,20 @@ process.stdin.on('end', async () => {
   if (prompt.includes('FAILAUTH')) {
     emit({ type: 'result', subtype: 'success', is_error: true, result: 'Invalid API key · Please run /login' });
     process.exit(1);
+  }
+  if (prompt.includes('THINKME')) {
+    const ev = (event) => emit({ type: 'stream_event', event });
+    ev({ type: 'message_start', message: { model, usage: usage() } });
+    ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+    ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Checking ' } });
+    ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'the lemma.' } });
+    ev({ type: 'content_block_stop', index: 0 });
+    ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } });
+    ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Thought answer.' } });
+    ev({ type: 'content_block_stop', index: 1 });
+    ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 7 } });
+    emit({ type: 'result', subtype: 'success', is_error: false, modelUsage, result: 'Thought answer.' });
+    return;
   }
   if (prompt.includes('SEARCHME') && arg('--tools') === 'WebSearch' && (arg('--allowedTools') || '').split(',').includes('WebSearch')) {   // listed and allowed (listed only, the real CLI refuses the call)
     // what the real CLI prints for one WebSearch call: the tool call streams, then its result comes back as a user message

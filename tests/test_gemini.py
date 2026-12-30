@@ -103,6 +103,10 @@ def main():
         check(st == 200 and 'gemini reply' in text, '…and with Web off the same question answers', [st, text[:60]])
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'CUTOFF'}], 'model': 'gemini-3.8-flash'})
         check(lines and lines[-1].get('truncated') is True, 'a reply cut at the length limit is marked so', lines[-1:])
+        st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': 'THINKME'}], 'model': 'gemini-3.8-flash'})
+        g_thoughts = ''.join(l['thought'] for l in lines if 'thought' in l)
+        check(st == 200 and text == 'Thought answer.' and g_thoughts == '**Checking lemma**\n\nInspecting mod 4.',
+              'Gemini: thought parts relay as thought lines without leaking into answer text', [text, g_thoughts])
         st, text, lines = chat(base, {'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': 'see'}, {'type': 'image', 'mediaType': 'image/png', 'data': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='}]}], 'model': 'gemini-3.8-flash'})
         last = [json.loads(l) for l in open(glog) if l.strip()][-1]
         check(any('inlineData' in p for p in last['contents'][0]['parts']), 'images go to Gemini as inline data', last['contents'][0]['parts'])

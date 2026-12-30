@@ -151,7 +151,7 @@ async function generate(m,ctx,lockTid,o={}){
     }
     // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
     m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
-    const step=(icon,text,done)=>{const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
+    const step=(icon,text,done)=>{m.thought='';const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
     const toolText=(name,input)=>name==='get_web_refs'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='suggest_paths'?'suggested follow-up paths':name==='list_sources'?'listed accessible sources':name==='search_sources'?`searched sources for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
     const trail=[...(o.resume&&m.reads||[])],tools=ctx.tools?{names:ctx.tools,run:async(name,input)=>{   // the model reading the document, Wiki/branches, sources, or suggesting a card/path: run the call here, show what it's doing
@@ -168,16 +168,17 @@ async function generate(m,ctx,lockTid,o={}){
       if(ev&&Array.isArray(ev.paths)&&ev.paths.length){m.paths=ev.paths}
       step(call.name==='suggest_card'?'cards':call.name==='suggest_paths'?'branch':WIKI_READ_TOOL_NAMES.includes(call.name)?'wiki':SOURCE_TOOL_NAMES.includes(call.name)?'folder':'doc',toolText(call.name,call.input||{}),done);
     };
-    const onText=(text)=>{m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
+    const onText=(text)=>{m.thought='';m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
+    const onThought=(chunk)=>{m.thought=((m.thought||'')+chunk).slice(-8000);const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
     let r;
-    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
+    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     else{
       const rc=await resolveContext(ctx,!!io.llm.supportsImages);
       if(stale()){dropStale();return}
       if(rc.skipped)toast('This connection can’t send images, so the AI only gets a note where each image was.');
       r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},
-        onText,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
+        onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
     }
     if(stale()){dropStale();return}
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);
@@ -224,7 +225,7 @@ async function generate(m,ctx,lockTid,o={}){
   }
   clearInterval(tick);
   if(stale())return;
-  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;if(streaming.get(lockTid)===st)streaming.delete(lockTid);
+  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.thought;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;if(streaming.get(lockTid)===st)streaming.delete(lockTid);
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
   syncUnreadStore(st.conv.id);
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}

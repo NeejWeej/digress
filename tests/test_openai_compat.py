@@ -192,6 +192,10 @@ def main():
         check(st == 200 and lines[-1].get('error'), 'an SSE error event reports an error', lines)
         st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'TRUNCATE'}], 'model': 'compat:compat-chat-1'})
         check(st == 200 and lines[-1].get('done') and lines[-1].get('truncated'), 'finish_reason:length sets truncated', lines)
+        st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'THINKME'}], 'model': 'compat:compat-chat-1'})
+        c_thoughts = ''.join(l['thought'] for l in lines if 'thought' in l)
+        check(st == 200 and text == 'Thought answer.' and c_thoughts == 'Weighing options...',
+              'reasoning_content deltas relay as thought lines without leaking into answer text', [text, c_thoughts])
 
         # A reply lasting longer than the 30s connect timeout must not be cut off mid-stream
         st, text, lines = chat(base, {'system': '', 'messages': [{'role': 'user', 'content': 'SLOWSTREAM'}], 'model': 'compat:compat-chat-1'})
