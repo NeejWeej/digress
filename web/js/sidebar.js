@@ -317,6 +317,8 @@ let brPalTlDesc=(()=>{try{return localStorage.getItem('digress:tldir')!=='asc'}c
 let brPalVisList=[];
 let brPalWgList=[];
 let brPalExMap=new Map();
+let brPalTlGrpIds=[];
+const brPalTlFold=new Set();
 const brPalTreeFold=new Set();
 const brPalChainExp=new Set();
 let brPalEditDocMark=null;
@@ -530,7 +532,19 @@ function renderBrPalPreview(){
   const tok=++brPalPrevToken;
   const rows=brPalRows(),row=brPalIdx>=0&&brPalIdx<rows.length?rows[brPalIdx]:null;
   if(!row){prev.innerHTML='<div class="brp-empty">Select a branch, exchange, or widget to preview it.</div>';return}
-  // 0a. Timeline exchange row
+  // 0a. Collapsed Timeline branch burst header
+  if(row.dataset.tlFoldGrp){
+    const tid=row.dataset.tlGrpTid,t=tid&&T(tid);
+    const cnt=Number(row.dataset.tlGrpCnt||0);
+    const span=row.dataset.tlGrpSpan||'';
+    const firstKey=row.dataset.tlFirstKey||'';
+    const ex=firstKey&&brPalExMap.get(firstKey);
+    if(!t){prev.innerHTML='';return}
+    const pc=tid==='main'?'var(--accent)':color(t);
+    prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>Collapsed burst · ${cnt} turn${cnt===1?'':'s'}${span?' · '+esc(span):''}</span></div><h3>${esc(tid==='main'?'Main thread':(t.title||'Branch'))}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-brp-open-sel>Expand</button></div></div><div class="brp-body">${ex&&ex.q?`<div class="brp-sec"><div class="brp-lbl">Top turn in burst</div><div class="brp-msg user"><b>You</b><p>${esc(trunc(ex.q,600))}</p></div>${ex.a?`<div class="brp-msg assistant"><b>Reply</b><p>${esc(trunc(ex.a,900))}</p></div>`:''}</div>`:'<div class="brp-note">Click or press Enter to expand this branch burst.</div>'}</div>`;
+    return;
+  }
+  // 0b. Timeline exchange row
   if(row.dataset.tlKey){
     const ex=brPalExMap.get(row.dataset.tlKey);
     const t=ex&&T(ex.tid);
@@ -750,7 +764,7 @@ async function loadBrPalImages(tok,imgs){
     box.innerHTML=`<div class="brp-imgbar"><span class="brp-imgnote">${skippedOffline?'Images not cached offline.':'Could not load images.'}</span>${autoHtml}</div>`;
   }
 }
-function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain, #brPalList .tl-row, #brPalList .tl-vrow, #brPalList .wg-srow')]}
+function brPalRows(){return [...document.querySelectorAll('#brPalList .mnode, #brPalList .mmark-row, #brPalList .mchain, #brPalList .tl-gh.folded, #brPalList .tl-row, #brPalList .tl-vrow, #brPalList .wg-srow')]}
 function paintBrPalSel(scroll){
   const rows=brPalRows();
   if(!rows.length){brPalIdx=-1;renderBrPalPreview();return}
@@ -870,6 +884,7 @@ function syncBrPalFilt(mk,nu,nWg){
 function renderTimelineExchanges(q){
   const wrap=document.createElement('div');wrap.className='tl-wrap';
   brPalExMap.clear();
+  brPalTlGrpIds=[];
   let items=collectConvExchanges(state.conv);
   if(q){
     items=items.filter(ex=>{
@@ -882,13 +897,38 @@ function renderTimelineExchanges(q){
   if(!items.length)return wrap;
   const openSet=new Set((state.conv.ui.open||[]).filter(id=>!isCollapsed(id)));
   const unSet=new Set(unreadBranchIds()),wrSet=new Set(writingBranchIds());
-  let prevDay='',prevTs=0,curTid=null,curGrp=null,curRail=null,curCnt=0;
+  let prevDay='',prevTs=0,curTid=null,curGrp=null,curRail=null,curCnt=0,curGrpId='',curFirstEx=null,curLastEx=null;
   const finishGrp=()=>{
     if(curGrp&&curCnt>1){
+      brPalTlGrpIds.push(curGrpId);
+      const folded=brPalTlFold.has(curGrpId);
+      const gh=curGrp.querySelector('.tl-gh');
       const cEl=curGrp.querySelector('.tl-gcnt');
+      const chevEl=curGrp.querySelector('.tl-chev');
+      const spanEl=curGrp.querySelector('.tl-gspan');
+      const tA=curFirstEx&&curFirstEx.ts?tlFmtClock(curFirstEx.ts):'';
+      const tB=curLastEx&&curLastEx.ts?tlFmtClock(curLastEx.ts):'';
+      const spanTxt=tA&&tB&&tA!==tB?(brPalTlDesc?`${tB} – ${tA}`:`${tA} – ${tB}`):(tA||tB);
       if(cEl){cEl.textContent=`${curCnt} turns`;cEl.hidden=false}
+      if(chevEl)chevEl.hidden=false;
+      if(gh){
+        gh.classList.add('can-fold');
+        gh.dataset.tlFoldToggle=curGrpId;
+        gh.title=folded?`Expand ${curCnt} turns in this branch`:`Collapse ${curCnt} turns in this branch`;
+        if(folded){
+          curGrp.classList.add('folded');
+          gh.classList.add('folded');
+          gh.dataset.tlFoldGrp=curGrpId;
+          gh.dataset.tlGrpTid=curTid;
+          gh.dataset.tlGrpCnt=String(curCnt);
+          gh.dataset.tlGrpSpan=spanTxt;
+          if(curFirstEx)gh.dataset.tlFirstKey=curFirstEx.key;
+          if(spanEl&&spanTxt){spanEl.textContent=spanTxt;spanEl.hidden=false}
+          if(curRail)curRail.remove();
+        }
+      }
     }
-    curTid=null;curGrp=null;curRail=null;curCnt=0;
+    curTid=null;curGrp=null;curRail=null;curCnt=0;curGrpId='';curFirstEx=null;curLastEx=null;
   };
   for(const ex of items){
     const dk=tlDayKey(ex.ts);
@@ -909,17 +949,20 @@ function renderTimelineExchanges(q){
       finishGrp();
       const t=T(ex.tid),pc=ex.tid==='main'?'var(--accent)':color(t);
       curTid=ex.tid;
+      curGrpId=`${ex.tid}|${ex.mid}`;
+      curFirstEx=ex;
       curGrp=document.createElement('div');curGrp.className='tl-grp';curGrp.style.setProperty('--c',pc);
       const gh=document.createElement('div');gh.className='tl-gh';
       const dotCls=t&&t.marked?'tl-dot marked':'tl-dot';
       const stateTag=wrSet.has(ex.tid)?'<span class="tl-tag writing">Writing</span>':unSet.has(ex.tid)?'<span class="tl-tag ready">Ready</span>':openSet.has(ex.tid)?'<span class="tl-tag open">Open</span>':'';
-      gh.innerHTML=`<span class="${dotCls}">${t&&t.marked?ic('mark'):''}</span><span class="tl-gt"></span><span class="tl-gcnt" hidden></span>${stateTag}`;
+      gh.innerHTML=`<span class="tl-chev" hidden>${ic('chev')}</span><span class="${dotCls}">${t&&t.marked?ic('mark'):''}</span><span class="tl-gt"></span><span class="tl-gcnt" hidden></span>${stateTag}<span class="tl-gspan" hidden></span>`;
       gh.querySelector('.tl-gt').textContent=ex.tid==='main'?'Main':(t?.title||'Branch');
       curGrp.appendChild(gh);
       curRail=document.createElement('div');curRail.className='tl-rail';
       curGrp.appendChild(curRail);
       wrap.appendChild(curGrp);
     }
+    curLastEx=ex;
     curCnt++;
     const row=document.createElement('div');row.className='tl-row'+(ex.marked?' marked':'');
     row.dataset.tlKey=ex.key;row.dataset.tlTid=ex.tid;row.dataset.tlMid=ex.mid;
@@ -1201,6 +1244,16 @@ function renderBranchesPop(resetSel,force){
     };
     walk(state.conv.doc?'doc':'main');
   }
+  const tf=$('#brPalTlFold');
+  if(tf){
+    const showFold=brPalMode==='timeline'&&brPalTlSub==='exchanges'&&brPalTlGrpIds.length>0;
+    tf.style.display=showFold?'':'none';
+    if(showFold){
+      const allFolded=brPalTlGrpIds.every(id=>brPalTlFold.has(id));
+      tf.textContent=allFolded?'Expand all':'Fold bursts';
+      tf.title=allFolded?'Expand all branch bursts':'Collapse multi-turn branch bursts to see branch hops clearly';
+    }
+  }
   if(!ul.children.length){
     const emp=document.createElement('div');emp.className='brempty';
     emp.textContent=brPalMode==='timeline'
@@ -1275,6 +1328,7 @@ function openBranchesPop(opts={}){
   if(opts.tlSub==='visited'||opts.tlSub==='exchanges')brPalTlSub=opts.tlSub;
   brPalTreeFold.clear();
   brPalChainExp.clear();
+  brPalTlFold.clear();
   brPalEditDocMark=null;
   const pal=$('#brPal'),inp=$('#brPalIn');
   syncBrPalPrevLayout();
@@ -1297,8 +1351,16 @@ function closeBranchesPop(){
   const pal=$('#brPal'),inp=$('#brPalIn'),x=$('#brPalX');
   if(!pal||!inp)return;
   if(x){x.innerHTML=ic('x');x.onclick=closeBranchesPop}
-  const sb=$('#brPalSortBy'),sd=$('#brPalSortDir');
+  const sb=$('#brPalSortBy'),sd=$('#brPalSortDir'),tf=$('#brPalTlFold');
   if(sb)sb.onclick=toggleBranchSort;
+  if(tf)tf.onclick=()=>{
+    if(!brPalTlGrpIds.length)return;
+    const allFolded=brPalTlGrpIds.every(id=>brPalTlFold.has(id));
+    if(allFolded)brPalTlFold.clear();
+    else for(const id of brPalTlGrpIds)brPalTlFold.add(id);
+    brPalIdx=0;
+    renderBranchesPop(true);
+  };
   if(sd)sd.onclick=()=>{
     if(brPalMode==='timeline'||brPalMode==='widgets'){
       brPalTlDesc=!brPalTlDesc;
@@ -1400,6 +1462,14 @@ function closeBranchesPop(){
       if(idx>=0){brPalIdx=idx;r.dataset.brpForceOpen='1';r.click()}
     });
     list.addEventListener('click',e=>{
+      const tlFold=e.target.closest('[data-tl-fold-toggle]');
+      if(tlFold){
+        e.stopPropagation();
+        const gid=tlFold.dataset.tlFoldToggle;
+        if(brPalTlFold.has(gid))brPalTlFold.delete(gid);else brPalTlFold.add(gid);
+        renderBranchesPop(false);
+        return;
+      }
       const tlRow=e.target.closest('.tl-row');
       if(tlRow){
         e.stopPropagation();

@@ -129,6 +129,24 @@ async def main():
               await pg.locator('#brPalList .tl-day').count() == 2
               and await pg.locator('#brPalList .tl-gap').count() >= 1)
 
+        # Collapsing a multi-turn branch burst hides its rows and shows time span; clicking again expands it
+        await pg.locator('#brPalList .tl-gh.can-fold').first.click(); await frames(pg)
+        check('Clicking a multi-turn burst header collapses its turns',
+              await pg.locator('#brPalList .tl-grp.folded').count() == 1
+              and await pg.locator('#brPalList .tl-row').count() == 3)
+        await pg.locator('#brPalList .tl-gh.folded').first.click(); await frames(pg)
+        check('Clicking a collapsed burst header expands its turns again',
+              await pg.locator('#brPalList .tl-grp.folded').count() == 0
+              and await pg.locator('#brPalList .tl-row').count() == 5)
+        # Fold bursts / Expand all button toggles all multi-turn bursts at once
+        await pg.locator('#brPalTlFold').click(); await frames(pg)
+        check('Fold bursts collapses multi-turn bursts and switches label to Expand all',
+              await pg.locator('#brPalList .tl-grp.folded').count() == 1
+              and (await pg.locator('#brPalTlFold').inner_text()).strip() == 'Expand all')
+        await pg.locator('#brPalTlFold').click(); await frames(pg)
+        check('Expand all expands them back',
+              await pg.locator('#brPalList .tl-grp.folded').count() == 0)
+
         # Live preview follows arrow keys in Timeline
         prev0 = await pg.locator('#brPalPrev').inner_text()
         check('Preview initially shows the latest exchange (m3)',

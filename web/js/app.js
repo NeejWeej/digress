@@ -1367,8 +1367,15 @@ document.addEventListener('click',e=>{
   const markJump=(targetTid)=>{
     if(!conv)return;
     if(conv.ui.view==='canvas'){if(cvState().sel!==targetTid)markBack();return}
-    const cur=curPane();
-    if(targetTid!==cur||!conv.ui.open.includes(targetTid)||isCollapsed(targetTid))markBack();
+    const openAndExpanded=conv.ui.open.includes(targetTid)&&!isCollapsed(targetTid);
+    if(!openAndExpanded){markBack();return}
+    const pe=paneEls.get(targetTid),panes=$('#panes');
+    if(pe&&panes){
+      const pr=panes.getBoundingClientRect(),er=pe.getBoundingClientRect();
+      const vis=Math.min(er.right,pr.right)-Math.max(er.left,pr.left);
+      if(vis>=Math.min(er.width,pr.width)*0.6)return;   // already visible beside you; don't push noise onto Back
+    }
+    markBack();
   };
   const md=e.target.closest('[data-mapdoc]');if(md){closeBrList();if(md.closest('#brPal'))closeBranchesPop();markJump('doc');if(conv.ui.view==='canvas')focusCard('doc');else{openDocPane();CANVAS_MOD.lastPane={cid:conv.id,tid:'doc'};markCur();revealPane('doc')}return}
   const mw=e.target.closest('[data-mapwiki]');if(mw){closeBrList();if(mw.closest('#brPal'))closeBranchesPop();markJump('wiki');openWikiPane();return}

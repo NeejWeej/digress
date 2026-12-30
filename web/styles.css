@@ -657,6 +657,11 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .fwdchip{max-width:min(210px,34vw)}
 .fwdchip .bgo{padding:3px 4px 3px 10px}
 .fwdchip .bi svg{transform:rotate(180deg)}
+@media (max-width:520px){
+  .backchip .bt{display:none}
+  .backchip .bgo{padding:4px 4px 4px 8px}
+  .backchip .bx{padding:4px 7px 4px 3px}
+}
 ::highlight(digress-hit){background-color:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit}
 .help summary{list-style:none;display:flex;align-items:center;gap:6px;cursor:pointer;margin:0 -8px;padding:4px 8px;border-radius:8px}
 .help summary::-webkit-details-marker{display:none}
@@ -2211,7 +2216,14 @@ kbd.k{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2p
 .tl-gap{display:flex;align-items:center;gap:8px;margin:5px 8px 3px;font:11px/1 var(--sans);color:var(--faint)}
 .tl-gap::before,.tl-gap::after{content:"";flex:1;height:1px;border-top:1px dashed var(--line2)}
 .tl-grp{display:flex;flex-direction:column;margin-bottom:4px}
-.tl-gh{display:flex;align-items:center;gap:7px;padding:4px 6px 3px;font:500 12px/1.3 var(--sans);color:var(--muted)}
+.tl-gh{display:flex;align-items:center;gap:7px;padding:4px 6px 3px;border-radius:7px;font:500 12px/1.3 var(--sans);color:var(--muted);transition:background .1s}
+.tl-gh.can-fold{cursor:pointer}
+.tl-gh.can-fold:hover,.tl-gh.folded.sel{background:var(--user-bg)}
+.tl-gh.folded.sel{outline:1.5px solid color-mix(in srgb,var(--c,var(--accent)) 55%,var(--accent));outline-offset:-1.5px}
+.tl-chev{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;color:var(--faint);flex:none;transition:transform .12s}
+.tl-chev .i{width:11px;height:11px}
+.tl-grp.folded .tl-chev{transform:rotate(-90deg)}
+.tl-gspan{margin-left:auto;flex:none;font:11px/1.3 var(--mono);color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
 .tl-dot{width:8px;height:8px;border-radius:50%;background:var(--c,var(--accent));flex:none;display:inline-flex;align-items:center;justify-content:center}
 .tl-dot.marked{width:13px;height:13px;border-radius:0;background:none;color:var(--c,var(--accent))}
 .tl-dot.marked .i{width:12px;height:12px;fill:currentColor;stroke:currentColor;stroke-width:1.4}
