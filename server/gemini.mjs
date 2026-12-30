@@ -210,7 +210,7 @@ export async function chat(payload, io, key) {
           if (!c) continue;
           for (const p of (c.content && c.content.parts) || []) {
             modelParts.push(p);   // kept as sent (with any thoughtSignature), to send back in a tool loop
-            if (p.thought) continue;
+            if (p.thought) { if (typeof p.text === 'string' && p.text) out({ thought: p.text }); continue; }
             if (typeof p.text === 'string' && p.text) { st.any = true; if (p.text.trim()) st.hasText = true; st.text += p.text; out({ d: p.text }); }
             if (p.functionCall) calls.push(p.functionCall);
           }

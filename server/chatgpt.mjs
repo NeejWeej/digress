@@ -179,6 +179,7 @@ export async function fetchLimits() {
 
 // ---- models available to your account -----------------------------------------------------
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORTS = new Set(EFFORT_ORDER);
 let modelCache = null;
 const windows = new Map();       // model slug -> context window (the model list's context_window)
 const modelEfforts = new Map();  // model slug -> supported reasoning efforts in EFFORT_ORDER
@@ -221,12 +222,15 @@ export async function listModels() {
 // The plan route rejects `system` messages, max_output_tokens, temperature and previous_response_id,
 // and requires store:false + stream:true.
 // `more`: what this reply has added so far in a tool loop (the model's own output items, then the tool results).
-export function requestBody({ system, messages, model, effort, web, webListed, session, final }, withEffort, more = []) {
+export function requestBody({ system, messages, model, effort, web, webListed, session, final }, withEffort, more = [], withSummary = true) {
   const input = [];
   if (system) input.push({ role: 'developer', content: system });
   input.push(...toOpenAI(messages), ...more); // messages arrive checked by server/content.mjs; images become input_image parts
   const body = { model, input, store: false, stream: true, prompt_cache_key: 'digress-' + crypto.createHash('sha256').update(system || '').digest('hex').slice(0, 32) };
-  if (withEffort && effort) body.reasoning = { effort };
+  const reasoning = {};
+  if (withEffort && EFFORTS.has(effort)) reasoning.effort = effort;
+  if (withSummary) reasoning.summary = 'auto';
+  if (Object.keys(reasoning).length) body.reasoning = reasoning;
   const listed = webListed || web;
   const tools = [...(listed ? [{ type: 'web_search' }] : []), ...(session ? toolsForOpenAI(session) : [])];
   // with store:false nothing is kept on OpenAI's side, so the model's reasoning comes back encrypted and is
@@ -271,19 +275,21 @@ export async function chat(payload, res, h) {
   res.on('close', () => { if (!res.writableFinished) ctrl.abort(); }); // Stop pressed or page closed
   let more = []; // the tool loop's additions, resent with each round (store:false keeps nothing between requests)
   let final = false; // the last request of a tool loop that ran out of rounds: tools off
-  const send = async (withEffort, force) => fetch(API + '/responses', {
+  const send = async (withEffort, withSummary, force) => fetch(API + '/responses', {
     method: 'POST', signal: ctrl.signal, redirect: 'error',
     headers: { authorization: 'Bearer ' + (await accessToken(force)), 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify(requestBody({ ...payload, final }, withEffort, more)),
+    body: JSON.stringify(requestBody({ ...payload, final }, withEffort, more, withSummary)),
   });
-  let up, withEffort = !!payload.effort;
+  let up, withEffort = EFFORTS.has(payload.effort), withSummary = true;
   try {
-    up = await send(withEffort, false);
-    if (up.status === 401) up = await send(withEffort, true); // token revoked early: renew once and retry
-    if (up.status === 400 && withEffort) {
-      // some models don't take a reasoning effort: ask again without it
+    up = await send(withEffort, withSummary, false);
+    if (up.status === 401) up = await send(withEffort, withSummary, true); // token revoked early: renew once and retry
+    for (let tries = 0; tries < 2 && up.status === 400 && (withEffort || withSummary); tries++) {
+      // some models don't take a reasoning effort or summary: drop the unsupported piece and retry
       const txt = await up.text();
-      if (/reasoning|effort/i.test(txt)) { withEffort = false; up = await send(false, false); }
+      if (withEffort && /effort/i.test(txt)) { withEffort = false; up = await send(withEffort, withSummary, false); }
+      else if (withSummary && /summary|reasoning/i.test(txt)) { withSummary = false; up = await send(withEffort, withSummary, false); }
+      else if (withEffort && /reasoning/i.test(txt)) { withEffort = false; up = await send(withEffort, withSummary, false); }
       else { let j = null; try { j = JSON.parse(txt); } catch { /* */ } return h.fail(res, 400, errorMessage(j, 400, payload.web)); }
     }
   } catch (e) {
@@ -303,7 +309,7 @@ export async function chat(payload, res, h) {
     if (h5 || d7) h.onLimits({ h5, d7 });
   }
 
-  const out = h.startStream(res), st = { model: null, any: false, hasText: false, sep: false, end: null, items: [] };
+  const out = h.startStream(res), st = { model: null, any: false, hasText: false, thoughtAny: false, sep: false, end: null, items: [] };
   // token counts: ctx is the last request's input (it includes what came from the cache), out is written across
   // all requests, rounds how many (each document tool round resends everything, so their inputs aren't added up)
   const useRound = (u) => {
@@ -318,6 +324,10 @@ export async function chat(payload, res, h) {
     if (r && r.model) st.model = r.model;
     if (ev.type === 'response.output_item.added') {
       if (ev.item && ev.item.type === 'message' && st.any) st.sep = true; // text again after a search
+    } else if (ev.type === 'response.reasoning_summary_part.added') {
+      if (st.thoughtAny) out({ thought: '\n\n' });
+    } else if (ev.type === 'response.reasoning_summary_text.delta' && typeof ev.delta === 'string' && ev.delta) {
+      st.thoughtAny = true; out({ thought: ev.delta });
     } else if (ev.type === 'response.output_text.delta' && typeof ev.delta === 'string') {
       let t = ev.delta;
       if (st.sep) { t = t.replace(/^\s+/, ''); if (!t) return; t = '\n\n' + t; st.sep = false; }
@@ -373,8 +383,8 @@ export async function chat(payload, res, h) {
     if (st.hasText && !anyErr && calls.every((c) => isSilentTool(c.name))) break;
     st.items = []; st.end = null;
     try {
-      up = await send(withEffort, false);
-      if (up.status === 401) up = await send(withEffort, true);
+      up = await send(withEffort, withSummary, false);
+      if (up.status === 401) up = await send(withEffort, withSummary, true);
     } catch (e) {
       if (ctrl.signal.aborted) return res.end();
       st.end = { error: 'Could not reach OpenAI: ' + e.message }; break;

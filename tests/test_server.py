@@ -380,6 +380,15 @@ def chatgpt_checks(tmp, fake_claude, log, procs):
     check(text == 'Let me check.\n\nFound: [net](https://example.net/c).', f'ChatGPT: text before and after a search kept apart {text!r}')
     stc, text, lines = chat(base, {'model': 'gpt-test-1', 'effort': 'max', 'messages': [{'role': 'user', 'content': 'x'}]})
     check('effort=none' in text, 'ChatGPT: retries without a reasoning effort the model rejects')
+    n_before = len(open(log).read().strip().splitlines())
+    stc, text, lines = chat(base, {'model': 'gpt-test-1', 'effort': 'auto', 'messages': [{'role': 'user', 'content': 'x'}]})
+    n_after = len(open(log).read().strip().splitlines())
+    check(stc == 200 and 'effort=none' in text and last().get('reasoning') == {'summary': 'auto'} and n_after == n_before + 1,
+          f'ChatGPT: effort=auto omits reasoning.effort (keeps summary:auto) without a 400 retry ({n_after - n_before} req, {last().get("reasoning")}, {text!r})')
+    stc, text, lines = chat(base, {'model': 'gpt-test-1', 'effort': 'high', 'messages': [{'role': 'user', 'content': 'THINKME'}]})
+    thoughts = ''.join(l['thought'] for l in lines if 'thought' in l)
+    check(stc == 200 and text == 'Thought answer.' and thoughts == '**Checking the proof**\n\n**Writing answer**',
+          f'ChatGPT: reasoning summaries relay as thought lines without leaking into answer text ({thoughts!r}, {text!r})')
     stc, text, lines = chat(base, {'model': 'gpt-test-pro', 'effort': 'xhigh', 'messages': [{'role': 'user', 'content': 'x'}]})
     check(stc == 200 and 'effort=xhigh' in text, f'ChatGPT: sends xhigh reasoning effort to models that support it {text!r}')
     stc, text, lines = chat(base, {'model': 'gpt-test-pro', 'effort': 'max', 'messages': [{'role': 'user', 'content': 'x'}]})
@@ -549,6 +558,11 @@ def main():
         u = lines[-1].get('usage') or {}
         check(u.get('ctx', 0) >= 100 and u.get('rounds') == 1 and u.get('out') == 7 and u.get('window') == 1000000 and u.get('cacheTtl') == 300 and isinstance(u.get('cacheAt'), int),
               f'Claude Code: the done line carries the token counts, context window and cache TTL {u}')
+        st, text, lines = chat(base, {'model': 'claude-opus-5-5', 'messages': [{'role': 'user', 'content': 'THINKME'}]})
+        cc_thoughts = ''.join(l['thought'] for l in lines if 'thought' in l)
+        cc_last = json.loads(open(log).read().strip().splitlines()[-1])
+        check(st == 200 and text == 'Thought answer.' and cc_thoughts == 'Checking the lemma.' and '"showThinkingSummaries":true' in (cc_last.get('settings') or ''),
+              f'Claude Code: requests thinking summaries and relays thinking_delta as thought lines ({cc_thoughts!r}, {cc_last.get("settings")})')
         doc_link_checks(base, site)
         asyncio.run(browser_checks(base, data))
 

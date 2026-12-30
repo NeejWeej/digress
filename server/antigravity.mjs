@@ -497,6 +497,10 @@ export async function chat(payload, res, { startStream, sourcesLine, fail, mcpUr
         if (u.sessionUpdate === 'usage_update' && Number.isFinite(u.size)) winSize = u.size;
         captureQuota(u);
         captureQuota(params);
+        if (u.sessionUpdate === 'agent_thought_chunk' && u.content && u.content.type === 'text' && u.content.text) {
+          if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
+          out({ thought: u.content.text });
+        }
         if (u.sessionUpdate === 'agent_message_chunk' && u.content && u.content.type === 'text' && u.content.text) {
           if (!out) { out = startStream(res); if (payload.session) payload.session.out = out; }
           if (needSep) { text += '\n\n'; out({ d: '\n\n' }); needSep = false; }

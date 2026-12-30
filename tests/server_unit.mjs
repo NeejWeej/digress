@@ -13,6 +13,7 @@ import {
   listModels as antigravityListModels, resetModels as antigravityResetModels,
   fetchLimits as antigravityFetchLimits, lockProfileDir,
 } from '../server/antigravity.mjs';
+import { thoughtPreview } from '../web/js/text.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -406,6 +407,7 @@ rl.on('line', async (line) => {
         return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20, thoughtTokens: 10 } } });
       }
       if (turn === 2) {
+        upd({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '**Checking another route**\\n\\nNeed a cleaner proof.' } });
         upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checking another way.' } });
         upd({ sessionUpdate: 'tool_call', toolCallId: 'tc3', name: 'read_file', title: 'read_file' });
         await req('session/request_permission', { toolCall: { toolCallId: 'tc3', name: 'read_file', kind: 'read', title: 'read_file' }, options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'd', kind: 'reject_once' }] });
@@ -458,6 +460,7 @@ rl.on('line', async (line) => {
     // 1. Multi-round recovery across two different blocked tools + partial text separation + summed usage
     const r1 = await runCase('multi');
     assert.equal(r1.text, 'Checking another way.\n\nHere is the post: ENV_OK');
+    assert.equal(r1.events.filter((e) => e.thought).map((e) => e.thought).join(''), '**Checking another route**\n\nNeed a cleaner proof.');
     assert.equal(r1.done.usage.rounds, 3);
     assert.equal(r1.done.usage.ctx, 200);
     assert.equal(r1.done.usage.out, 90);
@@ -791,6 +794,27 @@ test('db: marks_json extraction on save and backfill migration on legacy DBs', (
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('text: thoughtPreview extracts latest bold heading and bounded plain-text tail', () => {
+  assert.deepStrictEqual(thoughtPreview(''), { head: '', body: '' });
+  assert.deepStrictEqual(thoughtPreview('**Preparing the proof:**'), { head: 'Preparing the proof', body: '' });
+  assert.deepStrictEqual(
+    thoughtPreview('**First step**\n\nCheck mod 4.\n\n**Edge cases:**\n\nNotice `1 mod 4` fails.'),
+    { head: 'Edge cases', body: 'Notice 1 mod 4 fails.' },
+  );
+  assert.deepStrictEqual(
+    thoughtPreview('Thinking in **plain** prose without headings.'),
+    { head: '', body: 'Thinking in plain prose without headings.' },
+  );
+  assert.deepStrictEqual(
+    thoughtPreview('**Done heading**\n\nStill streaming **partial'),
+    { head: 'Done heading', body: 'Still streaming partial' },
+  );
+  const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(' ');
+  const p = thoughtPreview(long);
+  assert.equal(p.head, '');
+  assert.ok(p.body.startsWith('…') && p.body.length <= 320 && p.body.endsWith('word79'));
 });
 
 console.log(`server_unit: ${passed} passed`);

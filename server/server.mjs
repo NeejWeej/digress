@@ -981,7 +981,11 @@ function relayEvent(ev, out, st) {
       st.any = true; if (t.trim()) st.hasText = true; out({ d: t });
     } else if (!b) return;
     else if (d.type === 'input_json_delta') b._json += d.partial_json || '';
-    else if (d.type === 'thinking_delta') b.thinking = (b.thinking || '') + (d.thinking || '');
+    else if (d.type === 'thinking_delta') {
+      const th = d.thinking || '';
+      b.thinking = (b.thinking || '') + th;
+      if (th) out({ thought: th });
+    }
     else if (d.type === 'signature_delta') b.signature = d.signature;
     else if (d.type === 'citations_delta') (b.citations || (b.citations = [])).push(d.citation);
   } else if (ev.type === 'content_block_stop') {
@@ -1028,8 +1032,8 @@ async function chatViaClaudeCode(payload, res) {
   // MCP server, no slash commands or skills, and no CLAUDE.md or auto-memory (the two env switches below).
   const isolate = s
     ? ['--mcp-config', JSON.stringify({ mcpServers: { digress: { type: 'http', url: `${selfUrl()}/api/mcp/${s.token}` } } }), '--strict-mcp-config',
-      '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--disable-slash-commands', '--max-turns', String(MAX_TOOL_ROUNDS)]
-    : ['--strict-mcp-config', '--safe-mode', '--disable-slash-commands'];
+      '--setting-sources', '', '--settings', '{"disableAllHooks":true,"showThinkingSummaries":true}', '--disable-slash-commands', '--max-turns', String(MAX_TOOL_ROUNDS)]
+    : ['--strict-mcp-config', '--safe-mode', '--settings', '{"showThinkingSummaries":true}', '--disable-slash-commands'];
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     ...tools, ...isolate, '--no-session-persistence', '--system-prompt-file', sysFile, '--model', pickModel(payload.model)];
   if (EFFORTS.has(payload.effort)) args.push('--effort', payload.effort);

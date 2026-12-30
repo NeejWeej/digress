@@ -150,6 +150,10 @@ http.createServer((req, res) => {
       });
       return text(answer(results), 'stop', usage);
     }
+    if (asked.includes('THINKME')) {
+      chunk({ choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: 'Weighing options...' }, finish_reason: null }] });
+      return text('Thought answer.', 'stop', usage);
+    }
     return text(slow ? 'SLOWSTREAM complete reply after a long reasoning effort'
       : `compat reply effort=${j.reasoning_effort || 'none'} tools=${(j.tools || []).length} n=${j.messages.length}`,
       asked.includes('TRUNCATE') ? 'length' : 'stop', usage);

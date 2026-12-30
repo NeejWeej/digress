@@ -6,6 +6,16 @@ Ideas that aren't built yet, written down so they aren't lost. What's already bu
 
 - **Document tools:** a `view_area` tool (a sharp crop of part of a page) if small chart text turns out to
   be misread.
+- **Consistent post-answer suggestions (`suggest_paths` and `suggest_card`):** today both are offered as
+  optional "silent" tools the model is meant to call after answering, which does not behave consistently
+  across providers. On OpenAI's Responses API, emitting a `final_answer` message structurally terminates
+  the turn so no tool call can follow—making spontaneous post-answer calls impossible on GPT models (and
+  weak in practice on Gemini too). Calling pre-answer adds an extra round and clashes with verbatim
+  `quote` anchoring in `suggest_paths` (quoting text the model hasn't written yet), while writing the
+  reply in OpenAI's `commentary` phase is fragile on multi-step tool/web turns. Needs one reliable,
+  provider-agnostic design shared by `suggest_paths` and `suggest_card` (e.g. a stripped trailing
+  structured block in the reply, or a dedicated post-reply pass) that works uniformly across Claude,
+  ChatGPT, and Gemini without breaking prompt caching or anchors.
 - **Prompt cache on the ChatGPT plan route** is best-effort: measured hit rates from 0 to 5 of 8 identical
   requests with the same prompt_cache_key, with or without tools. Nothing more to set on our side
   (prompt_cache_retention isn't accepted there); recheck if OpenAI documents more.

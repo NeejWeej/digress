@@ -1,5 +1,5 @@
 // Pane view: message elements, composer, pane headers, per-pane zoom, resize/reorder, and connector wires.
-import { esc, trunc, mathPlain, plain } from './text.js';
+import { esc, trunc, mathPlain, plain, thoughtPreview } from './text.js';
 import { isDocBranch, isWikiBranch, isClipBranch, isWholePage, shotRef } from './context.js';
 import { normalizePageIndex } from './share.js';
 import {
@@ -225,17 +225,19 @@ function updateLiveTime(headEl,secs){
 function streamInto(body,m){
   const st=m.live||[],cur=st.length&&!st[st.length-1].done?st[st.length-1]:null,secs=m.t0?Math.floor((Date.now()-m.t0)/1000):0;
   const cap=(x)=>x[0].toUpperCase()+x.slice(1),now=(x)=>x.replace(/^searched /,'searching ').replace(/^read /,'reading ').replace(/^looked at /,'looking at ');
-  const what=m.reconnecting?'Waiting for connection':cur?cap(now(cur.text)):m.content?'':st.length?'Thinking about what it found':'Thinking';
+  const th=!m.reconnecting&&!cur&&m.thought?thoughtPreview(m.thought):null;
+  const what=m.reconnecting?'Waiting for connection':cur?cap(now(cur.text)):th&&th.head?th.head:!m.content?(st.length?'Thinking about what it found':'Thinking'):th?(st.length?'Thinking about what it found':'Thinking'):'';
   const head=what?`<div class="lhead">${ic(cur?cur.icon:'dots')}<span class="shimmer">${esc(trunc(what,110))}…</span>${secs>=2?`<span class="lt">${secs}s</span>`:''}</div>`:'';
+  const thoughtHtml=th&&th.body?`<div class="lthought">${esc(th.body)}</div>`:'';
   if(!m.content){
     const done=st.filter(x=>x!==cur),shown=done.slice(-10),more=done.length-shown.length;
-    const stepKey=`${what}\0${cur?cur.icon:''}\0${more}\0${shown.map(x=>x.icon+':'+x.text).join('\0')}`;
+    const stepKey=`${what}\0${cur?cur.icon:''}\0${th?th.body:''}\0${more}\0${shown.map(x=>x.icon+':'+x.text).join('\0')}`;
     if(body.__streamMd===''&&body.__liveKey===stepKey&&body.firstElementChild&&body.firstElementChild.classList.contains('live')){
       updateLiveTime(body.firstElementChild.querySelector('.lhead'),secs);
       return false;
     }
     const list=shown.length?`<ol class="lsteps">${more?`<li class="more"><span>${more} earlier step${more>1?'s':''}</span></li>`:''}${shown.map(x=>`<li>${ic(x.icon)}<span>${esc(trunc(cap(x.text),120))}</span></li>`).join('')}</ol>`:'';
-    body.innerHTML=`<div class="live">${head}${list}</div>`;
+    body.innerHTML=`<div class="live">${head}${thoughtHtml}${list}</div>`;
     body.__streamMd='';body.__liveKey=stepKey;
     return true;
   }
@@ -253,12 +255,12 @@ function streamInto(body,m){
   if(!head){
     if(liveEl){liveEl.remove();body.__liveKey='';changed=true}
   }else{
-    const liveKey=`${what}\0${cur?cur.icon:''}`;
+    const liveKey=`${what}\0${cur?cur.icon:''}\0${th?th.body:''}`;
     if(liveEl&&body.__liveKey===liveKey){
       updateLiveTime(liveEl.querySelector('.lhead'),secs);
     }else{
-      if(liveEl)liveEl.innerHTML=head;
-      else body.insertAdjacentHTML('beforeend',`<div class="live">${head}</div>`);
+      if(liveEl)liveEl.innerHTML=head+thoughtHtml;
+      else body.insertAdjacentHTML('beforeend',`<div class="live">${head}${thoughtHtml}</div>`);
       body.__liveKey=liveKey;changed=true;
     }
   }

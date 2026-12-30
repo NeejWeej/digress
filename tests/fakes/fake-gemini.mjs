@@ -102,6 +102,11 @@ http.createServer((req, res) => {
       }
       chunk([{ text: answer(results) }]); return end();
     }
+    if (q.includes('THINKME')) {
+      chunk([{ text: '**Checking lemma**\n\nInspecting mod 4.', thought: true }]);
+      chunk([{ text: 'Thought answer.' }]);
+      return end();
+    }
     if (search && q.includes('SEARCHME')) {
       chunk([{ text: 'Searched and found it.' }], { groundingMetadata: { webSearchQueries: ['gemini search'], groundingChunks: [{ web: { uri: 'https://example.org/g', title: 'Gemini source' } }] } });
       return end();
