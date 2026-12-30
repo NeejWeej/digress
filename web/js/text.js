@@ -772,10 +772,12 @@ function scanDiagramBlocks(md, onBlock) {
   return out.join('\n');
 }
 
-export function listMessageDiagrams(md) {
+export function listMessageDiagrams(md, opts = {}) {
   const list = [];
   scanDiagramBlocks(md, (b) => {
-    list.push({ index: b.index, kind: b.kind, hint: b.kind === 'widget' ? widgetHint(b.src) : '' });
+    const item = { index: b.index, kind: b.kind, hint: b.kind === 'widget' ? widgetHint(b.src) : '' };
+    if (opts && opts.withSrc) item.src = b.src;
+    list.push(item);
     return null;
   });
   return list;

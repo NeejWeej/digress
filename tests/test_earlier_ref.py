@@ -15,20 +15,21 @@ def check(name, ok, detail=''):
     if not ok: fails.append(name)
 
 QUOTE = 'the lighthouse keeper counted seven grey gulls'
+USER_QUOTE = 'I know the layout roughly, but i cant see it'
 FILL = lambda tag, n: '\n\n'.join(f'{tag} filler paragraph {i} with some ordinary words to take up room.' for i in range(n))
 msgs, order = {}, {'main': [], 'bb': [], 'same': []}
 def add(mid, tid, role, content, ts):
     msgs[mid] = {'id': mid, 'thread': tid, 'role': role, 'content': content, 'ts': ts}; order[tid].append(mid)
-# main: an early answer holding the quote, then long filler, then a reply citing it
-add('m1', 'main', 'user', 'Tell me a story', 100)
+# main: an early user message + answer holding quotes, then long filler, then a reply citing it
+add('m1', 'main', 'user', f'Tell me a story. {USER_QUOTE} right now.', 100)
 add('m2', 'main', 'assistant', f'Once, {QUOTE} at dawn.\n\n' + FILL('Early', 3), 101)
 add('m3', 'main', 'user', 'More', 102)
 add('m4', 'main', 'assistant', FILL('Middle', 60), 103)
 add('m5', 'main', 'user', 'Recall?', 104)
-add('m6', 'main', 'assistant', f'Recall that [earlier "{QUOTE}"].\n\n' + FILL('Late', 40), 105)
-# a branch from m2 that cites main's passage
+add('m6', 'main', 'assistant', f'Recall that [earlier "{QUOTE}"] and also [earlier "{USER_QUOTE}"].\n\n' + FILL('Late', 40), 105)
+# a branch from m2 that cites main's passage and user quote
 add('b1', 'bb', 'user', 'Branch question', 200)
-add('b2', 'bb', 'assistant', FILL('Branch', 60) + f'\n\nBack in main, [earlier "{QUOTE}"].', 201)
+add('b2', 'bb', 'assistant', FILL('Branch', 60) + f'\n\nBack in main, [earlier "{QUOTE}"] and [earlier "{USER_QUOTE}"].', 201)
 CONV = {
     'id': 'c_earl', 'title': 'Earlier', 'titleKept': True, 'created': 100, 'updated': 100, 'rev': 1,
     'threads': {
@@ -61,7 +62,7 @@ async def main():
         pg, errs = await page(b, dict(BASE, open=['main'], collapsed=[]))
         sel = '.pane[data-tid="main"]'
         pb = pg.locator(sel + ' .pb')
-        link = pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]')
+        link = pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]').first
         async def follow():
             # Measure where the reader clicks, after the link has been brought into view.
             await link.scroll_into_view_if_needed()
@@ -74,9 +75,23 @@ async def main():
         spot = await follow()
         pill = pg.locator(sel + ' .jb-go')
         check('same thread: the return pill is visible', await pill.is_visible())
+        hl_asst = await pg.evaluate("(()=>{const h=CSS.highlights.get('digress-hit');return h?[...h].map(r=>r.toString()).join(' '):''})()")
+        check('same thread: assistant quote is highlighted via digress-hit', QUOTE in hl_asst, hl_asst)
         await pill.click()
         await pg.wait_for_function("y=>Math.abs(document.querySelector('.pane[data-tid=main] .pb').scrollTop-y)<=2", arg=spot)
         check('Back returns to the old spot and the pill hides', not await pill.is_visible())
+
+        # Clicking an [earlier] quoting a user message highlights the exact phrase inside the user bubble
+        ulink = pg.locator(sel + ' .msg[data-mid="m6"] a.pref[data-earlier]').nth(1)
+        await ulink.scroll_into_view_if_needed()
+        await ulink.click()
+        await soon(pg, "q => { const h = CSS.highlights.get('digress-hit'); return !!h && [...h].some(r => r.toString().toLowerCase().includes(q)); }", USER_QUOTE.lower())
+        hl_user = await pg.evaluate("(()=>{const h=CSS.highlights.get('digress-hit');return h?[...h].map(r=>r.toString()).join(' '):''})()")
+        check('same thread: user message quote is highlighted via digress-hit', USER_QUOTE.lower() in hl_user.lower(), hl_user)
+        # Clicking in the chat pane clears the sticky highlight just like in a document
+        await pg.locator(sel + ' .msg[data-mid="m2"] .body').click()
+        await soon(pg, "() => !CSS.highlights.has('digress-hit')")
+        check('clicking in the chat pane dismisses the sticky highlight', not await pg.evaluate("CSS.highlights.has('digress-hit')"))
 
         spot = await follow()
         await pg.locator(sel + ' .jb-x').click()
@@ -99,7 +114,7 @@ async def main():
             await pg.locator(bs + ' .pb').evaluate("p=>{p.scrollTop=p.scrollHeight}"); await frames(pg)   # the link is at the end: clicking must not scroll it into view
             before = await pg.locator(bs + ' .pb').evaluate("p=>p.scrollTop")
             # a DOM click: Playwright's own click scrolls the link into view first (in WebKit it moved the pane by 8px), which is not what is being checked
-            await pg.locator(bs + ' .msg[data-mid="b2"] a.pref[data-earlier]').evaluate("a => a.click()")
+            await pg.locator(bs + ' .msg[data-mid="b2"] a.pref[data-earlier]').first.evaluate("a => a.click()")
             tag = 'parent (main %s)' % ('collapsed' if collapsed else 'open')
             await pg.wait_for_function("() => document.querySelector('.pane[data-tid=\"main\"]:not(.rail)') && document.getElementById('backChip').classList.contains('show')")
             await frames(pg, 3)
@@ -112,6 +127,12 @@ async def main():
             vis = await soon(pg, "() => { const pb=document.querySelector('.pane[data-tid=main] .pb').getBoundingClientRect(),m=document.querySelector('.pane[data-tid=main] .msg[data-mid=m2]').getBoundingClientRect(); return m.bottom>pb.top&&m.top<pb.bottom }")
             check(tag + ': it scrolled to the passage', vis)
             check(tag + ': the Back chip shows', await pg.locator('#backChip').is_visible())
+            hl_p = await pg.evaluate("(()=>{const h=CSS.highlights.get('digress-hit');return h?[...h].map(r=>r.toString()).join(' '):''})()")
+            check(tag + ': parent quote is highlighted via digress-hit', QUOTE in hl_p, hl_p)
+            # Also verify quoting a user message in the parent highlights it cleanly
+            await pg.locator(bs + ' .msg[data-mid="b2"] a.pref[data-earlier]').nth(1).evaluate("a => a.click()")
+            await soon(pg, "q => { const h = CSS.highlights.get('digress-hit'); return !!h && [...h].some(r => r.toString().toLowerCase().includes(q)); }", USER_QUOTE.lower())
+            check(tag + ': parent user quote is highlighted via digress-hit', True)
             check(tag + ': no page errors', not errs, errs[:3])
             await pg.context.close()
         await b.close()

@@ -3,7 +3,7 @@
 import { esc, trunc, plain, parseWikiRef, listMessageDiagrams, formatBranchMessage, toggleMarkdownCheckbox } from './text.js';
 import { charPos, charAt } from './anchors.js';
 import { isWikiBranch, DOC_TOOL_NAMES, WIKI_READ_TOOL_NAMES, WIKI_TOOL_NAMES } from './context.js';
-import { imageBlob, blobB64 } from './media.js';
+import { imageBlob, blobB64, screenScale } from './media.js';
 import { runId } from './connectors.js';
 import {
   state, app, io, settings, paneEls, $, ic, qid, T, hiddenNow, isCollapsed,
@@ -589,7 +589,11 @@ export function createWiki() {
               }
             } else if (r.q) {
               const msgBody = msgEl.querySelector('.body');
-              if (msgBody) showQuote(msgBody, scroller, r.q, contentScale(n), { exact: false, sticky: true });
+              const sc = contentScale(n);
+              if (msgBody) {
+                showQuote(msgBody, scroller, r.q, sc, { exact: true, sticky: true })
+                  || showQuote(msgBody, scroller, r.q, sc, { exact: false, sticky: true });
+              }
             }
           }, 350);
         }
@@ -621,7 +625,9 @@ export function createWiki() {
               return;
             }
             const msgBody = msgEl.querySelector('.body');
-            if (msgBody && showQuote(msgBody, pb, r.q, 1, { exact: false, sticky: true })) return;
+            const sc = msgBody ? screenScale(msgBody) : 1;
+            if (msgBody && (showQuote(msgBody, pb, r.q, sc, { exact: true, sticky: true })
+              || showQuote(msgBody, pb, r.q, sc, { exact: false, sticky: true }))) return;
             revealMsg(r.tid, r.mid);
           });
         } else {
@@ -1845,6 +1851,7 @@ export function createWiki() {
     if (!id) { toast(`Wiki page “${slug}” not found.`); return; }
     flushWikiSpot();
     c.ui.wikiPage = id;
+    if (app.recordVisit) app.recordVisit({ tid: 'wiki', wikiSlug: id });
     renderWikiPane();
     save();
   }
@@ -1855,6 +1862,7 @@ export function createWiki() {
     if (pageId && c.wiki && c.wiki.pages && c.wiki.pages[pageId]) {
       c.ui.wikiPage = pageId;
     }
+    if (app.recordVisit) app.recordVisit({ tid: 'wiki', wikiSlug: c.ui.wikiPage || '' });
     if (c.ui.view === 'canvas') {
       if (!c.ui.open.includes('wiki')) c.ui.open.push('wiki');
       c.ui.collapsed = c.ui.collapsed.filter((x) => x !== 'wiki');
