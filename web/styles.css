@@ -1277,9 +1277,14 @@ img.dg-node{-webkit-user-drag:none}
 .wg-zoom{display:inline-flex;align-items:center;margin-right:6px}
 .wg-zpct{min-width:40px;height:24px;border:0;border-radius:6px;background:none;color:var(--faint);font:11px var(--mono);cursor:pointer;padding:0}
 .wg-zpct:hover{background:var(--line);color:var(--ink)}
-@media (hover:hover){.wg-zoom{opacity:0;transition:opacity .15s}.wg-box:hover .wg-zoom,.wg-box:focus-within .wg-zoom,.wg-box[data-z] .wg-zoom{opacity:1}}
+@media (hover:hover){.wg-zoom{opacity:0;transition:opacity .15s}.wg-box:hover .wg-zoom,.wg-box:focus-within .wg-zoom,.wg-box[data-z] .wg-zoom,.wg-box[data-zfit] .wg-zoom{opacity:1}}
+.wg-zfit{height:24px;padding:0 6px;margin-left:2px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:500 11px var(--sans);cursor:pointer}
+.wg-zfit:hover{background:var(--line);color:var(--ink)}
+.wg-zfit.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .wg-box[data-z] .wg-stage{overflow:auto;max-height:75vh}
-.wg-box[data-z] .wg-stage svg{width:calc(100% * var(--wz,1));max-width:none;max-height:none}
+.wg-box[data-zfit] .wg-stage{overflow:auto;max-height:none}
+.wg-box:is([data-z],[data-zfit]) .wg-stage svg{width:calc(100% * var(--wz,1));max-width:none;max-height:none}
+.wg-box[data-zhtml] .wg-stage{zoom:var(--wfs,1)}
 .dg-side .wg-box[data-z] .wg-stage{max-height:none}
 .wg-play{display:inline-flex;align-items:center;gap:4px}
 .wg-play[hidden]{display:none}
@@ -1300,6 +1305,7 @@ img.dg-node{-webkit-user-drag:none}
 .wg-box.wg-full{width:min(1100px,100%)}
 .wg-box.wg-full .wg-stage{font-size:15px}
 .wg-box.wg-full .wg-stage svg{max-height:calc(94vh - 110px);max-width:min(100%,960px)}
+.wg-box.wg-full:is([data-z],[data-zfit]) .wg-stage svg{max-height:none;max-width:none}
 .wg-src{margin:6px 0 4px;max-height:40vh;overflow:auto;font-size:11.5px;text-align:left}
 .wg-why{margin:4px 0 8px;font-size:12.5px;color:var(--muted)}
 .wg-why[hidden]{display:none}

@@ -197,9 +197,13 @@ async def main():
         check('…and the other widgets carry on from where they were', await mean() == after)
         asked = await pg.evaluate('window.__asked')
         await loop.locator('[data-wgfix]').click()
-        v = await ta.input_value()
-        check('Ask for a fix fills in the question with the error, without sending', 'interactive diagram' in v and await pg.evaluate('window.__asked') == asked, v)
-        await ta.fill('')
+        editor_field = pg.locator('.diagram-editor textarea')
+        await soon(pg, "() => !!document.querySelector('.diagram-editor textarea')")
+        ev = await editor_field.input_value()
+        check('Ask for a fix opens Adjust diagram prefilled with the error, without touching chat or sending',
+              ('longer than' in ev or 'stopped' in ev) and not await ta.input_value() and await pg.evaluate('window.__asked') == asked, (ev, await ta.input_value()))
+        await pg.locator('.dg-side [data-dg=x]').click()
+        await soon(pg, "() => !document.querySelector('.diagram-editor')")
 
         # ---- the bar: code, open large, start over
         await good.locator('[data-wga=code]').click()
