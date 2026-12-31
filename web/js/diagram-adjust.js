@@ -5,7 +5,7 @@ import { app, io, state } from './state.js';
 export function createDiagramEditor({ openSide, closeSide, mountPreview, sweep, readState }) {
   const drafts = new Map();
   let nextSession = 1;
-  return function openEditor(box, source) {
+  return function openEditor(box, source, opts = {}) {
     const cid = state.conv.id, mid = box.dataset.sourceMid, index = box.dataset.diagram;
     const message = () => state.conv?.id === cid && state.conv.msgs[mid];
     const accepted = () => message()?.diagramEdits?.[index];
@@ -15,6 +15,8 @@ export function createDiagramEditor({ openSide, closeSide, mountPreview, sweep, 
       draft = { session: nextSession++, initialState: readState(box), base: accepted(), versions: [source], at: 0, chat: [], input: '' };
       drafts.set(key, draft);
     }
+    const prefill = typeof opts?.prefill === 'string' ? opts.prefill.trim() : '';
+    if (prefill) draft.input = prefill;
     const root = document.createElement('section');
     root.className = 'diagram-editor';
     root.innerHTML = `<div class="de-preview"></div><div class="de-history" role="log"></div>
@@ -78,6 +80,10 @@ export function createDiagramEditor({ openSide, closeSide, mountPreview, sweep, 
       app.toast('Diagram updated');
     };
     show();
+    if (prefill) {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
     form.onsubmit = async e => {
       e.preventDefault();
       const question = field.value.trim(), m = message();

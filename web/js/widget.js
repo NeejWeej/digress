@@ -541,7 +541,7 @@ export function createWidgets(host = {}) {
     w.playing = false;
     clearTimeout(w.timer);
     syncPlay(w);
-    const box = w.box, reply = box.closest('.msg.assistant') && box.closest('.pane[data-tid]');
+    const box = w.box, canFix = !!(box.dataset.sourceMid && state.conv?.msgs[box.dataset.sourceMid]);
     const showErr = () => {
       box.style.minHeight = '';
       box.classList.add('wg-bad');
@@ -551,7 +551,7 @@ export function createWidgets(host = {}) {
       why.hidden = false;
       // the engine not starting isn't the widget's fault: no point asking the model for a fix
       const engine = !!(e && e.engine);
-      why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : reply ? `<button class="tb" data-wgfix="1" title="Put a request for a corrected widget in this thread's question box">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
+      why.innerHTML = `<span></span>${engine ? `<button class="tb" data-wga="reset" title="Start the widget engine again and run this diagram">${ic('retry')}Try again</button>` : canFix ? `<button class="tb" data-wgfix="1" title="Open Adjust diagram prefilled with this error">${ic('retry')}Ask for a fix</button>` : ''}<pre class="mm-msg"></pre>`;
       why.querySelector('span').textContent = engine ? 'This interactive diagram couldn’t start.' : 'This interactive diagram stopped with an error.';
       why.querySelector('pre').textContent = box.dataset.err;
     };
@@ -560,7 +560,7 @@ export function createWidgets(host = {}) {
   }
 
   /* ---------- the boxes ---------- */
-  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="prev" title="Step back" aria-label="Step back" disabled>${ic('stepb')}</button><button type="button" class="ib" data-wga="next" title="Step forward" aria-label="Step forward">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" class="wg-reset" data-wga="reset" title="Reset diagram to initial state">Reset</button><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-floatbtn" data-wga="float" title="Pin to floating drawer">${ic('pin')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
+  const BAR = `<div class="wg-bar"><span class="wg-play" hidden><button type="button" class="wg-pbtn" data-wga="play"></button><button type="button" class="ib" data-wga="prev" title="Step back" aria-label="Step back" disabled>${ic('stepb')}</button><button type="button" class="ib" data-wga="next" title="Step forward" aria-label="Step forward">${ic('stepf')}</button><button type="button" class="wg-speed" data-wga="speed" title="Speed"></button></span><button type="button" class="wg-reset" data-wga="reset" title="Reset diagram to initial state">Reset</button><button type="button" data-wga="ask" class="wg-ask" hidden>Ask about diagram</button><button type="button" class="ib" data-wga="adjust" title="Adjust diagram" aria-label="Adjust diagram" hidden>${ic('tune')}</button><span class="wg-gap"></span><span class="wg-zoom"><button type="button" class="ib" data-wga="zout" title="Zoom out">${ic('minus')}</button><button type="button" class="wg-zpct" data-wga="zedit" title="Zoom level: click to type one">100%</button><button type="button" class="ib" data-wga="zin" title="Zoom in">${ic('plus')}</button><button type="button" class="wg-zfit" data-wga="zfit" aria-pressed="false" title="Fit diagram to this pane">Fit</button></span><span class="wg-safe" title="Runs sealed: a separate JavaScript engine with no network, no access to this page, your conversations or your keys. It can only draw here.">${ic('shield')}</span><button type="button" class="ib" data-wga="code" title="Show the code behind this diagram" aria-expanded="false">${ic('code')}</button><button type="button" class="ib wg-floatbtn" data-wga="float" title="Pin to floating drawer">${ic('pin')}</button><button type="button" class="ib wg-sidebtn" data-wga="side" title="Beside the conversation: keep it open next to the panes">${ic('side')}</button><button type="button" class="ib" data-wga="full" title="Open this diagram large (Esc to put it back)">${ic('expand')}</button></div>`;
 
   const editDiagram = createDiagramEditor({ ...host, mountPreview, sweep, readState: box => live.get(+box.dataset.wg)?.state });
 
@@ -611,6 +611,7 @@ export function createWidgets(host = {}) {
   function sweep() {
     if (big && !big.ph.isConnected) unfull();
     for (const w of live.values()) if (!w.box.isConnected) close(w);
+    syncFitObs();
   }
   function close(w) {
     w.dead = true;
@@ -782,12 +783,13 @@ export function createWidgets(host = {}) {
   function action(a) {
     const box = a.closest('.wg-box'), w = live.get(+box.dataset.wg);
     if (a.dataset.wgfix) {
-      const pane = a.closest('.pane[data-tid]'), ta = pane && pane.querySelector('.composer textarea');
-      if (!ta) return;
-      const first = (srcOf.get(box) || '').trim().split('\n').find((l) => l.trim() && !/^\/\//.test(l.trim())) || '';
-      app.setDraft(pane.dataset.tid, `The interactive diagram that starts “${first.trim().slice(0, 40)}” stopped with an error:\n${box.dataset.err || ''}\nPlease send a corrected version of just that widget.`);
-      ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
+      if (!state.conv?.msgs[box.dataset.sourceMid]) return;
+      if (big?.box === box) unfull();
+      const err = (box.dataset.err || '').trim();
+      const prefill = err
+        ? `Fix this error so the interactive diagram runs cleanly:\n${err}`
+        : 'Fix this interactive diagram so it runs cleanly.';
+      editDiagram(box, srcOf.get(box), { prefill });
       return;
     }
     if (a.dataset.wga === 'adjust') {
@@ -811,6 +813,7 @@ export function createWidgets(host = {}) {
       return;
     }
     if (a.dataset.wga === 'zedit') { app.editZoom(a, +box.dataset.z || 1, (z) => setZoom(box, z), 25, 400); return; }
+    if (a.dataset.wga === 'zfit') { toggleFit(box); return; }
     if (/^z(in|out)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
     if (w && a.dataset.wga === 'play') { play(w); return; }
     if (w && a.dataset.wga === 'prev') { w.playing = false; clearTimeout(w.timer); syncPlay(w); send(w, 'stepb'); return; }
@@ -829,17 +832,155 @@ export function createWidgets(host = {}) {
     }
   }
 
-  /* ---------- zoom: the drawing's width (its svg scales with it; drags still land right, since they're measured
-     through the svg's own transform). Past 100% the stage scrolls; nothing is saved. ---------- */
-  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3], ZMIN = 0.25, ZMAX = 4;
+  /* ---------- zoom & fit: the drawing's width (its svg scales with it; drags still land right, since they're measured
+     through the svg's own transform). Past 100% the stage scrolls; nothing is saved. Fit toggles a live fit to the
+     widget's current container (pane, Beside, Open large, or canvas card), capped at 100% width. ---------- */
+  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3], ZMIN = 0.25, ZMAX = 4, HTML_FIT_MIN = 0.45;
+  const fitHosts = new Set();
+  let fitRaf = 0;
+  function refitAll() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      for (const b of document.querySelectorAll('.wg-box[data-zfit="1"]')) {
+        if (b.isConnected && b.getClientRects().length) applyFit(b, false);
+      }
+      syncFitObs();
+    });
+  }
+  const fitRO = typeof ResizeObserver === 'function' ? new ResizeObserver(refitAll) : null;
+  addEventListener('resize', () => { if (document.querySelector('.wg-box[data-zfit="1"]')) refitAll(); });
+  function fitContainer(box) {
+    if (box.classList.contains('wg-full')) return box.closest('.wg-over');
+    return box.closest('.dg-sbody, .pb, .cfull');
+  }
+  function syncFitObs() {
+    if (!fitRO) return;
+    const want = new Set();
+    for (const b of document.querySelectorAll('.wg-box[data-zfit="1"]')) {
+      const h = fitContainer(b);
+      if (h) want.add(h);
+    }
+    for (const h of [...fitHosts]) if (!want.has(h)) { fitRO.unobserve(h); fitHosts.delete(h); }
+    for (const h of want) if (!fitHosts.has(h)) { fitRO.observe(h); fitHosts.add(h); }
+  }
+  function setFitBtn(box, on) {
+    const b = box.querySelector('[data-wga="zfit"]');
+    if (!b) return;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? 'Fitted to pane — click to reset to 100%' : 'Fit diagram to this pane';
+  }
+  // Union of vertical intervals occupied by SVGs in stage (avoids double-counting side-by-side grid SVGs).
+  function svgVerticalSpan(svgs) {
+    const ivs = [];
+    for (const s of svgs) {
+      const r = s.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) ivs.push([r.top, r.bottom]);
+    }
+    if (!ivs.length) return 0;
+    ivs.sort((a, b) => a[0] - b[0]);
+    let total = 0, [lo, hi] = ivs[0];
+    for (let i = 1; i < ivs.length; i++) {
+      if (ivs[i][0] <= hi) hi = Math.max(hi, ivs[i][1]);
+      else { total += hi - lo; [lo, hi] = ivs[i]; }
+    }
+    return total + (hi - lo);
+  }
+  function applyFit(box, scrollIntoView = false) {
+    const host = fitContainer(box), stage = box.querySelector('.wg-stage');
+    if (!host || !stage || !box.isConnected) return;
+    const isFull = box.classList.contains('wg-full');
+    const padY = isFull ? (parseFloat(getComputedStyle(host).paddingTop) || 0) + (parseFloat(getComputedStyle(host).paddingBottom) || 0) : 0;
+    const hostH = host.getBoundingClientRect().height - padY - 20;
+    const stageW = stage.getBoundingClientRect().width;
+    if (hostH < 100 || stageW < 60) return;
+
+    box.dataset.zfit = '1';
+    delete box.dataset.zhtml;
+    box.style.removeProperty('--wfs');
+    const svgs = [...stage.querySelectorAll('svg')];
+    if (svgs.length) {
+      // Allow tall portrait SVGs on wide panes to shrink below 25% down to ~120px wide (floor 10%).
+      const fitMin = Math.min(ZMIN, Math.max(0.1, Math.round((120 / stageW) * 100) / 100));
+      // Measure at 100% width first (no horizontal overflow), then shrink only if taller than hostH.
+      box.style.setProperty('--wz', 1);
+      let z = 1;
+      const boxH1 = box.getBoundingClientRect().height;
+      if (boxH1 > hostH) {
+        const span1 = svgVerticalSpan(svgs);
+        if (span1 > 10) {
+          const chromeH = Math.max(0, boxH1 - span1);
+          const availSvg = Math.max(40, hostH - chromeH);
+          z = Math.max(fitMin, Math.min(1, Math.floor((availSvg / span1) * 100) / 100));
+          box.style.setProperty('--wz', z);
+          // One refinement pass in case wrapping changed chrome height slightly.
+          const boxH2 = box.getBoundingClientRect().height;
+          if (boxH2 > hostH && z > fitMin) {
+            const span2 = svgVerticalSpan(svgs);
+            if (span2 > 10) {
+              z = Math.max(fitMin, Math.min(z, Math.floor((z * Math.max(40, hostH - Math.max(0, boxH2 - span2)) / span2) * 100) / 100));
+            }
+          }
+        }
+      }
+      setZoom(box, z, { fit: true, min: fitMin });
+    } else {
+      // Pure-HTML widget fallback: scale stage with CSS zoom only when there is no SVG (keeps SVG drag math exact).
+      delete box.dataset.z;
+      box.style.setProperty('--wz', 1);
+      const boxH1 = box.getBoundingClientRect().height;
+      const stageH1 = stage.getBoundingClientRect().height;
+      let s = 1;
+      if (boxH1 > hostH && stageH1 > 20) {
+        const chromeH = Math.max(0, boxH1 - stageH1);
+        s = Math.max(HTML_FIT_MIN, Math.min(1, Math.floor((Math.max(60, hostH - chromeH) / stageH1) * 100) / 100));
+      }
+      if (s < 1) {
+        box.dataset.zhtml = '1';
+        box.style.setProperty('--wfs', s);
+      }
+      box.querySelector('.wg-zpct').textContent = Math.round(s * 100) + '%';
+      box.querySelector('[data-wga=zout]').disabled = s <= ZMIN;
+      box.querySelector('[data-wga=zin]').disabled = false;
+      setFitBtn(box, true);
+    }
+    syncFitObs();
+    if (scrollIntoView && !isFull) {
+      const br = box.getBoundingClientRect(), hr = host.getBoundingClientRect();
+      if (br.top < hr.top + 8 || br.bottom > hr.bottom - 8) {
+        const dy = br.top < hr.top + 8 ? br.top - hr.top - 10 : br.bottom - hr.bottom + 10;
+        app.jumpScrollBy(host, { top: dy, behavior: 'smooth' });
+      }
+    }
+  }
+  function toggleFit(box) {
+    if (box.dataset.zfit === '1') {
+      setZoom(box, 1);
+      return;
+    }
+    applyFit(box, true);
+  }
   // − and + go to the next step from wherever it is (a typed 130% goes to 125% or 150%)
   function zoomBox(box, how) {
     const z = +box.dataset.z || 1;
     const n = how === 'zin' ? (ZOOMS.find((x) => x > z + 1e-6) ?? ZMAX) : ([...ZOOMS].reverse().find((x) => x < z - 1e-6) ?? ZMIN);
     setZoom(box, n);
   }
-  function setZoom(box, n) {
-    n = Math.round(Math.max(ZMIN, Math.min(ZMAX, n)) * 100) / 100;
+  function setZoom(box, n, opts = {}) {
+    const minZ = typeof opts.min === 'number' ? opts.min : ZMIN;
+    n = Math.round(Math.max(minZ, Math.min(ZMAX, n)) * 100) / 100;
+    const fit = !!opts.fit;
+    if (!fit) {
+      delete box.dataset.zfit;
+      delete box.dataset.zhtml;
+      box.style.removeProperty('--wfs');
+      setFitBtn(box, false);
+      syncFitObs();
+    } else {
+      box.dataset.zfit = '1';
+      setFitBtn(box, true);
+    }
     if (n === 1) delete box.dataset.z; else box.dataset.z = n;
     box.style.setProperty('--wz', n);
     box.querySelector('.wg-zpct').textContent = Math.round(n * 100) + '%';
@@ -864,7 +1005,7 @@ export function createWidgets(host = {}) {
         box.classList.remove('wg-beside');
         b.title = 'Beside the conversation: keep it open next to the panes';
         if (big && big.box === box) unfull();
-        if (ph.isConnected) { ph.replaceWith(box); return; }
+        if (ph.isConnected) { ph.replaceWith(box); if (box.dataset.zfit === '1') refitAll(); return; }
         // the reply was drawn again meanwhile: its new copy of this widget takes on where the docked one got to
         const me = live.get(+box.dataset.wg), st = me && SAVED.get(me.key);
         box.remove();
@@ -874,6 +1015,7 @@ export function createWidgets(host = {}) {
     });
     box.classList.add('wg-beside');
     b.title = 'Put it back in the reply';
+    if (box.dataset.zfit === '1') refitAll();
   }
 
   /* ---------- opened large: the same box (the same running widget) moved into an overlay, and back ---------- */
@@ -895,6 +1037,7 @@ export function createWidgets(host = {}) {
     big = { box, ph, ov };
     ov.__close = unfull;
     ov.addEventListener('pointerdown', (e) => { if (e.target === ov) unfull(); });
+    if (box.dataset.zfit === '1') refitAll();
   }
   function unfull() {
     if (!big) return;
@@ -906,6 +1049,7 @@ export function createWidgets(host = {}) {
     b.title = 'Open this diagram large (Esc to put it back)';
     if (ph.isConnected) ph.replaceWith(box); else box.remove();
     ov.remove();
+    if (box.dataset.zfit === '1') refitAll();
   }
   document.addEventListener('keydown', (e) => { if (big && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); unfull(); } }, true);
 

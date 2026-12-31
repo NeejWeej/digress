@@ -1,6 +1,7 @@
 """Workshop a sample diagram on a phone, then inspect what the parent and an older fork see."""
 import asyncio
 import json
+import re
 import tempfile
 from playwright.async_api import async_playwright, expect
 from common import booted, build_site, goto_site, launch_args, saved
@@ -101,6 +102,38 @@ async def main():
             await saved(pg)
             await pg.reload()
             await expect(original.locator('.wg-stage')).to_have_text('accepted')
+
+            # Broken widget: Ask for a fix opens Adjust diagram prefilled with the error (never the chat composer)
+            # and lets the user apply a working replacement in place.
+            await pg.evaluate("""async () => {
+              const {app, state, io} = await import('./js/state.js');
+              const mid = state.conv.order.main.find(id => state.conv.msgs[id]?.role === 'assistant' && /```widget/.test(state.conv.msgs[id].content || ''));
+              const m = state.conv.msgs[mid];
+              (m.diagramEdits ||= {})[1] = 'function view(){ throw new Error("boom-from-widget"); }';
+              m.ver = (m.ver || 0) + 1;
+              app.refreshAll();
+              io.llm = {...io.llm, defaultModel:'trial', complete: async ({messages}) => {
+                const {question} = JSON.parse(messages.at(-1).content);
+                const fixed = question.includes('boom-from-widget')
+                  ? 'function view(){return "<p>fixed-in-workshop</p>"}'
+                  : 'function view(){return "<p>unexpected</p>"}';
+                return {text: JSON.stringify({source: fixed, explanation: 'Fixed the crash.'})};
+              }};
+            }""")
+            await expect(original).to_have_class(re.compile(r'\bwg-bad\b'))
+            msg_count_before = await pg.locator('.pane[data-tid=main] .msg').count()
+            await original.locator('[data-wgfix]').tap()
+            await expect(editor).to_be_visible()
+            await expect(field).to_have_value(re.compile(r'boom-from-widget'))
+            await expect(pg.locator('.pane[data-tid=main] textarea')).to_have_value('')
+            await expect(editor.get_by_text('Use this version')).to_be_disabled()
+            await editor.get_by_role('button', name='Send').tap()
+            await expect(stage).to_have_text('fixed-in-workshop')
+            await expect(editor.get_by_text('Use this version')).to_be_enabled()
+            await editor.get_by_text('Use this version').tap()
+            await expect(original.locator('.wg-stage')).to_have_text('fixed-in-workshop')
+            assert await pg.locator('.pane[data-tid=main] .msg').count() == msg_count_before
+
             await browser.close()
 
 
