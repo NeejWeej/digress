@@ -1127,11 +1127,12 @@ function syncVisibleSource(tid){
     setTimeout(() => invalidate('wires'),450);
   });
 }
-function revealMsg(tid,mid){
+function revealMsg(tid,mid,opts={}){
   if(app.recordVisit)app.recordVisit({tid,mid});
   const pe=paneEls.get(tid);if(!pe)return;
+  const behavior=opts.instant?'instant':'smooth';
   requestAnimationFrame(()=>{const m=pe.querySelector(`.msg[data-mid="${qid(mid)}"]`);if(!m)return;const pb=pe.querySelector('.pb');rememberSpot(pe);
-    app.jumpScrollBy(pb,{top:m.getBoundingClientRect().top-pb.getBoundingClientRect().top-20,behavior:'smooth'});
+    app.jumpScrollBy(pb,{top:m.getBoundingClientRect().top-pb.getBoundingClientRect().top-20,behavior});
     m.style.setProperty('--c',color(T(tid)));m.classList.remove('flash');void m.offsetWidth;m.classList.add('flash')});
 }
 

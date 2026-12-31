@@ -599,10 +599,19 @@ export function createWiki() {
         }
         return true;
       }
+      const wasOpen = !!(c.ui.open.includes(r.tid) && !c.ui.collapsed.includes(r.tid)
+        && paneEls.get(r.tid)?.isConnected && !paneEls.get(r.tid).classList.contains('rail'));
       openThread(r.tid, 'wiki');
       c.ui.collapsed = c.ui.collapsed.filter((x) => x !== r.tid);
       invalidate('panes');
       invalidate('map');
+      const pe0 = paneEls.get(r.tid);
+      if (pe0) {
+        if (pe0.__stopHold) pe0.__stopHold(true);
+        pe0.__restGen = (pe0.__restGen || 0) + 1;
+        pe0.__restoring = false;
+        app.markJumping(pe0, 1500);
+      }
       revealPane(r.tid);
       if (r.mid && c.msgs[r.mid]) {
         if (r.diagram || r.q) {
@@ -610,28 +619,30 @@ export function createWiki() {
             const pe = paneEls.get(r.tid);
             const pb = pe && pe.querySelector('.pb');
             const msgEl = pe && pe.querySelector(`.msg[data-mid="${qid(r.mid)}"]`);
-            if (!pe || !pb || !msgEl) { revealMsg(r.tid, r.mid); return; }
-            if (pe.__stopHold) pe.__stopHold();
+            if (!pe || !pb || !msgEl) { revealMsg(r.tid, r.mid, { instant: !wasOpen }); return; }
+            if (pe.__stopHold) pe.__stopHold(true);
+            pe.__restGen = (pe.__restGen || 0) + 1;
+            pe.__restoring = false;
             if (r.diagram) {
               const diag = msgEl.querySelectorAll('.mermaid-box,.wg-box,.wg-away')[r.diagram - 1];
               if (diag) {
                 const dr = diag.getBoundingClientRect(), br = pb.getBoundingClientRect();
-                app.jumpScrollBy(pb, { top: dr.top - br.top - br.height / 4, behavior: 'smooth' });
+                app.jumpScrollBy(pb, { top: dr.top - br.top - br.height / 4, behavior: wasOpen ? 'smooth' : 'instant' });
                 flashEl(diag);
                 return;
               }
-              revealMsg(r.tid, r.mid);
+              revealMsg(r.tid, r.mid, { instant: !wasOpen });
               toast('Couldn’t find that diagram in the message.');
               return;
             }
             const msgBody = msgEl.querySelector('.body');
             const sc = msgBody ? screenScale(msgBody) : 1;
-            if (msgBody && (showQuote(msgBody, pb, r.q, sc, { exact: true, sticky: true })
-              || showQuote(msgBody, pb, r.q, sc, { exact: false, sticky: true }))) return;
-            revealMsg(r.tid, r.mid);
+            if (msgBody && (showQuote(msgBody, pb, r.q, sc, { exact: true, sticky: true, instant: !wasOpen })
+              || showQuote(msgBody, pb, r.q, sc, { exact: false, sticky: true, instant: !wasOpen }))) return;
+            revealMsg(r.tid, r.mid, { instant: !wasOpen });
           });
         } else {
-          revealMsg(r.tid, r.mid);
+          revealMsg(r.tid, r.mid, { instant: !wasOpen });
         }
       }
       return true;

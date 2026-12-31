@@ -421,17 +421,63 @@ export function createCards() {
     return r;
   }
 
+  function holdRangeInView(scroller, range, scale = 1, at = 1 / 3, ms = 1500) {
+    const pe = scroller && scroller.closest && scroller.closest('.pane');
+    if (!pe || !scroller.isConnected) return;
+    if (pe.__stopHold) pe.__stopHold(true);
+    if (pe.__stopQuoteHold) pe.__stopQuoteHold();
+    let stopped = false;
+    let lastTop = scroller.scrollTop;
+    let lastSH = scroller.scrollHeight;
+    const end = performance.now() + ms;
+    const evs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      if (pe.__stopQuoteHold === stop) pe.__stopQuoteHold = null;
+      for (const t of evs) scroller.removeEventListener(t, stop);
+    };
+    pe.__stopQuoteHold = stop;
+    for (const t of evs) scroller.addEventListener(t, stop, { passive: true, once: true });
+    const tick = () => {
+      if (stopped || performance.now() > end || !scroller.isConnected || pe.classList.contains('rail')) return stop();
+      const hl = typeof CSS !== 'undefined' && CSS.highlights && CSS.highlights.get('digress-hit');
+      if (!hl || !hl.has(range)) return stop();
+      const scNode = range.startContainer;
+      if (!scNode || !scNode.isConnected || !scroller.contains(scNode)) return stop();
+      const curTop = scroller.scrollTop, curSH = scroller.scrollHeight;
+      // Stop immediately if the user or another jump scrolled the pane without a layout height change.
+      if (Math.abs(curTop - lastTop) > 2 && Math.abs(curSH - lastSH) <= 2) return stop();
+      const rr = range.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+      if (rr.height > 0 && sr.height > 0) {
+        const dy = (rr.top - sr.top - sr.height * at) / (scale || 1);
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const wantTop = Math.max(0, Math.min(maxTop, scroller.scrollTop + dy));
+        if (Math.abs(wantTop - scroller.scrollTop) >= 1) {
+          app.jumpScrollTo(scroller, { top: wantTop, behavior: 'instant' }, 450);
+        }
+      }
+      lastTop = scroller.scrollTop;
+      lastSH = scroller.scrollHeight;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   function showQuote(root, scroller, quote, scale = 1, opts = {}) {
     if (!root || !scroller) return false;
     const r = matchQuote(root, quote, opts);
     if (!r) return false;
     app.openDetailsFor(r.startContainer);
+    const at = opts.at ?? 1 / 3;
+    const behavior = opts.instant ? 'instant' : (opts.behavior || 'smooth');
     const rr = r.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-    app.jumpScrollBy(scroller, { top: (rr.top - sr.top - sr.height * (opts.at ?? 1 / 3)) / scale, behavior: 'smooth' });   // opts.at: how far down the pane the hit lands
+    app.jumpScrollBy(scroller, { top: (rr.top - sr.top - sr.height * at) / scale, behavior });   // opts.at: how far down the pane the hit lands
     clearHit();
     try { CSS.highlights.set('digress-hit', new Highlight(r)); } catch (e) {}
     if (opts.sticky) setHitSticky(true);
     else setHitTimer(setTimeout(clearHit, 8000));
+    if (behavior === 'instant') holdRangeInView(scroller, r, scale, at);
     return true;
   }
 
@@ -890,16 +936,20 @@ export function createCards() {
       return;
     }
     const t = T(c.thread);
+    const wasOpen = !!(conv.ui.open.includes(at.thread) && !isCollapsed(at.thread) && paneEls.get(at.thread)?.isConnected && !paneEls.get(at.thread).classList.contains('rail'));
     if (t.parent && !qm) revealAnchor(c.thread);
     if (at.thread !== 'main' && !conv.ui.open.includes(at.thread)) openThread(at.thread, T(at.thread).parent);
     if (isCollapsed(at.thread)) { conv.ui.collapsed = conv.ui.collapsed.filter((x) => x !== at.thread); invalidate('panes'); }
+    const pe0 = paneEls.get(at.thread);
+    if (pe0) { if (pe0.__stopHold) pe0.__stopHold(true); pe0.__restGen = (pe0.__restGen || 0) + 1; pe0.__restoring = false; app.markJumping(pe0, 1500); }
     revealPane(at.thread);
     if (qm) {
       requestAnimationFrame(() => {
         const pe = paneEls.get(at.thread), b = pe && pe.querySelector(`.msg[data-mid="${at.msg}"] .body`);
-        if (!showQuote(b, pe && pe.querySelector('.pb'), q.text, 1)) revealMsg(at.thread, at.msg);
+        if (pe && pe.__stopHold) pe.__stopHold(true);
+        if (!showQuote(b, pe && pe.querySelector('.pb'), q.text, 1, { instant: !wasOpen })) revealMsg(at.thread, at.msg, { instant: !wasOpen });
       });
-    } else if (at.msg) revealMsg(at.thread, at.msg);
+    } else if (at.msg) revealMsg(at.thread, at.msg, { instant: !wasOpen });
   }
 
   function showBackToReview() {

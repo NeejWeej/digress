@@ -297,9 +297,9 @@ async function openFolderHit(ref){
       if(!state.conv||state.conv.id!==ref.cid)return;
       if(!T(ref.tid)){toast('That part of the conversation no longer exists.');return}
       const q=String(ref.q||'').trim();
-      const highlightIn=(body,scroller,scale)=>!!(body&&app.showQuote&&(
-        app.showQuote(body,scroller,q,scale,{exact:true,sticky:true,at:app.READ_LINE})||
-        app.showQuote(body,scroller,q,scale,{exact:false,sticky:true,at:app.READ_LINE})
+      const highlightIn=(body,scroller,scale,instant)=>!!(body&&app.showQuote&&(
+        app.showQuote(body,scroller,q,scale,{exact:true,sticky:true,at:app.READ_LINE,instant})||
+        app.showQuote(body,scroller,q,scale,{exact:false,sticky:true,at:app.READ_LINE,instant})
       ));
       recordVisit({tid:ref.tid,mid:ref.mid});
       if(state.conv.ui.view==='canvas'){
@@ -307,23 +307,28 @@ async function openFolderHit(ref){
         setTimeout(()=>{
           const n=$('#cv')?.querySelector(`.cnode[data-ctid="${qid(ref.tid)}"]`);if(!n)return;
           const body=n.querySelector(`.cfull .msg[data-mid="${qid(ref.mid)}"] .body`),sc=n.querySelector('.cfull');
-          if(!highlightIn(body,sc,contentScale(n))){
+          if(!highlightIn(body,sc,contentScale(n),false)){
             const terms=matchTerms({q},q);
             showHit(body,sc,terms,contentScale(n),null,q);
           }
         },350);
         return;
       }
-      openThread(ref.tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==ref.tid);invalidate('panes');revealPane(ref.tid);
+      const wasOpen=!!(state.conv.ui.open.includes(ref.tid)&&!state.conv.ui.collapsed.includes(ref.tid)&&paneEls.get(ref.tid)?.isConnected&&!paneEls.get(ref.tid).classList.contains('rail'));
+      openThread(ref.tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==ref.tid);invalidate('panes');
+      const pe0=paneEls.get(ref.tid);
+      if(pe0){if(pe0.__stopHold)pe0.__stopHold(true);pe0.__restGen=(pe0.__restGen||0)+1;pe0.__restoring=false;app.markJumping(pe0,1500)}
+      revealPane(ref.tid);
       requestAnimationFrame(()=>{
         const pe=paneEls.get(ref.tid),b=pe&&pe.querySelector(`.msg[data-mid="${qid(ref.mid)}"] .body`),pb=pe&&pe.querySelector('.pb');
-        if(!pe||!pb){revealMsg(ref.tid,ref.mid);return}
-        if(pe.__stopHold)pe.__stopHold();
+        if(!pe||!pb){revealMsg(ref.tid,ref.mid,{instant:!wasOpen});return}
+        if(pe.__stopHold)pe.__stopHold(true);
+        pe.__restGen=(pe.__restGen||0)+1;pe.__restoring=false;
         rememberSpot(pe);
-        if(highlightIn(b,pb,b?screenScale(b):1))return;
+        if(highlightIn(b,pb,b?screenScale(b):1,!wasOpen))return;
         const terms=matchTerms({q},q);
-        if(b&&showHit(b,pb,terms,b?screenScale(b):1,null,q))return;
-        revealMsg(ref.tid,ref.mid);
+        if(b&&showHit(b,pb,terms,b?screenScale(b):1,null,q,{instant:!wasOpen}))return;
+        revealMsg(ref.tid,ref.mid,{instant:!wasOpen});
       });
       return;
     }
@@ -550,9 +555,14 @@ async function openResult(r,keep){
   if(state.conv.ui.view==='canvas'){focusCard(tid,r.mid);if(r.mid)setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${tid}"]`);if(!n)return;
     showHit(n.querySelector(`.cfull .msg[data-mid="${r.mid}"] .body`),n.querySelector('.cfull'),terms,contentScale(n),null,r.x)},350);return}
   if(r.k==='h'){openThread(tid);revealAnchor(tid);return}
-  openThread(tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);invalidate('panes');revealPane(tid);
+  const wasOpen=!!(state.conv.ui.open.includes(tid)&&!state.conv.ui.collapsed.includes(tid)&&paneEls.get(tid)?.isConnected&&!paneEls.get(tid).classList.contains('rail'));
+  openThread(tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==tid);invalidate('panes');
+  const pe0=paneEls.get(tid);
+  if(pe0){if(pe0.__stopHold)pe0.__stopHold(true);pe0.__restGen=(pe0.__restGen||0)+1;pe0.__restoring=false;app.markJumping(pe0,1500)}
+  revealPane(tid);
   if(r.mid)requestAnimationFrame(()=>{const pe=paneEls.get(tid);const b=pe&&pe.querySelector(`.msg[data-mid="${r.mid}"] .body`);
-    if(b&&showHit(b,pe.querySelector('.pb'),terms,1,()=>rememberSpot(pe),r.x))return;revealMsg(tid,r.mid)});
+    if(pe&&pe.__stopHold)pe.__stopHold(true);
+    if(b&&showHit(b,pe.querySelector('.pb'),terms,1,()=>rememberSpot(pe),r.x,{instant:!wasOpen}))return;revealMsg(tid,r.mid,{instant:!wasOpen})});
 }
 /* ---------- landing on the words a search found ----------
    The matched words are painted with the CSS Highlight API (no DOM changes, so anchors are untouched) and
@@ -573,7 +583,7 @@ function passageAt(low,near){
   }
   return null;
 }
-function showHit(root,scroller,terms,scale,before,near){
+function showHit(root,scroller,terms,scale,before,near,opts={}){
   if(!root||!scroller||!terms.length)return false;
   const {nodes,text}=linedText(root,el=>el.closest('.acts,button,.math,mjx-container,svg,.pnum'));   // a PDF's lines read with a space between
   // search within the result's passage when it can be found (so a word that's also earlier in the message
@@ -589,7 +599,7 @@ function showHit(root,scroller,terms,scale,before,near){
     const r=document.createRange(),[a,ao]=at(hits[j][0]),[b,bo]=at(hits[j][1]-1);r.setStart(a,ao);r.setEnd(b,bo+1);ranges.push(r)}
   before&&before();
   const rr=ranges[0].getBoundingClientRect(),sr=scroller.getBoundingClientRect();
-  app.jumpScrollBy(scroller,{top:(rr.top-sr.top-sr.height/3)/scale,behavior:'smooth'});
+  app.jumpScrollBy(scroller,{top:(rr.top-sr.top-sr.height/3)/scale,behavior:opts.instant?'instant':'smooth'});
   clearHit();try{CSS.highlights.set('digress-hit',new Highlight(...ranges))}catch(e){}
   hitTimer=setTimeout(clearHit,6000);
   return true;
