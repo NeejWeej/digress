@@ -1,6 +1,6 @@
 // Document mode: PDF.js rendering, Markdown/article reader, reading mark, document tools,
 // web article fetching (Readability + Turndown), text-doc image snips, and Browser Clipper ingestion.
-import { esc, trunc, pdfTitleOk, plain, findCitations } from './text.js';
+import { esc, trunc, pdfTitleOk, plain, stripCiteQuotes, findCitations } from './text.js';
 import { articleDefinitions, protectArticleTex } from './article-math.js';
 import { drawSnipBoxes, snipBlocks } from './doc-snip-box.js';
 import { textWalker, flatLen, charPos, charAt } from './anchors.js';
@@ -450,7 +450,7 @@ function docPaneEl(){
     // laid out at the new width at once, what's drawn scaled to it; drawn sharp once the resize settles (buildPdfPages).
     // A pane that was hidden (its scroll may have been reset) goes back to the last spot noted, not where it is now
     const was=docView.stale,cur=docView.current,sp=was?docSpotNow():null,spx=was?docSpotXNow():undefined;
-    buildPdfPages(el,el.querySelector('.docwrap'),{settle:true}).then(()=>{if(was&&!putDocSpot(sp,undefined,spx))scrollDocToPage(cur,false)});
+    buildPdfPages(el,el.querySelector('.docwrap'),{settle:true,noRestoreSpot:!!el.__jumping}).then(()=>{if(was&&!el.__jumping&&!putDocSpot(sp,undefined,spx))scrollDocToPage(cur,false)});
   });
   docView.ro.observe(pb);
   paneEls.set('doc',el);app.originRO.observe(el);return el;
@@ -583,8 +583,10 @@ function buildPdfPages(el,wrap,opts){
     const scale=Math.max(260,pb0.clientWidth-44-2)/(docView.w1*trimW)*paneZoom('doc');
     if(Math.abs(scale-docView.scale)>1e-6||trimKey!==docView.trimKey){
       docView.scale=scale;docView.trimKey=trimKey;rescalePdfPages(el);
-      if(keep)putDocSpot(keep,undefined,keepX);
-      else if(opts&&opts.resetX)pb0.scrollLeft=0;
+      if(!(opts&&opts.noRestoreSpot)){
+        if(keep)putDocSpot(keep,undefined,keepX);
+        else if(opts&&opts.resetX)pb0.scrollLeft=0;
+      }
       const curX=pb0.scrollWidth>pb0.clientWidth+1?(Number.isFinite(keepX)?keepX:readingSpotX()):null;
       if(state.conv&&state.conv.ui){
         if(opts&&opts.resetX||curX===null)delete state.conv.ui.dx;
@@ -601,7 +603,9 @@ function buildPdfPages(el,wrap,opts){
       }
     }
     clearTimeout(docView.sharpT);docView.sharpT=0;
-    if(opts&&opts.settle)docView.sharpT=setTimeout(()=>{docView.sharpT=0;sharpenPdf()},250);else sharpenPdf();
+    if(!(opts&&opts.skipSharpen)){
+      if(opts&&opts.settle)docView.sharpT=setTimeout(()=>{docView.sharpT=0;sharpenPdf()},250);else sharpenPdf();
+    }
   };
   if(st&&st.pdf&&docView.laid===st&&hasPages&&pb0.clientWidth>=100){
     if(pdfTrimOn()&&!st.trim){
@@ -652,8 +656,12 @@ function buildPdfPages(el,wrap,opts){
       applyPageBox(pg,st,docView.scale);
       wrap.appendChild(pg);docView.obs.observe(pg);
     }
-    if(keep)putDocSpot(keep,undefined,keepX);
-    placeMark();resumeDoc();setTimeout(offerMark,300);
+    if(!(opts&&opts.noRestoreSpot)&&!el.__jumping){
+      if(keep)putDocSpot(keep,undefined,keepX);
+      placeMark();resumeDoc();setTimeout(offerMark,300);
+    }else{
+      placeMark();docState.resumed=true;
+    }
   })();
   docView.built=p;return p;
 }
@@ -1488,21 +1496,61 @@ function offerMark(){
   const msg=info.pos?`You left a mark: “${trunc(info.title,44)}” (${info.pos}).`:`You left a mark at ${info.title}.`;
   toast(msg,{label:'Go back to it',fn:()=>goToMark(m.id)});
 }
+function isDocPaneVisible(){
+  const el=paneEls.get('doc'),pb=el&&el.querySelector('.pb');
+  return !!(el&&el.isConnected&&!el.classList.contains('rail')&&pb&&pb.clientWidth>=100&&pb.clientHeight>0);
+}
+function isThreadPaneVisible(tid){
+  const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');
+  return !!(state.conv&&state.conv.ui.open.includes(tid)&&!isCollapsed(tid)&&el&&el.isConnected&&!el.classList.contains('rail')&&pb&&pb.clientWidth>=100&&pb.clientHeight>0);
+}
+// Ensure a PDF pane's page boxes exist and match its live width before a citation/anchor jump scrolls or
+// renders a target page (otherwise docView.ro would build/rescale later, cancel the scroll, or swap .textLayer).
+async function ensurePdfReadyForJump(el){
+  const wrap=el&&el.querySelector('.docwrap'),pb=el&&el.querySelector('.pb');
+  if(!wrap||!pb||!docState||docState.kind!=='pdf')return false;
+  if(docView.built)await docView.built;
+  const needsBuild=docView.stale||!wrap.querySelector('.dpage')||docView.laid!==docState
+    ||(pb.clientWidth>=100&&Math.abs(pb.clientWidth-docView.width)>=2);
+  if(needsBuild){
+    await buildPdfPages(el,wrap,{noRestoreSpot:true,skipSharpen:true});
+    return true;
+  }
+  return false;
+}
 async function goToPage(n,quote){
-  openDocPane();await docReady();if(!docState||!docState.loaded)return;
+  const wasOpen=isDocPaneVisible();
+  openDocPane();
+  const el0=paneEls.get('doc');
+  if(el0){docView.restGen=(docView.restGen||0)+1;docView.restoring=false;app.markJumping(el0,1500)}
+  await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el)return;
-  if(docState.kind!=='pdf'){revealPane('doc');return}
-  n=Math.min(Math.max(1,n),docState.n);rememberSpot(el);
+  if(docState.kind!=='pdf'){
+    if(quote||n>0){return goToDocPart(n||0,quote||'',{wasOpen})}
+    revealPane('doc');return;
+  }
+  docState.resumed=true;
+  n=Math.min(Math.max(1,n),docState.n);
+  const rebuilt=await ensurePdfReadyForJump(el);
+  if(!el.isConnected)return;
+  rememberSpot(el);
   if(quote){
     if(app.recordVisit)app.recordVisit({tid:'doc',page:n,sub:`p. ${n}`});
-    await scrollDocToPage(n,false);await renderPdfPage(n);revealPane('doc');
+    await scrollDocToPage(n,false);
+    const cur=docView.rendered.get(n);
+    await renderPdfPage(n,!!(cur&&cur.scale!==docView.scale));
+    revealPane('doc');
     const pg=el.querySelector(`.dpage[data-page="${n}"]`),pb=el.querySelector('.pb');
-    if(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
+    const ok=!!(pg&&showQuote(pg,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE,instant:!wasOpen}));
+    if(rebuilt)sharpenPdf();
+    if(ok)return;
     await scrollDocToPage(n,true);
     toast(pdfPageHasNoText(n)?`Jumped to p. ${n} — this page has no text layer to highlight.`:`Couldn’t locate that exact quote on p. ${n}.`);
     return;
   }
-  requestAnimationFrame(async()=>{await scrollDocToPage(n);revealPane('doc')});
+  await scrollDocToPage(n);
+  if(rebuilt)sharpenPdf();
+  revealPane('doc');
 }
 function safeHttpUrl(u){
   if(typeof u!=='string')return '';
@@ -1575,20 +1623,27 @@ function resolveDocCite(part,cite){
   }
   return {label:'doc',loc:state.conv?.doc?.name||'Document',url:docUrl,quote:cite||'',preview:''};
 }
-async function goToDocPart(part,quote){
-  openDocPane();await docReady();if(!docState||!docState.loaded)return;
+async function goToDocPart(part,quote,opts={}){
+  const wasOpen=opts.wasOpen!==undefined?opts.wasOpen:isDocPaneVisible();
+  openDocPane();
+  const el0=paneEls.get('doc');
+  if(el0){docView.restGen=(docView.restGen||0)+1;docView.restoring=false;app.markJumping(el0,1500)}
+  await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el)return;
+  docState.resumed=true;
+  if(!el.querySelector('.docbody'))renderDocPane(true);
   revealPane('doc');
   const body=el.querySelector('.docbody'),pb=el.querySelector('.pb');if(!body||!pb)return;
   rememberSpot(el);
+  const scale=screenScale(body),instant=!wasOpen;
   if(quote&&part){
     const bounds=partBounds(body,part);
-    if(bounds&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE,within:bounds}))return;
+    if(bounds&&showQuote(body,pb,quote,scale,{exact:true,unique:true,sticky:true,at:READ_LINE,within:bounds,instant}))return;
   }
-  if(quote&&showQuote(body,pb,quote,1,{exact:true,unique:true,sticky:true,at:READ_LINE}))return;
+  if(quote&&showQuote(body,pb,quote,scale,{exact:true,unique:true,sticky:true,at:READ_LINE,instant}))return;
   const target=body.__parts?.[part-1]?.target;
   if(target?.isConnected){
-    app.jumpScrollBy(pb,{top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/screenScale(body)-pb.clientHeight*READ_LINE,behavior:'smooth'});
+    app.jumpScrollBy(pb,{top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/scale-pb.clientHeight*READ_LINE,behavior:instant?'instant':'smooth'});
   }else toast('Couldn’t locate this passage in the document.');
 }
 function findEarlierHit(fromMid,quote){
@@ -1600,7 +1655,8 @@ function findEarlierHit(fromMid,quote){
   const re=quoteRe(ws);
   for(const m of [...prior].reverse()){
     if(m.role!=='assistant'&&m.role!=='user'&&m.role!=='note')continue;
-    if(re.test(String(m.content||'').toLowerCase())||re.test(plain(m.content||'').toLowerCase()))return m;
+    const raw=stripCiteQuotes(String(m.content||''));
+    if(re.test(raw.toLowerCase())||re.test(plain(raw).toLowerCase()))return m;
   }
   return null;
 }
@@ -1611,26 +1667,30 @@ function goToEarlier(fromMid,quote){
   if(!hit){toast('Couldn’t find that earlier passage.');return}
   const same=hit.thread===from.thread;
   if(app.recordVisit)app.recordVisit({tid:hit.thread,mid:hit.id});
-  const highlightIn=(body,scroller,scale)=>!!(body&&(
-    showQuote(body,scroller,quote,scale,{exact:true,sticky:true,at:READ_LINE})||
-    showQuote(body,scroller,quote,scale,{exact:false,sticky:true,at:READ_LINE})
+  const highlightIn=(body,scroller,scale,instant)=>!!(body&&(
+    showQuote(body,scroller,quote,scale,{exact:true,sticky:true,at:READ_LINE,instant})||
+    showQuote(body,scroller,quote,scale,{exact:false,sticky:true,at:READ_LINE,instant})
   ));
   if(state.conv.ui.view==='canvas'){markBack();
     focusCard(hit.thread,hit.id);
     setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${qid(hit.thread)}"]`);if(!n)return;
-      highlightIn(n.querySelector(`.cfull .msg[data-mid="${qid(hit.id)}"] .body`),n.querySelector('.cfull'),contentScale(n))},350);
+      highlightIn(n.querySelector(`.cfull .msg[data-mid="${qid(hit.id)}"] .body`),n.querySelector('.cfull'),contentScale(n),false)},350);
     return;
   }
   // In another thread (a parent's): show it there and leave the thread you're reading where it is; the top bar's
   // Back puts the panes back. In the same thread: scroll up to it, with a pill in the pane to go back down.
+  const wasOpen=isThreadPaneVisible(hit.thread);
   if(!same)markBack();
   openThread(hit.thread);   // opens it, or expands it if it's a strip, and brings it into view
+  const pe0=paneEls.get(hit.thread);
+  if(pe0){if(pe0.__stopHold)pe0.__stopHold(true);pe0.__restGen=(pe0.__restGen||0)+1;pe0.__restoring=false;app.markJumping(pe0,1500)}
   requestAnimationFrame(()=>{
     const pe=paneEls.get(hit.thread),b=pe&&pe.querySelector(`.msg[data-mid="${qid(hit.id)}"] .body`);if(!pe)return;
-    if(pe.__stopHold)pe.__stopHold();
+    if(pe.__stopHold)pe.__stopHold(true);
+    pe.__restGen=(pe.__restGen||0)+1;pe.__restoring=false;
     rememberSpot(pe,same);
-    if(highlightIn(b,pe.querySelector('.pb'),b?screenScale(b):1))return;
-    revealMsg(hit.thread,hit.id);
+    if(highlightIn(b,pe.querySelector('.pb'),b?screenScale(b):1,!wasOpen))return;
+    revealMsg(hit.thread,hit.id,{instant:!wasOpen});
   });
 }
 async function revealDocAnchor(t,quiet,opts={}){
@@ -1639,7 +1699,12 @@ async function revealDocAnchor(t,quiet,opts={}){
     if(!quiet&&!keepPane)app.toast('This snip was saved without a document location.');
     return;
   }
-  if(!keepPane)openDocPane();
+  const wasOpen=isDocPaneVisible();
+  if(!keepPane){
+    openDocPane();
+    const el0=paneEls.get('doc');
+    if(el0){docView.restGen=(docView.restGen||0)+1;docView.restoring=false;app.markJumping(el0,1500)}
+  }
   await docReady();if(!docState||!docState.loaded)return;
   const el=paneEls.get('doc');if(!el||!el.isConnected||(keepPane&&isCollapsed('doc')))return;
   const pb=el.querySelector('.pb');
@@ -1654,16 +1719,21 @@ async function revealDocAnchor(t,quiet,opts={}){
     if(curA&&inView(curA)){flash(curA);setTimeout(()=>invalidate('wires'),450);return}
   }
   if(!keepPane&&!quiet)rememberSpot(el);
+  let rebuilt=false;
   if(docState.kind==='pdf'){
     if(keepPane&&!quiet)rememberSpot(el);
-    await scrollDocToPage(t.anchorPage+1,false);await renderPdfPage(t.anchorPage+1);
+    rebuilt=await ensurePdfReadyForJump(el);
+    await scrollDocToPage(t.anchorPage+1,false);
+    const cur=docView.rendered.get(t.anchorPage+1);
+    await renderPdfPage(t.anchorPage+1,!!(cur&&cur.scale!==docView.scale));
   }
   requestAnimationFrame(()=>{
-    const a=findAnchor();if(!a)return;
+    const a=findAnchor();if(!a){if(rebuilt)sharpenPdf();return}
     if(!keepPane||!inView(a)){
       if(keepPane&&!quiet&&docState.kind!=='pdf')rememberSpot(el);
-      app.jumpScrollBy(pb,{top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:'smooth'});
+      app.jumpScrollBy(pb,{top:a.getBoundingClientRect().top-pb.getBoundingClientRect().top-pb.clientHeight/3,behavior:wasOpen?'smooth':'instant'});
     }
+    if(rebuilt)sharpenPdf();
     if(!keepPane)revealPane('doc');
     flash(a);
     setTimeout(() => invalidate('wires'),450);
