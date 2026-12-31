@@ -287,7 +287,7 @@ export function remapConvIds(c, makeId) {
   return { tMap, mMap };
 }
 
-const TRANSIENT_MSG_FIELDS = ['pending', 'ver', 'live', 't0', 'toolNow', 'run', 'runFrom', 'runSourceIds'];
+const TRANSIENT_MSG_FIELDS = ['pending', 'ver', 'live', 't0', 'toolNow', 'reconnecting', 'sending', 'run', 'runFrom', 'runSourceIds'];
 const PERSONAL_CONV_FIELDS = ['rev', 'ui', 'trashed', 'archived', 'pinned', 'folder', 'dropCards', 'cards', 'suggestPaths', 'originShares'];
 const cloneJson = (v) => JSON.parse(JSON.stringify(v));
 
