@@ -287,8 +287,9 @@ globalThis.digressContract = async (opts) => {
     // "never outlive the page": both answer 404 always.
     const g = await fetch('api/chat/run/' + CHAT + '?from=0');
     if (impl !== 'server') { need(g.status === 404, 'expected 404, got ' + g.status); return; }
-    const text = await g.text(), objs = text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
-    need(g.status === 200 && objs.length === lastChat.objs.length && JSON.stringify(objs[objs.length - 1]) === JSON.stringify(lastChat.objs[lastChat.objs.length - 1]), g.status + ' ' + text.slice(0, 300));
+    const text = await g.text(), objs = text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)).filter((o) => !o.hb);
+    const orig = lastChat.objs.filter((o) => !o.hb);
+    need(g.status === 200 && objs.length === orig.length && JSON.stringify(objs[objs.length - 1]) === JSON.stringify(orig[orig.length - 1]), g.status + ' ' + text.slice(0, 300));
   });
   run('chat/tool: a result for a tool call nobody is waiting for is 404', async () => {
     const t = await call('POST', 'chat/tool', { json: { chat: 'd'.repeat(32), id: 'nothing', parts: [] } });

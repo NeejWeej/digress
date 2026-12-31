@@ -59,10 +59,11 @@ function buildContext(tid,excludeMid,opts){
   app.DOC_MOD.lastDocSeen=res.docSeen;
   return res;
 }
-// Turns image refs into what the connector sends: {type:'image',mediaType,data(base64)}. If an image
-// can't be loaded the whole request fails with a clear error: nothing is sent with a piece missing.
+// Turns image refs into what the connector sends: {type:'image',mediaType,data(base64)} or, when the server
+// supports imageRefs, {type:'imageRef',asset,mediaType} so server-stored files aren't downloaded and re-uploaded.
+// If an image can't be loaded the whole request fails with a clear error: nothing is sent with a piece missing.
 // Connectors that can't take images get a note in its place saying so (and the reader a toast).
-async function resolveContext(ctx,canImages){
+async function resolveContext(ctx,canImages,useImageRefs=false){
   let skipped=0;const messages=[];
   for(const m of ctx.messages){
     if(typeof m.content==='string'){messages.push(m);continue}
@@ -70,6 +71,10 @@ async function resolveContext(ctx,canImages){
     for(const p of m.content){
       if(p.type!=='image'){parts.push(p);continue}
       if(!canImages){skipped++;parts.push({type:'text',text:PROMPTS.noImages(p.label||'an image')});continue}
+      if(useImageRefs&&p.ref&&p.ref.asset&&!p.ref.region&&!p.ref.crop&&/^[a-f0-9]{32}$/.test(p.ref.asset)){
+        parts.push({type:'imageRef',asset:p.ref.asset,...(p.ref.type?{mediaType:p.ref.type}:{})});
+        continue;
+      }
       let b;try{b=await imageBlob(p.ref)}catch(e){throw {message:`An image in this conversation (${p.label||'an image'}) couldn’t be loaded, so nothing was sent. ${(e&&e.message)||''}`}}
       parts.push({type:'image',mediaType:b.type,data:await blobB64(b)});
     }
@@ -114,7 +119,7 @@ async function send(tid,text,imgs,onAccepted,rawRefs){
   const um=addMsg(tid,'user',text,extra);
   if(um&&app.recordVisit)app.recordVisit({tid,mid:um.id});
   onAccepted?.();
-  const am=addMsg(tid,'assistant','');am.pending=true;
+  const am=addMsg(tid,'assistant','');am.pending=true;am.sending=true;
   renderPane(tid,true);invalidate('map');save();
   if(state.conv.ui.view==='canvas'){invalidate('canvas');const f=document.querySelector(`#cv .cnode[data-ctid="${tid}"] .cfull`);if(f)f.scrollTop=f.scrollHeight}
   await docReady();
@@ -136,6 +141,11 @@ async function generate(m,ctx,lockTid,o={}){
     if(stale()){dropStale();return}
     let web=!!m.web,sendModel=settings.model,sendEffort=settings.effort;
     const targetConvId=st.conv.id;
+    // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
+    m.live=[];m.t0=m.t0||Date.now();
+    if(!o.resume)m.sending=true;
+    tick=setInterval(()=>queueStream(m.id),1000);
+    queueStream(m.id);
     if(!o.resume){
       applyConvLlm(m.thread,true);   // the model this thread asks with (the picker follows it)
       sendModel=resolveModelId(settings.model);sendEffort=settings.effort;   // capture concrete model once before context, Web, save, and dispatch
@@ -150,8 +160,6 @@ async function generate(m,ctx,lockTid,o={}){
       m.run=run;save();await flushNow();   // saved with its run first, so the server can finish it into this message
       if(stale()){dropStale();return}
     }
-    // m.live: what it has done so far, shown while it works (not saved: generate drops it when done)
-    m.live=[];m.t0=m.t0||Date.now();tick=setInterval(()=>queueStream(m.id),1000);
     const step=(icon,text,done)=>{m.thought='';const l=m.live[m.live.length-1];if(l)l.done=true;m.live.push({icon,text,done});queueStream(m.id)};
     const toolText=(name,input)=>name==='get_web_refs'?'checked saved web references':name==='suggest_card'?`suggested a flashcard: “${trunc(String(input.front||''),60)}”`:name==='suggest_paths'?'suggested follow-up paths':name==='list_sources'?'listed accessible sources':name==='search_sources'?`searched sources for “${[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}”`:name==='read_source'?`read from another source`:name==='list_branches'?'checked conversation threads':name==='read_branch'?`read ${input.thread==='main'||!input.thread?'the main thread':`branch “${trunc((T(input.thread)&&T(input.thread).title)||input.thread,40)}”`}`:name==='search_conversation'?`searched this conversation for “${[].concat(input.queries||[]).map(String).join('”, “')}”`:name==='wiki_list_pages'?'checked Wiki pages':name==='wiki_read_page'?`read Wiki page “${trunc(String(input.id||''),40)}”`:trailText(name==='search'?{t:'search',q:[].concat(input.queries!=null?input.queries:input.query||'').map(String).join('”, “')}:name==='read_pages'?{t:'read',a:input.from,b:input.to||input.from}:{t:'view',p:input.page});
     let nCards=0;
@@ -172,14 +180,29 @@ async function generate(m,ctx,lockTid,o={}){
     const onText=(text)=>{m.thought='';m.content=prefix+text;const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onThought=(chunk)=>{m.thought=((m.thought||'')+chunk).slice(-8000);const l=m.live[m.live.length-1];if(l)l.done=true;queueStream(m.id)};
     const onReconnect=(on)=>{if(!!m.reconnecting!==!!on){if(on)m.reconnecting=true;else delete m.reconnecting;queueStream(m.id)}};
+    const onSent=()=>{if(m.sending){delete m.sending;m.t0=Date.now();queueStream(m.id)}};
+    const getRemoteConv=()=>io.store&&(io.store.getRemote?io.store.getRemote(st.conv.id):io.store.get?io.store.get(st.conv.id):null);
+    const canResend=async()=>{
+      if(stale())return {ok:false};
+      let remote=null;
+      try{remote=await getRemoteConv()}catch(_){return {ok:false,retryLater:true}}
+      if(stale())return {ok:false};
+      if(remote){
+        const rm=remote.msgs&&remote.msgs[m.id];
+        if(rm&&rm.run!==run)return {ok:false};
+        if(!rm){save();await flushNow();if(stale())return {ok:false}}
+      }
+      return {ok:true};
+    };
     let r;
-    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
+    if(o.resume)r=await io.llm.complete({resume:true,run,signal:ctrl.signal,onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,onSent,tools});
     else{
-      const rc=await resolveContext(ctx,!!io.llm.supportsImages);
+      const useImageRefs=!!(io.llm&&io.llm.supportsImageRefs&&io.files&&io.files.kind==='server');
+      const rc=await resolveContext(ctx,!!io.llm.supportsImages,useImageRefs);
       if(stale()){dropStale();return}
       if(rc.skipped)toast('This connection can’t send images, so the AI only gets a note where each image was.');
       r=await io.llm.complete({system:rc.system,messages:rc.messages,model:sendModel,effort:sendEffort,web,signal:ctrl.signal,run,save:{conv:targetConvId,msg:m.id},
-        onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,tools});
+        onText,onThought,onSearch:(x)=>{keepSearch(x);queueStream(m.id)},onTool,onReconnect,onSent,canResend,tools});
     }
     if(stale()){dropStale();return}
     m.content=prefix+r.text;if(r.model)m.model=r.model;if(r.usage)m.usage=r.usage;keepSearch(r);
@@ -188,13 +211,13 @@ async function generate(m,ctx,lockTid,o={}){
     else if(!String(r.text||'').trim())m.error=r.reason?`No answer came back from the model (${r.reason}). Retry, or ask something narrower.`:'No answer came back from the model. Retry, or ask something narrower.';   // never a blank reply that looks finished
   }catch(e){
     if(stale()){dropStale();return}   // moved to another conversation, or sync already adopted the finished reply
-    delete m.reconnecting;
+    delete m.reconnecting;delete m.sending;
     if(e&&e.text!==undefined)m.content=prefix+e.text;
     if(e&&e.searches&&e.searches.length)m.searches=[...e.searches];if(e&&e.sources&&e.sources.length)m.sources=e.sources.slice(0,30);
     // Run is gone from server RAM (404): before treating it as failed, check if the server already finished and saved it.
     if(e&&e.runGone&&!st.stopped&&!ctrl.signal.aborted){
       let remote=null;
-      try{if(io.store&&io.store.get)remote=await io.store.get(st.conv.id)}catch(_){}
+      try{if(io.store&&(io.store.getRemote||io.store.get))remote=await (io.store.getRemote?io.store.getRemote(st.conv.id):io.store.get(st.conv.id))}catch(_){}
       if(stale()){dropStale();return}
       const rm=remote&&remote.msgs&&remote.msgs[m.id];
       if(remote&&(!rm||m.run!==run)){
@@ -217,8 +240,10 @@ async function generate(m,ctx,lockTid,o={}){
         }
         if(e.hadData&&String(m.content||'').trim()){
           m.cut=true;m.error='Reply was interrupted before it finished.';
+        }else if(e.posted||o.resume){
+          m.error='The server lost this reply before it finished (it may have restarted). Retry sends the question again.';
         }else{
-          m.error='Could not reach the server to complete this reply.';
+          m.error='Couldn’t send this question to the server — nothing was generated.';
         }
       }
     }else if(e&&e.cut&&!st.stopped){m.cut=true;m.error='Cut off before it finished: '+e.message}
@@ -226,7 +251,7 @@ async function generate(m,ctx,lockTid,o={}){
   }
   clearInterval(tick);
   if(stale())return;
-  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.thought;delete m.reconnecting;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;if(streaming.get(lockTid)===st)streaming.delete(lockTid);
+  delete m.pending;delete m.run;delete m.runFrom;delete m.runSourceIds;delete m.toolNow;delete m.live;delete m.t0;delete m.thought;delete m.reconnecting;delete m.sending;if(m.reads&&!m.reads.length)delete m.reads;m.ver++;if(streaming.get(lockTid)===st)streaming.delete(lockTid);
   if(!seenNow(m.thread))unread.add(m.thread);   // finished out of sight: badge it until it's opened
   syncUnreadStore(st.conv.id);
   if(document.hidden&&!m.error){app.CANVAS_MOD.tabReady=true;tabName()}
@@ -319,7 +344,7 @@ function retry(mid){
   // a reply the conversation went on from (or that has branches or cards) isn't replaced: ask again as another version
   if(m.role==='assistant'&&retryBlock(mid)){const q=questionOf(mid);if(q)newVersion(q.id,q.content);return}
   if(m.role==='note'){m.thread&&delete state.conv.msgs[mid];state.conv.order[m.thread]=state.conv.order[m.thread].filter(x=>x!==mid);bringBack(m.fromThread,m.focus||'');return}
-  m.content='';delete m.error;m.pending=true;m.ver++;renderPane(m.thread);generate(m,(model)=>buildContext(m.thread,m.id,{model}),m.thread);
+  m.content='';delete m.error;m.pending=true;m.sending=true;m.ver++;renderPane(m.thread);generate(m,(model)=>buildContext(m.thread,m.id,{model}),m.thread);
 }
 /* Redo and Edit (the simple case): replace the latest reply in a thread, or change the question before it,
    only while nothing depends on that reply: it's the thread's last message, no branch starts from it and no

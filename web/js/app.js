@@ -137,10 +137,10 @@ async function initConnectors(){
     const useCache=!srv.demo;
     const cache=useCache?openLocalCache():null;
     io.cache=cache;
-    const baseConvs=serverStore('convs','Saved');
+    const baseConvs=serverStore('convs','Saved',{gzip:!!srv.gzipReq});
     io.store=toldWindows(cache?cachedStore(baseConvs,cache,{offline:()=>!!io.offline,onSyncChange:offlineSyncChanged}):baseConvs);
     io.layout=cache?cachedLayout(serverLayout(),cache,{offline:()=>!!io.offline}):serverLayout();
-    io.index=srv.search?Object.assign(serverStore('index'),{
+    io.index=srv.search?Object.assign(serverStore('index','',{gzip:!!srv.gzipReq}),{
       search:async(q,o={})=>{
         const p=new URLSearchParams({q});
         if(o.scope&&o.scope!=='all')p.set('scope',o.scope);
@@ -581,7 +581,7 @@ const {
    Leaving a conversation with a failed save asks first (leaveOk), and beforeunload warns if any job failed. */
 const emptySync={id:null,rev:0,base:null,sent:'',ui:'',uiSaving:0};
 const saveJobs=new Map();
-const LOCAL_MSG=['pending','ver','live','t0','thought','toolNow','reconnecting'];   // per page, never saved
+const LOCAL_MSG=['pending','ver','live','t0','thought','toolNow','reconnecting','sending'];   // per page, never saved
 const plainMsg=(m)=>{const x={...m};for(const f of LOCAL_MSG)delete x[f];if(m.pending&&m.run)x.content=String(m.content||'').slice(0,m.runFrom||0);return x};
 function serialize(c){const msgs={};for(const [k,m] of Object.entries(c.msgs))msgs[k]=plainMsg(m);return {...c,msgs}}
 function contentOf(c){const {ui:_ui,rev:_rev,...rest}=serialize(c);return JSON.parse(JSON.stringify(rest))}

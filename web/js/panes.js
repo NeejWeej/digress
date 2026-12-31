@@ -225,8 +225,8 @@ function updateLiveTime(headEl,secs){
 function streamInto(body,m){
   const st=m.live||[],cur=st.length&&!st[st.length-1].done?st[st.length-1]:null,secs=m.t0?Math.floor((Date.now()-m.t0)/1000):0;
   const cap=(x)=>x[0].toUpperCase()+x.slice(1),now=(x)=>x.replace(/^searched /,'searching ').replace(/^read /,'reading ').replace(/^looked at /,'looking at ');
-  const th=!m.reconnecting&&!cur&&m.thought?thoughtPreview(m.thought):null;
-  const what=m.reconnecting?'Waiting for connection':cur?cap(now(cur.text)):th&&th.head?th.head:!m.content?(st.length?'Thinking about what it found':'Thinking'):th?(st.length?'Thinking about what it found':'Thinking'):'';
+  const th=!m.reconnecting&&!m.sending&&!cur&&m.thought?thoughtPreview(m.thought):null;
+  const what=m.reconnecting?'Waiting for connection':m.sending?'Sending':cur?cap(now(cur.text)):th&&th.head?th.head:!m.content?(st.length?'Thinking about what it found':'Thinking'):th?(st.length?'Thinking about what it found':'Thinking'):'';
   const head=what?`<div class="lhead">${ic(cur?cur.icon:'dots')}<span class="shimmer">${esc(trunc(what,110))}…</span>${secs>=2?`<span class="lt">${secs}s</span>`:''}</div>`:'';
   const thoughtHtml=th&&th.body?`<div class="lthought">${esc(th.body)}</div>`:'';
   if(!m.content){

@@ -609,7 +609,7 @@ def main():
         proc3, base3 = start({'ANTHROPIC_API_KEY': 'wrong', 'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{api_port}', 'DATA_DIR': os.path.join(tmp, 'data3')})
         procs.append(proc3)
         st, text, lines = chat(base3, {'messages': [{'role': 'user', 'content': 'x'}]})
-        check(st == 502 and 'invalid' in lines[0]['error'], 'API: bad key reported')
+        check(st == 200 and any('invalid' in (l.get('error') or '') for l in lines), f'API: bad key reported {st} {lines}')
 
         # Dynamic Claude Code model discovery (including older models, real efforts, fallback, and separate Anthropic API route)
         cc_models_json = json.dumps([

@@ -47,7 +47,7 @@ import * as gemini from './gemini.mjs';
 import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
 import { fetchXThread } from './xclip.mjs';
-import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, isImage, sourcesLine } from './content.mjs';
+import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, isImage, sourcesLine } from './content.mjs';
 import { createRun, getRun, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
@@ -197,12 +197,27 @@ async function sendSw(req, res) {
   return res.end(out);
 }
 const fail = (res, status, error) => send(res, status, { error });
+function failRun(res, status, error) {
+  if (res.headersSent) {
+    if (!res.writableFinished && !res.destroyed) {
+      res.write(JSON.stringify({ error: String(error || 'Server error') }) + '\n');
+      res.end();
+    }
+    return;
+  }
+  return fail(res, status, error);
+}
 
 // Past the limit the rest is read and thrown away, so the 413 reaches the page (destroying the socket at once
 // left it a dropped connection, which the page took for being offline and retried for ever); past twice the
-// limit, it's cut off anyway.
+// limit, it's cut off anyway. Supports Content-Encoding: gzip with the same cap enforced on both compressed
+// and uncompressed bytes so a compressed payload can't expand past the limit in memory.
 function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
+  const enc = String(req.headers['content-encoding'] || '').trim().toLowerCase();
+  if (enc && enc !== 'identity' && enc !== 'gzip') {
+    return Promise.reject(Object.assign(new Error('Unsupported content encoding'), { status: 415 }));
+  }
+  const raw = new Promise((resolve, reject) => {
     const chunks = []; let size = 0, over = false;
     const tooLarge = () => Object.assign(new Error('too large'), { status: 413 });
     req.on('data', (c) => {
@@ -213,6 +228,20 @@ function readBody(req, limit) {
     req.on('end', () => (over ? reject(tooLarge()) : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
   });
+  if (enc !== 'gzip') return raw;
+  return raw.then((buf) => new Promise((resolve, reject) => {
+    const out = []; let size = 0, settled = false;
+    const done = (err, val) => { if (settled) return; settled = true; err ? reject(err) : resolve(val); };
+    const gz = zlib.createGunzip();
+    gz.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { gz.destroy(); done(Object.assign(new Error('too large'), { status: 413 })); }
+      else out.push(c);
+    });
+    gz.on('end', () => done(null, Buffer.concat(out)));
+    gz.on('error', () => done(Object.assign(new Error('Invalid gzip body'), { status: 400 })));
+    gz.end(buf);
+  }));
 }
 async function readJson(req, limit = MAX_JSON) {
   const buf = await readBody(req, limit);
@@ -500,18 +529,18 @@ const PROVIDERS = {
   },
   antigravity: {
     label: 'Antigravity CLI (your Google subscription)', web: true, tools: true, available: antigravity.available, models: antigravity.listModels, efforts: antigravity.efforts,
-    chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null, onLimits: (p) => recordLimits('google', p) }),
+    chat: (payload, res) => antigravity.chat(payload, res, { startStream, sourcesLine, fail: failRun, mcpUrl: payload.session ? `${selfUrl()}/api/mcp/${payload.session.token}` : null, onLimits: (p) => recordLimits('google', p) }),
     why: antigravity.WHY,
   },
   chatgpt: {
     label: 'ChatGPT (your ChatGPT plan)', web: true, tools: true, available: chatgpt.available, why: chatgpt.WHY, models: chatgpt.listModels, efforts: chatgpt.efforts,
-    chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail, onLimits: (p) => recordLimits('gpt', p) }),
+    chat: (payload, res) => chatgpt.chat(payload, res, { startStream, sourcesLine, fail: failRun, onLimits: (p) => recordLimits('gpt', p) }),
   },
   'openai-compat': {
     label: 'OpenAI-compatible API', web: false, tools: true,
     available: () => { const c = compatConfig(); return !c.error && (c.keyless || !!c.key); }, why: openaiCompat.WHY,
     models: () => { const c = compatConfig(); return openaiCompat.listModels(c.key, c.baseUrl, c.models, c.keyless); },
-    chat: (payload, res) => { const c = compatConfig(); return openaiCompat.chat({ ...payload, key: c.key, keyless: c.keyless, baseUrl: c.baseUrl }, res, { startStream, fail }); },
+    chat: (payload, res) => { const c = compatConfig(); return openaiCompat.chat({ ...payload, key: c.key, keyless: c.keyless, baseUrl: c.baseUrl }, res, { startStream, fail: failRun }); },
   },
 };
 // LLM_PROVIDER picks the default (used when the picker says "Default"); the others still work when available.
@@ -865,12 +894,57 @@ const selfUrl = () => { const h = hostOf(HOST); return `http://${!h || ['0.0.0.0
 const pickModel = (model) => (!model || model === 'auto' ? DEFAULT_MODEL : model);
 const EFFORTS = new Set(EFFORT_ORDER);
 
+// Resolve server-stored image references ({type:'imageRef', asset, mediaType?}) straight from data/files/
+// so the page doesn't have to download and re-upload multi-MB images over mobile/Tailscale on every turn.
+// Produces the exact same {type:'image', mediaType, data(base64)} parts before normalizeMessages runs.
+async function resolveServerImages(list, filesDir) {
+  if (!Array.isArray(list)) return list;
+  const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+  const cache = new Map();
+  let refCount = 0;
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (!m || !Array.isArray(m.content)) { out.push(m); continue; }
+    const parts = [];
+    for (let j = 0; j < m.content.length; j++) {
+      const p = m.content[j];
+      if (!p || p.type !== 'imageRef') { parts.push(p); continue; }
+      if (m.role !== 'user') throw bad(`message ${i + 1}: only your own messages can carry images`);
+      if (typeof p.asset !== 'string' || !/^[a-f0-9]{32}$/.test(p.asset)) throw bad(`message ${i + 1}: image ${j + 1} has an invalid asset reference`);
+      if (++refCount > MAX_IMAGES) throw bad(`too many images in one conversation (over ${MAX_IMAGES})`);
+      let resolved = cache.get(p.asset);
+      if (!resolved) {
+        const file = path.join(filesDir, p.asset);
+        let buf, meta = null;
+        try {
+          buf = await fs.readFile(file);
+        } catch {
+          throw bad('An image in this conversation couldn’t be loaded on the server, so nothing was sent.');
+        }
+        try { meta = JSON.parse(await fs.readFile(file + '.meta.json', 'utf8')); } catch { /* fall back to hint */ }
+        if (buf.length > MAX_IMAGE_BYTES) throw bad(`message ${i + 1}: image ${j + 1} is over 5 MB`);
+        const mediaType = (meta && typeof meta.type === 'string' && meta.type) || (typeof p.mediaType === 'string' ? p.mediaType : '');
+        if (!IMAGE_TYPES.has(mediaType) || !isImage(mediaType, buf)) throw bad(`message ${i + 1}: image ${j + 1} isn't a valid image file`);
+        resolved = { type: 'image', mediaType, data: buf.toString('base64') };
+        cache.set(p.asset, resolved);
+      }
+      parts.push(resolved);
+    }
+    out.push({ ...m, content: parts });
+  }
+  return out;
+}
+
 async function handleChat(req, res) {
   if (!enabled().length) return fail(res, 503, llmWhy());
   const payload = await readJson(req, MAX_CHAT_JSON);
   if (!payload) return fail(res, 400, 'messages are required');
   // checked here, once, for every provider: anything not understood is refused, never silently dropped
-  try { payload.messages = normalizeMessages(payload.messages); } catch (e) { return fail(res, e.status || 400, e.message); }
+  try {
+    payload.messages = await resolveServerImages(payload.messages, path.join(DATA, 'files'));
+    payload.messages = normalizeMessages(payload.messages);
+  } catch (e) { return fail(res, e.status || 400, e.message); }
   payload.model = !payload.model || payload.model === 'auto' ? await defaultModel() : String(payload.model);
   if (!payload.model) return fail(res, 400, 'No model is available from any connected provider.');
   const k = await providerFor(payload.model);
@@ -891,11 +965,14 @@ async function handleChat(req, res) {
   if (k === 'openai-compat') { const c = compatConfig(); payload.baseUrl = c.baseUrl; payload.keyless = c.keyless; }
   delete payload.tools; delete payload.chat; delete payload.save;
   const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
+  // Acknowledge the run immediately (200 NDJSON + heartbeat) so the client knows the prompt reached the server
+  // and is running in the background even before the upstream provider answers.
+  startStream(run);
   run.attach(res, 0);
   Promise.resolve().then(() => PROVIDERS[k].chat(payload, run)).catch((e) => {
     console.error('chat:', e);
     if (run.ended) return;
-    if (!run.headersSent) fail(run, 500, 'Server error'); else { run.write(JSON.stringify({ error: 'The server failed while writing this reply.' }) + '\n'); run.end(); }
+    failRun(run, 500, 'The server failed while writing this reply.');
   });
 }
 // A reply that finished (or was given up on) while no page was watching: write it into its conversation, the
@@ -925,12 +1002,12 @@ async function saveOrphan({ conv, msg }, runId, r) {
 // an HTTP response as the io gemini.mjs writes a reply through (the demo gives it a stream in the page instead)
 const resIo = (res) => ({
   onClose: (fn) => res.on('close', () => { if (!res.writableFinished) fn(); }),
-  fail: (status, msg) => fail(res, status, msg),
+  fail: (status, msg) => failRun(res, status, msg),
   start: () => startStream(res),
   end: () => res.end(),
 });
 function startStream(res) {
-  res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+  if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   return (o) => res.write(JSON.stringify(o) + '\n');
 }
 // Both Claude providers speak Anthropic's streaming events; this turns them into our lines.
@@ -1153,9 +1230,9 @@ async function chatViaApi(payload, res) {
     // some models don't take an effort setting: ask again without it
     const txt = await upstream.text();
     if (/effort|output_config/i.test(txt)) { withEffort = false; upstream = await anthropicRequest(payload, false, ctrl.signal); }
-    else return fail(res, 400, errorText(txt, 400));
+    else return failRun(res, 400, errorText(txt, 400));
   }
-  if (!upstream.ok) return fail(res, upstream.status === 401 ? 502 : upstream.status, errorText(await upstream.text(), upstream.status));
+  if (!upstream.ok) return failRun(res, upstream.status === 401 ? 502 : upstream.status, errorText(await upstream.text(), upstream.status));
   const out = startStream(res), st = { model: null, truncated: false, any: false, hasText: false, failed: false };
   if (payload.session) payload.session.out = out;
   const dec = new TextDecoder();
@@ -1401,7 +1478,7 @@ async function route(req, res) {
 
   if (parts[1] === 'health' && req.method === 'GET') {
     const on = enabled();
-    return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, maxUploadBytes: MAX_UPLOAD, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
+    return send(res, 200, { app: 'digress', sharing: { viewerUrl, publish: !!(uploadUrl && uploadSecret) }, search: true, gzipReq: true, imageRefs: true, maxUploadBytes: MAX_UPLOAD, llm: on.length > 0, provider: on[0] || primary(), providers: on, web: on.some(webOk), tools: on.length > 0 && on.every((k) => PROVIDERS[k].tools), why: on.length ? undefined : llmWhy() });
   }
   function parseShareMetaHeader(raw) {
     if (!raw) return {};

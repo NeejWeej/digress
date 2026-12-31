@@ -35,7 +35,7 @@ export function createRun(id, { session, onOrphan } = {}) {
     get destroyed() { return run.cancelled; },
     get headersSent() { return run.status !== null; },
     on(ev, fn) { if (ev === 'close') { if (run.ended) queueMicrotask(fn); else run.closeFns.push(fn); } return run; },
-    writeHead(status, headers) { run.status = status; run.headers = headers || {}; for (const c of run.clients) start(c); return run; },
+    writeHead(status, headers) { if (run.status !== null) return run; run.status = status; run.headers = headers || {}; for (const c of run.clients) start(c); return run; },
     write(s) {
       if (run.ended) return false;
       s = String(s);
@@ -62,7 +62,14 @@ export function createRun(id, { session, onOrphan } = {}) {
     if (c.started || run.status === null) return;
     c.started = true;
     c.res.writeHead(run.status, run.status === 200 ? { ...run.headers, 'x-run': id } : run.headers);
-    if (run.status === 200) for (const l of run.lines.slice(c.from)) c.res.write(replay(l) + '\n');
+    if (run.status === 200) {
+      const slice = run.lines.slice(c.from);
+      if (slice.length) {
+        for (const l of slice) c.res.write(replay(l) + '\n');
+      } else if (!run.ended) {
+        c.res.write('{"hb":1}\n');
+      }
+    }
     if (run.ended) finish(c);
   }
   function replay(l) {

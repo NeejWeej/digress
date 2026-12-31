@@ -308,10 +308,26 @@ export function serverLinks(cache, opts = {}) {
   };
 }
 
+const GZIP_MIN_BYTES = 4096;
+
+async function encodeJsonBody(data, headers, useGzip) {
+  const str = JSON.stringify(data);
+  if (useGzip && str.length >= GZIP_MIN_BYTES && typeof CompressionStream === 'function') {
+    try {
+      const gz = await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+      if (gz.byteLength > 0 && gz.byteLength < str.length) {
+        return { headers: { ...headers, 'content-encoding': 'gzip' }, body: gz };
+      }
+    } catch (_) { /* fall back to uncompressed JSON */ }
+  }
+  return { headers, body: str };
+}
+
 export function serverStore(coll, label, o = {}) {
   const base = 'api/store/' + coll;
   const u = (id) => base + '/' + encodeURIComponent(id);
   const json = { 'content-type': 'application/json' };
+  const useGzip = !!o.gzip;
   const doFetch = o.timeout
     ? (url, opt = {}) => window.fetch(url, { ...opt, signal: AbortSignal.timeout(o.timeout) })
     : window.fetch.bind(window);
@@ -325,12 +341,16 @@ export function serverStore(coll, label, o = {}) {
       if (r.status === 404) return null;
       return (await okOrThrow(r)).json();
     },
-    put: async (id, d) => { await okOrThrow(await doFetch(u(id), { method: 'PUT', headers: json, body: JSON.stringify(d) })); },
+    put: async (id, d) => {
+      const enc = await encodeJsonBody(d, json, useGzip);
+      await okOrThrow(await doFetch(u(id), { method: 'PUT', headers: enc.headers, body: enc.body }));
+    },
     save: async (id, d, baseRev) => {
+      const enc = await encodeJsonBody(d, { ...json, ...(baseRev != null ? { 'x-base-rev': String(baseRev) } : {}) }, useGzip);
       const r = await doFetch(u(id), {
         method: 'PUT',
-        headers: { ...json, ...(baseRev != null ? { 'x-base-rev': String(baseRev) } : {}) },
-        body: JSON.stringify(d),
+        headers: enc.headers,
+        body: enc.body,
       });
       if (r.status === 409) { const j = await r.json(); if (j.current) return { current: j.current }; }
       if (r.status === 410) return { deleted: true };
@@ -341,7 +361,10 @@ export function serverStore(coll, label, o = {}) {
       if (r.status === 404) return null;
       return (await (await okOrThrow(r)).json()).rev || 0;
     },
-    update: async (id, p) => { await okOrThrow(await doFetch(u(id), { method: 'PATCH', headers: json, body: JSON.stringify(p) })); },
+    update: async (id, p) => {
+      const enc = await encodeJsonBody(p, json, useGzip);
+      await okOrThrow(await doFetch(u(id), { method: 'PATCH', headers: enc.headers, body: enc.body }));
+    },
     remove: async (id) => { await okOrThrow(await doFetch(u(id), { method: 'DELETE' })); },
   };
 }
@@ -450,27 +473,98 @@ export function serverFiles(config = {}) {
 }
 
 const LLM_SILENT_MS = 40e3;
+const POST_STALL_MS = 25e3;
+const PROBE_STALL_MS = 20e3;
+const VIS_STALL_GRACE_MS = 5e3;
+const MAX_POST_ATTEMPTS = 3;          // 1 initial POST + up to 2 automatic retries when never acknowledged
+const MAX_RESEND_WINDOW_MS = 180e3;   // never auto-resend a stale prompt hours later
+const MAX_RECONNECT_MS = 12 * 60e3;   // past RUN_DETACH_MS (10 min): stop spinning if permanently unreachable
+const RECONNECT_MAX_WAIT_MS = 15e3;
 export const runId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-// Wait up to ms before retrying a dropped run, waking immediately if the browser comes back online or visible.
+let netDown = false;
+if (typeof addEventListener === 'function') {
+  addEventListener('offline', () => { netDown = true; });
+  addEventListener('online', () => { netDown = false; });
+}
+
+// Tenacity-style backoff wait with ±25% jitter. Drops to a slow fallback after an `offline` event or while
+// hidden so we never spin a hot loop, while waking immediately on `online` or `visible` and never deadlocking
+// on VPN/WebKit environments where `navigator.onLine` stays false or `online` doesn't fire.
 function waitReconnect(ms, signal) {
   return new Promise((ok, bad) => {
     if (signal && signal.aborted) return bad(new DOMException('Aborted', 'AbortError'));
+    let t = null;
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const done = (err) => {
-      clearTimeout(t);
-      if (typeof removeEventListener === 'function') removeEventListener('online', wake);
+      clearTimeout(t); t = null;
+      if (typeof removeEventListener === 'function') {
+        removeEventListener('online', wake);
+        removeEventListener('offline', onOff);
+      }
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
       if (signal) signal.removeEventListener('abort', onAbort);
       err ? bad(err) : ok();
     };
-    const wake = () => done();
-    const onVis = () => { if (document.visibilityState === 'visible') done(); };
+    const arm = () => {
+      clearTimeout(t); t = null;
+      const base = netDown ? Math.min(30e3, Math.max(ms, 8e3)) : isHidden() ? Math.min(30e3, Math.max(ms, 15e3)) : ms;
+      const jitter = Math.max(100, Math.round(base * (0.75 + Math.random() * 0.5)));
+      t = setTimeout(() => done(), jitter);
+    };
+    const wake = () => { netDown = false; done(); };
+    const onOff = () => { netDown = true; arm(); };
+    const onVis = () => { if (!isHidden() && !netDown) done(); else arm(); };
     const onAbort = () => done(new DOMException('Aborted', 'AbortError'));
-    const t = setTimeout(wake, ms);
-    if (typeof addEventListener === 'function') addEventListener('online', wake);
+    arm();
+    if (typeof addEventListener === 'function') {
+      addEventListener('online', wake);
+      addEventListener('offline', onOff);
+    }
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+// Fetch with a stall / background-resume / offline watchdog so a half-open mobile/Tailscale socket
+// can't hang for minutes waiting on response headers. Returns null on network/watchdog abort so the
+// caller can probe/recover cleanly; rethrows if the caller's own signal aborted (Stop / switch conv).
+async function fetchWithWatchdog(url, opts, { signal, stallMs, visGraceMs = VIS_STALL_GRACE_MS }) {
+  if (signal && signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  const pc = new AbortController();
+  const onUserAbort = () => pc.abort();
+  if (signal) signal.addEventListener('abort', onUserAbort, { once: true });
+  const tStart = Date.now();
+  let timer = null;
+  const abortStall = () => pc.abort();
+  const arm = () => {
+    clearTimeout(timer); timer = null;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const left = Math.max(500, stallMs - (Date.now() - tStart));
+    timer = setTimeout(abortStall, left);
+  };
+  const onVis = () => {
+    if (document.visibilityState === 'hidden') { clearTimeout(timer); timer = null; return; }
+    if (Date.now() - tStart > visGraceMs) abortStall();
+    else arm();
+  };
+  const onOff = () => abortStall();
+  arm();
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+  if (typeof addEventListener === 'function') addEventListener('offline', onOff);
+  try {
+    const r = await fetch(url, { ...opts, signal: pc.signal });
+    netDown = false;
+    return r;
+  } catch (e) {
+    if (signal && signal.aborted) throw e;
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+    if (typeof addEventListener === 'function') removeEventListener('offline', onOff);
+    if (signal) signal.removeEventListener('abort', onUserAbort);
+  }
 }
 
 export function serverLlm(info) {
@@ -501,6 +595,7 @@ export function serverLlm(info) {
       return llm.supportsWebFor(selectedModel());
     },
     supportsImages: true,
+    supportsImageRefs: !!info.imageRefs,
     supportsTools: !!(info.llm && info.tools),
     why: info.why || 'The server has no model configured yet. See the README to connect one.',
     models: () => models,
@@ -570,7 +665,7 @@ export function serverLlm(info) {
       await okOrThrow(await fetch('api/prefs', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ defaultModel: id }) }));
       await llm.loadModels();
     },
-    async complete({ system, messages, model, effort, web, signal, onText, onThought, onSearch, onTool, onReconnect, tools, run, save, resume }) {
+    async complete({ system, messages, model, effort, web, signal, onText, onThought, onSearch, onTool, onReconnect, onSent, canResend, tools, run, save, resume }) {
       if (!info.llm) throw { message: llm.why };
       const useTools = !!(tools && tools.names && tools.names.length && llm.supportsTools), chat = run || runId();
       const st = { text: '', model: null, truncated: false, reason: null, searches: [], sources: [], n: 0, end: false, error: null };
@@ -624,38 +719,87 @@ export function serverLlm(info) {
         return st.end ? 'end' : 'lost';
       };
       const fail = (o) => Object.assign({ text: st.text, searches: st.searches, sources: st.sources }, o);
-      let state = 'lost';
-      if (!resume) {
-        let r = null;
-        try {
-          r = await fetch('api/chat', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWebFor(model)), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) }),
-            signal,
-          });
-        } catch (e) { if (signal && signal.aborted) throw e; }
-        if (r) {
-          if (r.status === 409) state = 'lost'; // server already started this run id: attach to it instead of failing
-          else { await okOrThrow(r); state = await read(r); }
-        }
-      }
-      for (let wait = 400; state === 'lost'; wait = Math.min(wait * 2, 4000)) {
+      let state = 'lost', posted = !!resume, postAttempts = 0;
+      const startedAt = Date.now();
+      let lostAt = 0, immediateProbe = false;
+      const bodyJson = resume ? null : JSON.stringify({ system, messages, model, effort, web: !!(web && llm.supportsWebFor(model)), chat, ...(useTools ? { tools: tools.names } : {}), ...(save ? { save } : {}) });
+      const sendPost = async () => {
+        postAttempts++;
+        const r = await fetchWithWatchdog('api/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: bodyJson,
+        }, { signal, stallMs: POST_STALL_MS });
+        if (!r) { state = 'lost'; return; }
+        if (r.status === 409) { posted = true; immediateProbe = true; state = 'lost'; return; } // server already started this run id: attach to it instead of failing
+        await okOrThrow(r);
+        posted = true;
+        lostAt = 0;
+        onSent && onSent();
+        state = await read(r);
+        if (state === 'lost') lostAt = Date.now();
+      };
+      if (!resume) await sendPost();
+      else immediateProbe = true;
+
+      for (let wait = 500; state === 'lost'; ) {
         if (signal && signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        if (st.n || !resume || wait > 400) onReconnect && onReconnect(true);
-        if (st.n || resume || wait > 400) await waitReconnect(wait, signal);
-        let g;
-        try { g = await fetch('api/chat/run/' + chat + '?from=' + st.n, { signal, cache: 'no-store' }); } catch (e) { if (signal && signal.aborted) throw e; continue; }
-        if (g.status === 404) throw fail({ runGone: true, hadData: !!(st.n || resume), message: st.n || resume ? 'The server no longer has this reply, so it stops here.' : 'Couldn’t reach the server.' });
+        if (!lostAt) lostAt = Date.now();
+        if (Date.now() - lostAt > MAX_RECONNECT_MS) {
+          throw fail({ runGone: true, posted, hadData: !!(st.n || resume), message: posted || resume ? 'Couldn’t reconnect to the server.' : 'Couldn’t send this question to the server — nothing was generated.' });
+        }
+        const skipWait = immediateProbe;
+        immediateProbe = false;
+        if (!skipWait) {
+          onReconnect && onReconnect(true);
+          await waitReconnect(wait, signal);
+        }
+        const g = await fetchWithWatchdog('api/chat/run/' + chat + '?from=' + st.n, { cache: 'no-store' }, { signal, stallMs: PROBE_STALL_MS });
+        if (!g) { wait = Math.min(wait * 2, RECONNECT_MAX_WAIT_MS); continue; }
+        if (g.status === 404) {
+          // If the initial POST never got a response and the server has no run for this id, verify with the
+          // caller (checks SQLite) and auto-re-POST with bounded Tenacity backoff instead of giving up at once.
+          if (!posted && !resume && postAttempts < MAX_POST_ATTEMPTS && (Date.now() - startedAt) < MAX_RESEND_WINDOW_MS) {
+            let chk = { ok: true };
+            if (canResend) {
+              try { chk = await canResend(); } catch (_) { chk = { ok: false, retryLater: true }; }
+            }
+            if (signal && signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            if (chk && chk.retryLater) { wait = Math.min(wait * 2, RECONNECT_MAX_WAIT_MS); continue; }
+            if (chk && chk.ok) {
+              const resendDelay = postAttempts === 1 ? 1000 : 3000;
+              onReconnect && onReconnect(true);
+              await waitReconnect(resendDelay, signal);
+              onReconnect && onReconnect(false);
+              await sendPost();
+              if (state === 'end') break;
+              wait = 500;
+              continue;
+            }
+          }
+          throw fail({
+            runGone: true,
+            posted,
+            hadData: !!(st.n || resume),
+            message: posted || resume
+              ? 'The server lost this reply before it finished (it may have restarted). Retry sends the question again.'
+              : 'Couldn’t send this question to the server — nothing was generated.',
+          });
+        }
         if (!g.ok) {
           if (g.status >= 500 && g.status !== 500) {
             let j = null;
             try { j = await g.clone().json(); } catch (e) {}
-            if (!(j && j.error)) continue;
+            if (!(j && j.error)) { wait = Math.min(wait * 2, RECONNECT_MAX_WAIT_MS); continue; }
           }
           await okOrThrow(g);
         }
+        posted = true;
+        lostAt = 0;
+        wait = 500;
+        onSent && onSent();
         state = await read(g);
+        if (state === 'lost') lostAt = Date.now();
       }
       onReconnect && onReconnect(false);
       if (st.error) throw fail({ message: st.error });
@@ -841,6 +985,7 @@ export function cachedStore(base, cache, opts = {}) {
     },
 
     rev: (id) => base.rev(id),
+    getRemote: (id) => base.get(id),
 
     async save(id, data, baseRev, saveOpts = {}) {
       if (isOff()) {
