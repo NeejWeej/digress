@@ -408,6 +408,8 @@ export function createWidgets(host = {}) {
   function play(w) {
     if (!w.canStep) { w.paused = !w.paused; syncPlay(w); loop(); return; }
     if (w.playing) { w.playing = false; clearTimeout(w.timer); syncPlay(w); return; }
+    w.stepLock = true;
+    lockStepHeight(w.box);
     w.playing = true;
     syncPlay(w);
     loop();
@@ -534,6 +536,7 @@ export function createWidgets(host = {}) {
       }
       w.box.style.minHeight = '';
       w.box.classList.remove('wg-wait');
+      if (w.canStep && (w.stepLock || w.playing)) lockStepHeight(w.box);
     };
     if (w.box.classList.contains('wg-wait') && host.keepStreamBottom) host.keepStreamBottom(w.box, paint);
     else paint();
@@ -820,14 +823,15 @@ export function createWidgets(host = {}) {
     if (a.dataset.wga === 'zfit') { toggleFit(box); return; }
     if (/^z(in|out)$/.test(a.dataset.wga)) { zoomBox(box, a.dataset.wga); return; }
     if (w && a.dataset.wga === 'play') { play(w); return; }
-    if (w && a.dataset.wga === 'prev') { w.playing = false; clearTimeout(w.timer); syncPlay(w); send(w, 'stepb'); return; }
-    if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); syncPlay(w); send(w, 'stepf'); return; }
+    if (w && a.dataset.wga === 'prev') { w.playing = false; clearTimeout(w.timer); w.stepLock = true; lockStepHeight(w.box); syncPlay(w); send(w, 'stepb'); return; }
+    if (w && a.dataset.wga === 'next') { w.playing = false; clearTimeout(w.timer); w.stepLock = true; lockStepHeight(w.box); syncPlay(w); send(w, 'stepf'); return; }
     if (w && a.dataset.wga === 'speed') { w.speedI = (w.speedI + 1) % SPEEDS.length; syncPlay(w); if (w.playing) schedule(w); return; }
     if (a.dataset.wga === 'float') { if (host.pinFloat) host.pinFloat(srcOf.get(box)); return; }
     if (a.dataset.wga === 'side') { box.closest('.dg-side') ? host.closeSide() : toSide(box); return; }
     if (a.dataset.wga === 'full') { box.classList.contains('wg-full') ? unfull() : full(box); return; }
     if (a.dataset.wga === 'reset') {
       const key = w ? w.key : keyOfBox(box);
+      clearStepHeight(box);
       clearSaved(key);
       if (w) close(w);
       box.classList.remove('wg-bad');
@@ -852,17 +856,22 @@ export function createWidgets(host = {}) {
       syncFitObs();
     });
   }
+  // Track outer container box (offsetWidth/offsetHeight) rather than contentRect so internal scrollbars appearing
+  // during a step/caption change cannot trigger a ResizeObserver refit loop.
   const fitRO = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
     let changed = false;
     for (const e of entries) {
-      const w = Math.round(e.contentRect.width), h = Math.round(e.contentRect.height);
+      const w = Math.round(e.target.offsetWidth), h = Math.round(e.target.offsetHeight);
       const prev = fitHostSizes.get(e.target);
       fitHostSizes.set(e.target, [w, h]);
       if (prev && (prev[0] !== w || prev[1] !== h)) changed = true;
     }
     if (changed) refitAll();
   }) : null;
-  addEventListener('resize', () => { if (document.querySelector('.wg-box[data-zfit="1"]')) refitAll(); });
+  addEventListener('resize', () => {
+    for (const b of document.querySelectorAll('.wg-box.wg-step')) clearStepHeight(b);
+    if (document.querySelector('.wg-box[data-zfit="1"]')) refitAll();
+  });
   function fitContainer(box) {
     if (box.classList.contains('wg-full')) return box.closest('.wg-over');
     return box.closest('.dg-sbody, .pb, .cfull');
@@ -875,7 +884,34 @@ export function createWidgets(host = {}) {
       if (h) want.add(h);
     }
     for (const h of [...fitHosts]) if (!want.has(h)) { fitRO.unobserve(h); fitHosts.delete(h); fitHostSizes.delete(h); }
-    for (const h of want) if (!fitHosts.has(h)) { fitRO.observe(h); fitHosts.add(h); }
+    for (const h of want) if (!fitHosts.has(h)) {
+      fitHostSizes.set(h, [Math.round(h.offsetWidth), Math.round(h.offsetHeight)]);
+      fitRO.observe(h);
+      fitHosts.add(h);
+    }
+  }
+  // High-water-mark stage height while stepping/playing so alternating 1- vs 2-line captions don't bounce Play/Step buttons.
+  function lockStepHeight(box) {
+    const stage = box && box.querySelector('.wg-stage');
+    if (!stage || !box.isConnected) return;
+    const w = live.get(+box.dataset.wg);
+    const sw = Math.round(stage.getBoundingClientRect().width);
+    if (sw <= 0) return;
+    if (w && w.lockW && Math.abs(sw - w.lockW) > 2) {
+      stage.style.minHeight = '';
+      w.lockH = 0;
+    }
+    const h = stage.offsetHeight;
+    if (h <= 0) return;
+    const nextH = w ? Math.max(w.lockH || 0, h) : h;
+    if (w) { w.lockW = sw; w.lockH = nextH; }
+    stage.style.minHeight = nextH + 'px';
+  }
+  function clearStepHeight(box) {
+    const stage = box && box.querySelector('.wg-stage');
+    if (stage) stage.style.minHeight = '';
+    const w = box && live.get(+box.dataset.wg);
+    if (w) { w.stepLock = false; w.lockH = 0; w.lockW = 0; }
   }
   function setFitBtn(box, on) {
     const b = box.querySelector('[data-wga="zfit"]');
@@ -928,10 +964,12 @@ export function createWidgets(host = {}) {
     const cs = (isFull || isBeside) ? getComputedStyle(host) : null;
     const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
     const barH = stickyBarHeight(box, host);
-    const margin = (isFull || isBeside) ? 4 : 20;
+    // Reserve modest extra headroom on stepped widgets so a 1–2 line step caption change stays scrollbar-free.
+    const margin = ((isFull || isBeside) ? 4 : 20) + (box.classList.contains('wg-step') ? 28 : 0);
     const hostH = host.getBoundingClientRect().height - padY - barH - margin;
     if (hostH < 100) return;
 
+    clearStepHeight(box);
     // Unclamp .wg-full's max-height:100% while measuring so overflowing widgets report true height and chromeH.
     if (isFull) box.style.maxHeight = 'none';
     try {
@@ -1018,6 +1056,7 @@ export function createWidgets(host = {}) {
     n = Math.round(Math.max(minZ, Math.min(ZMAX, n)) * 100) / 100;
     const fit = !!opts.fit;
     if (!fit) {
+      clearStepHeight(box);
       delete box.dataset.zfit;
       delete box.dataset.zhtml;
       box.style.removeProperty('--wfs');
@@ -1052,7 +1091,7 @@ export function createWidgets(host = {}) {
         box.classList.remove('wg-beside');
         b.title = 'Beside the conversation: keep it open next to the panes';
         if (big && big.box === box) unfull();
-        if (ph.isConnected) { ph.replaceWith(box); restoreZoomState(box, prevZoom); return; }
+        if (ph.isConnected) { clearStepHeight(box); ph.replaceWith(box); restoreZoomState(box, prevZoom); return; }
         // the reply was drawn again meanwhile: its new copy of this widget takes on where the docked one got to
         const me = live.get(+box.dataset.wg), st = me && SAVED.get(me.key);
         box.remove();
@@ -1062,6 +1101,7 @@ export function createWidgets(host = {}) {
     });
     box.classList.add('wg-beside');
     b.title = 'Put it back in the reply';
+    clearStepHeight(box);
     if (prevZoom.fit || hasSvg(box)) applyFit(box, false);
   }
 
@@ -1085,6 +1125,7 @@ export function createWidgets(host = {}) {
     big = { box, ph, ov, prevZoom };
     ov.__close = unfull;
     ov.addEventListener('pointerdown', (e) => { if (e.target === ov) unfull(); });
+    clearStepHeight(box);
     if (prevZoom.fit || hasSvg(box)) applyFit(box, false);
   }
   function unfull() {
@@ -1095,7 +1136,7 @@ export function createWidgets(host = {}) {
     const b = box.querySelector('[data-wga="full"]');
     b.innerHTML = ic('expand');
     b.title = 'Open this diagram large (Esc to put it back)';
-    if (ph.isConnected) { ph.replaceWith(box); ov.remove(); restoreZoomState(box, prevZoom); return; }
+    if (ph.isConnected) { clearStepHeight(box); ph.replaceWith(box); ov.remove(); restoreZoomState(box, prevZoom); return; }
     box.remove();
     ov.remove();
     syncFitObs();

@@ -45,6 +45,21 @@ function view() {
 }
 ```"""
 
+STEP_SVG_WIDGET = """```widget
+function init() { return { i: 0 }; }
+function step(s) { if (s.i >= 3) return false; s.i++; }
+function view(s) {
+  const note = s.i === 1
+    ? 'Step 1 adds a slightly longer caption below the SVG.<br>Second line of explanation so height increases.'
+    : 'Short caption for step ' + s.i + '.';
+  return `<svg viewBox="0 0 360 700">
+    <rect x="4" y="4" width="352" height="692" rx="12" fill="none" stroke="var(--line2)" stroke-width="2"/>
+    <text id="stepn" x="180" y="60" text-anchor="middle">step ${s.i}</text>
+  </svg>
+  <div class="w-note">${note}</div>`;
+}
+```"""
+
 SECTIONED_SVG_REPLY = (
     "## First section\n\n"
     + "\n\n".join(f"Introductory paragraph {i + 1} with enough vertical length so the sticky section bar activates while scrolling down to the diagram." for i in range(6))
@@ -60,6 +75,7 @@ FAKE_LLM = f"""window.fakeLLM = {{
     const txt = typeof last.content === 'string' ? last.content : last.content.filter(p => p.type === 'text').map(p => p.text).join(' ');
     const reply = txt.includes('HTML_ONLY') ? {json.dumps(TALL_HTML_WIDGET)}
       : txt.includes('SEC_SVG') ? {json.dumps(SECTIONED_SVG_REPLY)}
+      : txt.includes('STEP_SVG') ? {json.dumps(STEP_SVG_WIDGET)}
       : {json.dumps(TALL_SVG_WIDGET)};
     if (opts && opts.onToken) opts.onToken(reply);
     return {{ text: reply }};
@@ -72,8 +88,9 @@ async def box_metrics(pg, sel='.pane[data-tid="main"] .wg-box'):
       if (!box) return null;
       const stage = box.querySelector('.wg-stage');
       const host = box.classList.contains('wg-full') ? box.closest('.wg-over') : box.closest('.dg-sbody, .pb, .cfull');
-      const br = box.getBoundingClientRect(), hr = host.getBoundingClientRect();
+      const br = box.getBoundingClientRect(), hr = host.getBoundingClientRect(), sr = stage.getBoundingClientRect();
       const fitBtn = box.querySelector('[data-wga="zfit"]');
+      const playBtn = box.querySelector('[data-wga="play"]');
       const bar = !box.classList.contains('wg-full') && !box.classList.contains('wg-beside')
         ? box.closest('.msg')?.querySelector(':scope > .sec-bar') : null;
       const barR = bar ? bar.getBoundingClientRect() : null;
@@ -81,13 +98,16 @@ async def box_metrics(pg, sel='.pane[data-tid="main"] .wg-box'):
         boxH: Math.round(br.height),
         boxTop: Math.round(br.top),
         boxBot: Math.round(br.bottom),
-        boxScrollOverflow: Math.round(box.scrollHeight - box.clientHeight),
+        stageH: Math.round(sr.height),
+        stageMinH: stage.style.minHeight || '',
+        boxScrollOverflow: Math.round(Math.max(box.scrollHeight - box.clientHeight, stage.scrollHeight - stage.clientHeight)),
         hostH: Math.round(hr.height),
         hostTop: Math.round(hr.top),
         hostBot: Math.round(hr.bottom),
         hostScrollOverflow: Math.round(host.scrollHeight - host.clientHeight),
         barH: barR && barR.height > 0 ? Math.round(barR.height) : 0,
         barBot: barR && barR.height > 0 ? Math.round(barR.bottom) : 0,
+        playW: playBtn ? Math.round(playBtn.getBoundingClientRect().width) : 0,
         z: box.dataset.z ? +box.dataset.z : 1,
         zfit: box.dataset.zfit || '',
         zhtml: box.dataset.zhtml || '',
@@ -346,6 +366,71 @@ async def main():
               and ms_bar['boxH'] <= ms_bar['hostH'] - ms_bar['barH']
               and ms_bar['boxTop'] >= ms_bar['barBot'] - 1
               and ms_bar['boxBot'] <= ms_bar['hostBot'] + 1, ms_bar)
+
+        # 4. Stepped SVG widget: stepping / playing does not rescale SVG or bounce Play/Step buttons
+        await pg.set_viewport_size({'width': 1100, 'height': 760})
+        await frames(pg, 4)
+        await ta.click()
+        await ta.fill('STEP_SVG')
+        await ta.press('Enter')
+        await soon(pg, "() => document.querySelectorAll('.pane[data-tid=\"main\"] .wg-box:not(.wg-wait)').length === 4")
+        await widgets_idle(pg)
+        stbox = pg.locator('.pane[data-tid="main"] .wg-box').nth(3)
+        await stbox.scroll_into_view_if_needed()
+        await stbox.hover()
+
+        await stbox.locator('[data-wga="full"]').click()
+        await soon(pg, "() => !!document.querySelector('.wg-over .wg-box.wg-full')")
+        await frames(pg, 4)
+        sf0 = await box_metrics(pg, '.wg-over .wg-box.wg-full')
+        await pg.locator('.wg-over [data-wga="next"]').click()
+        await widgets_idle(pg)
+        await frames(pg, 4)
+        sf1 = await box_metrics(pg, '.wg-over .wg-box.wg-full')
+        check('stepping to a taller caption in Open large keeps Fit zoom steady and scrollbar-free',
+              sf0['zfit'] == '1' and sf1['z'] == sf0['z'] and sf1['boxScrollOverflow'] <= 1, (sf0, sf1))
+        await pg.locator('.wg-over [data-wga="next"]').click()
+        await widgets_idle(pg)
+        await frames(pg, 4)
+        sf2 = await box_metrics(pg, '.wg-over .wg-box.wg-full')
+        check('stepping back to a shorter caption keeps high-water-mark height (no button bounce)',
+              sf2['z'] == sf0['z'] and sf2['stageH'] >= sf1['stageH'] - 1 and sf2['stageMinH'] != '', (sf1, sf2))
+        await pg.locator('.wg-over [data-wga="play"]').click()
+        await frames(pg, 2)
+        sf_play = await box_metrics(pg, '.wg-over .wg-box.wg-full')
+        await pg.locator('.wg-over [data-wga="play"]').click()
+        await widgets_idle(pg)
+        check('Play and Pause buttons share the same width (no toolbar shift/wrap)',
+              sf_play['playW'] == sf0['playW'] and sf0['playW'] >= 80, (sf0['playW'], sf_play['playW']))
+        await pg.locator('.wg-over [data-wga="reset"]').click()
+        await widgets_idle(pg)
+        await frames(pg, 3)
+        sf_rst = await box_metrics(pg, '.wg-over .wg-box.wg-full')
+        check('Reset clears the stepped stage min-height lock', sf_rst['stageMinH'] == '', sf_rst)
+        await pg.keyboard.press('Escape')
+        await soon(pg, "() => !document.querySelector('.wg-over')")
+        await frames(pg, 3)
+
+        # Beside: stepping does not trigger scrollbar -> ResizeObserver refit loop or height bounce
+        await stbox.hover()
+        await stbox.locator('[data-wga="side"]').click()
+        await soon(pg, "() => !!document.querySelector('.dg-side .wg-box.wg-beside')")
+        await frames(pg, 4)
+        ss0 = await box_metrics(pg, '.dg-side .wg-box.wg-beside')
+        await pg.locator('.dg-side [data-wga="next"]').click()
+        await widgets_idle(pg)
+        await frames(pg, 4)
+        ss1 = await box_metrics(pg, '.dg-side .wg-box.wg-beside')
+        await pg.locator('.dg-side [data-wga="next"]').click()
+        await widgets_idle(pg)
+        await frames(pg, 4)
+        ss2 = await box_metrics(pg, '.dg-side .wg-box.wg-beside')
+        check('stepping in Beside keeps SVG scale steady without scrollbar refit loop or bounce',
+              ss0['zfit'] == '1' and ss1['z'] == ss0['z'] and ss2['z'] == ss0['z']
+              and ss1['hostScrollOverflow'] <= 1 and ss2['stageH'] >= ss1['stageH'] - 1, (ss0, ss1, ss2))
+        await pg.locator('.dg-side [data-dg="x"]').click()
+        await soon(pg, "() => !document.querySelector('.dg-side')")
+        await frames(pg, 3)
 
         check('no page errors', not errs, errs[:3])
         await b.close()
