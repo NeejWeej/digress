@@ -112,6 +112,7 @@ async def main():
             await pg.mouse.move(nb['x'] + 700, nb['y'] - 300, steps=8); await pg.mouse.up(); await frames(pg)
             await pg.locator('#guideB').click(); g = pg.locator('#guide.open')
             await g.locator('.gchips .chip').first.click()
+            await pg.locator('#guideIn').press('Enter')
             await soon(pg, "()=>{const a=[...document.querySelectorAll('#guide .gm.a')].at(-1);return a&&!a.classList.contains('wait')&&a.textContent.length>80}", timeout=15000)
             await soon(pg, "()=>document.querySelector('#guideSend').title==='Send'", timeout=15000)   # done: Stop turns back into Send
             ans = await g.locator('.gm.a').last.inner_text(); print('   (guide:', ans[:240].replace('\n', ' '), ')')

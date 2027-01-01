@@ -74,7 +74,8 @@ async def main():
         await pg.evaluate(SEL, [0,'soft dictionary lookup'])
         await pg.locator('#popIn').fill('Why lookup?'); await answered(pg, pg.locator('#popIn').press('Enter')); await drawn(pg)
         await pg.evaluate(SEL, [0,'query'])
-        await answered(pg, pg.locator('#popChips .chip').nth(1).click()); await drawn(pg)
+        await pg.locator('#popChips .chip').nth(1).click()
+        await answered(pg, pg.locator('#popIn').press('Enter')); await drawn(pg)
         opts = await pg.evaluate('({m:window.__opts.model,e:window.__opts.effort})')
         assert opts['m'] == 'claude-opus-5-5', opts
         panes = await pg.evaluate("[...document.querySelectorAll('.pane')].map(p=>p.querySelector('.ph-title').textContent)")

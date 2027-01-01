@@ -1327,11 +1327,11 @@ export function createWiki() {
           <p>${pages.length ? 'Tell the Wiki editor what to refine, reorganize, or visualize.' : 'Ask the Wiki editor to synthesize this conversation into clean, linked pages.'}</p>
           <div class="wka-chips">
             ${pages.length
-              ? `<button type="button" class="chip" data-wkchip="Update the Wiki with anything new from my branches.">Catch up on branches</button>
-                 <button type="button" class="chip" data-wkchip="Turn the overview into a clean, theme-native interactive HTML visual map linking into each topic page.">Visual HTML overview</button>
-                 <button type="button" class="chip" data-wkchip="Tighten the wording and make sure every key claim links back to its source branch.">Tighten & add links</button>`
-              : `<button type="button" class="chip" data-wkchip="__STARTER__">Build starter Wiki</button>
-                 <button type="button" class="chip" data-wkchip="__STARTER_HTML__">Visual HTML overview + reference pages</button>`}
+              ? `<button type="button" class="chip" data-wkchip="Update the Wiki with anything new from my branches." title="Fill: Update the Wiki with anything new from my branches.">Catch up on branches</button>
+                 <button type="button" class="chip" data-wkchip="Turn the overview into a clean, theme-native interactive HTML visual map linking into each topic page." title="Fill: Turn the overview into a clean, theme-native interactive HTML visual map linking into each topic page.">Visual HTML overview</button>
+                 <button type="button" class="chip" data-wkchip="Tighten the wording and make sure every key claim links back to its source branch." title="Fill: Tighten the wording and make sure every key claim links back to its source branch.">Tighten & add links</button>`
+              : `<button type="button" class="chip" data-wkchip="Build a clean starter Wiki synthesizing our main ideas and branches." title="Fill: Build a clean starter Wiki synthesizing our main ideas and branches.">Build starter Wiki</button>
+                 <button type="button" class="chip" data-wkchip="Build a bespoke visual HTML overview page plus clean Markdown reference pages for each major topic." title="Fill: Build a bespoke visual HTML overview page plus clean Markdown reference pages for each major topic.">Visual HTML overview + reference pages</button>`}
           </div>
         </div>`;
 
@@ -1384,9 +1384,14 @@ export function createWiki() {
     if (list) list.scrollTop = wasNearBottom ? list.scrollHeight : prevScroll;
     const ta = box.querySelector('#wkAgentIn');
     if (ta) {
+      const syncWkChips = () => {
+        const v = ta.value;
+        box.querySelectorAll('.wka-chips .chip[data-wkchip]').forEach((b) => b.classList.toggle('picked', !!v && b.dataset.wkchip === v));
+      };
       ta.value = draft;
       autosize(ta);
-      ta.addEventListener('input', () => autosize(ta));
+      syncWkChips();
+      ta.addEventListener('input', () => { autosize(ta); syncWkChips(); });
       ta.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
@@ -2468,17 +2473,19 @@ export function createWiki() {
       return;
     }
 
-    // Quick chip in agent drawer
+    // Quick chip in agent drawer: prefill the editor composer so the learner can review or edit before sending
     const chip = e.target.closest('[data-wkchip]');
     if (chip) {
       e.stopPropagation();
-      const v = chip.dataset.wkchip;
-      if (v === '__STARTER__') {
-        runWikiAgent(PROMPTS.wiki.starter(''), { display: 'Build starter Wiki', switchToFirst: true });
-      } else if (v === '__STARTER_HTML__') {
-        runWikiAgent(PROMPTS.wiki.starter('Build a bespoke visual HTML overview page plus clean Markdown reference pages for each major topic.'), { display: 'Build visual HTML overview + reference pages', switchToFirst: true });
-      } else {
-        runWikiAgent(v);
+      const v = chip.dataset.wkchip || '';
+      const host = chip.closest('.wk-agent, .pane[data-tid="wiki-chat"]') || (isWikiChatPopped(c) ? paneEls.get('wiki-chat') : paneEls.get('wiki'));
+      const ta = host && host.querySelector('#wkAgentIn');
+      if (ta) {
+        ta.value = v;
+        autosize(ta);
+        host.querySelectorAll('.wka-chips .chip[data-wkchip]').forEach((b) => b.classList.toggle('picked', b === chip));
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(ta.value.length, ta.value.length);
       }
       return;
     }

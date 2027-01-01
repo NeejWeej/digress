@@ -1033,8 +1033,10 @@ function setDraft(tid,v,from){
 }
 function updateComposer(tid){
   const el=paneEls.get(tid);if(!el)return;const b=el.querySelector('.sendb');const s=streaming.has(tid);
+  const ta=el.querySelector('.composer textarea');const val=ta?ta.value:'';
   const target=getBranchTarget(tid);
-  const hasContent=!!(el.querySelector('textarea').value.trim()||getPending(tid).length||getPendingRefs(tid).length);
+  const hasContent=!!(val.trim()||getPending(tid).length||getPendingRefs(tid).length);
+  el.querySelectorAll('.empty .chip[data-ask]').forEach(c=>c.classList.toggle('picked',!!val&&val===c.dataset.ask));
   renderComposerPaths(tid);
   if(target&&(hasContent||!s)){b.innerHTML=ic('branch');b.title='Ask side question (Enter)';b.disabled=!hasContent;return}
   b.innerHTML=s?ic('stop'):ic('send');b.title=s?'Stop':'Send';b.disabled=!s&&!hasContent;
@@ -1207,18 +1209,19 @@ function originCard(t){
 }
 function emptyState(t){
   const d=document.createElement('div');d.className='empty';
+  const cur=draftOf(t.id);
   if(t.id==='main'&&state.conv.doc){
     d.innerHTML=`<h2>Ask about the whole document</h2><div>Or highlight any passage in the document to open a branch about just that part. Page references in answers are links.</div><div class="chips"></div>`;
-    app.DOC_STARTERS.forEach(s=>{const b=document.createElement('button');b.className='chip';b.textContent=s;b.dataset.ask=s;d.lastChild.appendChild(b)});
+    app.DOC_STARTERS.forEach(s=>{const b=document.createElement('button');b.className='chip'+(cur&&cur===s?' picked':'');b.textContent=s;b.dataset.ask=s;d.lastChild.appendChild(b)});
   }else if(t.id==='main'){
     d.innerHTML=`<h2>What do you want to understand?</h2><div>Ask a question. When a phrase in the answer raises a new question, highlight it to open a side branch next to the main thread.</div><div class="chips"></div>`;
-    STARTERS.forEach(s=>{const b=document.createElement('button');b.className='chip';b.textContent=s;b.dataset.ask=s;d.lastChild.appendChild(b)});
+    STARTERS.forEach(s=>{const b=document.createElement('button');b.className='chip'+(cur&&cur===s?' picked':'');b.textContent=s;b.dataset.ask=s;d.lastChild.appendChild(b)});
     d.insertAdjacentHTML('beforeend',`<div class="eor"><button class="elink" data-newdoc="1">${ic('doc')}Or start from something to read: a PDF, a web page, a text file</button></div>`);
     // the very first time (nothing saved yet): the idea in three steps
     if(!state.convList.some(c=>c.id!==state.conv.id))d.insertAdjacentHTML('beforeend',`<ol class="esteps"><li><b>Ask</b><span>anything, or about a document you open.</span></li><li><b>Highlight</b><span>a phrase in the answer to branch off into it, beside the main thread.</span></li><li><b>Keep</b><span>what you learn: carry a takeaway back, or turn on flashcards.</span></li></ol><div class="ekeys">Press <kbd>?</kbd> for keyboard shortcuts.</div>`);
   }else{
     d.innerHTML=`<div>${t.anchorText?'Ask anything about this passage':'Ask a side question about that reply'}, or start with one of these:</div><div class="chips"></div>`;
-    quickList().forEach(([l,q])=>{const b=document.createElement('button');b.className='chip';b.textContent=l;b.dataset.ask=q;b.title='Asks: '+q;d.lastChild.appendChild(b)});
+    quickList().forEach(([l,q])=>{const b=document.createElement('button');b.className='chip'+(cur&&cur===q?' picked':'');b.textContent=l;b.dataset.ask=q;b.title='Fill: '+q;d.lastChild.appendChild(b)});
   }
   if(t.id==='main')d.appendChild(convSysBox());
   return d;

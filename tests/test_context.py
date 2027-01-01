@@ -336,7 +336,7 @@ async def app_checks(tmp, b):
         await pg.evaluate(f'''() => {{ const body = document.querySelector('.pane[data-tid="{sb["id"]}"] .msg.assistant .body');
           const w = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); const n = w.nextNode(); const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 8);
           const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new MouseEvent('mouseup', {{ bubbles: true }})); }}''')
-        n = await replies(pg); await pg.locator('#popChips .chip').first.click(); await wait_idle(n + 1)
+        n = await replies(pg); await pg.locator('#popChips .chip').first.click(); await pg.locator('#popIn').press('Enter'); await wait_idle(n + 1)
         conv = await saved_conv()
         nb = [t for t in conv['threads'].values() if t.get('parent') == sb['id']][0]
         await paste(f'.pane[data-tid="{nb["id"]}"] textarea', 2)

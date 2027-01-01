@@ -30,6 +30,7 @@ async def main():
         check(await g.count() == 1 and await g.is_visible(), 'the ? beside How it works opens the panel')
         check(not await A.evaluate("document.querySelector('#help').open"), '…without opening How it works')
         await g.locator('.gchips .chip').first.click()
+        await A.locator('#guideIn').press('Enter')
         await soon(A, "()=>{const a=[...document.querySelectorAll('#guide .gm.a')].at(-1);return a&&!a.classList.contains('wait')&&/turns=/.test(a.textContent)}", timeout=15000)
         ans = await g.locator('.gm.a').last.inner_text()
         m = re.search(r'system=(\d+) turns=(\d+)', ans)

@@ -1006,14 +1006,24 @@ const WIKI_EDIT_CHIPS=[
   ['Add example','Add a concrete, illuminating example right here.'],
   ['Make visual','Add a crisp Mermaid diagram or visual breakdown to illustrate this.'],
 ];
+function syncPopChipPicked(){
+  const v=popIn.value;
+  $('#popChips').querySelectorAll('.chip[data-q]').forEach(b=>b.classList.toggle('picked',!!v&&b.dataset.q===v));
+}
+function sizePopIn(){
+  popIn.style.height='auto';popIn.style.height=Math.min(popIn.scrollHeight+2,200)+'px';
+  // keep the whole popup on screen as it grows
+  const r=pop.getBoundingClientRect();if(r.bottom>innerHeight-8)pop.style.top=Math.max(8,innerHeight-8-r.height)+'px';
+}
 function fillPopChips(wikiEdit){
   const box=$('#popChips');box.replaceChildren();
   const list=wikiEdit?WIKI_EDIT_CHIPS:quickList();
   list.forEach(([l,q])=>{
     const b=document.createElement('button');b.className='chip';b.textContent=l;b.dataset.q=q;
-    b.title=(wikiEdit?'Tell the Wiki editor: ':'Opens a branch asking: ')+q;
+    b.title='Fill: '+q;
     box.appendChild(b);
   });
+  syncPopChipPicked();
 }
 function syncPopMode(){
   const pm=$('#popMode');if(!pm)return;
@@ -1051,6 +1061,7 @@ function openWikiSelPop(pageId,text,mode,rect){
 $('#popMode').addEventListener('click',e=>{
   const b=e.target.closest('[data-pmode]');if(!b||!popState||!popState.wiki)return;
   popState.wikiEdit=b.dataset.pmode==='edit';
+  popState.chipQ=null;
   syncPopMode();
   popIn.focus();
 });
@@ -1129,13 +1140,13 @@ function openPathPop(mid,pid,anchorEl){
   hint.innerHTML=`<span>Suggested detour · Edit or press Enter to branch</span><button type="button" class="pop-dismiss" data-popdismiss="1" title="Dismiss this suggested detour">${ic('x')} Dismiss</button>`;
   syncPopMode();
   showPopAt(anchorEl.getBoundingClientRect());
-  popIn.style.height='auto';popIn.style.height=Math.min(popIn.scrollHeight+2,200)+'px';
-  const r=pop.getBoundingClientRect();if(r.bottom>innerHeight-8)pop.style.top=Math.max(8,innerHeight-8-r.height)+'px';
+  sizePopIn();
   if(!matchMedia('(hover:none)').matches){popIn.focus();popIn.setSelectionRange(popIn.value.length,popIn.value.length)}
 }
 function showPopAt(r){
   if(!popState||!popState.wiki){const pm=$('#popMode');if(pm)pm.hidden=true;pop.classList.remove('wiki-edit');if($('#popChips').firstElementChild&&$('#popChips').firstElementChild.dataset.q===WIKI_EDIT_CHIPS[0][1])fillPopChips(false)}
   if(!popState||!popState.pathId){$('#popChips').hidden=false;$('#popHint').classList.remove('has-dismiss')}
+  syncPopChipPicked();
   pop.classList.add('show');$('#popQ').scrollTop=0;
   const pw=pop.offsetWidth,ph=pop.offsetHeight;
   let left=Math.min(Math.max(8,r.left+r.width/2-pw/2),innerWidth-pw-8);
@@ -1219,9 +1230,10 @@ function openDiagramPop(box,button){
   showPopAt(rect);
   if(!matchMedia('(hover:none)').matches)popIn.focus();
 }
-function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();$('#popChips').hidden=false;$('#popHint').classList.remove('has-dismiss');pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
+function hidePop(){if(popState?.preview)URL.revokeObjectURL(popState.preview);takePendingRefs(POP_REF_TID);closeRefPop();$('#popChips').hidden=false;$('#popChips').querySelectorAll('.chip.picked').forEach(b=>b.classList.remove('picked'));$('#popHint').classList.remove('has-dismiss');pop.classList.remove('show');popState=null;document.querySelectorAll('.snipbox').forEach(b=>b.remove())}
 async function popSubmit(q,chip){
   if(!popState)return;const st=popState,{mid,text,range,doc,page,region,regionText:rt,image,imgP,shot,near}=st;
+  const fromChip=!!(chip||(st.chipQ&&q&&q===st.chipQ.trim()));
   if(st.diagram){
     if(st.sending)return;
     st.sending=true;
@@ -1248,11 +1260,11 @@ async function popSubmit(q,chip){
       editWikiPassage(st.wikiPage,text,instr);
       return;
     }
-    createBranch('WIKI',text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})},null,refs);
+    createBranch('WIKI',text,q||'',q&&fromChip?trunc(mathPlain(text),40):null,range,0,{wikiPage:st.wikiPage,wikiTitle:st.wikiTitle,wikiSnap:wikiPageSnap(st.wikiPage),wikiToc:wikiPagesToc(conv,st.wikiPage),...(st.math?{math:st.math}:{})},null,refs);
     return;
   }
   if(st.pathId)dismissPath(mid,st.pathId,{silent:true});
-  createBranch(doc?'DOC':mid,text,q||'',q&&chip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null,null,refs);
+  createBranch(doc?'DOC':mid,text,q||'',q&&fromChip?trunc(mathPlain(text),40):null,range,page,region?{region,regionText:rt}:image?{image}:shot?{shot:kept,regionText:rt,near,box:st.box}:st.end&&range?{end:st.end}:st.math?{math:st.math}:null,null,refs);
 }
 $('#popHint').addEventListener('click',e=>{
   const d=e.target.closest('[data-popdismiss]');if(!d||!popState||!popState.pathId)return;
@@ -1265,12 +1277,18 @@ document.addEventListener('keydown',e=>{
 });
 popIn.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();popSubmit(popIn.value.trim())}else if(e.key==='Escape'){hidePop()}});
 popIn.addEventListener('input',()=>{
-  popIn.style.height='auto';popIn.style.height=Math.min(popIn.scrollHeight+2,200)+'px';
-  // keep the whole popup on screen as it grows
-  const r=pop.getBoundingClientRect();if(r.bottom>innerHeight-8)pop.style.top=Math.max(8,innerHeight-8-r.height)+'px';
+  sizePopIn();
+  syncPopChipPicked();
 });
 $('#popGo').addEventListener('click',()=>popSubmit(popIn.value.trim()));
-$('#popChips').addEventListener('click',e=>{const b=e.target.closest('[data-q]');if(b)popSubmit(b.dataset.q,true)});
+$('#popChips').addEventListener('click',e=>{
+  const b=e.target.closest('[data-q]');if(!b)return;
+  const q=b.dataset.q||'';
+  popIn.value=q;
+  if(popState)popState.chipQ=q;
+  sizePopIn();syncPopChipPicked();
+  popIn.focus({preventScroll:true});popIn.setSelectionRange(popIn.value.length,popIn.value.length);
+});
 const inRefPop=(t)=>!!(t&&t.closest&&(t.closest('#refPop')||t.closest('.dg-side.dg-peek')));
 document.addEventListener('mouseup',e=>{if(pop.contains(e.target)||inRefPop(e.target))return;setTimeout(checkSelection,0)});
 let mouseHeld=false,selT=0;
@@ -1478,7 +1496,16 @@ document.addEventListener('click',e=>{
   const tkc=e.target.closest('[data-tknote]');if(tkc){goToTakeaway(tkc.dataset.tknote);return}
   const op=e.target.closest('[data-open]');if(op){openThread(op.dataset.open);return}
   if(e.target.closest('[data-newdoc]')){$('#newDoc').click();return}
-  const ask=e.target.closest('[data-ask]');if(ask){send(ask.closest('.pane').dataset.tid,ask.dataset.ask);return}
+  const ask=e.target.closest('[data-ask]');
+  if(ask){
+    const pane=ask.closest('.pane');if(!pane)return;
+    const tid=pane.dataset.tid,q=ask.dataset.ask||'';
+    setDraft(tid,q);
+    pane.querySelectorAll('.empty .chip[data-ask]').forEach(b=>b.classList.toggle('picked',b===ask));
+    const ta=pane.querySelector('.composer textarea');
+    if(ta){ta.focus({preventScroll:true});ta.setSelectionRange(ta.value.length,ta.value.length)}
+    return;
+  }
   const act=e.target.closest('[data-act]');
   if(act){
     const pane=act.closest('.pane'),tid=pane&&pane.dataset.tid,msg=act.closest('.msg'),mid=msg&&msg.dataset.mid;
@@ -1949,13 +1976,25 @@ function openGuide(){
   const g=$('#guide');g.classList.add('open');renderGuide();setTimeout(()=>$('#guideIn').focus(),30);
 }
 function closeGuide(){$('#guide').classList.remove('open');if(GUIDE.busy)GUIDE.busy.stop()}
+function syncGuideChips(){
+  const v=$('#guideIn').value;
+  $('#guideMsgs').querySelectorAll('.gchips .chip').forEach(b=>b.classList.toggle('picked',!!v&&b.dataset.gq===v));
+}
 function renderGuide(){
   const box=$('#guideMsgs');box.innerHTML='';
   if(!GUIDE.msgs.length){
     const e=document.createElement('div');e.className='gempty';e.textContent='Ask anything about how Digress works: branches, documents, search, flashcards, phones, where things are saved.';box.appendChild(e);
     const c=document.createElement('div');c.className='gchips';
-    for(const q of PROMPTS.guide.chips){const b=document.createElement('button');b.className='chip';b.textContent=q;b.onclick=()=>askGuide(q);c.appendChild(b)}
+    for(const q of PROMPTS.guide.chips){
+      const b=document.createElement('button');b.className='chip';b.textContent=q;b.dataset.gq=q;
+      b.onclick=()=>{
+        const ta=$('#guideIn');ta.value=q;autosize(ta);syncGuideSend();syncGuideChips();
+        ta.focus({preventScroll:true});ta.setSelectionRange(ta.value.length,ta.value.length);
+      };
+      c.appendChild(b);
+    }
     box.appendChild(c);
+    syncGuideChips();
   }
   for(const m of GUIDE.msgs){
     const d=document.createElement('div');d.className='gm '+(m.role==='user'?'u':'a')+(m.error?' err':'')+(m.pending&&!m.content?' wait':'');
@@ -1995,7 +2034,7 @@ async function askGuide(q){
 $('#guideB').onclick=(e)=>{e.preventDefault();e.stopPropagation();$('#guide').classList.contains('open')?closeGuide():openGuide()};
 $('#guideX').innerHTML=ic('x');$('#guideX').onclick=closeGuide;
 $('#guideNew').innerHTML=ic('retry');$('#guideNew').onclick=()=>{if(GUIDE.busy)GUIDE.busy.stop();GUIDE.msgs=[];renderGuide();$('#guideIn').focus()};
-$('#guideIn').addEventListener('input',()=>{autosize($('#guideIn'));syncGuideSend()});
+$('#guideIn').addEventListener('input',()=>{autosize($('#guideIn'));syncGuideSend();syncGuideChips()});
 $('#guideIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();askGuide($('#guideIn').value)}});
 $('#guideSend').onclick=()=>{if(GUIDE.busy)GUIDE.busy.stop();else askGuide($('#guideIn').value)};
 $('#guide').addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeGuide()}});
