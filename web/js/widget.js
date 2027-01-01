@@ -386,7 +386,11 @@ export function createWidgets(host = {}) {
     prevBtn.disabled = !w.hist.length;
     nextBtn.title = w.ended ? 'Back to the start' : 'Step forward';
     const b = g.querySelector('[data-wga=play]'), on = w.canStep ? w.playing : w.wantsTick && !w.paused;
-    b.innerHTML = ic(on ? 'pause' : 'play') + `<span>${on ? 'Pause' : 'Play'}</span>`;
+    const iconKey = on ? 'pause' : 'play';
+    if (b.dataset.icon !== iconKey) {
+      b.dataset.icon = iconKey;
+      b.innerHTML = ic(iconKey) + `<span>${on ? 'Pause' : 'Play'}</span>`;
+    }
     b.title = on ? 'Pause' : w.canStep && w.ended ? 'Play again from the start' : w.canStep ? 'Play it through, one step at a time' : 'Play the animation';
     b.classList.toggle('on', on);
     g.querySelector('[data-wga=speed]').textContent = SPEEDS[w.speedI][1];
