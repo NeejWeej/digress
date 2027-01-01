@@ -308,17 +308,55 @@ export function normalizeVxTweet(t, fallbackId = '') {
   };
 }
 
+const LIST_LINE_RE = /^(?:[-*•]\s+|\d+[.)]\s+)/;
+
+// Preserve intentional line breaks inside a tweet (including blank lines before bullet/numbered lists)
+// so Markdown doesn't collapse multi-line posts or quote tweets into one run-on paragraph.
+export function formatTweetBody(raw) {
+  const s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!s) return '';
+  return s.split(/\n{2,}/).map((para) => {
+    const lines = para.split('\n').map((l) => l.replace(/[ \t]+$/g, ''));
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim()) continue;
+      const isList = LIST_LINE_RE.test(line.trimStart());
+      const norm = isList && line.trimStart().startsWith('•')
+        ? line.replace(/^(\s*)•\s+/, '$1- ')
+        : line;
+      if (!out.length) {
+        out.push(norm);
+        continue;
+      }
+      const prev = out[out.length - 1];
+      const prevIsList = LIST_LINE_RE.test(prev.trimStart());
+      if (isList && !prevIsList) {
+        out.push('\n\n' + norm);
+      } else if (isList || prevIsList) {
+        out.push('\n' + norm);
+      } else {
+        out.push('  \n' + norm);
+      }
+    }
+    return out.join('');
+  }).filter(Boolean).join('\n\n');
+}
+
 export function formatTweetPart(info) {
   const parts = [];
   if (info.author || info.handle) {
-    parts.push(`**${info.author || info.handle}**${info.author && info.handle ? ` (${info.handle})` : ''}`);
+    parts.push(`## ${info.author || info.handle}${info.author && info.handle ? ` (${info.handle})` : ''}`);
   }
-  if (info.mainText) parts.push(info.mainText);
-  if (info.quotedText) {
+  const mainBody = formatTweetBody(info.mainText);
+  if (mainBody) parts.push(mainBody);
+  const quotedBody = formatTweetBody(info.quotedText);
+  if (quotedBody) {
     const qHead = (info.quotedAuthor || info.quotedHandle)
-      ? `**${info.quotedAuthor || info.quotedHandle}**${info.quotedAuthor && info.quotedHandle ? ` (${info.quotedHandle})` : ''}: `
+      ? `**${info.quotedAuthor || info.quotedHandle}**${info.quotedAuthor && info.quotedHandle ? ` (${info.quotedHandle})` : ''}`
       : '';
-    parts.push('> ' + (qHead + info.quotedText).replace(/\n+/g, '\n> '));
+    const qBlock = qHead ? `${qHead}\n\n${quotedBody}` : quotedBody;
+    parts.push(qBlock.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n'));
   }
   return parts.join('\n\n') || '(empty post)';
 }
@@ -329,18 +367,26 @@ export function buildClipPayload(tweets, imageMap, { includeThread = true, maxIm
   const target = list[list.length - 1];
   const text = list.map((t) => formatTweetPart(t)).join('\n\n---\n\n');
 
-  const orderedSrcs = [
-    ...target.imgSrcs,
-    ...list.slice(0, -1).flatMap((t) => t.imgSrcs),
-    ...target.quoteImgSrcs,
-    ...list.slice(0, -1).flatMap((t) => t.quoteImgSrcs),
-  ];
-  const uniqueSrcs = [...new Set(orderedSrcs)];
+  const slots = [];
+  const pushSlots = (srcs, tweetIdx, inQuote) => {
+    for (const src of srcs || []) slots.push({ src, tweetIdx, inQuote });
+  };
+  const lastIdx = list.length - 1;
+  pushSlots(target.imgSrcs, lastIdx, false);
+  for (let i = 0; i < lastIdx; i++) pushSlots(list[i].imgSrcs, i, false);
+  pushSlots(target.quoteImgSrcs, lastIdx, true);
+  for (let i = 0; i < lastIdx; i++) pushSlots(list[i].quoteImgSrcs, i, true);
+
+  const seenSrc = new Set();
   const images = [];
-  for (const src of uniqueSrcs) {
+  for (const slot of slots) {
     if (images.length >= maxImages) break;
-    const img = imageMap && imageMap.get(src);
-    if (img) images.push(img);
+    if (seenSrc.has(slot.src)) continue;
+    seenSrc.add(slot.src);
+    const img = imageMap && imageMap.get(slot.src);
+    if (img) {
+      images.push({ ...img, tweetIdx: slot.tweetIdx, ...(slot.inQuote ? { inQuote: true } : {}) });
+    }
   }
 
   const who = target.handle || target.author || 'Post';

@@ -116,8 +116,9 @@ function msgEl(m){
   }:null;
   const el=document.createElement('div');el.className='msg '+m.role;el.dataset.mid=m.id;
   if(m.role==='user'){userMsgBody(el,m);const eb=editKeep(m.id),vbar=versionBarHtml(m),mkOn=isMarked(m,'q');
+    const canExtract=!state.conv.doc&&(((m.content||'').length>=160)||(m.content||'').includes('\n')||(Array.isArray(m.images)&&m.images.length>0));
     if(mkOn)el.classList.add('msg-marked');
-    el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}<button type="button" class="ib mkbtn${mkOn?' on':''}" data-act="markmsg" aria-pressed="${mkOn}" title="${mkOn?'Remove mark':'Mark this question'}">${ic('mark')}</button>${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
+    el.insertAdjacentHTML('beforeend',`<div class="uact${vbar?' has-v':''}">${vbar}<button type="button" class="ib mkbtn${mkOn?' on':''}" data-act="markmsg" aria-pressed="${mkOn}" title="${mkOn?'Remove mark':'Mark this question'}">${ic('mark')}</button>${canExtract?`<button type="button" class="ib" data-act="extractdoc" title="Extract into a new document conversation">${ic('doc')}</button>`:''}${eb!=='busy'?`<button class="ib" data-act="edit" title="${eb?'Edit and ask again in a new branch beside this one (this stays as it is)':'Edit this question and ask again'}">${ic('edit')}</button>`:''}</div>`)}
   else if(m.role==='note'){
     const src=T(takeawaySource(m));el.style.setProperty('--c',src?color(src):'var(--faint)');
     el.innerHTML=`<div class="nh"><span class="d"></span>Takeaway from ${src?`<button class="nl" data-tkfrom="${esc(m.id)}" title="Open the branch at the last reply this takeaway saw"></button>`:'<i>deleted branch</i>'}<span style="flex:1"></span>${m.error?`<button class="ib" data-act="retry" title="Retry">${ic('retry')}</button>`:''}<button class="ib" data-act="delnote" title="Remove takeaway">${ic('x')}</button></div><div class="body"></div>`;
@@ -1167,6 +1168,7 @@ function wireOriginExpand(d,t){
   };
   btn.addEventListener('click',(e)=>{e.stopPropagation();if(originExpanded.has(key))originExpanded.delete(key);else originExpanded.add(key);sync()});
   sync();
+  d.__expandOrigin=()=>{originExpanded.add(key);sync();if(!btn.isConnected&&oq.isConnected)oq.after(btn)};
   requestAnimationFrame(()=>{
     if(!oq.isConnected)return;
     if(originExpanded.has(key)||oq.scrollHeight>oq.clientHeight+4){
@@ -1192,8 +1194,8 @@ function originCard(t){
     const safeUrl=t.anchorUrl&&/^https?:\/\//i.test(t.anchorUrl)?t.anchorUrl:'';
     const host=safeUrl?(()=>{try{return new URL(safeUrl).hostname.replace(/^www\./,'')}catch(_){return ''}})():'';
     const label=t.anchorTitle||host||'the web';
-    d.innerHTML=`<div class="ol"><span>Clipped from ${esc(label)}</span>${safeUrl?`<a class="clink" href="${esc(safeUrl)}" target="_blank" rel="noopener">Open source ↗</a>`:''}</div>${t.anchorText?'<div class="oq"></div>':''}`;
-    if(t.anchorText){renderMathText(d.querySelector('.oq'),t.anchorText,{defer:true});wireOriginExpand(d,t)}
+    d.innerHTML=`<div class="ol"><span>Clipped from ${esc(label)}</span>${safeUrl?`<a class="clink" href="${esc(safeUrl)}" target="_blank" rel="noopener">Open source ↗</a>`:''}</div>${t.anchorText?'<div class="oq oq-md"></div>':''}`;
+    if(t.anchorText){renderRich(d.querySelector('.oq'),t.anchorText,true,{defer:true});wireOriginExpand(d,t)}
     for(const ref of (t.anchorImages||[])){
       const btn=document.createElement('button');btn.className='oimg';btn.dataset.zoomref='1';btn.title='Show larger';btn.__ref=ref;
       const im=document.createElement('img');im.alt=t.anchorTitle||'Clipped image';btn.appendChild(im);d.appendChild(btn);

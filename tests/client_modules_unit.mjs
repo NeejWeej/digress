@@ -10,7 +10,9 @@ import {
   PUBLIC_DEMO_URL, SHARE_GOOD_LEN, SHARE_MAX_LEN,
   encodeSharePayload, decodeSharePayload, buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   parseInlineImageDataUrl, normalizePageIndex,
-  clipBranchMarkdown, promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
+  clipBranchMarkdown, formatClipAsDocMarkdown, normalizeTweetClipMarkdown,
+  guessDocAndQuestion, extractMsgToDocConv,
+  promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
   deterministicRemapConvIds, canonicalConvForSync, convSyncHash,
   preserveLocalDocOnUpdate, applyPersonalFields, mergeSharedUpdate, isCardDuplicate,
 } from '../web/js/share.js';
@@ -848,6 +850,95 @@ await test('ThreadOps.merge merges m.marks per key without changing signature, c
   const target = JSON.parse(JSON.stringify(base));
   applyPersonalFields(conv, target);
   assert.deepEqual(JSON.parse(JSON.stringify(target.msgs.m2.marks)), { '0': true, '2': true });
+});
+
+await test('text.js: [quote "..."] parses, strips, and stubs alongside legacy [earlier "..."]', () => {
+  const s = 'Claim [quote "verbatim phrase from clip"] and [earlier "prior reply point"].';
+  const cites = findCitations(s);
+  assert.equal(cites.length, 2);
+  assert.equal(cites[0].kind, 'quote');
+  assert.equal(cites[0].items[0].quote, 'verbatim phrase from clip');
+  assert.equal(cites[1].kind, 'earlier');
+  assert.equal(stripCiteQuotes(s), 'Claim [quote] and [earlier].');
+  assert.equal(plain(s), 'Claim [quote] and [earlier].');
+  assert.equal(stubTrailingCite('Streaming [quote "half typed'), 'Streaming [quote…]');
+});
+
+await test('share.js: normalizeTweetClipMarkdown & formatClipAsDocMarkdown upgrade legacy tweets and place images per tweet', () => {
+  const legacy = '**Alice** (@alice)\n\nNice.\n- First item\n- Second item\n\n> **Bob** (@bob): Quoted line 1\n> Quoted line 2\n\n---\n\n**Carol** (@carol)\n\nFollowup line 1\nFollowup line 2';
+  const norm = normalizeTweetClipMarkdown(legacy, 'https://x.com/carol/status/999');
+  assert.ok(norm.includes('## Alice (@alice)'));
+  assert.ok(norm.includes('Nice.\n\n- First item\n- Second item'));
+  assert.ok(norm.includes('> **Bob** (@bob)\n>\n> Quoted line 1  \n> Quoted line 2'));
+  assert.ok(norm.includes('## Carol (@carol)\n\nFollowup line 1  \nFollowup line 2'));
+  assert.equal(normalizeTweetClipMarkdown('Just an ordinary paragraph.\n\n---\n\nAnother one.', 'https://example.com/post'), 'Just an ordinary paragraph.\n\n---\n\nAnother one.');
+
+  const doc = formatClipAsDocMarkdown({
+    text: legacy,
+    title: '@carol thread (2 tweets)',
+    url: 'https://x.com/carol/status/999',
+    images: [
+      { asset: 'a'.repeat(32), type: 'image/png', w: 100, h: 50, tweetIdx: 0, inQuote: true },
+      { asset: 'b'.repeat(32), type: 'image/png', w: 100, h: 50 },
+    ],
+  });
+  const idxImg1 = doc.text.indexOf('[Image: Quoted post image 1](https://digress.invalid/clip-image/1 "digress-image")');
+  const idxCarol = doc.text.indexOf('## Carol (@carol)');
+  const idxImg2 = doc.text.indexOf('[Image: Clipped image 2](https://digress.invalid/clip-image/2 "digress-image")');
+  assert.ok(idxImg1 > 0 && idxCarol > idxImg1 && idxImg2 > idxCarol, 'tweet 0 image sits before tweet 1, unslotted image trails at end');
+  assert.equal(doc.docImages['https://digress.invalid/clip-image/1'].tweetIdx, undefined);
+  assert.equal(doc.docImages['https://digress.invalid/clip-image/1'].asset, 'a'.repeat(32));
+});
+
+await test('share.js: guessDocAndQuestion is conservative and extractMsgToDocConv supports both keepReplies and fresh doc', () => {
+  // Plain pasted text without unmistakable structure leaves firstQuestion empty.
+  const plainGuess = guessDocAndQuestion('Is this true?\n\nHere is a long pasted article with several paragraphs.\n\nSecond paragraph.');
+  assert.equal(plainGuess.firstQuestion, '');
+  assert.ok(plainGuess.docText.includes('Is this true?'));
+
+  // Clear blockquote (>=120 chars) + single short question fills firstQuestion.
+  const bq = '> ' + 'A detailed architectural claim about convolutional video encoders and compact autoregressive decoders operating in real time. '.repeat(2);
+  const bqGuess = guessDocAndQuestion(`Is this actually true?\n\n${bq}`);
+  assert.equal(bqGuess.firstQuestion, 'Is this actually true?');
+  assert.ok(bqGuess.docText.includes('convolutional video encoders'));
+
+  // Clipper "Add to current thread" format fills both cleanly.
+  const clipGuess = guessDocAndQuestion('From **Post** (https://example.com/p):\n\n> Quoted source body.\n\nWhat do you think?');
+  assert.equal(clipGuess.firstQuestion, 'What do you think?');
+  assert.ok(clipGuess.docText.includes('# Post') && clipGuess.docText.includes('Quoted source body.'));
+
+  const src = {
+    id: 'c_chat', title: 'Chat', nextColor: 2, system: 'Be concise.',
+    threads: {
+      main: { id: 'main', title: 'Main', colorIdx: 0 },
+      sub1: { id: 'sub1', parent: 'main', anchorMsg: 'm2', anchorText: 'encoder', title: 'Encoder', colorIdx: 1 },
+    },
+    order: { main: ['m1', 'm2'], sub1: ['m3'] },
+    msgs: {
+      m1: { id: 'm1', thread: 'main', role: 'user', content: 'Long pasted source text here.', images: [{ asset: '9'.repeat(32), type: 'image/png', w: 20, h: 20 }] },
+      m2: { id: 'm2', thread: 'main', role: 'assistant', content: 'Explains the encoder [quote "Long pasted source text"].' },
+      m3: { id: 'm3', thread: 'sub1', role: 'user', content: 'Why encoder?' },
+    },
+  };
+  // Refuses keepReplies=true with empty firstQuestion.
+  assert.equal(extractMsgToDocConv(src, 'main', 'm1', { docText: 'Source text', firstQuestion: '', keepReplies: true }), null);
+
+  // keepReplies=false produces clean empty-main document conversation with images preserved.
+  const freshDoc = extractMsgToDocConv(src, 'main', 'm1', { id: 'c_doc1', title: 'Fresh Doc', docText: 'Source text', keepReplies: false });
+  assert.ok(freshDoc && !freshDoc.keptReplies);
+  assert.deepEqual([...ThreadOps.check(freshDoc.conv)], []);
+  assert.deepEqual(freshDoc.conv.order.main, []);
+  assert.equal(freshDoc.conv.doc.images['https://digress.invalid/clip-image/1'].asset, '9'.repeat(32));
+
+  // keepReplies=true keeps m2 + sub1, trims m1 to firstQuestion, moves m1.images into doc.images.
+  const withReplies = extractMsgToDocConv(src, 'main', 'm1', { id: 'c_doc2', title: 'With Replies', docText: 'Source text', firstQuestion: 'Explain this', keepReplies: true });
+  assert.ok(withReplies && withReplies.keptReplies);
+  assert.deepEqual([...ThreadOps.check(withReplies.conv)], []);
+  assert.deepEqual(withReplies.conv.order.main, ['m1', 'm2']);
+  assert.equal(withReplies.conv.msgs.m1.content, 'Explain this');
+  assert.equal(withReplies.conv.msgs.m1.images, undefined);
+  assert.equal(withReplies.conv.doc.images['https://digress.invalid/clip-image/1'].asset, '9'.repeat(32));
+  assert.equal(withReplies.conv.threads.sub1.parent, 'main');
 });
 
 console.log(`\nall passed (${passed} tests)`);

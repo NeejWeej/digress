@@ -174,7 +174,8 @@ export function docPreamble(env, tid, question, tools) {
     // it when it fits; otherwise the table of contents and the first pages. Branches about a passage add
     // the pages around it to their own first message (branchParts), where they stay for the whole branch.
     const head = D.head(docState.name, P.length, unit, srcLabel);
-    const look = pdf ? D.lookPdf : conv.doc.article ? D.lookArticle : '';
+    const hasDocImages = !!(conv.doc.images && Object.keys(conv.doc.images).length);
+    const look = pdf ? D.lookPdf : conv.doc.article ? D.lookArticle : hasDocImages ? (D.lookDocImages || D.lookArticle) : '';
     if (!docTooLong(docState, budget)) {
       return {
         docSeen: { of: P.length, all: true, tools: true },

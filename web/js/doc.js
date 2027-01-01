@@ -8,7 +8,7 @@ import {
   isDocBranch, isWholePage, docImgRefOf, pageText as pageTextOf,
   docTooLong as docTooLongOf, pathRefCids,
 } from './context.js';
-import { normalizePageIndex } from './share.js';
+import { normalizePageIndex, formatClipAsDocMarkdown, normalizeTweetClipMarkdown } from './share.js';
 import { uploadLimitBytes, uploadLimitLabel } from './connectors.js';
 import {
   state, app, io, paneEls, $, ic, qid, rid, memoSet,
@@ -399,6 +399,7 @@ function startDoc(){
       }else{st.text=String(data);st.partStarts=[];st.pages=chunkText(st.text,st.partStarts);st.n=st.pages.length}
       st.loaded=true;
       if(!d.pages||d.pages!==st.n){d.pages=st.n}
+      for(const link of document.querySelectorAll('a.pref[data-earlier]'))labelQuoteLink(link);
     }catch(e){st.error=e;console.warn('doc load failed',e)}
     if(docState===st){renderDocPane(st.kind!=='pdf'||!!st.error);updateHeader('doc');if(state.conv.ui.view==='canvas')invalidate('canvas');if(st.loaded&&state.conv.id===key&&(state.conv.order.main.length||Object.keys(state.conv.threads).length>1||state.conv.doc))idxWrite(state.conv,st.pages)}
   })();
@@ -533,6 +534,7 @@ function renderDocPane(force,opts={}){
     const sections=collectDocSections(b);
     docState.sections=sections;b.__sections=sections;
     for(const link of document.querySelectorAll('a.pref[data-part],a.pref[data-doccite]'))labelPartLink(link);
+    for(const link of document.querySelectorAll('a.pref[data-earlier]'))labelQuoteLink(link);
     articleFigures(b);docImages(b);wrap.__clearSnips=applyDocAnchorsText(b);
     if(prevMmH.length)b.querySelectorAll('.mermaid-box').forEach((m,i)=>{if(prevMmH[i]>40&&!m.dataset.done)m.style.minHeight=prevMmH[i]+'px'});
     hydrateRich(b);
@@ -1646,35 +1648,115 @@ async function goToDocPart(part,quote,opts={}){
     app.jumpScrollBy(pb,{top:(target.getBoundingClientRect().top-pb.getBoundingClientRect().top)/scale-pb.clientHeight*READ_LINE,behavior:instant?'instant':'smooth'});
   }else toast('Couldn’t locate this passage in the document.');
 }
-function findEarlierHit(fromMid,quote){
-  if(!state.conv||!quote||!fromMid)return null;
-  const from=state.conv.msgs[fromMid];if(!from)return null;
-  const prior=[];let stop=false;
-  ThreadOps.walk(state.conv,from.thread,m=>{if(stop)return;if(m.id===fromMid){stop=true;return}prior.push(m)});
+function resolveQuoteHit(fromMid,quote){
+  if(!state.conv||!quote)return null;
   const ws=quoteWords(quote);if(ws.length<2)return null;
   const re=quoteRe(ws);
-  for(const m of [...prior].reverse()){
-    if(m.role!=='assistant'&&m.role!=='user'&&m.role!=='note')continue;
-    const raw=stripCiteQuotes(String(m.content||''));
-    if(re.test(raw.toLowerCase())||re.test(plain(raw).toLowerCase()))return m;
+  const matches=(raw)=>{
+    const s=stripCiteQuotes(String(raw||''));
+    return re.test(s.toLowerCase())||re.test(plain(s).toLowerCase());
+  };
+  const from=fromMid?state.conv.msgs[fromMid]:null;
+  if(from){
+    // 1. Check ancestor CLIP branch origin card(s), nearest first, so quoting a clipped item jumps to the clip itself.
+    let cur=state.conv.threads?.[from.thread],hops=0;
+    while(cur&&hops++<500){
+      if(cur.anchorMsg==='CLIP'&&cur.anchorText&&matches(cur.anchorText)){
+        return {
+          kind:'clip',
+          thread:cur.id,
+          title:cur.anchorTitle||cur.title||'Clipped item',
+          url:safeHttpUrl(cur.anchorUrl),
+        };
+      }
+      cur=cur.parent?state.conv.threads?.[cur.parent]:null;
+    }
+    // 2. Walk prior messages on this thread's path (most recent first): user, takeaway note, or assistant reply.
+    const prior=[];let stop=false;
+    ThreadOps.walk(state.conv,from.thread,m=>{if(stop)return;if(m.id===fromMid){stop=true;return}prior.push(m)});
+    for(const m of [...prior].reverse()){
+      if(m.role!=='assistant'&&m.role!=='user'&&m.role!=='note')continue;
+      if(matches(m.content))return {kind:m.role,msg:m,thread:m.thread};
+    }
+  }
+  // 3. Fallback to the conversation's document (handles promoted CLIP / extracted-doc conversations without mutating replies).
+  if(state.conv.doc&&docState?.key===state.conv.id&&docState.loaded&&Array.isArray(docState.pages)){
+    const pdf=docState.kind==='pdf';
+    if(!pdf){
+      const body=docBodyEl();
+      if(body){
+        const r=matchQuote(body,quote,{exact:true,unique:true})||matchQuote(body,quote,{exact:true});
+        if(r){
+          const parts=body.__parts||[];
+          let partNum=1;
+          for(let i=0;i<parts.length;i++){
+            const bounds=partBounds(body,i+1);
+            if(bounds&&matchQuote(body,quote,{exact:true,within:bounds})){partNum=i+1;break}
+          }
+          return {kind:'doc',pdf:false,part:partNum};
+        }
+      }
+    }
+    for(let i=0;i<docState.pages.length;i++){
+      if(matches(docState.pages[i])){
+        return pdf?{kind:'doc',pdf:true,page:i+1}:{kind:'doc',pdf:false,part:i+1};
+      }
+    }
   }
   return null;
+}
+function findEarlierHit(fromMid,quote){
+  const h=resolveQuoteHit(fromMid,quote);
+  return h&&h.msg?h.msg:null;
+}
+function labelQuoteLink(link,fromMidOpt){
+  if(!link||!link.dataset.earlier)return;
+  const fromMid=fromMidOpt||link.closest('.msg')?.dataset.mid||'';
+  if(!fromMid)return;
+  const cite=link.dataset.cite||'';
+  const hit=resolveQuoteHit(fromMid,cite);
+  if(!hit)return;
+  let label='',qsrc='';
+  if(hit.kind==='clip'){label='clip';qsrc='clip'}
+  else if(hit.kind==='user'){label='you';qsrc='user'}
+  else if(hit.kind==='note'){label='takeaway';qsrc='note'}
+  else if(hit.kind==='assistant'){label='earlier';qsrc='assistant'}
+  else if(hit.kind==='doc'){
+    qsrc='doc';
+    if(hit.pdf){label=`p. ${hit.page}`}
+    else{label=resolveDocCite(0,cite).label||'doc'}
+  }
+  if(label){
+    link.dataset.label=label;
+    link.dataset.qsrc=qsrc;
+    const info=citeInfo(link,fromMid);
+    if(info)link.setAttribute('aria-label',`${info.loc}: “${cite}”`);
+  }
 }
 function goToEarlier(fromMid,quote){
   if(!state.conv||!quote)return;
   const from=state.conv.msgs[fromMid];if(!from)return;
-  const hit=findEarlierHit(fromMid,quote);
-  if(!hit){toast('Couldn’t find that earlier passage.');return}
+  const hit=resolveQuoteHit(fromMid,quote);
+  if(!hit){toast('Couldn’t find that quoted passage.');return}
+  if(hit.kind==='doc'){
+    if(hit.pdf)goToPage(hit.page,quote);
+    else goToDocPart(hit.part||0,quote);
+    return;
+  }
   const same=hit.thread===from.thread;
-  if(app.recordVisit)app.recordVisit({tid:hit.thread,mid:hit.id});
+  if(app.recordVisit)app.recordVisit(hit.msg?{tid:hit.thread,mid:hit.msg.id}:{tid:hit.thread});
   const highlightIn=(body,scroller,scale,instant)=>!!(body&&(
     showQuote(body,scroller,quote,scale,{exact:true,sticky:true,at:READ_LINE,instant})||
     showQuote(body,scroller,quote,scale,{exact:false,sticky:true,at:READ_LINE,instant})
   ));
   if(state.conv.ui.view==='canvas'){markBack();
-    focusCard(hit.thread,hit.id);
+    focusCard(hit.thread,hit.msg?.id);
     setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${qid(hit.thread)}"]`);if(!n)return;
-      highlightIn(n.querySelector(`.cfull .msg[data-mid="${qid(hit.id)}"] .body`),n.querySelector('.cfull'),contentScale(n),false)},350);
+      const target=hit.kind==='clip'
+        ?(n.querySelector('.origin .oq')||n.querySelector('.cq'))
+        :n.querySelector(`.cfull .msg[data-mid="${qid(hit.msg.id)}"] .body`);
+      const scroller=n.querySelector('.cfull')||n;
+      highlightIn(target,scroller,contentScale(n),false)},350);
     return;
   }
   // In another thread (a parent's): show it there and leave the thread you're reading where it is; the top bar's
@@ -1685,12 +1767,22 @@ function goToEarlier(fromMid,quote){
   const pe0=paneEls.get(hit.thread);
   if(pe0){if(pe0.__stopHold)pe0.__stopHold(true);pe0.__restGen=(pe0.__restGen||0)+1;pe0.__restoring=false;app.markJumping(pe0,1500)}
   requestAnimationFrame(()=>{
-    const pe=paneEls.get(hit.thread),b=pe&&pe.querySelector(`.msg[data-mid="${qid(hit.id)}"] .body`);if(!pe)return;
+    const pe=paneEls.get(hit.thread);if(!pe)return;
     if(pe.__stopHold)pe.__stopHold(true);
     pe.__restGen=(pe.__restGen||0)+1;pe.__restoring=false;
     rememberSpot(pe,same);
-    if(highlightIn(b,pe.querySelector('.pb'),b?screenScale(b):1,!wasOpen))return;
-    revealMsg(hit.thread,hit.id,{instant:!wasOpen});
+    const pb=pe.querySelector('.pb');
+    if(hit.kind==='clip'){
+      const orig=pe.querySelector('.origin');
+      if(orig&&orig.__expandOrigin)orig.__expandOrigin();
+      const oq=orig&&orig.querySelector('.oq');
+      if(highlightIn(oq,pb,oq?screenScale(oq):1,!wasOpen))return;
+      if(orig)app.jumpScrollBy(pb,{top:Math.max(0,pb.scrollTop+(orig.getBoundingClientRect().top-pb.getBoundingClientRect().top)-16),behavior:wasOpen?'smooth':'instant'});
+      return;
+    }
+    const b=pe.querySelector(`.msg[data-mid="${qid(hit.msg.id)}"] .body`);
+    if(highlightIn(b,pb,b?screenScale(b):1,!wasOpen))return;
+    revealMsg(hit.thread,hit.msg.id,{instant:!wasOpen});
   });
 }
 async function revealDocAnchor(t,quiet,opts={}){
@@ -1749,13 +1841,36 @@ function labelPartLink(link){
   const aria=cite?`${info.loc}: “${cite}”`:(info.preview?`${info.loc} · ${info.preview}`:info.loc);
   link.removeAttribute('title');link.setAttribute('aria-label',aria);
 }
-function citeInfo(link){
+function citeInfo(link,fromMidOpt){
   if(!link)return null;
   const {part,doccite,page,earlier,cite}=link.dataset;
   if(earlier){
-    const msg=link.closest('.msg'),hit=msg&&findEarlierHit(msg.dataset.mid,cite||'');
+    const fromMid=fromMidOpt||link.closest('.msg')?.dataset.mid||'';
+    const from=fromMid?state.conv?.msgs?.[fromMid]:null;
+    const hit=fromMid?resolveQuoteHit(fromMid,cite||''):null;
+    if(hit?.kind==='doc'){
+      if(hit.pdf){
+        const n=hit.page,doc=docState?.key===state.conv?.id?docState:null;
+        let sec='';
+        if(doc?.outline?.length){for(const item of doc.outline){if(item.page&&item.page<=n)sec=item.title;else if(item.page>n)break}}
+        return {loc:sec?`p. ${n} · ${sec}`:`p. ${n}`,quote:cite||'',url:safeHttpUrl(state.conv?.doc?.source),preview:''};
+      }
+      return resolveDocCite(0,cite||'');
+    }
+    if(hit?.kind==='clip'){
+      return {loc:`Clipped · ${hit.title}`,quote:cite||'',url:hit.url||'',preview:''};
+    }
     const th=hit&&state.conv?.threads?.[hit.thread];
-    const loc=hit?(hit.thread==='main'?'Earlier in Main thread':`Earlier in ${th?.title||'earlier branch'}`):'Earlier in conversation';
+    const sameThread=!!(from&&hit&&hit.thread===from.thread);
+    let loc='Quoted passage';
+    if(hit?.kind==='user'){
+      loc=sameThread?'Your message':(hit.thread==='main'?'Your message in Main thread':`Your message in ${th?.title||'earlier branch'}`);
+    }else if(hit?.kind==='note'){
+      const srcT=hit.msg?.fromThread&&state.conv?.threads?.[hit.msg.fromThread];
+      loc=srcT?`Takeaway from ${srcT.title}`:(hit.thread==='main'?'Takeaway in Main thread':`Takeaway in ${th?.title||'earlier branch'}`);
+    }else if(hit?.kind==='assistant'){
+      loc=hit.thread==='main'?'Earlier in Main thread':`Earlier in ${th?.title||'earlier branch'}`;
+    }
     return {loc,quote:cite||'',url:'',preview:''};
   }
   if(part||doccite)return resolveDocCite(+(part||0),cite||'');
@@ -1770,19 +1885,21 @@ function citeInfo(link){
   return null;
 }
 function linkPages(root,opts){
-  // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7], [p. 33 "…", p. 34]), [part 4 "exact phrase"], [doc "…"], and [earlier "…"]
+  // [p. 4], [p. 4 "exact phrase"], [p. 20–22], lists ([p. 2, 7], [p. 33 "…", p. 34]), [part 4 "exact phrase"], [doc "…"], [quote "…"], and [earlier "…"]
   const hasDoc=opts&&'doc' in opts;
   const citeOpts={allowPdf:!hasDoc||!!(opts.doc&&opts.doc.kind==='pdf'),allowPart:!hasDoc||!!(opts.doc&&opts.doc.kind!=='pdf')};
+  const fromMid=root&&root.closest?root.closest('.msg')?.dataset.mid||'':'';
   const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement&&n.parentElement.closest('pre,code,.math,svg,a,mjx-container')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
   const hits=[];let n;while((n=w.nextNode())){const cs=findCitations(n.nodeValue,citeOpts);if(cs.length)hits.push([n,cs])}
   for(const [node,cites] of hits){
     const s=node.nodeValue,frag=document.createDocumentFragment();let last=0;
-    const mk=(text,attrs,aria)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.setAttribute('aria-label',aria);if(attrs.part||attrs.doccite)labelPartLink(a);return a};
+    const mk=(text,attrs,aria)=>{const a=document.createElement('a');a.className='pref';for(const [k,v] of Object.entries(attrs))a.dataset[k]=v;a.textContent=text;a.setAttribute('aria-label',aria);if(attrs.part||attrs.doccite)labelPartLink(a);else if(attrs.earlier)labelQuoteLink(a,fromMid);return a};
     for(const c of cites){
       frag.append(s.slice(last,c.start));
-      if(c.kind==='earlier'){
+      if(c.kind==='earlier'||c.kind==='quote'){
         const quote=c.items[0].quote;
-        frag.append(mk('[earlier]',{earlier:'1',cite:quote},`Show the earlier passage “${quote}”`));
+        const lbl=c.kind==='quote'?'[quote]':'[earlier]';
+        frag.append(mk(lbl,{earlier:'1',...(c.kind==='quote'?{quote:'1'}:{}),cite:quote},`Show the quoted passage “${quote}”`));
       }else if(c.kind==='doc'){
         const quote=c.items[0].quote;
         frag.append(mk('[doc]',{doccite:'1',cite:quote},`Show “${quote}” in the document`));
@@ -2334,7 +2451,9 @@ function paintFigure(f){
 function articleBar(wrap,body){
   if(io.files.canLoadArticleImages===false)return;
   const n=body.querySelectorAll('.aimg').length;if(!n)return;
-  const left=body.querySelectorAll('.aimg:not(.loaded)').length,bar=document.createElement('div');bar.className='abar';
+  const left=body.querySelectorAll('.aimg:not(.loaded)').length;
+  if(!left&&!state.conv?.doc?.article)return;
+  const bar=document.createElement('div');bar.className='abar';
   bar.innerHTML=`${ic('img')}<span></span>${left?`<button class="mbtn" data-aall>Load ${left===n?'all':'the other'} ${left}</button>`:''}`;
   bar.querySelector('span').textContent=`${n} image${n>1?'s':''} in this article${left?`, ${left===n?'not loaded':`${left} not loaded`}`:', all loaded'}. Images aren’t downloaded until you load them.`;
   wrap.prepend(bar);
@@ -2499,17 +2618,38 @@ async function ingestClip(p){
   let title=String(p.title||'').trim();
   const rawText=String(p.text||'').trim();
   const rawHtml=String(p.html||'');
+  // the clip's images (a tweet's, up to 4), as data: URLs of the image types we keep, preserving per-tweet placement metadata
+  const clipBlobs=async()=>{const out=[];for(const im of (Array.isArray(p.images)?p.images.slice(0,4):[])){
+    if(!im||typeof im.data!=='string'||!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(im.data))continue;
+    try{
+      const blob=await (await fetch(im.data)).blob();
+      const meta={};
+      if(Number.isInteger(im.tweetIdx)&&im.tweetIdx>=0)meta.tweetIdx=im.tweetIdx;
+      if(im.inQuote)meta.inQuote=true;
+      out.push({blob,meta});
+    }catch(_){}}return out};
   if(mode==='doc'){
-    let kind='text',text=rawText,name=title,article=null;
+    let kind='text',text=rawText,name=title,article=null,docImages=null;
     if(!text&&rawHtml){
       const a=await articleToMarkdown(rawHtml,safeUrl||'https://example.invalid/');
       text=a.md;article=a;if(!name&&a.title)name=a.title;
     }
-    if(!text)throw new Error('Nothing to clip');
+    const items=!article?await clipBlobs():[];
+    if(!text&&!items.length)throw new Error('Nothing to clip');
     if(!name)name=trunc(text.split('\n').find(l=>l.trim())||'Clipped page',60).replace(/^#+\s*/,'');
+    if(!article){
+      const readyImgs=[],metas=[];
+      for(const {blob,meta} of items){try{readyImgs.push(await fileToImage(blob));metas.push(meta)}catch(_){}}
+      const storedImgs=readyImgs.length?await storeImages(readyImgs):[];
+      const withMeta=storedImgs.map((rec,i)=>({...rec,...(metas[i]||{})}));
+      const formatted=formatClipAsDocMarkdown({text,title:name,url:safeUrl,images:withMeta});
+      text=formatted.text;
+      docImages=formatted.docImages;
+    }
     const c=newConv();c.title=name;c.titleKept=true;c.doc={kind,name};
     if(safeUrl)c.doc.source=safeUrl;
     if(article){c.doc.article=true;c.doc.images={};if(article.mathDefinitions)c.doc.mathDefinitions=article.mathDefinitions}
+    else if(docImages){c.doc.images=docImages}
     c.ui.open=['doc','main'];
     await storeDocFile(c,kind,null,text);
     cacheDocBlob(c.id,text);
@@ -2548,10 +2688,6 @@ async function ingestClip(p){
   // "Add to current thread": the pane you were last in (on the canvas, the selected card); the document, or
   // nothing, means main. It's drafted there, never sent.
   if(p.useCurrentThread){const cur=state.conv.ui.view==='canvas'?cvState().sel:curPane();targetTid=cur&&cur!=='doc'&&state.conv.threads[cur]?cur:'main'}
-  // the clip's images (a tweet's, up to 4), as data: URLs of the image types we keep
-  const clipBlobs=async()=>{const out=[];for(const im of (Array.isArray(p.images)?p.images.slice(0,4):[])){
-    if(!im||typeof im.data!=='string'||!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(im.data))continue;
-    try{out.push(await (await fetch(im.data)).blob())}catch(_){}}return out};
   if(targetTid&&state.conv.threads[targetTid]){
     if(!state.conv.ui.open.includes(targetTid))state.conv.ui.open.push(targetTid);
     state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==targetTid);
@@ -2566,14 +2702,16 @@ async function ingestClip(p){
     const box=state.conv.ui.view==='canvas'?document.querySelector(`#cv .cnode[data-ctid="${CSS.escape(targetTid)}"] .cask textarea`):paneEls.get(targetTid)&&paneEls.get(targetTid).querySelector('.composer textarea');
     if(box)box.focus({preventScroll:true});
     // its images go with the draft, as if pasted (they used to be dropped here)
-    const blobs=await clipBlobs();if(blobs.length)await addPending(targetTid,blobs);
+    const blobs=(await clipBlobs()).map(x=>x.blob);if(blobs.length)await addPending(targetTid,blobs);
     const bt=targetTid==='main'?'Main':(state.conv.threads[targetTid].title||targetTid);
     toast(`Added to “${trunc(bt,32)}”`);
     return {convId:state.conv.id,convTitle:state.conv.title,threadId:targetTid,branchTitle:bt};
   }
-  const readyImgs=[];
-  for(const blob of await clipBlobs()){try{readyImgs.push(await fileToImage(blob))}catch(_){}}
-  const anchorImages=readyImgs.length?await storeImages(readyImgs):[];
+  text=normalizeTweetClipMarkdown(text,safeUrl);
+  const readyImgs=[],metas=[];
+  for(const {blob,meta} of await clipBlobs()){try{readyImgs.push(await fileToImage(blob));metas.push(meta)}catch(_){}}
+  const storedImgs=readyImgs.length?await storeImages(readyImgs):[];
+  const anchorImages=storedImgs.map((rec,i)=>({...rec,...(metas[i]||{})}));
   const tid='t'+rid();
   const customBranch=String(p.branchTitle||'').trim();
   const bTitle=trunc(customBranch||title||text.split('\n').find(l=>l.trim())||'Clipping',52);

@@ -38,7 +38,7 @@ export const mathPlain = (s) => String(s || '')
 
 const MAX_CITE_QUOTE = 400;
 const MAX_CITE_ITEMS = 20;
-const CITE_HEAD_RE = /^(earlier|doc)\s+(?=["“])|^((?:pp?\.|pages?)\s*)(?=\d)|^(parts?\s*)(?=\d)/i;
+const CITE_HEAD_RE = /^(earlier|quote|doc)\s+(?=["“])|^((?:pp?\.|pages?)\s*)(?=\d)|^(parts?\s*)(?=\d)/i;
 const PDF_ITEM_HEAD_RE = /^(?:(?:pp?\.|pages?)\s*)?\d+(?:\s*[–-]\s*\d+)?/i;
 const PART_ITEM_HEAD_RE = /^(?:parts?\s*)?\d+(?:\s*[–-]\s*\d+)?/i;
 const CITE_SEP_RE = /^\s*[,;]\s*/;
@@ -130,8 +130,9 @@ export function parseCitationAt(src, start, opts = {}) {
   const hm = CITE_HEAD_RE.exec(src.slice(start + 1));
   if (!hm) return null;
   if (hm[1]) {
+    const isQuote = /^quote$/i.test(hm[1]);
     const isEarlier = /^earlier$/i.test(hm[1]);
-    if (isEarlier ? !allowEarlier : !allowPart) return null;
+    if ((isEarlier || isQuote) ? !allowEarlier : !allowPart) return null;
     const qStart = start + 1 + hm[0].length;
     const tryEnd = (afterQ) => {
       const sp = /^[ \t]*/.exec(src.slice(afterQ))[0].length;
@@ -141,7 +142,7 @@ export function parseCitationAt(src, start, opts = {}) {
       || parseQuoteAndTail(src, qStart, tryEnd, true);
     if (!q) return null;
     const item = { at: start + 1, headEnd: start + 1 + hm[1].length, end: q.quoteEnd + 1, num: '', quote: q.quote.replace(/\\"/g, '"').trim() };
-    return { start, end: q.end, kind: isEarlier ? 'earlier' : 'doc', hasQuote: true, items: [item] };
+    return { start, end: q.end, kind: isQuote ? 'quote' : isEarlier ? 'earlier' : 'doc', hasQuote: true, items: [item] };
   }
   const isPdf = !!hm[2];
   if (isPdf ? !allowPdf : !allowPart) return null;
@@ -472,7 +473,7 @@ export function clipBodyText(anchorText, title = '') {
   while (i < lines.length && !lines[i].trim()) i++;
   if (i < lines.length) {
     const first = lines[i].trim();
-    const looksLikeXAuthor = /^(?:\*\*[^*]{1,80}\*\*\s*)?\(@[A-Za-z0-9_.]{1,40}\)\s*$/.test(first)
+    const looksLikeXAuthor = /^(?:##\s+[^(\n]{1,80}\s*|\*\*[^*]{1,80}\*\*\s*)?\(@[A-Za-z0-9_.]{1,40}\)\s*$/.test(first)
       || /^@[A-Za-z0-9_.]{1,40}\s*:?\s*$/.test(first)
       || (title && first.toLowerCase() === String(title).trim().toLowerCase());
     if (looksLikeXAuthor) {

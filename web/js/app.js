@@ -238,7 +238,7 @@ const {
 const {
   openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys,
   syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts,
-  isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, checkSharedUpdates, refreshShareSync,
+  isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, openExtractDoc, checkSharedUpdates, refreshShareSync,
   importDigress, importShareHash,
   connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
 } = createModals();
@@ -1546,6 +1546,7 @@ document.addEventListener('click',e=>{
       case 'take':{const tk=pane.querySelector('.tk');tk.classList.toggle('show');if(tk.classList.contains('show'))tk.querySelector('input').focus();break}
       case 'wbranch':case 'markmsg':case 'rmore':case 'ctxinfo':case 'copy':case 'retry':case 'continue':case 'redo':replyAct(act.dataset.act,mid,act);break;
       case 'edit':startEdit(act.closest('.msg'),mid);break;
+      case 'extractdoc':if(tid&&mid)openExtractDoc(tid,mid);break;
       case 'delnote':{const m=conv.msgs[mid];if(!m)break;const s=streaming.get(m.thread);if(s&&s.mid===mid)stopReply(s);try{ThreadOps.removeNote(conv,mid)}catch(e){toast('This takeaway can’t be deleted: '+e.message+'.');break}msgCache.delete(mid);renderPane(m.thread);renderMap();save();break}
     }
     return;
@@ -2148,6 +2149,7 @@ function runConvAct(actName){
     case 'cards':openCards('conv');return true;
     case 'paths':toggleSuggestPaths();return true;
     case 'export':openExport(conv.id,undefined);return true;
+    case 'extractdoc':{const mid=(conv.order?.main||[]).find(id=>conv.msgs?.[id]?.role==='user');if(mid)openExtractDoc('main',mid);return true}
     case 'checkupdate':if(conv.id)checkSharedUpdates(conv.id);return true;
     case 'pin':setConvFlag(conv.id,{pinned:!conv.pinned});return true;
     case 'mark':setConvFlag(conv.id,{marked:!conv.marked});return true;
@@ -2330,7 +2332,7 @@ Object.assign(app, {
   mSel, modelTier, pickerTid, placeDocked, renderBack, resolvedModel,
   savePrompts, showBanner, sideFold, statusDot, storeDocFile, syncCardsUI, sysScope,
   draftOf, setDraft, autosize, autosizeCask, makeBranchChip, saveLayoutNow,
-  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, checkSharedUpdates, refreshShareSync, deleteBranch,
+  openLibrary, closeLibrary, closeLibraryPeek, closeLibraryMenu, renderLibrary, syncLibraryUI, openWindow, openDocModal, openExport, openPromoteBranch, openExtractDoc, checkSharedUpdates, refreshShareSync, deleteBranch,
   ingestClip, clipBranchesOf, articleToMarkdown, openPdfFromBlob, openShareClip, closeShareClip,
   confirmDeleteConvNow, folderMetaFor, folderHasSettings, editFolderPrompt, pickFilesForFolder,
   newChatIn, refileFolder, dropFolder, openFolderMenu, archiveConv, newFolderDialog, trashConv,

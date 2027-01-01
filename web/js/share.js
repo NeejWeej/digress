@@ -321,33 +321,314 @@ function mergeOriginShares(existing, extra) {
   return out;
 }
 
-// Convert a CLIP branch's source material into a Markdown document + doc.images map
+const TWEET_LIST_RE = /^(?:[-*•]\s+|\d+[.)]\s+)/;
+const LEGACY_TWEET_HEAD_RE = /^\*\*([^\n*]+)\*\*(?: \((@[A-Za-z0-9_]+)\))?$/;
+const MODERN_TWEET_HEAD_RE = /^## [^\n]+ \(@[A-Za-z0-9_]+\)$/;
+
+function preserveTweetBreaks(raw) {
+  const s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!s) return '';
+  return s.split(/\n{2,}/).map((para) => {
+    const lines = para.split('\n').map((l) => l.replace(/[ \t]+$/g, ''));
+    const out = [];
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const isList = TWEET_LIST_RE.test(line.trimStart());
+      const norm = isList && line.trimStart().startsWith('•')
+        ? line.replace(/^(\s*)•\s+/, '$1- ')
+        : line;
+      if (!out.length) { out.push(norm); continue; }
+      const prevIsList = TWEET_LIST_RE.test(out[out.length - 1].trimStart());
+      if (isList && !prevIsList) out.push('\n\n' + norm);
+      else if (isList || prevIsList) out.push('\n' + norm);
+      else out.push('  \n' + norm);
+    }
+    return out.join('');
+  }).filter(Boolean).join('\n\n');
+}
+
+// Upgrade legacy X/Twitter clip markdown (**Author** (@handle) separated by ---) into structured
+// ## headings with preserved line breaks and clean quote-tweet blocks, while leaving non-X clips intact.
+export function normalizeTweetClipMarkdown(raw, url = '') {
+  const s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  if (!s) return '';
+  const blocks = s.split(/\n{2,}---\n{2,}/);
+  const isXUrl = /^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\//i.test(String(url || '').trim());
+  const looksLikeTweets = blocks.every((b) => {
+    const first = b.trim().split('\n')[0].trim();
+    return MODERN_TWEET_HEAD_RE.test(first)
+      || (LEGACY_TWEET_HEAD_RE.test(first) && (isXUrl || /\(@[A-Za-z0-9_]+\)$/.test(first)));
+  });
+  if (!looksLikeTweets) return s;
+
+  return blocks.map((block) => {
+    const trimmed = block.trim();
+    const nl = trimmed.indexOf('\n');
+    const first = (nl >= 0 ? trimmed.slice(0, nl) : trimmed).trim();
+    let rest = nl >= 0 ? trimmed.slice(nl + 1).trim() : '';
+    let head = first;
+    if (LEGACY_TWEET_HEAD_RE.test(first)) {
+      const m = LEGACY_TWEET_HEAD_RE.exec(first);
+      head = `## ${m[1]}${m[2] ? ` (${m[2]})` : ''}`;
+    } else if (MODERN_TWEET_HEAD_RE.test(first)) {
+      return trimmed;
+    }
+    if (!rest) return head;
+    const paras = rest.split(/\n{2,}/).map((p) => {
+      const tp = p.trim();
+      if (!tp) return '';
+      if (/^>/.test(tp)) {
+        const unq = tp.split('\n').map((l) => l.replace(/^>\s?/, '')).join('\n');
+        const qm = /^\*\*([^\n*]+)\*\*(?: \((@[A-Za-z0-9_]+)\))?:\s*([\s\S]*)$/.exec(unq);
+        const body = qm
+          ? `**${qm[1]}**${qm[2] ? ` (${qm[2]})` : ''}\n\n${preserveTweetBreaks(qm[3])}`
+          : preserveTweetBreaks(unq);
+        return body.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
+      }
+      return preserveTweetBreaks(tp);
+    }).filter(Boolean);
+    return [head, ...paras].join('\n\n');
+  }).join('\n\n---\n\n');
+}
+
+// Convert clipped text + optional images into a Markdown document + doc.images map
 // reusing Digress's existing article-figure ("digress-image") representation so
 // rendering, snipping, view_page, export, and import all work without new image types.
-export function clipBranchMarkdown(t) {
-  const parts = [];
-  const title = typeof t?.anchorTitle === 'string' ? t.anchorTitle.trim() : '';
-  const body = typeof t?.anchorText === 'string' ? t.anchorText.trim() : '';
-  const url = typeof t?.anchorUrl === 'string' && /^https?:\/\//i.test(t.anchorUrl.trim()) ? t.anchorUrl.trim() : '';
-  if (title && !body.startsWith('# ' + title)) parts.push(`# ${title}`);
-  if (url) {
-    let host = url;
-    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (_) {}
-    parts.push(`*Source: [${host}](${url})*`);
-  }
-  if (body) parts.push(body);
-  const imgs = Array.isArray(t?.anchorImages) ? t.anchorImages.filter(Boolean) : [];
+// When image records carry `tweetIdx`, each image is placed inline under its own tweet section.
+export function formatClipAsDocMarkdown({ text = '', title = '', url = '', images = [], imageLabel = 'Clipped image' } = {}) {
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  const cleanUrl = typeof url === 'string' && /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+  const normalizedBody = normalizeTweetClipMarkdown(typeof text === 'string' ? text.trim() : '', cleanUrl);
+  const imgs = Array.isArray(images) ? images.filter(Boolean) : [];
+
   let docImages = null;
+  const byTweet = new Map();
+  const trailing = [];
   if (imgs.length) {
     docImages = {};
     imgs.forEach((im, i) => {
       const key = `https://digress.invalid/clip-image/${i + 1}`;
-      docImages[key] = cloneJson(im);
-      parts.push(`[Image: Clipped image ${i + 1}](${key} "digress-image")`);
+      const stored = cloneJson(im);
+      delete stored.tweetIdx;
+      delete stored.inQuote;
+      docImages[key] = stored;
+      const lbl = im.inQuote ? `Quoted post image ${i + 1}` : `${imageLabel} ${i + 1}`;
+      const md = `[Image: ${lbl}](${key} "digress-image")`;
+      if (Number.isInteger(im.tweetIdx) && im.tweetIdx >= 0) {
+        if (!byTweet.has(im.tweetIdx)) byTweet.set(im.tweetIdx, []);
+        byTweet.get(im.tweetIdx).push(md);
+      } else {
+        trailing.push(md);
+      }
     });
   }
-  const text = parts.join('\n\n').trim() || title || 'Clipped note';
-  return { text, docImages, source: url };
+
+  let bodyOut = normalizedBody;
+  if (byTweet.size && normalizedBody) {
+    const blocks = normalizedBody.split(/\n{2,}---\n{2,}/);
+    const placed = new Set();
+    const rebuilt = blocks.map((b, idx) => {
+      const slotImgs = byTweet.get(idx);
+      if (!slotImgs || !slotImgs.length) return b;
+      placed.add(idx);
+      return `${b}\n\n${slotImgs.join('\n\n')}`;
+    });
+    for (const [idx, slotImgs] of byTweet.entries()) {
+      if (!placed.has(idx)) trailing.push(...slotImgs);
+    }
+    bodyOut = rebuilt.join('\n\n---\n\n');
+  }
+
+  const parts = [];
+  if (cleanTitle && !bodyOut.startsWith('# ' + cleanTitle)) parts.push(`# ${cleanTitle}`);
+  if (cleanUrl) {
+    let host = cleanUrl;
+    try { host = new URL(cleanUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+    parts.push(`*Source: [${host}](${cleanUrl})*`);
+  }
+  if (bodyOut) parts.push(bodyOut);
+  if (trailing.length) parts.push(trailing.join('\n\n'));
+  const docText = parts.join('\n\n').trim() || cleanTitle || 'Clipped note';
+  return { text: docText, docImages, source: cleanUrl };
+}
+
+// Convert a CLIP branch's source material into a Markdown document + doc.images map.
+export function clipBranchMarkdown(t) {
+  return formatClipAsDocMarkdown({
+    text: typeof t?.anchorText === 'string' ? t.anchorText : '',
+    title: typeof t?.anchorTitle === 'string' ? t.anchorTitle : '',
+    url: typeof t?.anchorUrl === 'string' ? t.anchorUrl : '',
+    images: Array.isArray(t?.anchorImages) ? t.anchorImages : [],
+  });
+}
+
+// Ultra-conservative split of a user message into { docText, firstQuestion }.
+// Only populates `firstQuestion` when the boundary is structurally unmistakable (e.g. a clipper
+// blockquote or one clear long blockquote + one short non-quoted question). Otherwise leaves
+// `firstQuestion` empty so the user decides.
+export function guessDocAndQuestion(rawText) {
+  const s = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+  if (!s) return { docText: '', firstQuestion: '' };
+
+  // Pattern 1: Digress clipper "Add to current thread" format:
+  //   From **Title** (https://...):\n\n> quoted text...\n\nOptional trailing question
+  const clipM = /^From (?:\*\*([^\n*]+)\*\*|clip)(?: \((https?:\/\/[^)\s]+)\))?:\n\n((?:>[^\n]*(?:\n|$))+)(?:\n+([\s\S]*))?$/.exec(s);
+  if (clipM) {
+    const [, title, url, quoted, tail] = clipM;
+    const unquoted = quoted.replace(/\n+$/, '').split('\n').map((l) => l.replace(/^>\s?/, '')).join('\n').trim();
+    const q = (tail || '').trim();
+    if (unquoted && (!q || !/^>/.test(q))) {
+      const { text } = formatClipAsDocMarkdown({ text: unquoted, title: title || '', url: url || '' });
+      return { docText: text, firstQuestion: q };
+    }
+  }
+
+  // Pattern 2: One long Markdown blockquote (>= 120 chars) with one short non-quoted paragraph
+  // (<= 240 chars) strictly before it or strictly after it.
+  const paras = s.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  if (paras.length >= 2) {
+    const isQuote = (p) => p.split('\n').every((l) => /^>/.test(l.trimStart()));
+    const qFlags = paras.map(isQuote);
+    const quoteCount = qFlags.filter(Boolean).length;
+    if (quoteCount >= 1) {
+      const firstQ = qFlags.indexOf(true);
+      const lastQ = qFlags.lastIndexOf(true);
+      const contiguous = qFlags.slice(firstQ, lastQ + 1).every(Boolean);
+      const before = paras.slice(0, firstQ);
+      const after = paras.slice(lastQ + 1);
+      if (contiguous && ((before.length === 1 && after.length === 0) || (before.length === 0 && after.length === 1))) {
+        const quotedRaw = paras.slice(firstQ, lastQ + 1)
+          .map((p) => p.split('\n').map((l) => l.replace(/^>\s?/, '')).join('\n'))
+          .join('\n\n').trim();
+        const other = (before.length ? before[0] : after[0]).trim();
+        if (quotedRaw.length >= 120 && other.length <= 240 && !other.includes('\n')) {
+          return { docText: quotedRaw, firstQuestion: other };
+        }
+      }
+    }
+  }
+
+  return { docText: s, firstQuestion: '' };
+}
+
+// Create a standalone document conversation from a user message (and optionally the replies &
+// sub-branches from that message onwards). When keepReplies=false, creates a clean document-only
+// conversation with an empty main thread.
+export function extractMsgToDocConv(src, tid, mid, opts = {}) {
+  if (!src || !tid || !mid || !src.threads?.[tid] || !src.msgs?.[mid]) return null;
+  const origMsg = src.msgs[mid];
+  if (origMsg.role !== 'user') return null;
+
+  const keepReplies = !!opts.keepReplies;
+  const firstQuestion = typeof opts.firstQuestion === 'string' ? opts.firstQuestion.trim() : '';
+  if (keepReplies && !firstQuestion) return null;
+
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  const id = typeof opts.id === 'string' && opts.id ? opts.id : 'c' + now.toString(36) + Math.random().toString(36).slice(2, 6);
+  const title = (typeof opts.title === 'string' && opts.title.trim())
+    || (tid !== 'main' && src.threads[tid].title)
+    || src.title
+    || 'Extracted document';
+  const rawDocText = typeof opts.docText === 'string' ? opts.docText.trim() : String(origMsg.content || '').trim();
+  const msgImgs = Array.isArray(origMsg.images) ? origMsg.images.filter(Boolean) : [];
+  if (!rawDocText && !msgImgs.length) return null;
+
+  const { text: docText, docImages, source } = formatClipAsDocMarkdown({
+    text: rawDocText,
+    title: opts.includeTitleHeading ? title : '',
+    url: typeof opts.source === 'string' ? opts.source : '',
+    images: msgImgs,
+    imageLabel: 'Attached image',
+  });
+
+  const threads = { main: { id: 'main', title: 'Main', colorIdx: 0 } };
+  const order = { main: [] };
+  const msgs = {};
+  const tMap = new Map([[tid, 'main']]);
+  const mMap = new Map();
+
+  if (keepReplies) {
+    const srcOrder = Array.isArray(src.order?.[tid]) ? src.order[tid] : [];
+    const startIdx = srcOrder.indexOf(mid);
+    if (startIdx < 0) return null;
+    const keptRootMids = new Set(srcOrder.slice(startIdx));
+
+    // Include descendant threads anchored on any kept message in `tid` (and their own subtrees).
+    const keptThreads = new Set([tid]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const t of Object.values(src.threads || {})) {
+        if (!t || keptThreads.has(t.id) || !t.parent || !keptThreads.has(t.parent)) continue;
+        if (t.parent === tid && !keptRootMids.has(t.anchorMsg)) continue;
+        keptThreads.add(t.id);
+        grew = true;
+      }
+    }
+
+    for (const oldTid of keptThreads) {
+      if (oldTid === tid) continue;
+      tMap.set(oldTid, oldTid);
+      const nt = cloneJson(src.threads[oldTid]);
+      delete nt.pinned;
+      if (nt.parent === tid) nt.parent = 'main';
+      threads[oldTid] = nt;
+      order[oldTid] = [];
+    }
+
+    for (const oldTid of keptThreads) {
+      const newTid = tMap.get(oldTid);
+      const ids = oldTid === tid ? srcOrder.slice(startIdx) : (Array.isArray(src.order?.[oldTid]) ? src.order[oldTid] : []);
+      order[newTid] = [];
+      for (const cid of ids) {
+        const rawM = src.msgs?.[cid];
+        if (!rawM) continue;
+        const m = cloneJson(rawM);
+        for (const f of TRANSIENT_MSG_FIELDS) delete m[f];
+        m.thread = newTid;
+        if (cid === mid) {
+          m.content = firstQuestion;
+          delete m.images; // moved into conv.doc.images
+        }
+        if (m.role === 'note' && m.fromThread) {
+          if (tMap.has(m.fromThread)) m.fromThread = tMap.get(m.fromThread);
+          else {
+            m.fromTitle = (src.threads[m.fromThread] && src.threads[m.fromThread].title) || m.fromTitle || 'a branch';
+            delete m.fromThread;
+          }
+        }
+        msgs[cid] = m;
+        order[newTid].push(cid);
+        mMap.set(cid, cid);
+      }
+    }
+  }
+
+  const originShares = mergeOriginShares(null, opts.originShares);
+  const conv = {
+    id,
+    title,
+    titleKept: true,
+    created: now,
+    updated: now,
+    nextColor: Math.max(1, Number(src.nextColor) || 1),
+    threads,
+    order,
+    msgs,
+    doc: {
+      kind: 'text',
+      name: title,
+      ...(source ? { source } : {}),
+      ...(docImages ? { images: docImages } : {}),
+    },
+  };
+  if (typeof src.system === 'string' && src.system.trim()) conv.system = src.system;
+  if (Array.isArray(src.skills) && src.skills.length) conv.skills = [...src.skills];
+  const llm = (src.threads[tid] && src.threads[tid].llm) || src.llm;
+  if (Array.isArray(llm) && llm.length) conv.llm = [...llm];
+  if (originShares.length) conv.originShares = originShares;
+
+  return { conv, docText, tMap, mMap, keptReplies: keepReplies };
 }
 
 // Promote a branch (and its descendants) into a standalone conversation object.
