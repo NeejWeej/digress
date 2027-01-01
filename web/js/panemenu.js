@@ -19,6 +19,7 @@ export function convMenuItems() {
     + pmi('data-act="cards"', 'cards', 'Flashcards', 'Review, draft or turn them on', 'Flashcards for this conversation', 'kicon')
     + '<button type="button" class="pmi" role="menuitem" data-act="paths"></button>'
     + pmi('data-act="export"', 'dl', 'Export or share', 'Download, or share a link', 'Export or share this entire conversation (document, Wiki, and chats)')
+    + pmi('data-act="extractdoc"', 'doc', 'Extract to document', 'Turn a pasted message into a Document pane', 'Extract the first message into a new standalone document conversation', 'off')
     + pmi('data-act="checkupdate"', 'versions', 'Check for updates', 'Pull updates from the shared link', 'Check whether the shared link for this conversation has newer updates', 'off')
     + '<button type="button" class="pmi" role="menuitem" data-act="pin"></button>'
     + '<button type="button" class="pmi" role="menuitem" data-act="mark"></button>'
@@ -48,6 +49,11 @@ export function syncConvMenu(root, { conv, shareSync, cardCount = 0 } = {}) {
     sp.title = on
       ? 'Turn off AI path suggestions for future replies in this conversation (existing ones stay until dismissed)'
       : 'Allow the AI to suggest follow-up questions and hollow margin detours in this conversation';
+  }
+  const ed = menu.querySelector('[data-act="extractdoc"]');
+  if (ed) {
+    const canExt = !conv.doc && Array.isArray(conv.order?.main) && conv.order.main.some((id) => conv.msgs?.[id]?.role === 'user');
+    ed.classList.toggle('off', !canExt);
   }
   const cu = menu.querySelector('[data-act="checkupdate"]');
   if (cu) {

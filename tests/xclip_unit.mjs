@@ -94,7 +94,7 @@ await check('fetchXThread walks upward, formats chronologically, prioritizes tar
   assert.equal(res.thread.title, '@alice thread (3 tweets)');
   assert.equal(res.thread.tweetCount, 3);
   assert.equal(res.thread.url, 'https://x.com/alice/status/100003');
-  assert.match(res.thread.text, /\*\*Alice\*\* \(@alice\)\n\n1\/ First tweet in thread\n\n---\n\n\*\*Alice\*\* \(@alice\)\n\n2\/ Middle tweet with a quote\n\n> \*\*Bob\*\* \(@bob\): Original claim\n> second line\n\n---\n\n\*\*Alice\*\* \(@alice\)\n\n3\/ Final insight where I hit Share/);
+  assert.match(res.thread.text, /## Alice \(@alice\)\n\n1\/ First tweet in thread\n\n---\n\n## Alice \(@alice\)\n\n2\/ Middle tweet with a quote\n\n> \*\*Bob\*\* \(@bob\)\n>\n> Original claim  \n> second line\n\n---\n\n## Alice \(@alice\)\n\n3\/ Final insight where I hit Share/);
 
   assert.deepEqual(fetchedImgs, [
     'https://pbs.twimg.com/media/img4.jpg',
@@ -103,10 +103,37 @@ await check('fetchXThread walks upward, formats chronologically, prioritizes tar
     'https://pbs.twimg.com/media/img2.jpg',
   ]);
   assert.equal(res.thread.images.length, 4);
+  assert.deepEqual(res.thread.images.map((im) => im.tweetIdx), [2, 2, 0, 0]);
   assert.equal(res.single.title, '@alice on X');
   assert.equal(res.single.tweetCount, 1);
   assert.equal(res.single.images.length, 2);
+  assert.deepEqual(res.single.images.map((im) => im.tweetIdx), [0, 0]);
   assert.doesNotMatch(res.single.text, /First tweet/);
+});
+
+await check('fetchXThread preserves tweet lists, line breaks, and quoted-tweet image slots', async () => {
+  const fetchJson = async () => ({
+    tweet: {
+      id: '400001',
+      url: 'https://x.com/yl/status/400001',
+      text: 'Nice.\n- Option A\n- Option B\n\nLine one\nLine two',
+      author: { name: 'Yann', screen_name: 'yl' },
+      quote: {
+        author: { name: 'Demo', screen_name: 'demo' },
+        text: 'Gen 3\nAll autonomous',
+        media: { photos: [{ url: 'https://pbs.twimg.com/media/q1.png' }] },
+      },
+    },
+  });
+  const res = await fetchXThread('https://x.com/yl/status/400001', {
+    fetchJson,
+    fetchImage: async () => ({ data: 'data:image/png;base64,AAAA', type: 'image/png' }),
+  });
+  assert.match(res.thread.text, /Nice\.\n\n- Option A\n- Option B\n\nLine one  \nLine two/);
+  assert.match(res.thread.text, /> \*\*Demo\*\* \(@demo\)\n>\n> Gen 3  \n> All autonomous/);
+  assert.equal(res.thread.images.length, 1);
+  assert.equal(res.thread.images[0].tweetIdx, 0);
+  assert.equal(res.thread.images[0].inQuote, true);
 });
 
 await check('fetchXThread falls back to vxtwitter and survives deleted ancestor', async () => {

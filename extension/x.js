@@ -64,17 +64,43 @@
     };
   }
 
+  const LIST_LINE_RE = /^(?:[-*•]\s+|\d+[.)]\s+)/;
+  function formatTweetBody(raw) {
+    const s = String(raw || '').replace(/\r\n?/g, '\n').trim();
+    if (!s) return '';
+    return s.split(/\n{2,}/).map((para) => {
+      const lines = para.split('\n').map((l) => l.replace(/[ \t]+$/g, ''));
+      const out = [];
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const isList = LIST_LINE_RE.test(line.trimStart());
+        const norm = isList && line.trimStart().startsWith('•')
+          ? line.replace(/^(\s*)•\s+/, '$1- ')
+          : line;
+        if (!out.length) { out.push(norm); continue; }
+        const prevIsList = LIST_LINE_RE.test(out[out.length - 1].trimStart());
+        if (isList && !prevIsList) out.push('\n\n' + norm);
+        else if (isList || prevIsList) out.push('\n' + norm);
+        else out.push('  \n' + norm);
+      }
+      return out.join('');
+    }).filter(Boolean).join('\n\n');
+  }
+
   function formatTweetPart(info, sel) {
     const parts = [];
     if (info.author || info.handle) {
-      parts.push(`**${info.author || info.handle}**${info.author && info.handle ? ` (${info.handle})` : ''}`);
+      parts.push(`## ${info.author || info.handle}${info.author && info.handle ? ` (${info.handle})` : ''}`);
     }
-    if (info.mainText) parts.push(info.mainText);
-    if (info.quotedText) {
+    const mainBody = formatTweetBody(info.mainText);
+    if (mainBody) parts.push(mainBody);
+    const quotedBody = formatTweetBody(info.quotedText);
+    if (quotedBody) {
       const qHead = (info.quotedAuthor || info.quotedHandle)
-        ? `**${info.quotedAuthor || info.quotedHandle}**${info.quotedAuthor && info.quotedHandle ? ` (${info.quotedHandle})` : ''}: `
+        ? `**${info.quotedAuthor || info.quotedHandle}**${info.quotedAuthor && info.quotedHandle ? ` (${info.quotedHandle})` : ''}`
         : '';
-      parts.push('> ' + (qHead + info.quotedText).replace(/\n+/g, '\n> '));
+      const qBlock = qHead ? `${qHead}\n\n${quotedBody}` : quotedBody;
+      parts.push(qBlock.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n'));
     }
     if (sel && (!info.mainText || !info.mainText.includes(sel))) {
       parts.push(`Highlighted: “${sel}”`);
@@ -161,12 +187,24 @@
     const text = blocks.join('\n\n---\n\n') || sel || '(empty post)';
 
     // Prioritize images from the clicked tweet first, then earlier tweets in the thread, up to 4 total.
-    const orderedSrcs = [
-      ...targetInfo.imgSrcs,
-      ...parsed.slice(0, -1).flatMap((p) => p.imgSrcs),
-    ];
-    const uniqueSrcs = [...new Set(orderedSrcs)].slice(0, 4);
-    const images = (await Promise.all(uniqueSrcs.map((src) => imgToDataUrl(src)))).filter(Boolean);
+    const slots = [];
+    const lastIdx = parsed.length - 1;
+    for (const src of targetInfo.imgSrcs) slots.push({ src, tweetIdx: lastIdx });
+    for (let i = 0; i < lastIdx; i++) {
+      for (const src of parsed[i].imgSrcs) slots.push({ src, tweetIdx: i });
+    }
+    const seenSrc = new Set();
+    const picked = [];
+    for (const slot of slots) {
+      if (picked.length >= 4) break;
+      if (seenSrc.has(slot.src)) continue;
+      seenSrc.add(slot.src);
+      picked.push(slot);
+    }
+    const images = (await Promise.all(picked.map(async (slot) => {
+      const img = await imgToDataUrl(slot.src);
+      return img ? { ...img, tweetIdx: slot.tweetIdx } : null;
+    }))).filter(Boolean);
 
     const who = targetInfo.handle || targetInfo.author || 'Post';
     const title = parsed.length > 1 ? `${who} thread (${parsed.length} tweets)` : `${who} on X`;

@@ -281,7 +281,7 @@ export function createShareTarget() {
         prevKind.textContent = bits.join(' · ');
         prevStatus.textContent = 'Ready';
         prevStatus.className = 'sc-pstat ok';
-        prevTxt.textContent = (p.text || '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+        prevTxt.textContent = (p.text || '').replace(/^#+\s+/gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 
         if (imgCount) {
           prevThumbs.hidden = false;

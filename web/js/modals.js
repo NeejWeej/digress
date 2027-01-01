@@ -7,6 +7,7 @@ import {
   buildShareUrl, parseShareHash, shareSizeStatus, sliceBranch, cardInScope, remapConvIds,
   normalizePageIndex, parseInlineImageDataUrl,
   promoteBranchToConv, graftBranchIntoConv, remapCardForMove,
+  guessDocAndQuestion, extractMsgToDocConv,
   deterministicRemapConvIds, canonicalConvForSync, convSyncHash,
   preserveLocalDocOnUpdate, applyPersonalFields, mergeSharedUpdate, isCardDuplicate,
 } from './share.js';
@@ -1009,6 +1010,13 @@ async function openPromoteBranch(tid){
   }
   await flushNow();
   const t=cur.threads[tid],isClip=t.anchorMsg==='CLIP';
+  const brOrder=Array.isArray(cur.order[tid])?cur.order[tid]:[];
+  const firstUserMid=!isClip?brOrder.find(id=>cur.msgs[id]&&cur.msgs[id].role==='user'):'';
+  const firstUserMsg=firstUserMid?cur.msgs[firstUserMid]:null;
+  const firstUserIdx=firstUserMid?brOrder.indexOf(firstUserMid):-1;
+  const hasRepliesAfter=firstUserIdx>=0&&brOrder.slice(firstUserIdx+1).some(id=>cur.msgs[id]);
+  const guessed=firstUserMsg?guessDocAndQuestion(firstUserMsg.content||''):{docText:'',firstQuestion:''};
+  const firstImgCount=firstUserMsg&&Array.isArray(firstUserMsg.images)?firstUserMsg.images.length:0;
   const others=state.convList.filter(c=>!c.trashed&&c.id!==cur.id).slice().sort((a,b)=>(b.updated||0)-(a.updated||0));
   await loadCards();
   const scopedCards=[...app.CARDS.values()].filter(k=>k.conv===cur.id&&!k.fix&&(sub.includes(k.thread)||(k.at&&sub.includes(k.at.thread))));
@@ -1019,6 +1027,18 @@ async function openPromoteBranch(tid){
     <div class="xsub" id="pmNewSub">
       <input type="text" id="pmTitle" class="pm-input" value="${esc(defTitle)}" placeholder="Conversation title">
       ${isClip?'<label><input type="checkbox" id="pmClipDoc" checked><span>Make this clipping the document + main thread <small>Uncheck to keep it as a branch (handy when collecting several related clippings with a Wiki).</small></span></label>':''}
+      ${!isClip&&firstUserMsg?`<label><input type="checkbox" id="pmExtractDoc"><span>Extract first message into a Document pane <small>Move pasted source text into a side-by-side document so replies and readers can cite it cleanly.</small></span></label>
+      <div id="pmExtractBox" class="pm-extract" hidden>
+        <label class="pm-lbl" for="pmDocText">Document text</label>
+        <textarea id="pmDocText" class="pm-ta" rows="5" placeholder="Source text for the Document pane"></textarea>
+        ${firstImgCount?`<div class="pm-note">Includes ${firstImgCount} attached image${firstImgCount===1?'':'s'} from this message.</div>`:''}
+        ${hasRepliesAfter?`<label style="margin-top:6px"><input type="checkbox" id="pmKeepReplies" checked><span>Keep existing replies <small>Uncheck to create a fresh document-only conversation.</small></span></label>
+        <div id="pmFirstQWrap">
+          <label class="pm-lbl" for="pmFirstQ">First question</label>
+          <input type="text" id="pmFirstQ" class="pm-input" placeholder="Short question for the first turn (required to keep replies)">
+        </div>`:`<div class="pm-note">Starts a fresh document conversation (no replies in this branch yet).</div>`}
+        <div class="pm-note" id="pmExtractNote"></div>
+      </div>`:''}
     </div>
     <label class="xopt"><input type="radio" name="pmDest" value="existing"${others.length?'':' disabled'}><span><b>Move into an existing conversation</b><small>${others.length?'Attach this branch (and any sub-branches) into another conversation.':'No other conversations yet.'}</small></span></label>
     <div class="xsub off" id="pmExistSub">
@@ -1040,12 +1060,24 @@ async function openPromoteBranch(tid){
       if(io.sharing.publish&&io.sharing.list){
         try{originShares=(await io.sharing.list()).filter(s=>s&&s.key&&s.convId===cur.id&&s.branchId===tid).map(s=>s.id)}catch(_){}
       }
-      let destId='',destTitle='',newTid=null,destHasWiki=false,tMap=null,mMap=null;
+      let destId='',destTitle='',newTid=null,destHasWiki=false,tMap=null,mMap=null,carryCards=true;
       if(dest==='new'){
         const titleInput=($('#pmTitle')&&$('#pmTitle').value.trim())||defTitle;
-        const clipAsDoc=isClip?!!($('#pmClipDoc')&&$('#pmClipDoc').checked):false;
+        const extractChecked=!isClip&&!!firstUserMsg&&!!($('#pmExtractDoc')&&$('#pmExtractDoc').checked);
         const newId='c'+Date.now().toString(36)+rid().slice(0,4);
-        const res=promoteBranchToConv(src,tid,{id:newId,title:titleInput,clipAsDoc,originShares});
+        let res=null,promotedAsDoc=false;
+        if(extractChecked){
+          const docTextIn=($('#pmDocText')&&$('#pmDocText').value)||'';
+          const keepReplies=hasRepliesAfter&&!!($('#pmKeepReplies')&&$('#pmKeepReplies').checked);
+          const firstQuestion=keepReplies?(($('#pmFirstQ')&&$('#pmFirstQ').value.trim())||''):'';
+          res=extractMsgToDocConv(src,tid,firstUserMid,{id:newId,title:titleInput,docText:docTextIn,firstQuestion,keepReplies,originShares});
+          promotedAsDoc=true;
+          carryCards=keepReplies;
+        }else{
+          const clipAsDoc=isClip?!!($('#pmClipDoc')&&$('#pmClipDoc').checked):false;
+          res=promoteBranchToConv(src,tid,{id:newId,title:titleInput,clipAsDoc,originShares});
+          promotedAsDoc=!!(res&&res.promotedAsDoc);
+        }
         if(!res)throw new Error('Could not promote that branch.');
         if(res.docText!=null){
           const stored=await storeDocFile(res.conv,'text',null,res.docText);
@@ -1054,7 +1086,7 @@ async function openPromoteBranch(tid){
         }
         const saved=await io.store.save(newId,res.conv,0);
         if(!saved||!saved.rev)throw new Error('Could not save the new conversation.');
-        const initUi={open:res.promotedAsDoc?['doc','main']:['main',tid],collapsed:[],sizes:{},layout:'cols',view:'panes'};
+        const initUi={open:promotedAsDoc?['doc','main']:['main',tid],collapsed:[],sizes:{},layout:'cols',view:'panes'};
         if(io.layout)await io.layout.put(newId,initUi).catch(()=>{});
         await idxWrite(res.conv,res.docText!=null?[res.docText]:null).catch(()=>{});
         destId=newId;destTitle=res.conv.title;tMap=res.tMap;mMap=res.mMap;
@@ -1076,7 +1108,7 @@ async function openPromoteBranch(tid){
         destId=targetId;destTitle=grafted.conv.title;newTid=grafted.newTid;tMap=grafted.tMap;mMap=grafted.mMap;
         destHasWiki=!!(grafted.conv.wiki&&grafted.conv.wiki.pages&&Object.keys(grafted.conv.wiki.pages).length);
       }
-      if(scopedCards.length&&copyCards&&tMap&&mMap){
+      if(scopedCards.length&&copyCards&&carryCards&&tMap&&mMap){
         const mode=orig==='remove'?'move':'copy';
         for(const k of scopedCards){
           const mapped=remapCardForMove(k,destId,destTitle,tMap,mMap,mode,()=>'k'+rid()+rid());
@@ -1098,6 +1130,9 @@ async function openPromoteBranch(tid){
     }
   },{ok:'Promote',kind:'primary',wide:true,focus:'#pmTitle'});
   const newSub=$('#pmNewSub'),existSub=$('#pmExistSub'),filterEl=$('#pmFilter'),targetEl=$('#pmTarget'),noteEl=$('#pmAnchorNote'),cardsBox=$('#pmCardsBox'),okBtn=$('#mOk');
+  const extCb=$('#pmExtractDoc'),extBox=$('#pmExtractBox'),docTa=$('#pmDocText'),keepCb=$('#pmKeepReplies'),fqWrap=$('#pmFirstQWrap'),fqIn=$('#pmFirstQ'),extNote=$('#pmExtractNote');
+  if(docTa)docTa.value=guessed.docText;
+  if(fqIn)fqIn.value=guessed.firstQuestion;
   const renderTargets=()=>{
     if(!targetEl)return;
     const q=((filterEl&&filterEl.value)||'').trim().toLowerCase();
@@ -1135,18 +1170,115 @@ async function openPromoteBranch(tid){
   };
   const syncDest=()=>{
     const dest=document.querySelector('[name=pmDest]:checked')?.value||'new';
+    const extOn=dest==='new'&&!!(extCb&&extCb.checked);
+    const keepOn=hasRepliesAfter&&!!(keepCb&&keepCb.checked);
     if(newSub)newSub.classList.toggle('off',dest!=='new');
     if(existSub)existSub.classList.toggle('off',dest!=='existing');
+    if(extBox)extBox.hidden=!extOn;
+    if(fqWrap)fqWrap.hidden=!keepOn;
+    let extErr='';
+    if(extOn){
+      const hasDoc=!!((docTa&&docTa.value.trim())||firstImgCount);
+      if(!hasDoc)extErr='Add some document text first.';
+      else if(keepOn&&!(fqIn&&fqIn.value.trim()))extErr='Enter a short first question to keep existing replies, or uncheck “Keep existing replies” for a fresh document.';
+    }
+    if(extNote)extNote.textContent=extErr;
     if(okBtn){
-      okBtn.textContent=dest==='new'?'Promote':'Move branch';
-      okBtn.disabled=dest==='existing'&&!(targetEl&&targetEl.value);
+      okBtn.textContent=dest==='new'?(extOn?'Extract to document':'Promote'):'Move branch';
+      okBtn.disabled=(dest==='existing'&&!(targetEl&&targetEl.value))||!!extErr;
     }
   };
   renderTargets();syncCards();syncDest();
   document.querySelectorAll('#mBody [name=pmDest]').forEach(r=>r.addEventListener('change',syncDest));
   document.querySelectorAll('#mBody [name=pmOrig]').forEach(r=>r.addEventListener('change',syncCards));
+  if(extCb)extCb.addEventListener('change',syncDest);
+  if(keepCb)keepCb.addEventListener('change',syncDest);
+  if(docTa)docTa.addEventListener('input',syncDest);
+  if(fqIn)fqIn.addEventListener('input',syncDest);
   if(filterEl)filterEl.addEventListener('input',()=>{renderTargets();syncDest()});
   if(targetEl)targetEl.addEventListener('change',()=>{syncNote();syncDest()});
+}
+// --- extract a user message into a standalone document conversation ---
+async function openExtractDoc(tid,mid){
+  const cur=state.conv;
+  if(!cur||!tid||!mid||!cur.threads?.[tid]||!cur.msgs?.[mid])return;
+  const msg=cur.msgs[mid];
+  if(msg.role!=='user')return;
+  const ord=Array.isArray(cur.order[tid])?cur.order[tid]:[];
+  const idx=ord.indexOf(mid);
+  if(idx<0)return;
+  if(streaming.has(tid)||(ord.slice(idx).some(id=>cur.msgs[id]&&cur.msgs[id].pending))){
+    toast('Wait for the current reply to finish first.');return;
+  }
+  await flushNow();
+  const hasReplies=ord.slice(idx+1).some(id=>cur.msgs[id]);
+  const guessed=guessDocAndQuestion(msg.content||'');
+  const imgCount=Array.isArray(msg.images)?msg.images.length:0;
+  const firstLine=(guessed.docText||'').split('\n').map(l=>l.trim()).find(Boolean)||'';
+  const defTitle=trunc(firstLine.replace(/^#+\s*/,'').replace(/^\*\*|\*\*$/g,'')||cur.title||'Extracted document',60);
+  askConfirm('Extract to document conversation',`<div class="xopts">
+    <label class="pm-lbl" for="exTitle" style="margin-top:0">Conversation title</label>
+    <input type="text" id="exTitle" class="pm-input" value="${esc(defTitle)}" placeholder="Document title">
+    <label class="pm-lbl" for="exDocText">Document text</label>
+    <textarea id="exDocText" class="pm-ta" rows="7" placeholder="Source text for the Document pane"></textarea>
+    ${imgCount?`<div class="pm-note">Includes ${imgCount} attached image${imgCount===1?'':'s'} from this message.</div>`:''}
+    ${hasReplies?`<label style="margin-top:8px"><input type="checkbox" id="exKeepReplies" checked><span>Keep existing replies <small>Uncheck to create a fresh document-only conversation.</small></span></label>
+    <div id="exFirstQWrap">
+      <label class="pm-lbl" for="exFirstQ">First question</label>
+      <input type="text" id="exFirstQ" class="pm-input" placeholder="Short question for the first turn (required to keep replies)">
+    </div>`:`<div class="pm-note" style="margin-top:6px">Creates a new document conversation with an empty main thread.</div>`}
+    <div class="pm-note" id="exNote"></div>
+  </div>`,async()=>{
+    try{
+      const src=contentOf(cur);
+      const titleInput=($('#exTitle')&&$('#exTitle').value.trim())||defTitle;
+      const docTextIn=($('#exDocText')&&$('#exDocText').value)||'';
+      const keepReplies=hasReplies&&!!($('#exKeepReplies')&&$('#exKeepReplies').checked);
+      const firstQuestion=keepReplies?(($('#exFirstQ')&&$('#exFirstQ').value.trim())||''):'';
+      const newId='c'+Date.now().toString(36)+rid().slice(0,4);
+      const res=extractMsgToDocConv(src,tid,mid,{id:newId,title:titleInput,docText:docTextIn,firstQuestion,keepReplies});
+      if(!res)throw new Error('Could not extract that message into a document.');
+      const stored=await storeDocFile(res.conv,'text',null,res.docText);
+      if(!stored)res.conv.doc.text=res.docText;
+      cacheDocBlob(newId,res.docText);
+      const saved=await io.store.save(newId,res.conv,0);
+      if(!saved||!saved.rev)throw new Error('Could not save the new conversation.');
+      const initUi={open:['doc','main'],collapsed:[],sizes:{},layout:'cols',view:'panes'};
+      if(io.layout)await io.layout.put(newId,initUi).catch(()=>{});
+      await idxWrite(res.conv,[res.docText]).catch(()=>{});
+      if(keepReplies&&res.tMap&&res.mMap){
+        await loadCards();
+        const scoped=[...app.CARDS.values()].filter(k=>k.conv===cur.id&&!k.fix&&(res.tMap.has(k.thread)||(k.at&&res.tMap.has(k.at.thread))));
+        for(const k of scoped){
+          const mapped=remapCardForMove(k,newId,res.conv.title,res.tMap,res.mMap,'copy',()=>'k'+rid()+rid());
+          if(mapped)await putCard(mapped);
+        }
+      }
+      await loadList();invalidate('conv-list');
+      await openConv(newId,{atTop:true});
+      toast(`Created document conversation “${trunc(res.conv.title,44)}”.`);
+    }catch(e){
+      console.warn(e);
+      toast((e&&e.message)||'Could not extract to document.');
+    }
+  },{ok:'Extract to document',kind:'primary',wide:true,focus:hasReplies&&!guessed.firstQuestion?'#exFirstQ':'#exTitle'});
+  const docTa=$('#exDocText'),keepCb=$('#exKeepReplies'),fqWrap=$('#exFirstQWrap'),fqIn=$('#exFirstQ'),noteEl=$('#exNote'),okBtn=$('#mOk');
+  if(docTa)docTa.value=guessed.docText;
+  if(fqIn)fqIn.value=guessed.firstQuestion;
+  const sync=()=>{
+    const keepOn=hasReplies&&!!(keepCb&&keepCb.checked);
+    if(fqWrap)fqWrap.hidden=!keepOn;
+    const hasDoc=!!((docTa&&docTa.value.trim())||imgCount);
+    let err='';
+    if(!hasDoc)err='Add some document text first.';
+    else if(keepOn&&!(fqIn&&fqIn.value.trim()))err='Enter a short first question to keep existing replies, or uncheck “Keep existing replies” for a fresh document.';
+    if(noteEl)noteEl.textContent=err;
+    if(okBtn)okBtn.disabled=!!err;
+  };
+  sync();
+  if(keepCb)keepCb.addEventListener('change',sync);
+  if(docTa)docTa.addEventListener('input',sync);
+  if(fqIn)fqIn.addEventListener('input',sync);
 }
 // --- import & hosted-link sync ---
 async function refreshShareSync(convId){
@@ -1838,6 +1970,6 @@ new ResizeObserver(()=>{invalidate('wires-soon');if(state.conv&&state.conv.ui.vi
 
 
   return {
-    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, checkSharedUpdates, refreshShareSync, fresh, importDigress, importShareHash, connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
+    openActivity, closeActivity, openLimits, closeLimits, loadCustom, putSkill, skillLink, ownSys, syncSkillT, setConvSystem, closeSkillMenu, closePrompts, savePrompts, isDigressFile, convMarkdown, openExport, openSharedLinks, openPromoteBranch, openExtractDoc, checkSharedUpdates, refreshShareSync, fresh, importDigress, importShareHash, connModal, openConnections, closeConnections, syncPick, modelMenuAnchor, modelsOpen, closeModels, openModelMenu,
   };
 }

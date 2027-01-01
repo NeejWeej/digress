@@ -929,6 +929,15 @@ button.acday:hover,.acday.sel{outline:2px solid var(--ink);outline-offset:1px}
 .origin .ol button{color:var(--muted);text-decoration:underline;font-size:11.5px}
 .origin .ol button:hover{color:var(--ink)}
 .origin .oq{font-family:var(--serif);font-size:15px;line-height:1.5;font-style:italic;max-height:132px;overflow-y:auto;white-space:pre-wrap;padding-right:4px}
+.origin .oq.oq-md{font-style:normal;white-space:normal;cursor:text}
+.origin .oq.oq-md:hover{color:inherit}
+.origin .oq.oq-md>:first-child{margin-top:0}
+.origin .oq.oq-md>:last-child{margin-bottom:0}
+.origin .oq.oq-md :is(h1,h2,h3,h4){font-family:var(--sans);font-size:13.5px;font-weight:600;line-height:1.35;margin:.7em 0 .25em;color:var(--ink)}
+.origin .oq.oq-md p{margin:.35em 0}
+.origin .oq.oq-md ul,.origin .oq.oq-md ol{margin:.35em 0;padding-left:1.35em}
+.origin .oq.oq-md blockquote{margin:.45em 0;padding:4px 10px;border-left:2px solid var(--line2);color:var(--muted);background:color-mix(in srgb,var(--panel) 55%,transparent);border-radius:0 6px 6px 0}
+.origin .oq.oq-md hr{border:0;border-top:1px solid var(--line);margin:.75em 0}
 .origin .oq .math,.pop .pq .math{font-style:normal}
 .origin .oq .math.display,.pop .pq .math.display{margin:.35em 0}
 .origin.exp .oq{max-height:none;overflow-y:visible}
@@ -1724,8 +1733,11 @@ sup.fn.pfn:hover,sup.fn.pfn:focus-visible{color:var(--accent);border-color:var(-
 .xsize.over{border-color:var(--danger);color:var(--danger)}
 .xhosted-box{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .xhosted-box label{display:flex;flex-direction:column;gap:4px;cursor:default}
-.xhosted-box select,.pm-input,.pm-select{width:100%;box-sizing:border-box;border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font:13px var(--sans);background:var(--panel);color:var(--ink);outline:none}
-.xhosted-box select:focus,.pm-input:focus,.pm-select:focus{border-color:var(--accent)}
+.xhosted-box select,.pm-input,.pm-select,.pm-ta{width:100%;box-sizing:border-box;border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font:13px var(--sans);background:var(--panel);color:var(--ink);outline:none}
+.pm-ta{resize:vertical;min-height:96px;line-height:1.45;font-family:var(--sans)}
+.xhosted-box select:focus,.pm-input:focus,.pm-select:focus,.pm-ta:focus{border-color:var(--accent)}
+.pm-lbl{display:block;font-size:11.5px;font-weight:600;color:var(--muted);margin:8px 0 4px}
+.pm-extract{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
 .pm-sec{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);margin:10px 0 4px}
 .pm-note{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
 .xnote{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--muted);font-size:12.5px}.xnote .i{width:14px;height:14px;color:var(--accent)}
@@ -2545,6 +2557,12 @@ a.pref:hover{border-bottom-style:solid}
 /* a citation of exact words, not a whole page: marked like the highlight it leads to (the label is the same text) */
 a.pref[data-cite]{border-bottom:0;border-radius:3px;padding:0 2px;background:color-mix(in srgb,var(--accent) 14%,transparent)}
 a.pref[data-cite]:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+a.pref[data-qsrc="user"]{color:var(--c2);background:color-mix(in srgb,var(--c2) 14%,transparent)}
+a.pref[data-qsrc="user"]:hover{background:color-mix(in srgb,var(--c2) 24%,transparent)}
+a.pref[data-qsrc="clip"]{color:var(--c3);background:color-mix(in srgb,var(--c3) 14%,transparent)}
+a.pref[data-qsrc="clip"]:hover{background:color-mix(in srgb,var(--c3) 24%,transparent)}
+a.pref[data-qsrc="note"]{color:var(--c4);background:color-mix(in srgb,var(--c4) 14%,transparent)}
+a.pref[data-qsrc="note"]:hover{background:color-mix(in srgb,var(--c4) 24%,transparent)}
 .citepop{position:fixed;z-index:96;max-width:min(340px,calc(100vw - 16px));background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--shadow);padding:8px 11px;font:12.5px/1.45 var(--sans);opacity:0;pointer-events:none;transition:opacity .12s;cursor:pointer}
 .citepop.show{opacity:1;pointer-events:auto}
 .citepop .cp-head{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--ink)}
