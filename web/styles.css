@@ -1301,9 +1301,8 @@ img.dg-node{-webkit-user-drag:none}
 .wg-safe .i{width:14px;height:14px}
 @media (hover:hover){.wg-bar .ib{opacity:.55}.wg-box:hover .wg-bar .ib,.wg-box:focus-within .wg-bar .ib{opacity:1}}
 .wg-bar .ib:disabled,.wg-bar .wg-play .ib:disabled,.wg-box:hover .wg-bar .ib:disabled,.wg-box:focus-within .wg-bar .ib:disabled{opacity:.3;cursor:default}
-.wg-over{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:3vh 3vw}
-.wg-box.wg-full{width:min(1280px,100%);max-height:100%;overflow:auto;margin:0;background:var(--panel);box-shadow:var(--shadow)}
-.wg-box.wg-full{width:min(1100px,100%)}
+.wg-over{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:max(3vh,calc(8px + env(safe-area-inset-top,0px))) max(3vw,calc(8px + env(safe-area-inset-right,0px))) max(3vh,calc(8px + env(safe-area-inset-bottom,0px))) max(3vw,calc(8px + env(safe-area-inset-left,0px)))}
+.wg-box.wg-full{width:min(1100px,100%);max-height:100%;overflow:auto;margin:0;background:var(--panel);box-shadow:var(--shadow)}
 .wg-box.wg-full .wg-stage{font-size:15px}
 .wg-box.wg-full .wg-stage svg{max-height:calc(94vh - 110px);max-width:min(100%,960px)}
 .wg-box.wg-full:is([data-z],[data-zfit]) .wg-stage svg{max-height:none;max-width:none}
