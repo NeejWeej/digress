@@ -1289,7 +1289,7 @@ img.dg-node{-webkit-user-drag:none}
 .dg-side .wg-box[data-z] .wg-stage{max-height:none}
 .wg-play{display:inline-flex;align-items:center;gap:4px}
 .wg-play[hidden]{display:none}
-.wg-bar .wg-pbtn{white-space:nowrap;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 9px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--ink);font:500 12.5px var(--sans);cursor:pointer}
+.wg-bar .wg-pbtn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:82px;height:28px;padding:0 12px 0 9px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--ink);font:500 12.5px var(--sans);cursor:pointer}
 .wg-bar .wg-pbtn:hover{background:var(--user-bg)}
 .wg-bar .wg-pbtn.on{border-color:var(--accent);color:var(--accent)}
 .wg-bar .wg-pbtn .i{width:14px;height:14px}
@@ -1301,9 +1301,11 @@ img.dg-node{-webkit-user-drag:none}
 .wg-safe .i{width:14px;height:14px}
 @media (hover:hover){.wg-bar .ib{opacity:.55}.wg-box:hover .wg-bar .ib,.wg-box:focus-within .wg-bar .ib{opacity:1}}
 .wg-bar .ib:disabled,.wg-bar .wg-play .ib:disabled,.wg-box:hover .wg-bar .ib:disabled,.wg-box:focus-within .wg-bar .ib:disabled{opacity:.3;cursor:default}
-.wg-over{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:3vh 3vw}
-.wg-box.wg-full{width:min(1280px,100%);max-height:100%;overflow:auto;margin:0;background:var(--panel);box-shadow:var(--shadow)}
-.wg-box.wg-full{width:min(1100px,100%)}
+.wg-over{position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:max(3vh,calc(8px + env(safe-area-inset-top,0px))) max(3vw,calc(8px + env(safe-area-inset-right,0px))) max(3vh,calc(8px + env(safe-area-inset-bottom,0px))) max(3vw,calc(8px + env(safe-area-inset-left,0px)))}
+.wg-box.wg-full{width:min(1100px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;margin:0;background:var(--panel);box-shadow:var(--shadow)}
+.wg-box.wg-full>.wg-stage{flex:0 1 auto;min-height:0;overflow:auto}
+.wg-box.wg-full[data-z]>.wg-stage{max-height:none}
+.wg-box.wg-full>.wg-bar,.wg-box.wg-full>.wg-why,.wg-box.wg-full>.wg-src{flex:none}
 .wg-box.wg-full .wg-stage{font-size:15px}
 .wg-box.wg-full .wg-stage svg{max-height:calc(94vh - 110px);max-width:min(100%,960px)}
 .wg-box.wg-full:is([data-z],[data-zfit]) .wg-stage svg{max-height:none;max-width:none}
@@ -2801,7 +2803,7 @@ body:has(#app.zen) .fw-pill,body:has(#app.zen) .fw-drawer{top:12px}
 .wg-box.wg-float.wg-step .wg-bar{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:2px;position:sticky;bottom:0;z-index:1;margin:8px -12px 0;padding:6px 18px 8px;border-top:1px solid var(--line);background:var(--panel)}
 .wg-box.wg-float.wg-step .wg-bar>:not(.wg-play):not(.wg-reset){display:none}
 .wg-box.wg-float.wg-step .wg-play{gap:2px}
-.wg-box.wg-float.wg-step .wg-pbtn{height:26px;padding:0 10px 0 8px;font-size:12px}
+.wg-box.wg-float.wg-step .wg-pbtn{min-width:74px;height:26px;padding:0 10px 0 8px;font-size:12px}
 .fw-root[hidden]{display:none}
 .fw-tpl-ai{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--accent);border-bottom:1px solid var(--line);border-radius:7px 7px 0 0;margin-bottom:2px}
 .fw-tpl-ai .i{width:13px;height:13px;flex:none}
