@@ -108,7 +108,8 @@ async def main():
         assert await pg.locator('.cnode.main .cfull .msg').count() == 4
         await pg.evaluate(SEL, ['.cnode.main .cfull .msg.assistant .body','query']); await pg.locator('#pop.show').wait_for()
         assert await pg.locator('#pop.show').count() == 1
-        await answered(pg, pg.locator('#popChips .chip').first.click()); await drawn(pg); await calm(pg)
+        await pg.locator('#popChips .chip').first.click()
+        await answered(pg, pg.locator('#popIn').press('Enter')); await drawn(pg); await calm(pg)
         assert await pg.locator('.cnode').count() == 3
         assert await pg.locator('.cnode.exp').count() == 2
         newc = pg.locator('.cnode.exp').last

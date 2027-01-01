@@ -67,6 +67,7 @@ async def ask_before_ready(page, screenshot):
         await goto_app(pg, page)
         await pg.wait_for_function('window.modelRequested')
         await pg.locator('[data-ask]').first.click()
+        await pg.locator('.pane[data-tid="main"] .composer textarea').press('Enter')
         assert await pg.evaluate('__calls.length === 0')
         await pg.evaluate('releaseModel()')
         await settled(pg, 1, timeout=20000)

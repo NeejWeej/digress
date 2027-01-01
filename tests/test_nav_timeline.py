@@ -7,7 +7,7 @@
   - ⌘⇧K → Timeline → Visited: per-device attention history (persisted in localStorage) with live preview & jump.
   - ⌘⇧K → Widgets: auto-collected interactive widget shelf (hidden when none exist), live preview, Open, and Beside.
 Asserts and exits non-zero."""
-import asyncio, json, sys, time
+import asyncio, datetime, json, sys, time
 from playwright.async_api import async_playwright
 from common import launch_args, goto_app, booted, soon, frames, settle
 
@@ -20,6 +20,11 @@ NOW = int(time.time() * 1000)
 DAY = 24 * 60 * 60 * 1000
 HR = 60 * 60 * 1000
 MIN = 60 * 1000
+# Anchor seeded timestamps to local noon today/yesterday so a run right after midnight
+# never pushes the "earlier today" burst across the day boundary into Yesterday.
+_today_noon_dt = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+TODAY_NOON = int(_today_noon_dt.timestamp() * 1000)
+YEST_NOON = int((_today_noon_dt - datetime.timedelta(days=1)).timestamp() * 1000)
 
 WIDGET_SRC = """// Compound growth explorer
 function init() { return { n: 3 }; }
@@ -40,30 +45,30 @@ def build_conv(with_widget=True):
         order[tid].append(mid)
 
     # Yesterday in main
-    add('m1', 'main', 'user', 'Yesterday main question about optics', NOW - DAY - 2 * HR)
-    add('m2', 'main', 'assistant', 'Optics reply explaining refraction and waves.', NOW - DAY - 2 * HR + 5000)
+    add('m1', 'main', 'user', 'Yesterday main question about optics', YEST_NOON)
+    add('m2', 'main', 'assistant', 'Optics reply explaining refraction and waves.', YEST_NOON + 5000)
     # Today morning in br_a (2 consecutive turns = 2-turn burst; a1 marked question, a4 marked section)
-    add('a1', 'br_a', 'user', 'First aphantasia question in branch A', NOW - 3 * HR)
+    add('a1', 'br_a', 'user', 'First aphantasia question in branch A', TODAY_NOON - 3 * HR)
     msgs['a1']['marks'] = {'q': True}
-    add('a2', 'br_a', 'assistant', 'Branch A first reply on mental imagery.', NOW - 3 * HR + 4000)
-    add('a3', 'br_a', 'user', 'Second aphantasia follow-up in branch A', NOW - 3 * HR + 2 * MIN)
-    add('a4', 'br_a', 'assistant', '## Spatial memory\n\nBranch A second reply on spatial memory.\n\n## Imagery\n\nMore.\n\n## Summary\n\nEnd.', NOW - 3 * HR + 2 * MIN + 5000)
+    add('a2', 'br_a', 'assistant', 'Branch A first reply on mental imagery.', TODAY_NOON - 3 * HR + 4000)
+    add('a3', 'br_a', 'user', 'Second aphantasia follow-up in branch A', TODAY_NOON - 3 * HR + 2 * MIN)
+    add('a4', 'br_a', 'assistant', '## Spatial memory\n\nBranch A second reply on spatial memory.\n\n## Imagery\n\nMore.\n\n## Summary\n\nEnd.', TODAY_NOON - 3 * HR + 2 * MIN + 5000)
     msgs['a4']['marks'] = {'0': True}
     # Today later (>45m gap) in br_b (with optional widget)
-    add('b1', 'br_b', 'user', 'Show me a compound growth interactive simulation', NOW - 20 * MIN)
+    add('b1', 'br_b', 'user', 'Show me a compound growth interactive simulation', TODAY_NOON - 20 * MIN)
     w_reply = (f'Here is an interactive model:\n\n```widget\n{WIDGET_SRC}\n```\n' if with_widget else 'A plain text reply about compound growth.')
-    add('b2', 'br_b', 'assistant', w_reply, NOW - 20 * MIN + 5000)
+    add('b2', 'br_b', 'assistant', w_reply, TODAY_NOON - 20 * MIN + 5000)
     # Most recent back in main
-    add('m3', 'main', 'user', 'Latest synthesis question back in main', NOW - 5 * MIN)
-    add('m4', 'main', 'assistant', 'Final synthesis answer tying optics and growth together.', NOW - 5 * MIN + 5000)
+    add('m3', 'main', 'user', 'Latest synthesis question back in main', TODAY_NOON - 5 * MIN)
+    add('m4', 'main', 'assistant', 'Final synthesis answer tying optics and growth together.', TODAY_NOON - 5 * MIN + 5000)
 
     return {
         'id': 'c_navtl', 'title': 'Nav Timeline Test', 'titleKept': True,
-        'created': NOW - DAY - 2 * HR, 'updated': NOW - 5 * MIN + 5000, 'rev': 1,
+        'created': YEST_NOON, 'updated': TODAY_NOON - 5 * MIN + 5000, 'rev': 1,
         'threads': {
-            'main': {'id': 'main', 'parent': None, 'title': 'Main', 'created': NOW - DAY - 2 * HR},
-            'br_a': {'id': 'br_a', 'parent': 'main', 'anchorMsg': 'm2', 'anchorText': 'refraction', 'anchorRange': {'s': 20, 'e': 30}, 'title': 'Aphantasia Notes', 'colorIdx': 0, 'created': NOW - 3 * HR},
-            'br_b': {'id': 'br_b', 'parent': 'main', 'anchorMsg': 'm2', 'anchorText': 'waves', 'anchorRange': {'s': 35, 'e': 40}, 'title': 'Growth Lab', 'colorIdx': 1, 'created': NOW - 20 * MIN},
+            'main': {'id': 'main', 'parent': None, 'title': 'Main', 'created': YEST_NOON},
+            'br_a': {'id': 'br_a', 'parent': 'main', 'anchorMsg': 'm2', 'anchorText': 'refraction', 'anchorRange': {'s': 20, 'e': 30}, 'title': 'Aphantasia Notes', 'colorIdx': 0, 'created': TODAY_NOON - 3 * HR},
+            'br_b': {'id': 'br_b', 'parent': 'main', 'anchorMsg': 'm2', 'anchorText': 'waves', 'anchorRange': {'s': 35, 'e': 40}, 'title': 'Growth Lab', 'colorIdx': 1, 'created': TODAY_NOON - 20 * MIN},
         },
         'order': order,
         'msgs': msgs,

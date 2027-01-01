@@ -85,7 +85,8 @@ async def main():
         await pg.evaluate("""() => { const body=document.querySelectorAll('.pane')[1].querySelector('.msg.assistant .body');
           const w=document.createTreeWalker(body,NodeFilter.SHOW_TEXT); let n; while((n=w.nextNode())){const i=n.nodeValue.indexOf('lookup'); if(i>=0){const r=document.createRange(); r.setStart(n,i); r.setEnd(n,i+6); const s=getSelection(); s.removeAllRanges(); s.addRange(r); break;}}
           document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); }""")
-        await answered(pg, pg.locator('#popChips .chip').first.click()); await drawn(pg)
+        await pg.locator('#popChips .chip').first.click()
+        await answered(pg, pg.locator('#popIn').press('Enter')); await drawn(pg)
         assert await pg.locator('.pane').count() == 3
         # tooltip on the pane delete button
         await pane_menu(pg, pg.locator('.pane').nth(1))   # Delete branch lives in the pane's ⋯ menu

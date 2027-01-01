@@ -106,7 +106,8 @@ async def main():
         await pg.evaluate("""() => { const b=document.querySelector('.docbody'); const w=document.createTreeWalker(b,NodeFilter.SHOW_TEXT); let n;
           while((n=w.nextNode())){const i=n.nodeValue.indexOf('replicates the log'); if(i>=0){const r=document.createRange(); r.setStart(n,i); r.setEnd(n,i+18); const s=getSelection(); s.removeAllRanges(); s.addRange(r); break}}
           document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); }""")
-        await answered(pg, pg.locator('#popChips .chip').first.click()); await calm(pg)
+        await pg.locator('#popChips .chip').first.click()
+        await answered(pg, pg.locator('#popIn').press('Enter')); await calm(pg)
         print('text doc: anchor', await pg.locator('.docbody .anchor').count(), 'inline marker', await pg.locator('.docbody sup.fn').count(), 'panes', await pg.evaluate("[...document.querySelectorAll('.pane')].map(p=>p.dataset.tid.slice(0,4))"))
         tctx = await pg.evaluate("window.__calls.slice(-1)[0][0].content")
         print('text doc ctx has document:', 'Notes on Raft' in tctx)
