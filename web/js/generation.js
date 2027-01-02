@@ -967,11 +967,23 @@ function syncUnreadStore(cid=state.conv&&state.conv.id){
   const isCur=!!(state.conv&&state.conv.id===cid);
   const u=isCur?[...unread].filter(t=>state.conv.threads[t]):(Array.isArray(prev.u)?prev.u:[]);
   const r={};
-  if(isCur){for(const [tid,s] of streaming)if(s&&s.conv&&s.conv.id===cid&&s.mid)r[tid]=s.mid}
-  else if(prev.r&&typeof prev.r==='object')Object.assign(r,prev.r);
+  if(isCur){
+    for(const [tid,s] of streaming){
+      if(s&&s.conv&&s.conv.id===cid&&s.mid){
+        const m=state.conv.msgs&&state.conv.msgs[s.mid];
+        r[tid]={mid:s.mid,run:s.run||(m&&m.run)||'',ts:Date.now()};
+      }
+    }
+  }else if(prev.r&&typeof prev.r==='object')Object.assign(r,prev.r);
   if(u.length||Object.keys(r).length)map[cid]={u,r,at:Date.now()};
   else delete map[cid];
   writeUnreadStore(map);
+}
+function normRunRec(v){
+  if(!v)return null;
+  if(typeof v==='string')return {mid:v,run:'',ts:0};
+  if(typeof v==='object'&&v.mid)return {mid:String(v.mid),run:String(v.run||''),ts:Number(v.ts||0),checked:Number(v.checked||0)};
+  return null;
 }
 function noteUnread(cid,tid){
   if(!cid||!tid)return;
@@ -992,12 +1004,91 @@ function restoreUnread(){
   if(!ent){markReplies();return}
   for(const tid of Array.isArray(ent.u)?ent.u:[])if(state.conv.threads[tid])unread.add(tid);
   const r=ent.r&&typeof ent.r==='object'?ent.r:{};
-  for(const [tid,mid] of Object.entries(r)){
-    const m=state.conv.msgs[mid];
+  for(const [tid,raw] of Object.entries(r)){
+    const rec=normRunRec(raw);
+    const m=rec&&state.conv.msgs[rec.mid];
     if(m&&!m.run&&!m.pending&&state.conv.threads[tid])unread.add(tid);
   }
   syncUnreadStore(cid);
   markReplies();
+}
+function getUnreadSummary(){
+  const map=readUnreadStore();
+  const out={};
+  const curId=state.conv&&state.conv.id;
+  for(const [cid,ent] of Object.entries(map)){
+    if(!ent||typeof ent!=='object'||cid===curId)continue;
+    const ready=Array.isArray(ent.u)?[...new Set(ent.u.filter(Boolean))]:[];
+    const writing=[];
+    const r=ent.r&&typeof ent.r==='object'?ent.r:{};
+    for(const [tid,raw] of Object.entries(r)){
+      const rec=normRunRec(raw);
+      if(rec)writing.push({tid,...rec});
+    }
+    if(ready.length||writing.length)out[cid]={ready,writing};
+  }
+  if(curId){
+    const ready=[...unread].filter(tid=>state.conv.threads&&state.conv.threads[tid]);
+    const writing=[];
+    for(const [tid,s] of streaming){
+      if(s&&s.conv&&s.conv.id===curId&&s.mid){
+        const m=state.conv.msgs&&state.conv.msgs[s.mid];
+        writing.push({tid,mid:s.mid,run:(m&&m.run)||'',ts:Date.now(),live:true});
+      }
+    }
+    if(ready.length||writing.length)out[curId]={ready,writing};
+  }
+  return out;
+}
+function getPendingRemoteRuns(){
+  const map=readUnreadStore();
+  const curId=state.conv&&state.conv.id;
+  const out=[];
+  for(const [cid,ent] of Object.entries(map)){
+    if(!ent||typeof ent!=='object'||cid===curId)continue;
+    const r=ent.r&&typeof ent.r==='object'?ent.r:{};
+    for(const [tid,raw] of Object.entries(r)){
+      const rec=normRunRec(raw);
+      if(rec)out.push({cid,tid,mid:rec.mid,run:rec.run,ts:rec.ts});
+    }
+  }
+  return out;
+}
+function applyRunStatuses(statuses){
+  if(!statuses||typeof statuses!=='object')return false;
+  const map=readUnreadStore();
+  const curId=state.conv&&state.conv.id;
+  let changed=false;
+  const now=Date.now();
+  for(const [cid,ent] of Object.entries(map)){
+    if(!ent||typeof ent!=='object'||cid===curId||!ent.r||typeof ent.r!=='object')continue;
+    const u=new Set(Array.isArray(ent.u)?ent.u:[]);
+    let touched=false;
+    for(const [tid,raw] of Object.entries({...ent.r})){
+      const rec=normRunRec(raw);
+      if(!rec)continue;
+      const st=statuses[`${cid}:${rec.mid}`];
+      if(!st)continue;
+      if(st==='done'||st==='error'){
+        delete ent.r[tid];
+        u.add(tid);
+        touched=true;changed=true;
+      }else if(st==='stopped'||st==='gone'){
+        delete ent.r[tid];
+        touched=true;changed=true;
+      }else if(st==='running'){
+        ent.r[tid]={...rec,checked:now};
+        touched=true;
+      }
+    }
+    if(touched){
+      ent.u=[...u];
+      ent.at=now;
+      if(!ent.u.length&&!Object.keys(ent.r).length)delete map[cid];
+    }
+  }
+  if(changed||Object.keys(statuses).length)writeUnreadStore(map);
+  return changed;
 }
 /* Is this thread's conversation showing? Columns/Rows: its pane is open, not a strip, and intersecting #panes. Canvas: its card is open. */
 function seenNow(tid){
@@ -1163,6 +1254,6 @@ function revealMsg(tid,mid,opts={}){
 
 
   return {
-    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
+    buildContext, resolveContext, send, MODEL_FAM, titleModel, stopReply, resumeRuns, continueReply, retry, redoBlock, retryBlock, REDO_WHY, questionOf, redoKeep, editKeep, versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable, versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc, startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack, crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore, getUnreadSummary, getPendingRemoteRuns, applyRunStatuses, toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
   };
 }

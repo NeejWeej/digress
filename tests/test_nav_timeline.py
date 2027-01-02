@@ -1,10 +1,10 @@
-"""IDE-style navigation & ⌘⇧K Timeline / Visited / Widgets shelf.
+"""IDE-style navigation & ⌘⇧K Timeline / Widgets shelf + ⌘K per-conversation branch visits.
 
   - Cognitive Back/Forward: jumping between branches records a reversible viewport snapshot (#backChip + #fwdChip,
     Alt+← / Alt+→ outside text fields) without mutating drafts; new jumps clear Forward.
-  - ⌘⇧K → Timeline → Exchanges: strict chronological / reverse-chronological exchange list grouped into colored
+  - ⌘⇧K → Timeline: strict chronological / reverse-chronological exchange list grouped into colored
     branch bursts with day and session-gap dividers, live #brPalPrev preview, live text filter, and 1-click jump.
-  - ⌘⇧K → Timeline → Visited: per-device attention history (persisted in localStorage) with live preview & jump.
+  - Per-device branch visit history (persisted in localStorage) surfaced in ⌘K → This conversation.
   - ⌘⇧K → Widgets: auto-collected interactive widget shelf (hidden when none exist), live preview, Open, and Beside.
 Asserts and exits non-zero."""
 import asyncio, datetime, json, sys, time
@@ -121,9 +121,8 @@ async def main():
               and (await pg.locator('#brPalWgCnt').inner_text()).strip() == '1')
 
         await pg.locator('#brPalFilt [data-brf="timeline"]').click(); await frames(pg)
-        check('Timeline shows Exchanges / Visited sub-toggle',
-              await pg.locator('#brPalTlSub').is_visible()
-              and await pg.locator('#brPalTlSub [data-tlsub="exchanges"].on').count() == 1)
+        check('Timeline has no Visited sub-toggle (Visited lives in Cmd+K)',
+              await pg.locator('#brPalTlSub').count() == 0)
 
         # Verify strict newest-first order + branch burst grouping + day & gap dividers
         mids_desc = await pg.locator('#brPalList .tl-row').evaluate_all("es => es.map(e => e.dataset.tlMid)")
@@ -241,30 +240,32 @@ async def main():
               await pg.evaluate("__digress.conv.ui.open.includes('br_b')")
               and await pg.locator('#fwdChip.show').count() == 0)
 
-        # Click inside br_b so Growth Lab is the most recently focused branch, then check Visited
+        # Click inside br_b so Growth Lab is the most recently focused branch, then check Cmd+K -> This conversation
         await pg.locator('.pane[data-tid="br_b"] .pb').click(); await frames(pg)
-        await pg.locator('#brBtn').click(); await pg.locator('#brPal.show').wait_for()
-        await pg.locator('#brPalFilt [data-brf="timeline"]').click(); await frames(pg)
-        await pg.locator('#brPalTlSub [data-tlsub="visited"]').click(); await frames(pg)
-        vis_titles = await pg.locator('#brPalList .tl-vrow .tl-vt').all_inner_texts()
-        check('Timeline → Visited lists unique recently visited branches with most recent first',
+        await pg.keyboard.press('Control+k'); await pg.locator('#pal.show').wait_for()
+        await pg.keyboard.press('Tab'); await frames(pg)
+        await pg.locator('#palRes .pr-br').first.wait_for()
+        vis_titles = await pg.locator('#palRes .pr-br .pr-title').all_inner_texts()
+        check('Cmd+K -> This conversation lists unique recently visited branches with most recent first',
               len(vis_titles) == len(set(vis_titles)) and len(vis_titles) >= 2 and vis_titles[0] == 'Growth Lab', vis_titles)
-        vis_prev = await pg.locator('#brPalPrev').inner_text()
-        check('Visited preview displays the selected visited branch/turn',
-              'Growth Lab' in vis_prev and 'Last focused' in vis_prev, vis_prev[:200])
+        vis_prev = await pg.locator('#palPrev').inner_text()
+        check('Cmd+K branch preview displays the selected visited branch/turn',
+              'Growth Lab' in vis_prev, vis_prev[:200])
         await pg.keyboard.press('Escape'); await frames(pg)
 
-        # Reload and confirm Visited survives in localStorage
+        # Reload and confirm per-conversation branch visit order survives in localStorage
         await pg.reload(); await booted(pg)
         await pg.wait_for_function("__digress.conv && __digress.conv.id === 'c_navtl'")
-        await pg.locator('#brBtn').click(); await pg.locator('#brPal.show').wait_for()
-        await pg.locator('#brPalFilt [data-brf="timeline"]').click(); await frames(pg)
-        await pg.locator('#brPalTlSub [data-tlsub="visited"]').click(); await frames(pg)
-        vis_after_reload = await pg.locator('#brPalList .tl-vrow .tl-vt').all_inner_texts()
-        check('Timeline → Visited persists across page reloads',
+        await pg.keyboard.press('Control+k'); await pg.locator('#pal.show').wait_for()
+        await pg.keyboard.press('Tab'); await frames(pg)
+        await pg.locator('#palRes .pr-br').first.wait_for()
+        vis_after_reload = await pg.locator('#palRes .pr-br .pr-title').all_inner_texts()
+        check('Per-conversation branch visit order persists across page reloads',
               len(vis_after_reload) >= 2 and vis_after_reload[0] == 'Growth Lab', vis_after_reload)
+        await pg.keyboard.press('Escape'); await frames(pg)
 
         # Widgets shelf: preview hydrates live widget + Beside docks it beside the conversation
+        await pg.locator('#brBtn').click(); await pg.locator('#brPal.show').wait_for()
         await pg.locator('#brPalFilt [data-brf="widgets"]').click(); await frames(pg)
         wg_txt = await pg.locator('#brPalList .wg-srow').inner_text()
         check('Widgets shelf lists the conversation widget',

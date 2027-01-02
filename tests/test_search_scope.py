@@ -59,7 +59,7 @@ async def main():
         mag = pane.locator('[data-act=jsearch]')
         check('a pane shows a magnifier on hover', await mag.is_visible())
         await mag.click(); await pg.locator('#pal.show').wait_for()
-        on = await pg.locator('#palScope button.on').inner_text()
+        on = await pg.locator('#palScopeBtn').inner_text()
         check('it opens search narrowed to that thread', 'Branch q' in on, on)
         check('…and says so before you type', 'this thread' in (await pg.locator('#palRes').inner_text()))
         r = await results('quokka')
@@ -78,7 +78,7 @@ async def main():
 
         # ⌘K stays everywhere by default
         await pg.keyboard.press('Control+k'); await pg.locator('#pal.show').wait_for()
-        check('⌘K opens searching everywhere', (await pg.locator('#palScope button.on').inner_text()) == 'Everywhere')
+        check('⌘K opens searching everywhere', (await pg.locator('#palScopeBtn').inner_text()).strip() == 'Everywhere')
         check('no page errors', not errs, errs[:3])
         await b.close()
     print('\nall passed' if not fails else f'\n{len(fails)} failed: {fails}')

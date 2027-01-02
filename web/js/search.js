@@ -1,7 +1,7 @@
 // Search & navigation: per-conversation index, Cmd+K palette, Describe-it-instead, hit landing, and Back stack.
-import { esc, trunc, plain, indexEntries, idxPages, sigOf, linedText } from './text.js';
+import { esc, trunc, plain, mathPlain, indexEntries, idxPages, sigOf, linedText, extractMarkdownSection, extractConvMarks, clipBodyText } from './text.js';
 import { KIND, reEsc, WB, qWords, foldTerm, foldKeep, MS_OPTIONS, searchMini, matchCards, cardMatchesFront } from './searchrank.js';
-import { state, app, io, settings, saveSettings, paneEls, $, ic, qid, T, color, ancestors, hiddenNow } from './state.js';
+import { state, app, io, settings, saveSettings, paneEls, PALETTE, $, ic, qid, T, color, ancestors, hiddenNow } from './state.js';
 import { screenScale } from './media.js';
 import { invalidate } from './redraw.js';
 
@@ -127,46 +127,331 @@ async function idxEngine(){
   ms.addAll(docs);IDX.ms=ms;IDX.dirty=false;IDX.dirtyIds.clear();return ms;
 }
 /* ---------- search palette ---------- */
-const PAL={results:[],sel:0,timer:0,q:'',scope:'all',stid:null};
-/* Where a search looks: everywhere, this conversation, or one thread (the pane you were last in, or the one
-   whose magnifier opened it; 'doc' = the document). Tab moves between them. */
+const PAL={
+  results:[],sel:0,timer:0,q:'',scope:'all',filter:'recent',drillCid:'',drillFromCid:'',stid:null,
+  running:null,ai:null,marked:false,scopeOpen:false,
+  runAbort:null,runUnverified:false,
+  prevToken:0,prevTimer:0,prevAbort:null,prevMarks:[],
+};
+const palConvCache=new Map();
+let palPrevPref=null;try{const v=localStorage.getItem('digress:palprev');if(v==='0'||v==='1')palPrevPref=v==='1'}catch(_){}
+const palPrevEnabled=()=>palPrevPref===null?innerWidth>=760:palPrevPref;
+let palMax=(()=>{try{return localStorage.getItem('digress:pal-max')==='1'}catch(_){return false}})();
+const clampPalSplit=(v,lo,hi,def)=>{if(v==null||v==='')return def;const n=Number(v);return Number.isFinite(n)?Math.max(lo,Math.min(hi,Math.round(n*10)/10)):def};
+let palSplitX=(()=>{try{return clampPalSplit(localStorage.getItem('digress:palprev-split-x'),24,72,44)}catch(_){return 44}})();
+let palSplitY=(()=>{try{return clampPalSplit(localStorage.getItem('digress:palprev-split-y'),22,76,46)}catch(_){return 46}})();
+function applyPalSplit(){
+  const sp=document.querySelector('#pal .brpal-split');
+  if(!sp)return;
+  sp.style.setProperty('--brp-split-x',palSplitX+'%');
+  sp.style.setProperty('--brp-split-y',palSplitY+'%');
+}
+function syncPalMaxLayout(){
+  const pal=$('#pal'),btn=$('#palMax');
+  if(!pal)return;
+  pal.classList.toggle('max',!!palMax);
+  if(btn){
+    btn.innerHTML=ic(palMax?'unfocus':'expand');
+    btn.setAttribute('aria-pressed',String(!!palMax));
+    btn.title=palMax?'Restore window size':'Expand to full screen';
+    btn.setAttribute('aria-label',btn.title);
+  }
+}
+function syncPalPrevLayout(){
+  const pal=$('#pal'),prev=$('#palPrev'),tog=$('#palPrevTog'),res=$('#palResizer');
+  if(!pal||!prev)return;
+  const on=palPrevEnabled();
+  pal.classList.toggle('with-prev',on);
+  prev.hidden=!on;
+  if(res)res.hidden=!on;
+  applyPalSplit();
+  syncPalMaxLayout();
+  if(tog){
+    tog.classList.toggle('on',on);
+    tog.setAttribute('aria-pressed',String(on));
+    tog.innerHTML=`${ic('eye')}<span>Preview</span>`;
+  }
+}
+function fmtDayShort(ts){
+  if(!ts)return '';
+  const d=new Date(ts),now=new Date();
+  const dk=`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const tk=`${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  if(dk===tk)return 'Today';
+  const y=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+  if(dk===`${y.getFullYear()}-${y.getMonth()}-${y.getDate()}`)return 'Yesterday';
+  try{return d.toLocaleDateString([],d.getFullYear()===now.getFullYear()?{month:'short',day:'numeric'}:{month:'short',day:'numeric',year:'numeric'})}catch(_){return ''}
+}
+function fmtRelShort(ts){
+  if(!ts)return '';
+  const diff=Math.max(0,Date.now()-ts);
+  if(diff<45000)return 'just now';
+  if(diff<3600000)return `${Math.max(1,Math.round(diff/60000))}m ago`;
+  if(diff<86400000)return `${Math.round(diff/3600000)}h ago`;
+  return fmtDayShort(ts);
+}
+function fmtStampShort(ts){
+  if(!ts)return '';
+  const day=fmtDayShort(ts);
+  let clk='';
+  try{clk=new Date(ts).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch(_){}
+  return day&&clk?`${day} · ${clk}`:(day||clk);
+}
+/* Where a search looks: everywhere, this conversation (or any drilled-in conversation), one thread, or cards.
+   Tab cycles scopes; ArrowRight drills into a conversation's branches. */
 const scopeTid=()=>{const ok=t=>t&&state.conv&&(t==='doc'?!!state.conv.doc:!!T(t));const lp=app.CANVAS_MOD.lastPane;return lp&&state.conv&&lp.cid===state.conv.id&&ok(lp.tid)?lp.tid:'main'};
-function threadName(tid){return tid==='doc'?'The document':tid==='main'?'Main thread':'Thread “'+trunc(T(tid).title,32)+'”'}
+const activeScopeCid=()=>PAL.scope==='conv'?(PAL.drillCid||(state.conv&&state.conv.id)||''):(state.conv?state.conv.id:'');
+function threadName(tid){return tid==='doc'?'The document':tid==='main'?'Main thread':'Thread “'+trunc((T(tid)&&T(tid).title)||'Branch',32)+'”'}
 const hasCards=()=>!!(app.CARDS&&[...app.CARDS.values()].some(c=>!app.cardHeld(c)));
 function scopeOpts(){
-  const opts=state.conv?[['all','Everywhere'],['conv','This conversation'],['thread',threadName(PAL.stid)]]:hasCards()?[['all','Everywhere']]:[];
-  if(hasCards())opts.push(['cards','Cards']);
+  const opts=state.conv?[['all','Everywhere','globe'],['conv','This conversation','chat'],['thread',threadName(PAL.stid),PAL.stid==='doc'?'doc':'branch']]:hasCards()?[['all','Everywhere','globe']]:[];
+  if(hasCards())opts.push(['cards','Cards','cards']);
   return opts;
 }
-function renderScope(){
-  const box=$('#palScope'),opts=scopeOpts();
-  if(!opts.length){box.innerHTML='';PAL.scope='all';$('#palIn').placeholder='Search conversations, highlights, takeaways, documents…';return}
-  if(!opts.some(([v])=>v===PAL.scope))PAL.scope='all';
-  box.innerHTML=opts.map(([v])=>`<button type="button" data-pscope="${v}" class="${PAL.scope===v?'on':''}"></button>`).join('');
-  const tips={all:'Search every conversation',conv:'Search only this conversation',thread:'Search only this thread',cards:'Search your flashcards'};
-  [...box.children].forEach((b,i)=>{b.textContent=opts[i][1];b.title=tips[opts[i][0]]||''});
-  $('#palIn').placeholder=PAL.scope==='cards'?'Search flashcards (front, back, quote, conversation)…':PAL.scope==='thread'?(PAL.stid==='doc'?'Search the document…':'Search this thread…'):PAL.scope==='conv'?'Search this conversation…':'Search conversations, highlights, takeaways, documents…';
+function closeScopeMenu(){
+  PAL.scopeOpen=false;
+  const menu=$('#palScope'),btn=$('#palScopeBtn');
+  if(menu)menu.hidden=true;
+  if(btn)btn.setAttribute('aria-expanded','false');
 }
-function setScope(v){PAL.scope=v;renderScope();runSearch();$('#palIn').focus()}
+function openScopeMenu(){
+  const menu=$('#palScope'),btn=$('#palScopeBtn');
+  if(!menu||!btn)return;
+  PAL.scopeOpen=true;
+  menu.hidden=false;
+  btn.setAttribute('aria-expanded','true');
+  const r=btn.getBoundingClientRect();
+  const mw=Math.min(280,Math.max(190,menu.offsetWidth||210));
+  const left=Math.max(8,Math.min(r.left,innerWidth-mw-8));
+  const top=Math.min(r.bottom+5,innerHeight-menu.offsetHeight-8);
+  menu.style.left=left+'px';
+  menu.style.top=Math.max(8,top)+'px';
+}
+function renderScope(){
+  const box=$('#palScope'),btn=$('#palScopeBtn'),xb=$('#palScopeX'),opts=scopeOpts();
+  if(!opts.length){
+    if(box)box.innerHTML='';
+    PAL.scope='all';PAL.drillCid='';
+    if(btn){btn.innerHTML=`<span class="pscope-lbl">Everywhere</span>${ic('chev')}`;btn.classList.remove('drilled')}
+    if(xb)xb.hidden=true;
+    $('#palIn').placeholder='Search conversations, highlights, takeaways, documents…';
+    return;
+  }
+  if(!PAL.drillCid&&!opts.some(([v])=>v===PAL.scope))PAL.scope='all';
+  const tips={all:'Search & jump across every conversation',conv:'Search & browse this conversation',thread:'Search only this thread',cards:'Search your flashcards'};
+  if(box){
+    box.innerHTML=opts.map(([v,,ico])=>{
+      const on=!PAL.drillCid&&PAL.scope===v;
+      return `<button type="button" role="menuitemradio" aria-checked="${on}" data-pscope="${v}" class="${on?'on':''}">${ic(ico)}<span class="psm-t"></span><span class="psm-chk">${ic('check')}</span></button>`;
+    }).join('');
+    [...box.children].forEach((b,i)=>{b.querySelector('.psm-t').textContent=opts[i][1];b.title=tips[opts[i][0]]||''});
+  }
+  const drilled=!!(PAL.scope==='conv'&&PAL.drillCid);
+  if(btn){
+    let lbl='Everywhere';
+    if(drilled){const m=convMeta(PAL.drillCid);lbl=trunc(m.title||'Conversation',24)}
+    else{const cur=opts.find(([v])=>v===PAL.scope);lbl=cur?cur[1]:'Everywhere'}
+    btn.classList.toggle('drilled',drilled);
+    btn.innerHTML=`<span class="pscope-lbl"></span>${drilled?'':ic('chev')}`;
+    btn.querySelector('.pscope-lbl').textContent=lbl;
+    btn.title=drilled?`Scoped to “${convMeta(PAL.drillCid).title||'Conversation'}” (click to switch scope)`:`Scope: ${lbl} (Tab to cycle)`;
+  }
+  if(xb){xb.hidden=!drilled;if(drilled)xb.innerHTML=ic('x')}
+  $('#palIn').placeholder=PAL.scope==='cards'
+    ?'Search flashcards (front, back, quote, conversation)…'
+    :PAL.scope==='thread'?(PAL.stid==='doc'?'Search the document…':'Search this thread…')
+    :PAL.scope==='conv'?(drilled?`Filter branches or search “${trunc(convMeta(PAL.drillCid).title||'conversation',26)}”…`:'Filter branches or search this conversation…')
+    :'Search or jump across conversations…';
+}
+function convColor(c,t){
+  if(!t||!t.parent)return 'var(--accent)';
+  const idx=Number.isInteger(t.colorIdx)?t.colorIdx:0;
+  return PALETTE[idx%PALETTE.length]||'var(--accent)';
+}
+function activeConvItems(){
+  const items=state.convList.map(c=>state.conv&&c.id===state.conv.id?metaOf(state.conv):c);
+  if(state.conv&&!app.isBlank(state.conv)&&!items.find(c=>c.id===state.conv.id))items.unshift(metaOf(state.conv));
+  return items.filter(c=>!c.archived&&!c.trashed);
+}
+function convUnreadInfo(cid,summary){
+  const s=(summary||(app.getUnreadSummary?app.getUnreadSummary():{}))[cid];
+  if(!s)return {ready:[],writing:[]};
+  return s;
+}
+function renderFilt(){
+  const bar=$('#palFilt'),seg=$('#palFiltSeg');
+  if(!bar||!seg)return;
+  if(PAL.scope==='thread'||PAL.scope==='cards'){
+    seg.replaceChildren();
+    bar.classList.add('no-seg');
+    return;
+  }
+  bar.classList.remove('no-seg');
+  const summary=app.getUnreadSummary?app.getUnreadSummary():{};
+  if(PAL.scope==='all'){
+    if(!['recent','ready','marked','pinned'].includes(PAL.filter))PAL.filter='recent';
+    const act=activeConvItems();
+    const readyN=act.filter(c=>{const u=convUnreadInfo(c.id,summary);return u.ready.length||u.writing.length}).length;
+    const markedN=act.filter(c=>c.marked||(Array.isArray(c.marks)&&c.marks.length)).length;
+    const pinnedN=act.filter(c=>c.pinned||(Array.isArray(c.pins)&&c.pins.length)).length;
+    const defs=[
+      ['recent','Recent',0],
+      ['ready','Ready',readyN],
+      ['marked','Marked',markedN],
+      ['pinned','Pinned',pinnedN],
+    ];
+    seg.innerHTML=defs.map(([id,lbl,cnt])=>`<button type="button" class="brf-btn${PAL.filter===id?' on':''}" data-pfilt="${id}" aria-pressed="${PAL.filter===id}">${lbl}${cnt?`<span class="brf-cnt">${cnt}</span>`:''}</button>`).join('');
+    return;
+  }
+  // PAL.scope === 'conv'
+  if(!['all','ready','marked'].includes(PAL.filter))PAL.filter='all';
+  const cid=activeScopeCid();
+  const u=convUnreadInfo(cid,summary);
+  const readyN=new Set([...u.ready,...u.writing.map(w=>w.tid)]).size;
+  const cached=getCachedConvSync(cid);
+  const marks=cached?extractConvMarks(cached):(convMeta(cid).marks||[]);
+  const markedN=marks.length;
+  const defs=[
+    ['all','All',0],
+    ['ready','Ready',readyN],
+    ['marked','Marked',markedN],
+  ];
+  seg.innerHTML=defs.map(([id,lbl,cnt])=>`<button type="button" class="brf-btn${PAL.filter===id?' on':''}" data-pfilt="${id}" aria-pressed="${PAL.filter===id}">${lbl}${cnt?`<span class="brf-cnt">${cnt}</span>`:''}</button>`).join('');
+}
+function setScope(v,opts={}){
+  closeScopeMenu();
+  if(v!=='conv'||!opts.keepDrill)PAL.drillCid='';
+  PAL.scope=v;
+  if(v==='all')PAL.filter='recent';
+  else if(v==='conv')PAL.filter='all';
+  renderScope();renderFilt();runSearch();$('#palIn').focus();
+}
+function setFilter(f){
+  PAL.filter=f;
+  renderFilt();
+  runSearch();
+  $('#palIn').focus();
+}
+function drillIntoConv(cid){
+  if(!cid)return;
+  closeScopeMenu();
+  PAL.drillFromCid=cid;
+  PAL.drillCid=cid;
+  PAL.scope='conv';
+  PAL.filter='all';
+  const inp=$('#palIn');
+  if(inp){inp.value='';PAL.q=''}
+  renderScope();renderFilt();runSearch();
+  inp&&inp.focus();
+}
+function undrillConv(){
+  const backCid=PAL.drillFromCid||PAL.drillCid;
+  PAL.drillCid='';
+  PAL.scope='all';
+  PAL.filter='recent';
+  renderScope();renderFilt();
+  const p=runSearch();
+  Promise.resolve(p).then(()=>{
+    if(!backCid||!$('#pal')?.classList.contains('show'))return;
+    const idx=PAL.results.findIndex(r=>r&&(r.k==='conv'||r.k==='ct')&&r.cid===backCid);
+    if(idx>=0){PAL.sel=idx;markSel()}
+  });
+  $('#palIn')?.focus();
+}
+function getCachedConvSync(cid){
+  if(!cid)return null;
+  if(state.conv&&state.conv.id===cid)return state.conv;
+  const hit=palConvCache.get(cid);
+  if(hit&&hit.data)return hit.data;
+  return null;
+}
+async function loadConvForPalette(cid,{allowNetwork=false,signal=null}={}){
+  if(!cid)return null;
+  const sync=getCachedConvSync(cid);
+  if(sync)return sync;
+  if(io.cache&&io.cache.getConv){
+    try{
+      const c=await io.cache.getConv(cid);
+      if(c&&c.data){palConvCache.set(cid,{data:{...c.data,id:cid},at:Date.now()});return palConvCache.get(cid).data}
+    }catch(_){}
+  }
+  if(!allowNetwork||io.offline||!io.store||!io.store.get)return null;
+  if(signal&&signal.aborted)return null;
+  try{
+    const d=await io.store.get(cid);
+    if(signal&&signal.aborted)return null;
+    if(d){const full={...d,id:cid};palConvCache.set(cid,{data:full,at:Date.now()});return full}
+  }catch(_){}
+  return null;
+}
+function refreshRemoteRunsOnOpen(){
+  if(PAL.runAbort){try{PAL.runAbort.abort()}catch(_){}PAL.runAbort=null}
+  PAL.runUnverified=false;
+  const pending=app.getPendingRemoteRuns?app.getPendingRemoteRuns():[];
+  if(!pending.length)return;
+  if(io.offline||!io.llm||!io.llm.runStatuses){
+    PAL.runUnverified=true;
+    return;
+  }
+  const ctrl=new AbortController();
+  PAL.runAbort=ctrl;
+  io.llm.runStatuses(pending,{signal:ctrl.signal,timeoutMs:1800}).then(res=>{
+    if(PAL.runAbort!==ctrl)return;
+    PAL.runAbort=null;
+    if(!$('#pal')?.classList.contains('show'))return;
+    if(!res||!res.statuses){
+      PAL.runUnverified=true;
+      renderFilt();
+      runSearch({preserveSel:true});
+      return;
+    }
+    const changed=app.applyRunStatuses?app.applyRunStatuses(res.statuses):false;
+    if(changed){
+      renderFilt();
+      runSearch({preserveSel:true});
+    }
+  }).catch(()=>{
+    if(PAL.runAbort!==ctrl)return;
+    PAL.runAbort=null;
+    if(!$('#pal')?.classList.contains('show'))return;
+    PAL.runUnverified=true;
+    renderFilt();
+    runSearch({preserveSel:true});
+  });
+}
 function openPalette(initial,scope,tid){
-  hidePop();hideTip();PAL.marked=false;
-  PAL.stid=tid||scopeTid();PAL.scope=(scope==='cards'||(state.conv&&scope))?scope:'all';renderScope();
-  const p=$('#pal');p.classList.add('show');const inp=$('#palIn');inp.value=initial||'';inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length);
+  hidePop();hideTip();closeScopeMenu();PAL.marked=false;
+  PAL.drillCid='';PAL.drillFromCid='';
+  PAL.stid=tid||scopeTid();
+  PAL.scope=(scope==='cards'||(state.conv&&scope))?scope:'all';
+  PAL.filter=PAL.scope==='conv'?'all':'recent';
+  syncPalPrevLayout();
+  renderScope();
+  refreshRemoteRunsOnOpen();
+  renderFilt();
+  const p=$('#pal');p.classList.add('show');
+  const inp=$('#palIn');inp.value=initial||'';inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length);
   $('#palFoot').textContent='';
   runSearch();
   (async()=>{
     if(io.index&&io.index.search){
       if(state.conv)await idxWrite(state.conv,state.docState&&state.docState.key===state.conv.id&&state.docState.loaded?state.docState.pages:null);
-      if($('#pal').classList.contains('show'))runSearch();
+      if($('#pal').classList.contains('show')&&PAL.q)runSearch({preserveSel:true});
       return;
     }
     const wasLoaded=IDX.loaded;
     await idxLoadAll();if(!wasLoaded)IDX.dirty=true;
     await idxBackfill((i,n)=>{$('#palFoot').textContent=`Indexing older conversations: ${i} of ${n}…`});
-    $('#palFoot').textContent='';if($('#pal').classList.contains('show'))runSearch();
+    $('#palFoot').textContent='';if($('#pal').classList.contains('show')&&PAL.q)runSearch({preserveSel:true});
   })();
 }
-function closePalette(){$('#pal').classList.remove('show')}
+function closePalette(){
+  closeScopeMenu();
+  clearTimeout(PAL.prevTimer);PAL.prevTimer=0;
+  if(PAL.prevAbort){try{PAL.prevAbort.abort()}catch(_){}PAL.prevAbort=null}
+  if(PAL.runAbort){try{PAL.runAbort.abort()}catch(_){}PAL.runAbort=null}
+  $('#pal').classList.remove('show');
+}
 /* Where a result matches. MiniSearch finds the entries (typo-tolerant, any order); these place the match:
    the typed phrase if it's there, else the spot with the most different search words close together.
    Typo matches ("machine" for "matching") count only when a typed word isn't there as such. */
@@ -355,9 +640,10 @@ async function idxLoadOfflineCache(){
   if(changed){IDX.dirty=true;IDX.loaded=true}
 }
 async function queryIndex(q){
+  const scopeCid=activeScopeCid();
   if(io.index&&io.index.search){
     try{
-      return await io.index.search(q,{scope:PAL.scope,cid:state.conv?state.conv.id:'',tid:PAL.stid||''});
+      return await io.index.search(q,{scope:PAL.scope,cid:scopeCid,tid:PAL.stid||''});
     }catch(e){
       if(!io.cache)throw e;
       await idxLoadOfflineCache();
@@ -369,18 +655,25 @@ async function queryIndex(q){
   // search, above, follows the same rules in server/db.mjs)
   return searchMini(await idxEngine(),q);
 }
-function runSearch(){AIQ.seq++;PAL.ai=null;PAL.running=searchNow();return PAL.running}
-function scopeFilter(res){if(PAL.scope==='all'||!state.conv)return res;const id=state.conv.id,st=PAL.stid;return res.filter(r=>r.cid===id&&(PAL.scope==='conv'||(st==='doc'?r.k==='d':r.k!=='d'&&r.tid===st)))}
+function runSearch(opts={}){AIQ.seq++;PAL.ai=null;PAL.running=searchNow(opts);return PAL.running}
+function scopeFilter(res){
+  if(PAL.scope==='all')return res;
+  const id=activeScopeCid();
+  if(!id)return res;
+  const st=PAL.stid;
+  return res.filter(r=>r.cid===id&&(PAL.scope==='conv'||(st==='doc'?r.k==='d':r.k!=='d'&&r.tid===st)));
+}
 const resultKey=r=>r.cid+'|'+(r.mid||'')+'|'+r.k+'|'+(r.k==='d'?r.p:r.k==='bt'||r.k==='h'?r.tid:'');
-async function searchCardsNow(q,box){
+async function searchCardsNow(q,box,opts={}){
   await app.loadCards();
   if(q!==PAL.q||PAL.scope!=='cards')return;
   const all=[...app.CARDS.values()].filter(c=>!app.cardHeld(c));
   const list=q?matchCards(all,q):all.sort((a,b)=>((a.status==='suspended')-(b.status==='suspended'))||((a.due||0)-(b.due||0))||((b.created||0)-(a.created||0)));
-  PAL.results=[];PAL.sel=0;box.replaceChildren();
-  if(!list.length){box.innerHTML=q?`<div class="pempty">No flashcards match “${esc(q)}”.</div>`:'<div class="pempty">No flashcards yet.</div>';return}
+  const prevSel=opts.preserveSel?PAL.sel:0;
+  PAL.results=[];box.replaceChildren();
+  if(!list.length){PAL.sel=0;box.innerHTML=q?`<div class="pempty">No flashcards match “${esc(q)}”.</div>`:'<div class="pempty">No flashcards yet.</div>';renderPalPreview();return}
   const g=document.createElement('div');g.className='pgrp';
-  g.textContent=q?`Flashcards (${list.length})`:`Flashcards (${list.length})`;
+  g.textContent=`Flashcards (${list.length})`;
   box.appendChild(g);
   const terms=q?qWords(q).filter(w=>!STOP.has(w)):[];
   const effTerms=terms.length?terms:(q?[foldTerm(q)]:[]);
@@ -389,6 +682,7 @@ async function searchCardsNow(q,box){
     PAL.results.push(r);
     box.appendChild(cardResultRow(card,i,effTerms,q));
   }
+  PAL.sel=Math.max(0,Math.min(prevSel,PAL.results.length-1));
   markSel();
 }
 function cardResultRow(c,i,terms,q){
@@ -400,21 +694,436 @@ function cardResultRow(c,i,terms,q){
   if(where)d.querySelector('.pt').textContent=where;
   return d;
 }
-async function searchNow(){
-  const q=$('#palIn').value.trim();PAL.q=q;const box=$('#palRes');
-  if(PAL.scope==='cards'){await searchCardsNow(q,box);return}
-  if(!q&&PAL.scope!=='all'){PAL.results=[];box.innerHTML=`<div class="pempty">Type to search ${PAL.scope==='thread'?(PAL.stid==='doc'?'the document':'this thread'):'this conversation'}.</div>`;return}
-  if(!q){
-    const items=[...state.convList.map(c=>state.conv&&c.id===state.conv.id?metaOf(state.conv):c)];if(state.conv&&!items.find(c=>c.id===state.conv.id))items.unshift(metaOf(state.conv));
-    const act=items.filter(c=>!c.archived&&!c.trashed);const list=[...act.filter(c=>c.pinned),...act.filter(c=>!c.pinned).sort((a,b)=>(b.updated||0)-(a.updated||0))].slice(0,8);
-    PAL.results=list.map(c=>({cid:c.id,k:'ct',tid:'main',x:c.title||'New conversation',jump:true,pinned:c.pinned}));PAL.sel=0;
-    box.innerHTML=list.length?'<div class="pgrp">Pinned and recent</div>':'<div class="pempty">No conversations yet.</div>';
-    PAL.results.forEach((r,i)=>box.appendChild(resultRow(r,i,[])));markSel();return;
+function statusPillHtml(u){
+  if(u.ready.length){
+    const lbl=u.ready.length>1?`${u.ready.length} Ready`:'Ready';
+    return `<span class="tl-tag ready pr-st ready" title="Reply ready to read">${lbl}</span>`;
   }
-  let res;try{res=await queryIndex(q)}catch(e){box.innerHTML='<div class="pempty">Search couldn\'t load. Check your connection and try again.</div>';return}
+  if(u.writing.length){
+    const live=u.writing.some(w=>w.live);
+    if(!live&&PAL.runUnverified)return `<span class="tl-tag pr-st unverified" title="Reply was running when you left (offline or unreachable)">Left replying</span>`;
+    return `<span class="tl-tag writing pr-st writing" title="Writing a reply…"><i></i><i></i><i></i></span>`;
+  }
+  return '';
+}
+function convVisitsRaw(cid){
+  const st=loadVisits();
+  return Array.isArray(st[cid])?st[cid].filter(v=>v&&v.tid):[];
+}
+function currentConvPlaceLine(){
+  const c=state.conv;
+  if(!c)return '';
+  const tidLbl=(tid)=>{
+    if(tid==='doc'){
+      const pg=state.docState&&state.docState.key===c.id&&state.docState.page?state.docState.page:0;
+      const nm=(c.doc&&c.doc.name)||'Document';
+      return pg?`Document · p. ${pg}`:`Document · ${trunc(nm,40)}`;
+    }
+    if(tid==='wiki'){
+      const sl=c.ui&&c.ui.wikiPage;
+      const pg=sl&&c.wiki&&c.wiki.pages&&c.wiki.pages[sl];
+      return pg?`Wiki · ${trunc(pg.title||sl,40)}`:'Wiki';
+    }
+    if(tid==='main')return 'Main thread';
+    const t=c.threads&&c.threads[tid];
+    return t?`Branch: ${trunc(t.title||'Branch',44)}`:'Branch';
+  };
+  if(c.ui&&c.ui.view==='canvas'){
+    const sel=cvState()&&cvState().sel;
+    return sel?`Canvas · ${tidLbl(sel)}`:'Canvas view';
+  }
+  const col=new Set((c.ui&&c.ui.collapsed)||[]);
+  const open=((c.ui&&c.ui.open)||[]).filter(t=>t!=='slot'&&t!=='wiki-chat'&&!col.has(t));
+  const active=curPane()||open[0]||'main';
+  const base=tidLbl(active);
+  const extra=open.filter(t=>t!==active).length;
+  return extra?`${base} · +${extra} open`:base;
+}
+function convLastPlaceLine(c,u,isCur=false){
+  if(isCur)return currentConvPlaceLine();
+  const cached=getCachedConvSync(c.id);
+  const tidTitle=(tid)=>{
+    if(tid==='doc')return (cached&&cached.doc&&cached.doc.name)||c.docName||'Document';
+    if(tid==='wiki')return (cached&&cached.wiki&&cached.wiki.title)||'Wiki';
+    if(tid==='main')return 'Main thread';
+    if(cached&&cached.threads&&cached.threads[tid])return cached.threads[tid].title||'Branch';
+    const v=convVisitsRaw(c.id).find(x=>x.tid===tid);
+    if(v&&v.title)return v.title;
+    const p=(c.pins||[]).find(x=>x.tid===tid);
+    if(p&&p.t)return p.t;
+    const mk=(c.marks||[]).find(x=>x.tid===tid);
+    if(mk&&(mk.branchTitle||mk.label))return mk.branchTitle||mk.label;
+    return 'Branch';
+  };
+  if(u.ready.length){
+    const tname=tidTitle(u.ready[0]);
+    return u.ready.length>1?`Ready in “${trunc(tname,36)}” +${u.ready.length-1} more`:`Ready in “${trunc(tname,44)}”`;
+  }
+  if(u.writing.length){
+    const tname=tidTitle(u.writing[0].tid);
+    const live=u.writing.some(w=>w.live);
+    return (!live&&PAL.runUnverified)?`Left replying in “${trunc(tname,40)}”`:`Writing in “${trunc(tname,42)}”…`;
+  }
+  const lastV=convVisitsRaw(c.id)[0];
+  if(lastV){
+    if(lastV.tid==='doc')return lastV.page?`Document · p. ${lastV.page}`:(c.docName||'Document');
+    if(lastV.tid==='wiki')return lastV.sub?`Wiki · ${trunc(lastV.sub,44)}`:'Wiki';
+    const nm=tidTitle(lastV.tid);
+    return lastV.tid==='main'?(lastV.sub?`Main · ${trunc(lastV.sub,52)}`:'Main thread'):`Branch: ${trunc(nm,46)}`;
+  }
+  if(c.doc&&c.docName)return `Document · ${trunc(c.docName,46)}`;
+  if(c.snippet)return trunc(c.snippet,66);
+  return '';
+}
+function convRow(r,i,summary){
+  const c=r.meta||convMeta(r.cid);
+  const isCur=!!(r.isCur||(state.conv&&state.conv.id===r.cid));
+  const u=convUnreadInfo(r.cid,summary);
+  const hasReady=u.ready.length>0;
+  const d=document.createElement('div');
+  d.className='pr tl-vrow pr-row pr-conv'+(isCur?' cur':'')+(hasReady?' rready':'');
+  d.dataset.i=i;
+  d.dataset.cid=r.cid;
+  const ico=c.doc?`<span class="tl-vico">${ic('doc')}</span>`
+    :(Number(c.wikiPages||0)>0?`<span class="tl-vico">${ic('wiki')}</span>`
+    :`<span class="tl-dot"></span>`);
+  const mkCount=(Array.isArray(c.marks)?c.marks.length:0)+(c.marked?1:0);
+  const mkHtml=mkCount?`<span class="tl-mkbadge" title="${mkCount} marked">${ic('mark')}${mkCount>1?`<span>${mkCount}</span>`:''}</span>`:'';
+  const pinHtml=c.pinned?`<span class="pr-pin" title="Pinned">${ic('pin')}</span>`:'';
+  const curHtml=isCur?'<span class="tl-tag open">Current</span>':'';
+  const stHtml=statusPillHtml(u);
+  const visTs=getConvVisitTs(r.cid);
+  const updTs=c.updated||c.created||0;
+  const showTs=r.unvisited?updTs:(visTs||updTs);
+  const rel=isCur?'':fmtRelShort(showTs);
+  const stamp=fmtStampShort(showTs);
+  if(isCur)d.title='Currently open conversation';
+  else if(stamp)d.title=(r.unvisited||!visTs)?`Updated ${stamp}`:`Last visited ${stamp}`;
+  const sub=convLastPlaceLine(c,u,isCur);
+  const brCount=Number(c.branchCount||0);
+  d.innerHTML=`${ico}<div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt pr-title"></span>${curHtml}${stHtml}${mkHtml}${pinHtml}${rel?`<span class="tl-vrel">${esc(rel)}</span>`:''}</div>${sub?'<div class="tl-vsub"></div>':''}</div><button type="button" class="pr-drill" data-pal-drill="${esc(r.cid)}" title="Browse branches in this conversation (→)" aria-label="Browse branches">${brCount?`<span>${brCount}</span>`:''}${ic('ar')}</button>`;
+  d.querySelector('.tl-vt').textContent=c.title||'New conversation';
+  if(sub)d.querySelector('.tl-vsub').textContent=sub;
+  return d;
+}
+function branchRow(r,i){
+  const d=document.createElement('div');
+  d.className='pr tl-vrow pr-row pr-br'+(r.isReady?' rready':'');
+  d.dataset.i=i;
+  d.style.setProperty('--c',r.color||'var(--accent)');
+  const ico=r.tid==='doc'?`<span class="tl-vico">${ic('doc')}</span>`
+    :r.tid==='wiki'?`<span class="tl-vico">${ic('wiki')}</span>`
+    :`<span class="${r.marked?'tl-dot marked':'tl-dot'}">${r.marked?ic('mark'):''}</span>`;
+  const stHtml=r.isReady?'<span class="tl-tag ready pr-st ready">Ready</span>'
+    :r.isWriting?(r.unverified?'<span class="tl-tag pr-st unverified">Left replying</span>':'<span class="tl-tag writing pr-st writing"><i></i><i></i><i></i></span>')
+    :r.isCurPane?'<span class="tl-tag open">Current</span>'
+    :r.isOpen?'<span class="tl-tag open">Open</span>':'';
+  const pinHtml=r.pinned?`<span class="pr-pin" title="Pinned">${ic('pin')}</span>`:'';
+  const pageHtml=r.page?`<span class="tl-tag">p. ${r.page}</span>`:'';
+  const rel=r.ts?fmtRelShort(r.ts):'';
+  d.innerHTML=`${ico}<div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt pr-title"></span>${stHtml}${pageHtml}${pinHtml}${rel?`<span class="tl-vrel">${esc(rel)}</span>`:''}</div>${r.sub?'<div class="tl-vsub"></div>':''}</div>`;
+  d.querySelector('.tl-vt').textContent=r.title||'Branch';
+  if(r.sub)d.querySelector('.tl-vsub').textContent=r.sub;
+  return d;
+}
+function markItemRow(r,i){
+  const mk=r.mark||{};
+  const d=document.createElement('div');
+  d.className='pr tl-vrow pr-row pr-mkrow';
+  d.dataset.i=i;
+  d.style.setProperty('--c',r.color||'var(--accent)');
+  const kindLbl=mk.kind==='doc'?'Doc mark':mk.kind==='branch'?'Branch':mk.kind==='q'?'Question':mk.kind==='sec'?'Section':'Mark';
+  const subParts=[mk.branchTitle&&mk.kind!=='branch'?mk.branchTitle:'',mk.pos||''].filter(Boolean);
+  const sub=subParts.join(' · ');
+  d.innerHTML=`<span class="tl-dot marked">${ic('mark')}</span><div class="tl-vbody"><div class="tl-vtop"><span class="tl-vt pr-title"></span><span class="tl-tag">${esc(kindLbl)}</span></div>${sub?'<div class="tl-vsub"></div>':''}</div>`;
+  d.querySelector('.tl-vt').textContent=mk.label||mk.branchTitle||'Marked spot';
+  if(sub)d.querySelector('.tl-vsub').textContent=sub;
+  return d;
+}
+function buildConvPlaces(cid,fullConv,filter,summary){
+  const meta=convMeta(cid);
+  const u=convUnreadInfo(cid,summary);
+  const readySet=new Set(u.ready);
+  const writeMap=new Map(u.writing.map(w=>[w.tid,w]));
+  const isCur=!!(state.conv&&state.conv.id===cid);
+  const openSet=isCur?new Set((state.conv.ui.open||[]).filter(id=>!(state.conv.ui.collapsed||[]).includes(id))):new Set();
+  const activeTid=isCur?(state.conv.ui.view==='canvas'?(cvState()&&cvState().sel):curPane()):null;
+  const visits=convVisitsRaw(cid);
+  const visitTsMap=new Map();
+  for(const v of visits){
+    const k=v.tid==='doc'?(v.page?`doc:p:${v.page}`:'doc'):v.tid==='wiki'?(v.wikiSlug?`wiki:${v.wikiSlug}`:'wiki'):v.tid;
+    if(!visitTsMap.has(k))visitTsMap.set(k,v);
+  }
+  const threadSub=(cObj,tid,fallback='')=>{
+    if(cObj&&cObj.order&&cObj.msgs){
+      const ord=cObj.order[tid]||[];
+      for(let i=ord.length-1;i>=0;i--){
+        const m=cObj.msgs[ord[i]];
+        if(m&&m.role==='user'&&(m.content||'').trim())return trunc(mathPlain(plain(m.content)).replace(/\s+/g,' ').trim(),90);
+      }
+      const t=cObj.threads&&cObj.threads[tid];
+      if(t&&t.anchorText)return trunc(mathPlain(plain(t.anchorText)).replace(/\s+/g,' ').trim(),90);
+    }
+    return fallback;
+  };
+  if(filter==='marked'){
+    const marks=fullConv?extractConvMarks(fullConv):(Array.isArray(meta.marks)?meta.marks:[]);
+    return marks.map(mk=>{
+      const t=fullConv&&mk.tid&&fullConv.threads&&fullConv.threads[mk.tid];
+      return {
+        k:'mark',cid,mark:mk,tid:mk.tid||'',mid:mk.mid||'',
+        title:mk.label||mk.branchTitle||'Marked spot',
+        sub:[mk.branchTitle||'',mk.pos||''].filter(Boolean).join(' · '),
+        color:t?convColor(fullConv,t):'var(--accent)',
+      };
+    });
+  }
+  const out=[],seen=new Set();
+  const pushThread=(tid,extra={})=>{
+    const key=extra.key||tid;
+    if(seen.has(key))return;
+    seen.add(key);
+    const t=fullConv&&fullConv.threads&&fullConv.threads[tid];
+    if(fullConv&&tid!=='doc'&&tid!=='wiki'&&(!t||t.hidden))return;
+    const isReady=readySet.has(tid);
+    const w=writeMap.get(tid);
+    const isWriting=!!w;
+    if(filter==='ready'&&!isReady&&!isWriting)return;
+    const v=extra.visit||visitTsMap.get(key)||visitTsMap.get(tid);
+    let title=extra.title||'';
+    if(!title){
+      if(tid==='doc')title=(fullConv&&fullConv.doc&&fullConv.doc.name)||meta.docName||'Document';
+      else if(tid==='wiki')title=(fullConv&&fullConv.wiki&&fullConv.wiki.title)||'Wiki';
+      else if(tid==='main')title='Main thread';
+      else title=(t&&t.title)||(v&&v.title)||'Branch';
+    }
+    const sub=extra.sub!=null?extra.sub:((v&&v.sub)||threadSub(fullConv,tid,''));
+    out.push({
+      k:'branch',cid,tid,mid:extra.mid||(v&&v.mid)||'',page:extra.page||(v&&v.page)||0,wikiSlug:extra.wikiSlug||(v&&v.wikiSlug)||'',
+      title,sub,
+      color:tid==='doc'||tid==='wiki'||tid==='main'?'var(--accent)':convColor(fullConv,t),
+      marked:!!(t&&t.marked),pinned:!!(t&&t.pinned),
+      isReady,isWriting,unverified:!!(w&&!w.live&&PAL.runUnverified),isOpen:openSet.has(tid),isCurPane:!!(activeTid&&activeTid===tid),
+      ts:(v&&v.ts)||(t&&t.created)||0,
+    });
+  };
+  // 1. Ready & Writing branches first
+  for(const tid of u.ready)pushThread(tid);
+  for(const w of u.writing)pushThread(w.tid,{mid:w.mid});
+  if(filter==='ready')return out;
+  // 2. Recently visited branches/pages in this conversation
+  for(const v of visits){
+    const key=v.tid==='doc'?(v.page?`doc:p:${v.page}`:'doc'):v.tid==='wiki'?(v.wikiSlug?`wiki:${v.wikiSlug}`:'wiki'):v.tid;
+    pushThread(v.tid,{key,visit:v,page:v.page||0,wikiSlug:v.wikiSlug||'',mid:v.mid||'',title:v.title,sub:v.sub});
+  }
+  // 3. Remaining heads & branches from full conv (or pins/marks when uncached)
+  if(fullConv){
+    if(fullConv.doc)pushThread('doc');
+    if(fullConv.wiki&&Object.keys(fullConv.wiki.pages||{}).length)pushThread('wiki');
+    if(fullConv.threads&&fullConv.threads.main)pushThread('main');
+    const rest=Object.values(fullConv.threads||{})
+      .filter(t=>t&&t.id!=='main'&&!t.hidden)
+      .sort((a,b)=>((b.marked?1:0)-(a.marked?1:0))||((b.pinned?1:0)-(a.pinned?1:0))||((b.created||0)-(a.created||0)));
+    for(const t of rest)pushThread(t.id);
+  }else{
+    if(meta.doc)pushThread('doc');
+    if(Number(meta.wikiPages||0)>0)pushThread('wiki');
+    pushThread('main');
+    for(const p of (meta.pins||[]))if(p&&p.tid)pushThread(p.tid,{title:p.t||'Branch'});
+    for(const mk of (meta.marks||[]))if(mk&&mk.tid&&mk.kind==='branch')pushThread(mk.tid,{title:mk.branchTitle||mk.label||'Branch'});
+  }
+  return out;
+}
+async function searchConvScope(q,box,opts={}){
+  const cid=activeScopeCid();
+  const prevSel=opts.preserveSel?PAL.sel:0;
+  const summary=app.getUnreadSummary?app.getUnreadSummary():{};
+  let fullConv=getCachedConvSync(cid);
+  if(!fullConv&&io.cache&&io.cache.getConv){
+    fullConv=await loadConvForPalette(cid,{allowNetwork:false});
+    if(q!==PAL.q||PAL.scope!=='conv'||activeScopeCid()!==cid)return;
+  }
+  // If still uncached and online, kick off one quiet background load so remaining branches fill in cleanly.
+  if(!fullConv&&!io.offline&&io.store&&io.store.get){
+    loadConvForPalette(cid,{allowNetwork:true}).then(loaded=>{
+      if(loaded&&$('#pal')?.classList.contains('show')&&PAL.scope==='conv'&&activeScopeCid()===cid){
+        renderFilt();
+        runSearch({preserveSel:true});
+      }
+    });
+  }
+  const places=buildConvPlaces(cid,fullConv,PAL.filter,summary);
+  const lowQ=q.toLowerCase();
+  const matchedPlaces=q
+    ?places.filter(p=>`${p.title||''} ${p.sub||''} ${(p.mark&&p.mark.branchTitle)||''}`.toLowerCase().includes(lowQ))
+    :places;
+
+  PAL.results=[];
+  box.replaceChildren();
+  const wrap=document.createElement('div');wrap.className='tl-wrap tl-vwrap';
+  if(!q){
+    if(!matchedPlaces.length){
+      const msg=PAL.filter==='ready'?'No unread or writing branches in this conversation.'
+        :PAL.filter==='marked'?'No marked branches or spots in this conversation.'
+        :'No branches in this conversation yet.';
+      box.innerHTML=`<div class="pempty">${msg}</div>`;
+      PAL.sel=0;renderPalPreview();return;
+    }
+    const g=document.createElement('div');g.className='tl-day';
+    g.textContent=PAL.filter==='ready'?'Ready & writing':PAL.filter==='marked'?'Marked in this conversation':'Branches & places';
+    wrap.appendChild(g);
+    for(const p of matchedPlaces){
+      const i=PAL.results.length;PAL.results.push(p);
+      wrap.appendChild(p.k==='mark'?markItemRow(p,i):branchRow(p,i));
+    }
+    box.appendChild(wrap);
+    PAL.sel=Math.max(0,Math.min(prevSel,PAL.results.length-1));
+    markSel();return;
+  }
+
+  // Query typed inside conversation scope: show matching branches/marks first, then passage matches (when filter is 'all').
+  if(matchedPlaces.length){
+    const g=document.createElement('div');g.className='tl-day';
+    g.textContent=PAL.filter==='marked'?'Matching marks':PAL.filter==='ready'?'Matching ready branches':'Matching branches';
+    wrap.appendChild(g);
+    for(const p of matchedPlaces.slice(0,20)){
+      const i=PAL.results.length;PAL.results.push(p);
+      wrap.appendChild(p.k==='mark'?markItemRow(p,i):branchRow(p,i));
+    }
+  }
+  if(PAL.filter==='all'){
+    let res=[];
+    try{res=await queryIndex(q)}catch(e){res=[]}
+    if(q!==PAL.q||PAL.scope!=='conv'||activeScopeCid()!==cid)return;
+    res=scopeFilter(res).filter(r=>r.k!=='ct');
+    {const seen=new Set();res=res.filter(r=>{const k=resultKey(r);if(seen.has(k))return false;seen.add(k);return true})}
+    if(res.length){
+      const g=document.createElement('div');g.className='tl-day';
+      g.textContent='Passages';
+      wrap.appendChild(g);
+      for(const r of res.slice(0,40)){
+        const i=PAL.results.length;PAL.results.push(r);
+        wrap.appendChild(resultRow(r,i,matchTerms(r,q)));
+      }
+    }
+  }
+  if(!PAL.results.length){
+    box.innerHTML=`<div class="pempty">No matches for “${esc(q)}” in this conversation.</div>`;
+    if(PAL.filter==='all')aiExpandRow(box,true);
+  }else{
+    box.appendChild(wrap);
+    if(PAL.filter==='all')aiExpandRow(box,false);
+  }
+  PAL.sel=Math.max(0,Math.min(prevSel,Math.max(0,PAL.results.length-1)));
+  markSel();
+}
+async function searchNow(opts={}){
+  const q=$('#palIn').value.trim();PAL.q=q;const box=$('#palRes');
+  const prevSel=opts.preserveSel?PAL.sel:0;
+  if(PAL.scope==='cards'){await searchCardsNow(q,box,opts);return}
+  if(PAL.scope==='conv'){await searchConvScope(q,box,opts);return}
+  if(!q&&PAL.scope==='thread'){
+    PAL.results=[];PAL.sel=0;
+    box.innerHTML=`<div class="pempty">Type to search ${PAL.stid==='doc'?'the document':'this thread'}.</div>`;
+    renderPalPreview();return;
+  }
+  const summary=app.getUnreadSummary?app.getUnreadSummary():{};
+  if(!q){
+    const act=activeConvItems();
+    const curId=state.conv&&state.conv.id;
+    const byVisit=(a,b)=>{
+      const ta=getConvVisitTs(a.id),tb=getConvVisitTs(b.id);
+      if(ta!==tb)return tb-ta;
+      return (b.updated||b.created||0)-(a.updated||a.created||0);
+    };
+    const byUpdated=(a,b)=>(b.updated||b.created||0)-(a.updated||a.created||0);
+    PAL.results=[];box.replaceChildren();
+    const wrap=document.createElement('div');wrap.className='tl-wrap tl-vwrap';
+    if(PAL.filter==='recent'){
+      if(!act.length){
+        box.innerHTML='<div class="pempty">No conversations yet.</div>';
+        PAL.sel=0;renderPalPreview();return;
+      }
+      // Show the current conversation first (clearly badged Current + its live place),
+      // followed by locally visited conversations in strict visit order, then Recently updated for unvisited chats.
+      const curConv=curId?act.find(c=>c.id===curId):null;
+      const visitedOthers=act.filter(c=>c.id!==curId&&getConvVisitTs(c.id)>0).sort(byVisit).slice(0,14);
+      const visitedList=curConv?[curConv,...visitedOthers]:visitedOthers;
+      const unvisitedCap=Math.max(6,15-visitedList.length);
+      const unvisited=act.filter(c=>c.id!==curId&&!getConvVisitTs(c.id)).sort(byUpdated).slice(0,unvisitedCap);
+      const shownIds=new Set([...visitedList,...unvisited].map(c=>c.id));
+      const extraPinned=act.filter(c=>c.pinned&&!shownIds.has(c.id)).sort(byVisit);
+      if(visitedList.length){
+        const g1=document.createElement('div');g1.className='tl-day';g1.textContent='Recently visited';wrap.appendChild(g1);
+        for(const c of visitedList){
+          const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:c.id===curId,unvisited:false};
+          PAL.results.push(r);wrap.appendChild(convRow(r,i,summary));
+        }
+      }
+      if(unvisited.length){
+        const gU=document.createElement('div');gU.className='tl-day';gU.textContent='Recently updated';wrap.appendChild(gU);
+        for(const c of unvisited){
+          const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:false,unvisited:true};
+          PAL.results.push(r);wrap.appendChild(convRow(r,i,summary));
+        }
+      }
+      if(extraPinned.length){
+        const g2=document.createElement('div');g2.className='tl-day';g2.textContent='Pinned';wrap.appendChild(g2);
+        for(const c of extraPinned){
+          const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:c.id===curId,unvisited:!getConvVisitTs(c.id)};
+          PAL.results.push(r);wrap.appendChild(convRow(r,i,summary));
+        }
+      }
+      box.appendChild(wrap);
+      // When row 0 is the current conversation and there's another conversation below it, pre-select row 1
+      // so Cmd+K -> Enter still jumps straight back to your previous chat in one keystroke.
+      const defSel=(PAL.results.length>1&&PAL.results[0].isCur)?1:0;
+      PAL.sel=opts.preserveSel?Math.max(0,Math.min(prevSel,PAL.results.length-1)):defSel;
+      markSel();return;
+    }
+    if(PAL.filter==='ready'){
+      const list=act.filter(c=>{const u=convUnreadInfo(c.id,summary);return u.ready.length||u.writing.length})
+        .sort((a,b)=>{
+          const ua=convUnreadInfo(a.id,summary),ub=convUnreadInfo(b.id,summary);
+          if(!!ub.ready.length!==!!ua.ready.length)return ub.ready.length?1:-1;
+          return byVisit(a,b);
+        });
+      if(!list.length){box.innerHTML='<div class="pempty">No replies waiting or unread across your conversations.</div>';PAL.sel=0;renderPalPreview();return}
+      const g=document.createElement('div');g.className='tl-day';g.textContent='Ready & writing';wrap.appendChild(g);
+      for(const c of list){const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:c.id===curId,unvisited:!getConvVisitTs(c.id)};PAL.results.push(r);wrap.appendChild(convRow(r,i,summary))}
+      box.appendChild(wrap);
+      PAL.sel=Math.max(0,Math.min(prevSel,PAL.results.length-1));markSel();return;
+    }
+    if(PAL.filter==='marked'){
+      const list=act.filter(c=>c.marked||(Array.isArray(c.marks)&&c.marks.length)).sort(byVisit);
+      if(!list.length){box.innerHTML='<div class="pempty">No marked conversations or spots yet.</div>';PAL.sel=0;renderPalPreview();return}
+      const g=document.createElement('div');g.className='tl-day';g.textContent='Marked';wrap.appendChild(g);
+      for(const c of list){const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:c.id===curId,unvisited:!getConvVisitTs(c.id)};PAL.results.push(r);wrap.appendChild(convRow(r,i,summary))}
+      box.appendChild(wrap);
+      PAL.sel=Math.max(0,Math.min(prevSel,PAL.results.length-1));markSel();return;
+    }
+    if(PAL.filter==='pinned'){
+      const list=act.filter(c=>c.pinned||(Array.isArray(c.pins)&&c.pins.length)).sort((a,b)=>((b.pinned?1:0)-(a.pinned?1:0))||byVisit(a,b));
+      if(!list.length){box.innerHTML='<div class="pempty">No pinned conversations or branches yet.</div>';PAL.sel=0;renderPalPreview();return}
+      const g=document.createElement('div');g.className='tl-day';g.textContent='Pinned';wrap.appendChild(g);
+      for(const c of list){const i=PAL.results.length,r={cid:c.id,k:'conv',x:c.title||'New conversation',meta:c,isCur:c.id===curId,unvisited:!getConvVisitTs(c.id)};PAL.results.push(r);wrap.appendChild(convRow(r,i,summary))}
+      box.appendChild(wrap);
+      PAL.sel=Math.max(0,Math.min(prevSel,PAL.results.length-1));markSel();return;
+    }
+  }
+  let res;try{res=await queryIndex(q)}catch(e){box.innerHTML='<div class="pempty">Search couldn\'t load. Check your connection and try again.</div>';renderPalPreview();return}
   if(q!==PAL.q)return;
   res=scopeFilter(res);
   {const gone=new Set(state.convList.filter(c=>c.trashed).map(c=>c.id));if(state.conv&&state.conv.trashed)gone.add(state.conv.id);if(gone.size)res=res.filter(r=>!gone.has(r.cid))}   // not what's in the trash
+  if(PAL.scope==='all'&&PAL.filter!=='recent'){
+    const allowed=new Set(activeConvItems().filter(c=>{
+      if(PAL.filter==='ready'){const u=convUnreadInfo(c.id,summary);return u.ready.length||u.writing.length}
+      if(PAL.filter==='marked')return c.marked||(Array.isArray(c.marks)&&c.marks.length);
+      if(PAL.filter==='pinned')return c.pinned||(Array.isArray(c.pins)&&c.pins.length);
+      return true;
+    }).map(c=>c.id));
+    res=res.filter(r=>allowed.has(r.cid));
+  }
   {const seen=new Set();res=res.filter(r=>{const k=resultKey(r);if(seen.has(k))return false;seen.add(k);return true})}   // one row per message: its best passage
   // keep the best few hits per conversation, conversations ordered by their best hit
   const cap=PAL.scope==='all'?4:40;   // one conversation: show its matches, not just the best few
@@ -428,6 +1137,7 @@ async function searchNow(){
     for(const r of rs){const i=PAL.results.length;PAL.results.push(r);box.appendChild(resultRow(r,i,matchTerms(r,q)))}
   }
   aiExpandRow(box,false);
+  PAL.sel=Math.max(0,Math.min(prevSel,Math.max(0,PAL.results.length-1)));
   markSel();
 }
 function resultRow(r,i,terms){
@@ -439,7 +1149,8 @@ function resultRow(r,i,terms){
     d.querySelector('.ps').textContent=r.label;d.querySelector('.pt').textContent=r.sub||'';d.title=r.tip||'';return d}
   const where0=r.jump?(r.pinned?'Pinned':''):r.k==='d'?`Page ${r.p}`:r.k==='ct'?'':threadTitle(r.cid,r.tid,r);
   const where=r.why?where0+(where0?' · ':'')+r.why:r.q&&r.q!==PAL.q?where0+(where0?' · ':'')+'found with “'+r.q+'”':where0;
-  d.innerHTML=`<span class="pk">${r.jump?'Open':label+(r.k==='d'&&r.p?' p. '+r.p:'')}</span><div class="pm">${where?`<div class="pt"></div>`:''}<div class="ps">${r.jump?esc(r.x):snippet(r.x||'',terms,r.q||PAL.q)}</div></div>`;
+  const drillHtml=r.k==='ct'?`<button type="button" class="pr-drill" data-pal-drill="${esc(r.cid)}" title="Browse branches in this conversation (→)" aria-label="Browse branches">${ic('ar')}</button>`:'';
+  d.innerHTML=`<span class="pk">${r.jump?'Open':label+(r.k==='d'&&r.p?' p. '+r.p:'')}</span><div class="pm">${where?`<div class="pt"></div>`:''}<div class="ps">${r.jump?esc(r.x):snippet(r.x||'',terms,r.q||PAL.q)}</div></div>${drillHtml}`;
   if(where)d.querySelector('.pt').textContent=where;
   return d;
 }
@@ -526,7 +1237,182 @@ function showAiResults(list,head){
   const g=document.createElement('div');g.className='pgrp';g.textContent=head;box.appendChild(g);
   for(const r of list){const i=PAL.results.length;PAL.results.push(r);box.appendChild(resultRow(r,i,matchTerms(r,r.q)))}
 }
-function markSel(){document.querySelectorAll('#palRes .pr').forEach(el=>el.classList.toggle('sel',+el.dataset.i===PAL.sel));const s=document.querySelector('#palRes .pr.sel');s&&s.scrollIntoView({block:'nearest'})}
+function markSel(){
+  document.querySelectorAll('#palRes .pr').forEach(el=>el.classList.toggle('sel',+el.dataset.i===PAL.sel));
+  const s=document.querySelector('#palRes .pr.sel');
+  s&&s.scrollIntoView({block:'nearest'});
+  renderPalPreview();
+}
+function lastExchangeHtml(fullConv,tid,focusMid=''){
+  if(!fullConv||!fullConv.order||!fullConv.msgs)return '';
+  const ord=fullConv.order[tid]||[];
+  if(!ord.length)return '';
+  let uMsg=null,rMsg=null;
+  if(focusMid&&fullConv.msgs[focusMid]){
+    const m0=fullConv.msgs[focusMid],idx=ord.indexOf(focusMid);
+    if(m0.role==='user'){uMsg=m0;if(idx>=0&&idx+1<ord.length&&fullConv.msgs[ord[idx+1]]?.role==='assistant')rMsg=fullConv.msgs[ord[idx+1]]}
+    else{rMsg=m0;if(idx>0&&fullConv.msgs[ord[idx-1]]?.role==='user')uMsg=fullConv.msgs[ord[idx-1]]}
+  }else{
+    for(let i=ord.length-1;i>=0;i--){
+      const m=fullConv.msgs[ord[i]];if(!m)continue;
+      if(!rMsg&&m.role==='assistant')rMsg=m;
+      else if(m.role==='user'){uMsg=m;break}
+      if(!rMsg&&m.role==='note'){rMsg=m;break}
+    }
+  }
+  const qTxt=uMsg?mathPlain(plain(uMsg.content||'')):'';
+  const aTxt=rMsg&&!rMsg.pending?mathPlain(plain(rMsg.content||'')):'';
+  if(!qTxt&&!aTxt&&!(rMsg&&rMsg.pending))return '';
+  return `<div class="brp-msgs">${qTxt?`<div class="brp-msg user"><b>You</b><p>${esc(trunc(qTxt,1100))}</p></div>`:''}${rMsg&&rMsg.pending?'<div class="brp-msg assistant"><b>Reply</b><p class="brp-note">Writing reply…</p></div>':(aTxt?`<div class="brp-msg assistant"><b>${rMsg&&rMsg.role==='note'?'Takeaway':'Reply'}</b><p>${esc(trunc(aTxt,1800))}</p></div>`:'')}</div>`;
+}
+function renderPalConvPreview(prev,r,fullConv,loadingNote=''){
+  const c=r.meta||convMeta(r.cid);
+  const summary=app.getUnreadSummary?app.getUnreadSummary():{};
+  const visits=convVisitsRaw(r.cid);
+  const marks=fullConv?extractConvMarks(fullConv):(Array.isArray(c.marks)?c.marks:[]);
+  PAL.prevMarks=marks;
+  const places=buildConvPlaces(r.cid,fullConv,'all',summary);
+  const isCur=!!(state.conv&&state.conv.id===r.cid);
+  const eyebrowParts=[];
+  if(isCur)eyebrowParts.push('Current');
+  if(c.folder)eyebrowParts.push(c.folder);
+  if(c.doc)eyebrowParts.push(c.docName||'Document');
+  if(Number(c.wikiPages||0)>0)eyebrowParts.push(`${c.wikiPages} wiki page${c.wikiPages===1?'':'s'}`);
+  if(Number(c.branchCount||0)>0)eyebrowParts.push(`${c.branchCount} branch${c.branchCount===1?'':'es'}`);
+  const visTs=getConvVisitTs(r.cid);
+  const updTs=c.updated||c.created||0;
+  if(!isCur){
+    if(visTs)eyebrowParts.push(`Visited ${fmtRelShort(visTs)}`);
+    else if(updTs)eyebrowParts.push(`Updated ${fmtRelShort(updTs)}`);
+  }
+
+  const readyItems=places.filter(p=>p.isReady||p.isWriting);
+  const readyHtml=readyItems.length?`<div class="brp-sec"><div class="brp-lbl">Ready &amp; writing</div><ul class="brp-clicklist">${readyItems.slice(0,5).map(p=>`<li><button type="button" class="${p.isReady?'rready':''}" style="--c:${p.color}" data-palp-branch="${esc(r.cid)}|${esc(p.tid)}|${esc(p.mid||'')}"><span class="pr-dot"></span><span class="bcl-t">${esc(p.title)}</span>${p.isReady?'<span class="tl-tag ready pr-st ready">Ready</span>':(p.unverified?'<span class="tl-tag pr-st unverified">Left replying</span>':'<span class="tl-tag writing pr-st writing"><i></i><i></i><i></i></span>')}</button></li>`).join('')}</ul></div>`:'';
+
+  let lastHtml='';
+  if(fullConv){
+    const curTid=isCur?(fullConv.ui&&fullConv.ui.view==='canvas'?(cvState()&&cvState().sel):curPane()):'';
+    const focusTid=(isCur&&curTid&&curTid!=='doc'&&curTid!=='wiki'?curTid:'')||(readyItems[0]&&readyItems[0].tid)||(visits[0]&&visits[0].tid)||(fullConv.threads&&fullConv.threads.main?'main':'');
+    if(focusTid&&focusTid!=='doc'&&focusTid!=='wiki'){
+      const t=fullConv.threads&&fullConv.threads[focusTid];
+      const lbl=isCur?`Currently reading · ${focusTid==='main'?'Main':trunc((t&&t.title)||'Branch',34)}`
+        :readyItems[0]&&readyItems[0].tid===focusTid?`Latest in “${trunc((t&&t.title)||'Main',34)}”`
+        :(focusTid==='main'?'Latest in Main':`Where you left off · ${trunc((t&&t.title)||'Branch',34)}`);
+      const ex=lastExchangeHtml(fullConv,focusTid,(visits[0]&&visits[0].tid===focusTid&&visits[0].mid)||'');
+      if(ex)lastHtml=`<div class="brp-sec"><div class="brp-lbl">${esc(lbl)}</div>${ex}</div>`;
+    }
+  }else if(c.snippet){
+    lastHtml=`<div class="brp-sec"><div class="brp-lbl">Excerpt</div><div class="brp-quote">${esc(c.snippet)}</div></div>`;
+  }
+
+  const branchItems=places.filter(p=>!p.isReady&&!p.isWriting).slice(0,6);
+  const brHtml=branchItems.length?`<div class="brp-sec"><div class="brp-lbl">Branches &amp; places</div><ul class="brp-clicklist">${branchItems.map(p=>{
+    const attr=p.tid==='doc'?`data-palp-doc="${esc(r.cid)}|${p.page||0}"`:p.tid==='wiki'?`data-palp-wiki="${esc(r.cid)}|${esc(p.wikiSlug||'')}"`:`data-palp-branch="${esc(r.cid)}|${esc(p.tid)}|${esc(p.mid||'')}"`;
+    return `<li><button type="button" style="--c:${p.color}" ${attr}><span class="pr-dot${p.marked?' marked':''}">${p.marked?ic('mark'):''}</span><span class="bcl-t">${esc(p.title)}</span>${p.sub?`<span class="bcl-sub">${esc(p.sub)}</span>`:''}</button></li>`;
+  }).join('')}</ul></div>`:'';
+
+  const mkHtml=marks.length?`<div class="brp-sec"><div class="brp-lbl">Marked (${marks.length})</div><ul class="brp-clicklist">${marks.slice(0,5).map((mk,idx)=>`<li><button type="button" data-palp-mark="${idx}"><span class="pr-dot marked">${ic('mark')}</span><span class="bcl-t">${esc(mk.label||mk.branchTitle||'Marked spot')}</span>${mk.branchTitle&&mk.kind!=='branch'?`<span class="bcl-sub">${esc(mk.branchTitle)}</span>`:''}</button></li>`).join('')}</ul></div>`:'';
+
+  const noteHtml=loadingNote?`<div class="brp-note">${esc(loadingNote)}</div>`:'';
+  const actsHtml=isCur
+    ?`<button type="button" class="mbtn primary brp-open" data-palp-drill="${esc(r.cid)}">Branches</button>`
+    :`<button type="button" class="mbtn brp-open" data-palp-drill="${esc(r.cid)}">Branches</button><button type="button" class="mbtn primary brp-open" data-palp-open>Resume</button>`;
+  prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic(c.doc?'doc':Number(c.wikiPages||0)>0?'wiki':'chat')}</span><span>${esc(eyebrowParts.join(' · ')||'Conversation')}</span></div><h3>${esc(c.title||'New conversation')}</h3></div><div class="brp-acts">${actsHtml}</div></div><div class="brp-body">${readyHtml}${lastHtml}${brHtml}${mkHtml}${noteHtml}</div>`;
+}
+function renderPalBranchPreview(prev,r,fullConv,loadingNote=''){
+  const meta=convMeta(r.cid);
+  const pc=r.color||'var(--accent)';
+  if(r.tid==='doc'){
+    const doc=fullConv&&fullConv.doc;
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('doc')}</span><span>${esc(meta.title||'Conversation')}${r.page?` · p. ${r.page}`:''}</span></div><h3>${esc((doc&&doc.name)||r.title||'Document')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Jump</button></div></div><div class="brp-body"><div class="brp-note">${r.page?`Jump straight to page ${r.page}.`:'Open the document pane.'}</div></div>`;
+    return;
+  }
+  if(r.tid==='wiki'){
+    const pg=fullConv&&fullConv.wiki&&r.wikiSlug&&fullConv.wiki.pages&&fullConv.wiki.pages[r.wikiSlug];
+    const ex=pg&&pg.kind!=='html'?trunc(mathPlain(plain(pg.content||'')),1800):'';
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('wiki')}</span><span>${esc(meta.title||'Conversation')} · Living Wiki</span></div><h3>${esc((pg&&pg.title)||r.title||'Wiki')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Open</button></div></div><div class="brp-body">${ex?`<div class="brp-quote">${esc(ex)}</div>`:'<div class="brp-note">Open the Living Wiki pane.</div>'}</div>`;
+    return;
+  }
+  const t=fullConv&&fullConv.threads&&fullConv.threads[r.tid];
+  const anchorRaw=t&&((t.anchorMsg==='CLIP'?clipBodyText(t.anchorText,t.title):t.anchorText)||t.regionText||'').trim();
+  const anchorHtml=anchorRaw?`<div class="brp-sec"><div class="brp-lbl">Anchored to</div><div class="brp-quote">${esc(trunc(mathPlain(plain(anchorRaw)),900))}</div></div>`:'';
+  const exHtml=fullConv?lastExchangeHtml(fullConv,r.tid,r.mid||''):(r.sub?`<div class="brp-quote">${esc(r.sub)}</div>`:'');
+  const noteHtml=loadingNote?`<div class="brp-note">${esc(loadingNote)}</div>`:'';
+  prev.innerHTML=`<div class="brp-head" style="--c:${pc}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-dot"></span><span>${esc(meta.title||'Conversation')}</span>${r.isReady?'<span class="tl-tag ready pr-st ready">Ready</span>':r.isWriting?'<span class="tl-tag writing pr-st writing"><i></i><i></i><i></i></span>':''}</div><h3>${esc(r.title||'Branch')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Open branch</button></div></div><div class="brp-body">${anchorHtml}${exHtml?`<div class="brp-sec"><div class="brp-lbl">Latest exchange</div>${exHtml}</div>`:''}${noteHtml}</div>`;
+}
+function renderPalMarkPreview(prev,r,fullConv,loadingNote=''){
+  const mk=r.mark||{},meta=convMeta(r.cid);
+  let bodyHtml='';
+  if(fullConv&&mk.kind==='sec'&&mk.mid&&fullConv.msgs&&fullConv.msgs[mk.mid]){
+    const sec=extractMarkdownSection(fullConv.msgs[mk.mid].content||'',Number(mk.key||0));
+    if(sec)bodyHtml=`<div class="brp-sec"><div class="brp-lbl">Marked section</div><div class="brp-quote">${esc(trunc(mathPlain(plain(sec)),2200))}</div></div>`;
+  }else if(fullConv&&mk.kind==='q'&&mk.mid&&fullConv.msgs&&fullConv.msgs[mk.mid]){
+    bodyHtml=`<div class="brp-sec"><div class="brp-lbl">Marked question</div>${lastExchangeHtml(fullConv,mk.tid,mk.mid)}</div>`;
+  }else if(fullConv&&mk.kind==='branch'&&mk.tid){
+    bodyHtml=lastExchangeHtml(fullConv,mk.tid,'');
+  }
+  if(!bodyHtml&&mk.pos)bodyHtml=`<div class="brp-note">${esc(mk.pos)}</div>`;
+  const noteHtml=loadingNote?`<div class="brp-note">${esc(loadingNote)}</div>`:'';
+  prev.innerHTML=`<div class="brp-head" style="--c:${r.color||'var(--accent)'}"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('mark')}</span><span>${esc(meta.title||'Conversation')}${mk.branchTitle?` · ${esc(mk.branchTitle)}`:''}</span></div><h3>${esc(mk.label||mk.branchTitle||'Marked spot')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Jump</button></div></div><div class="brp-body">${bodyHtml||'<div class="brp-note">Jump straight to this saved mark.</div>'}${noteHtml}</div>`;
+}
+function renderPalHitPreview(prev,r,fullConv){
+  const meta=convMeta(r.cid);
+  const terms=hitTerms(r);
+  const [label]=KIND[r.k]||['Match'];
+  const where=r.k==='d'?`Page ${r.p}`:threadTitle(r.cid,r.tid,r);
+  const hitHtml=r.x?`<div class="brp-sec"><div class="brp-lbl">Matched ${esc(label.toLowerCase())}</div><div class="brp-hit">${snippet(r.x,terms,r.q||PAL.q)}</div></div>`:'';
+  const ctxHtml=fullConv&&r.tid&&r.k!=='d'?`<div class="brp-sec"><div class="brp-lbl">Context</div>${lastExchangeHtml(fullConv,r.tid,r.mid||'')}</div>`:'';
+  prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic(r.k==='d'?'doc':'search')}</span><span>${esc(meta.title||'Conversation')}${where?` · ${esc(where)}`:''}</span></div><h3>${esc(where||meta.title||'Match')}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Open match</button></div></div><div class="brp-body">${hitHtml}${ctxHtml}</div>`;
+}
+function renderPalCardPreview(prev,r){
+  const c=r.card;if(!c){prev.innerHTML='';return}
+  const status=app.inInbox(c)?'Inbox':c.status==='suspended'?'Suspended':(c.due||0)<=Date.now()?'Due':'Card';
+  const where=[c.convTitle||'',c.where||''].filter(Boolean).join(' · ');
+  const showBack=!!r.q&&!cardMatchesFront(c,r.q);
+  prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('cards')}</span><span>${esc(status)}${where?` · ${esc(where)}`:''}</span></div><h3>Flashcard</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Open card</button></div></div><div class="brp-body"><div class="brp-sec"><div class="brp-lbl">Front</div><div class="brp-quote">${esc(mathPlain(plain(c.front||'')))}</div></div>${c.quote?`<div class="brp-sec"><div class="brp-lbl">Source quote</div><div class="brp-note">“${esc(trunc(c.quote,360))}”</div></div>`:''}<div class="brp-sec"><div class="brp-lbl">Back</div>${showBack?`<div class="brp-msg assistant"><p>${esc(mathPlain(plain(c.back||'')))}</p></div>`:`<div data-palp-card-back><button type="button" class="brp-imgbtn" data-palp-reveal-card>${ic('eye')}<span>Reveal answer</span></button></div>`}</div></div>`;
+}
+function renderPalPreview(){
+  const prev=$('#palPrev');
+  if(!prev||prev.hidden)return;
+  clearTimeout(PAL.prevTimer);PAL.prevTimer=0;
+  if(PAL.prevAbort){try{PAL.prevAbort.abort()}catch(_){}PAL.prevAbort=null}
+  const tok=++PAL.prevToken;
+  const r=PAL.results[PAL.sel];
+  if(!r){
+    prev.innerHTML='<div class="brp-empty">Select a conversation, branch, or match to preview it.</div>';
+    return;
+  }
+  if(r.ai){
+    prev.innerHTML=`<div class="brp-head" style="--c:var(--accent)"><div class="brp-ht"><div class="brp-eyebrow"><span class="brp-ico">${ic('sparkle')}</span><span>Describe it instead</span></div><h3>${esc(r.label)}</h3></div><div class="brp-acts"><button type="button" class="mbtn primary brp-open" data-palp-open>Run</button></div></div><div class="brp-body"><div class="brp-note">${esc(r.tip||r.sub||'')}</div></div>`;
+    return;
+  }
+  if(r.k==='card'){renderPalCardPreview(prev,r);return}
+  const draw=(fullConv,note='')=>{
+    if(tok!==PAL.prevToken||!$('#pal')?.classList.contains('show'))return;
+    if(r.k==='conv'||r.k==='ct')renderPalConvPreview(prev,r,fullConv,note);
+    else if(r.k==='branch')renderPalBranchPreview(prev,r,fullConv,note);
+    else if(r.k==='mark')renderPalMarkPreview(prev,r,fullConv,note);
+    else renderPalHitPreview(prev,r,fullConv);
+  };
+  const syncConv=getCachedConvSync(r.cid);
+  if(syncConv){draw(syncConv);return}
+  // Render instant metadata/snippet at t=0ms (0 network)
+  draw(null,io.offline?'Not cached offline — open when online for full preview.':'');
+  // Check local IndexedDB cache immediately (0 network); only hit network after debounce if online.
+  loadConvForPalette(r.cid,{allowNetwork:false}).then(cached=>{
+    if(tok!==PAL.prevToken||!$('#pal')?.classList.contains('show'))return;
+    if(cached){draw(cached);return}
+    if(io.offline)return;
+    PAL.prevTimer=setTimeout(()=>{
+      if(tok!==PAL.prevToken||!$('#pal')?.classList.contains('show'))return;
+      const ctrl=new AbortController();PAL.prevAbort=ctrl;
+      loadConvForPalette(r.cid,{allowNetwork:true,signal:ctrl.signal}).then(loaded=>{
+        if(tok!==PAL.prevToken||ctrl.signal.aborted||!$('#pal')?.classList.contains('show'))return;
+        if(loaded)draw(loaded);
+      });
+    },150);
+  });
+}
 async function openResult(r,keep){
   if(!r)return;
   if(r.ai){if(r.ai==='expand')findExpand();else findPick();$('#palIn').focus();return}
@@ -542,14 +1428,50 @@ async function openResult(r,keep){
     }
     return;
   }
+  if(r.k==='mark'&&r.mark){
+    if(!keep)closePalette();
+    if(!PAL.marked){PAL.marked=true;markBack()}
+    if(app.openSavedMark)await app.openSavedMark(r.cid,r.mark);
+    return;
+  }
   if(!keep)closePalette();
   if(!PAL.marked){PAL.marked=true;markBack()}   // one Back per search, however many results it opens
+  // Conversation-level resume: restore exact saved layout, open/collapsed panes, reading spots, and canvas camera!
+  if(r.k==='conv'||r.k==='ct'||r.jump){
+    if(!state.conv||state.conv.id!==r.cid)await openConv(r.cid);
+    return;
+  }
   if(!state.conv||state.conv.id!==r.cid)await openConv(r.cid);
   if(!state.conv||state.conv.id!==r.cid)return;
+  if(r.k==='branch'){
+    if(r.tid==='doc'){
+      if(!state.conv.doc)return;
+      if(state.conv.ui.view==='canvas'){focusCard('doc');return}
+      if(r.page){recordVisit({tid:'doc',page:r.page,sub:`p. ${r.page}`});await goToPage(r.page);return}
+      if(app.openDocPane)app.openDocPane();
+      revealPane('doc');
+      recordVisit({tid:'doc'});
+      return;
+    }
+    if(r.tid==='wiki'){
+      if(!state.conv.wiki)return;
+      if(app.openWikiPane)app.openWikiPane();
+      if(r.wikiSlug&&app.selectWikiPage)app.selectWikiPage(r.wikiSlug);
+      recordVisit({tid:'wiki',wikiSlug:r.wikiSlug||''});
+      return;
+    }
+    if(!T(r.tid)){toast('That branch no longer exists.');return}
+    recordVisit({tid:r.tid,mid:r.mid||''});
+    if(state.conv.ui.view==='canvas'){focusCard(r.tid,r.mid||undefined);return}
+    openThread(r.tid);state.conv.ui.collapsed=state.conv.ui.collapsed.filter(x=>x!==r.tid);invalidate('panes');invalidate('map');
+    if(app.setLastPane)app.setLastPane(state.conv.id,r.tid);
+    markCur();revealPane(r.tid);
+    if(r.mid&&state.conv.msgs&&state.conv.msgs[r.mid])revealMsg(r.tid,r.mid);
+    return;
+  }
   const terms=hitTerms(r);
   if(r.k==='d'){recordVisit({tid:'doc',page:r.p||1,sub:`p. ${r.p||1}`});await goToPage(r.p||1);setTimeout(()=>{const el=paneEls.get('doc');if(!el)return;
     const root=el.querySelector(`.dpage[data-page="${r.p||1}"]`)||el.querySelector('.pb');showHit(root,el.querySelector('.pb'),terms,1,null,r.x)},450);return}
-  if(r.k==='ct'||r.jump){recordVisit({tid:state.conv.doc?'doc':'main'});if(state.conv.ui.view==='canvas')focusCard(state.conv.doc?'doc':'main');else revealPane('main');return}
   const tid=r.tid;if(!T(tid)){toast('That part of the conversation no longer exists.');return}
   recordVisit({tid,mid:r.mid||''});
   if(state.conv.ui.view==='canvas'){focusCard(tid,r.mid);if(r.mid)setTimeout(()=>{const n=$('#cv').querySelector(`.cnode[data-ctid="${tid}"]`);if(!n)return;
@@ -774,6 +1696,42 @@ async function goForward(){
 }
 
 /* ---------- Recent cognitive visits (per-device attention order in localStorage) ---------- */
+const CONV_VISITS_KEY='digress:conv-visits';
+const MAX_CONV_VISITS=100;
+let convVisitsStore=null;
+function loadConvVisits(){
+  if(convVisitsStore)return convVisitsStore;
+  try{
+    const raw=JSON.parse(localStorage.getItem(CONV_VISITS_KEY)||'{}');
+    convVisitsStore=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  }catch(_){convVisitsStore={}}
+  return convVisitsStore;
+}
+function saveConvVisits(){
+  if(!convVisitsStore)return;
+  const entries=Object.entries(convVisitsStore);
+  if(entries.length>MAX_CONV_VISITS){
+    entries.sort((a,b)=>(Number(b[1])||0)-(Number(a[1])||0));
+    convVisitsStore=Object.fromEntries(entries.slice(0,MAX_CONV_VISITS));
+  }
+  try{localStorage.setItem(CONV_VISITS_KEY,JSON.stringify(convVisitsStore))}catch(_){}
+}
+function touchConvVisit(cid,ts=Date.now()){
+  if(!cid)return;
+  const st=loadConvVisits();
+  const prev=Number(st[cid]||0);
+  if(ts<prev&&prev-ts<2000)return;
+  st[cid]=ts;
+  saveConvVisits();
+}
+function getConvVisitTs(cid){
+  if(!cid)return 0;
+  const st=loadConvVisits();
+  const v=loadVisits()[cid];
+  const vTs=Array.isArray(v)&&v[0]?Number(v[0].ts||0):0;
+  return Math.max(Number(st[cid]||0),vTs);
+}
+function getAllConvVisits(){return {...loadConvVisits()}}
 function loadVisits(){
   if(visitsStore)return visitsStore;
   try{
@@ -848,6 +1806,7 @@ function recordVisit(info={}){
   const el=paneEls.get(tid),pb=el&&el.querySelector('.pb');
   if(pb)visitSnaps.set(`${cid}|${key}`,{top:pb.scrollTop,left:pb.scrollLeft});
   saveVisits();
+  touchConvVisit(cid,ts);
 }
 function getConvVisits(cid){
   const c=state.conv;
@@ -913,22 +1872,155 @@ function jumpToVisit(v){
 }
 (()=>{
   const inp=$('#palIn');
+  const palX=$('#palX');if(palX){palX.innerHTML=ic('x');palX.onclick=closePalette}
+  const palMaxBtn=$('#palMax');
+  if(palMaxBtn){
+    syncPalMaxLayout();
+    palMaxBtn.addEventListener('mousedown',e=>e.preventDefault());
+    palMaxBtn.onclick=()=>{
+      palMax=!palMax;
+      try{localStorage.setItem('digress:pal-max',palMax?'1':'0')}catch(_){}
+      syncPalMaxLayout();
+    };
+  }
+  const palPrevTog=$('#palPrevTog');
+  if(palPrevTog){
+    syncPalPrevLayout();
+    palPrevTog.addEventListener('mousedown',e=>e.preventDefault());
+    palPrevTog.onclick=()=>{
+      const next=!palPrevEnabled();
+      palPrevPref=next;
+      try{localStorage.setItem('digress:palprev',next?'1':'0')}catch(_){}
+      syncPalPrevLayout();
+      if(next)renderPalPreview();
+    };
+  }
+  const palResizer=$('#palResizer');
+  if(palResizer){
+    let dragging=false;
+    const isVert=()=>innerWidth<=759;
+    const commitSplit=(pct)=>{
+      if(isVert()){
+        palSplitY=clampPalSplit(pct,22,76,46);
+        try{localStorage.setItem('digress:palprev-split-y',String(palSplitY))}catch(_){}
+      }else{
+        palSplitX=clampPalSplit(pct,24,72,44);
+        try{localStorage.setItem('digress:palprev-split-x',String(palSplitX))}catch(_){}
+      }
+      applyPalSplit();
+    };
+    const updateFromClient=(cx,cy)=>{
+      const sp=palResizer.parentElement;if(!sp)return;
+      const r=sp.getBoundingClientRect();
+      if(isVert()){if(r.height>80)commitSplit(((cy-r.top)/r.height)*100)}
+      else{if(r.width>120)commitSplit(((cx-r.left)/r.width)*100)}
+    };
+    palResizer.addEventListener('pointerdown',e=>{
+      if(e.button&&e.button!==0)return;
+      e.preventDefault();dragging=true;palResizer.classList.add('drag');
+      try{palResizer.setPointerCapture(e.pointerId)}catch(_){}
+    });
+    palResizer.addEventListener('pointermove',e=>{if(!dragging)return;e.preventDefault();updateFromClient(e.clientX,e.clientY)});
+    const endDrag=()=>{if(!dragging)return;dragging=false;palResizer.classList.remove('drag')};
+    palResizer.addEventListener('pointerup',endDrag);
+    palResizer.addEventListener('pointercancel',endDrag);
+    palResizer.addEventListener('dblclick',()=>{commitSplit(isVert()?46:44)});
+    palResizer.addEventListener('keydown',e=>{
+      const vert=isVert(),dec=vert?e.key==='ArrowUp':e.key==='ArrowLeft',inc=vert?e.key==='ArrowDown':e.key==='ArrowRight';
+      if(!dec&&!inc&&e.key!=='Home'&&e.key!=='End')return;
+      e.preventDefault();
+      if(e.key==='Home'){commitSplit(vert?22:24);return}
+      if(e.key==='End'){commitSplit(vert?76:72);return}
+      commitSplit((vert?palSplitY:palSplitX)+(inc?5:-5));
+    });
+  }
   inp.addEventListener('input',()=>{clearTimeout(PAL.timer);PAL.timer=setTimeout(()=>{PAL.timer=0;runSearch()},90)});
   inp.addEventListener('keydown',e=>{
-    if(e.key==='Tab'){const o=scopeOpts().map(([v])=>v);if(o.length>1){e.preventDefault();const i=o.indexOf(PAL.scope);setScope(o[(i+(e.shiftKey?o.length-1:1))%o.length]);return}}
-    if(e.key==='ArrowDown'){e.preventDefault();PAL.sel=Math.min(PAL.results.length-1,PAL.sel+1);markSel()}
+    if(e.key==='Tab'){
+      const o=scopeOpts().map(([v])=>v);
+      if(o.length>1){
+        e.preventDefault();
+        if(PAL.drillCid){setScope('all');return}
+        const i=o.indexOf(PAL.scope);
+        setScope(o[(i+(e.shiftKey?o.length-1:1))%o.length]);
+        return;
+      }
+    }
+    if(e.key==='ArrowDown'){e.preventDefault();PAL.sel=Math.min(Math.max(0,PAL.results.length-1),PAL.sel+1);markSel()}
     else if(e.key==='ArrowUp'){e.preventDefault();PAL.sel=Math.max(0,PAL.sel-1);markSel()}
+    else if(e.key==='ArrowRight'&&PAL.scope==='all'&&inp.selectionStart===inp.value.length&&inp.selectionEnd===inp.value.length){
+      const cur=PAL.results[PAL.sel];
+      if(cur&&(cur.k==='conv'||cur.k==='ct')&&cur.cid){e.preventDefault();drillIntoConv(cur.cid);return}
+    }
+    else if((e.key==='ArrowLeft'||e.key==='Backspace')&&PAL.drillCid&&!inp.value){
+      e.preventDefault();undrillConv();return;
+    }
     else if(e.key==='Enter'){e.preventDefault();const keep=e.metaKey||e.ctrlKey;
       // results for what's typed may still be on their way (debounce, index loading, a redraw): wait for them
       (async()=>{if(PAL.timer||PAL.q!==inp.value.trim()){clearTimeout(PAL.timer);PAL.timer=0;await runSearch()}else await PAL.running;
         openResult(PAL.results[PAL.sel],keep);if(keep)inp.focus()})()}
-    else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePalette()}
+    else if(e.key==='Escape'){
+      e.preventDefault();e.stopPropagation();
+      if(PAL.scopeOpen){closeScopeMenu();inp.focus();return}
+      closePalette();
+    }
   });
-  $('#palScope').addEventListener('mousedown',e=>e.preventDefault());   // keep the caret in the box
-  $('#palScope').addEventListener('click',e=>{const b=e.target.closest('[data-pscope]');if(b)setScope(b.dataset.pscope)});
+  const scopeBtn=$('#palScopeBtn'),scopeX=$('#palScopeX'),scopeMenu=$('#palScope');
+  if(scopeBtn){
+    scopeBtn.addEventListener('mousedown',e=>e.preventDefault());
+    scopeBtn.addEventListener('click',e=>{e.stopPropagation();if(PAL.scopeOpen)closeScopeMenu();else openScopeMenu()});
+  }
+  if(scopeX){
+    scopeX.addEventListener('mousedown',e=>e.preventDefault());
+    scopeX.addEventListener('click',e=>{e.stopPropagation();undrillConv()});
+  }
+  if(scopeMenu){
+    scopeMenu.addEventListener('mousedown',e=>e.preventDefault());   // keep the caret in the box
+    scopeMenu.addEventListener('click',e=>{const b=e.target.closest('[data-pscope]');if(b)setScope(b.dataset.pscope)});
+  }
+  $('#palFiltSeg')?.addEventListener('mousedown',e=>e.preventDefault());
+  $('#palFiltSeg')?.addEventListener('click',e=>{const b=e.target.closest('[data-pfilt]');if(b)setFilter(b.dataset.pfilt)});
   $('#palRes').addEventListener('mousemove',e=>{const r=e.target.closest('.pr');if(r&&+r.dataset.i!==PAL.sel){PAL.sel=+r.dataset.i;markSel()}});
-  $('#palRes').addEventListener('click',e=>{const r=e.target.closest('.pr');if(r){const keep=e.metaKey||e.ctrlKey;openResult(PAL.results[+r.dataset.i],keep);if(keep)inp.focus()}});
-  $('#pal').addEventListener('mousedown',e=>{if(e.target.id==='pal')closePalette()});
+  $('#palRes').addEventListener('click',e=>{
+    const dr=e.target.closest('[data-pal-drill]');
+    if(dr){e.stopPropagation();drillIntoConv(dr.dataset.palDrill);return}
+    const r=e.target.closest('.pr');
+    if(r){const keep=e.metaKey||e.ctrlKey;openResult(PAL.results[+r.dataset.i],keep);if(keep)inp.focus()}
+  });
+  $('#palPrev')?.addEventListener('click',e=>{
+    const op=e.target.closest('[data-palp-open]');
+    if(op){openResult(PAL.results[PAL.sel],e.metaKey||e.ctrlKey);return}
+    const dr=e.target.closest('[data-palp-drill]');
+    if(dr){drillIntoConv(dr.dataset.palpDrill);return}
+    const br=e.target.closest('[data-palp-branch]');
+    if(br){const [cid,tid,mid='']=br.dataset.palpBranch.split('|');openResult({k:'branch',cid,tid,mid},e.metaKey||e.ctrlKey);return}
+    const doc=e.target.closest('[data-palp-doc]');
+    if(doc){const [cid,pg='0']=doc.dataset.palpDoc.split('|');openResult({k:'branch',cid,tid:'doc',page:Number(pg)||0},e.metaKey||e.ctrlKey);return}
+    const wk=e.target.closest('[data-palp-wiki]');
+    if(wk){const [cid,slug='']=wk.dataset.palpWiki.split('|');openResult({k:'branch',cid,tid:'wiki',wikiSlug:slug},e.metaKey||e.ctrlKey);return}
+    const mk=e.target.closest('[data-palp-mark]');
+    if(mk){
+      const cur=PAL.results[PAL.sel],m=PAL.prevMarks[Number(mk.dataset.palpMark)];
+      if(cur&&m)openResult({k:'mark',cid:cur.cid,mark:m},e.metaKey||e.ctrlKey);
+      return;
+    }
+    const rv=e.target.closest('[data-palp-reveal-card]');
+    if(rv){
+      const cur=PAL.results[PAL.sel],box=rv.closest('[data-palp-card-back]');
+      if(cur&&cur.card&&box)box.innerHTML=`<div class="brp-msg assistant"><p>${esc(mathPlain(plain(cur.card.back||'')))}</p></div>`;
+    }
+  });
+  $('#pal').addEventListener('mousedown',e=>{
+    if(PAL.scopeOpen&&!e.target.closest('#palScopeWrap')&&!e.target.closest('#palScope'))closeScopeMenu();
+    if(e.target.id==='pal')closePalette();
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.defaultPrevented||!$('#pal')?.classList.contains('show'))return;
+    e.preventDefault();e.stopPropagation();
+    if(PAL.scopeOpen){closeScopeMenu();inp.focus();return}
+    closePalette();
+  });
+  addEventListener('resize',()=>{if($('#pal')?.classList.contains('show')){closeScopeMenu();syncPalPrevLayout()}});
   const sb=$('#sboxIn');
   sb.addEventListener('focus',()=>{const v=sb.value;sb.value='';sb.blur();openPalette(v)});
   // ⌘B / Ctrl+B: show or hide the sidebar (as in VS Code), from anywhere, even while typing
@@ -968,7 +2060,7 @@ function jumpToVisit(v){
   return {
     IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP, clearHit,
     BACK, FWD, markBack, renderBack, goBack, goForward, clearNavHistory,
-    recordVisit, getConvVisits, jumpToVisit,
+    recordVisit, getConvVisits, jumpToVisit, touchConvVisit, getConvVisitTs, getAllConvVisits,
     searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
   };
 }

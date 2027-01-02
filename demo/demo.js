@@ -753,6 +753,22 @@
     if (p[0] === 'tools') return realFetch('demo/tools.json');
     if (p[0] === 'chat') {
       if (p[1] === 'stop') { const r = runs.get((await body()).chat); if (r) r.abort(); return json({ ok: true }); }
+      if (p[1] === 'runs' && method === 'GET') {
+        const raw = (url.searchParams.get('checks') || '').trim();
+        const statuses = {};
+        if (raw) {
+          for (const tok of raw.split(',').slice(0, 40)) {
+            const [cid, mid, runId = ''] = tok.split(':');
+            if (!cid || !mid) continue;
+            const key = `${cid}:${mid}`;
+            if (runId && runs.has(runId)) { statuses[key] = 'running'; continue; }
+            const d = await kv.get('convs/' + cid);
+            const m = d && d.msgs && d.msgs[mid];
+            statuses[key] = !m ? 'gone' : (!m.run && !m.pending ? (m.error ? 'error' : 'done') : 'gone');
+          }
+        }
+        return json({ statuses, active: [] });
+      }
       if (p[1] === 'run') return json({ error: 'Not found' }, 404);   // replies here never outlive the page
       if (p[1] === 'tool') {
         const r = (await shared()).D.deliverResult(await body());   // as the server's /api/chat/tool: checked the same way
