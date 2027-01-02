@@ -239,6 +239,30 @@
     if (p[1] === 'chat' && p[2] === 'tool' && method === 'POST') { const b = JSON.parse(init.body), r = toolWait.get(b.id); toolWait.delete(b.id); if (!r) return json({ error: 'No tool call is waiting for that result.' }, 404); r(b.error ? { error: b.error } : { parts: b.parts }); return json({ ok: true }); }
     if (p[1] === 'tools') return json({ tools: [{ name: 'get_web_refs', description: 'Read saved web references.', schema: {type:'object',properties:{reply:{type:'string'}}} }, { name: 'list_sources', description: 'List accessible other conversations and documents.', schema: {type:'object',properties:{}} }, { name: 'search_sources', description: 'Search accessible other conversations and documents.', schema: {type:'object',properties:{queries:{},source:{}}} }, { name: 'read_source', description: 'Read a thread, document pages, or Wiki page from an accessible source.', schema: {type:'object',properties:{source:{},from:{},to:{},thread:{},wiki:{}}} }, { name: 'suggest_card', description: 'Suggest one flashcard (fake).', schema: { type: 'object', properties: { front: {}, back: {} } } }, { name: 'suggest_paths', description: 'Suggest follow-up paths and hollow detours (fake).', schema: { type: 'object', properties: { paths: {} } } }, { name: 'wiki_write_page', description: 'Create or update a Wiki page (fake).', schema: { type: 'object', properties: { slug: {}, title: {}, kind: {}, content: {} } } }], maxCalls: 30, maxCards: 10, maxPaths: 10, maxWikiWrites: 25 });
     if (p[1] === 'chat' && p[2] === 'stop' && method === 'POST') { const c = runs.get(JSON.parse(init.body).chat); if (c) c.abort(); return json({ ok: true }); }
+    if (p[1] === 'chat' && p[2] === 'runs' && method === 'GET') {
+      if (window.fakeOffline) throw new TypeError('Failed to fetch');
+      window.__runStatusChecks = (window.__runStatusChecks || 0) + 1;
+      const raw = (url.searchParams.get('checks') || '').trim();
+      const checks = raw ? raw.split(',').slice(0, 40).map((tok) => {
+        const [cid, mid, runId = ''] = tok.split(':');
+        return { cid, mid, run: runId, key: `${cid}:${mid}` };
+      }).filter((x) => x.cid && x.mid) : [];
+      if (typeof window.fakeRunStatuses === 'function') {
+        const out = await window.fakeRunStatuses(checks);
+        return json(out && typeof out === 'object' ? out : { statuses: {}, active: [] });
+      }
+      const ov = window.fakeRunStatuses && typeof window.fakeRunStatuses === 'object' ? window.fakeRunStatuses : null;
+      const statuses = {};
+      for (const c of checks) {
+        if (ov && c.key in ov) { statuses[c.key] = ov[c.key]; continue; }
+        if (c.run && runs.has(c.run)) { statuses[c.key] = 'running'; continue; }
+        const rawDoc = localStorage.getItem(KEY + 'convs/' + c.cid);
+        const doc = rawDoc ? JSON.parse(rawDoc) : null;
+        const m = doc && doc.msgs && doc.msgs[c.mid];
+        statuses[c.key] = !m ? 'gone' : (!m.run && !m.pending ? (m.error ? 'error' : 'done') : 'gone');
+      }
+      return json({ statuses, active: [] });
+    }
     if (p[1] === 'chat' && p[2] === 'run') return json({ error: 'Not found' }, 404);   // reconnecting isn't faked (test_runs.py covers the real server)
     if (p[1] === 'chat' && method === 'POST') {
       const body = JSON.parse(init.body), ctrl = new AbortController(), bad = badChat(body);

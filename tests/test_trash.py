@@ -76,7 +76,7 @@ async def page_part(p):
     # search leaves it out
     await pg.keyboard.press('ControlOrMeta+k'); await pg.locator('#palIn').fill('zebras'); await pg.locator('#palRes .pempty', has_text='zebras').wait_for()
     res = await pg.evaluate("[...document.querySelectorAll('#palRes [data-i]')].map(r=>r.className+': '+r.textContent.slice(0,60))")
-    await pg.locator('#palIn').fill(''); await pg.locator('#palRes .pgrp', has_text='Pinned and recent').wait_for()
+    await pg.locator('#palIn').fill(''); await pg.locator('#palRes .tl-day', has_text='Recently visited').wait_for()
     recents = await pg.locator('#palRes').inner_text()
     check('search leaves out what’s in the trash', not any('zebra' in r.lower() and 'describe' not in r.lower() for r in res) and 'zebras' not in recents.lower(), [res, recents[:200]])
     await pg.keyboard.press('Escape')

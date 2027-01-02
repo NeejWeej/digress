@@ -26,10 +26,30 @@ const HB_MS = Number(process.env.RUN_HEARTBEAT_MS || 15_000);
 
 const runs = new Map();
 export const getRun = (id) => runs.get(id) || null;
+export function runState(run) {
+  if (!run) return 'gone';
+  if (!run.ended) return 'running';
+  if (run.cancelled) return 'stopped';
+  if (run.status !== null && run.status !== 200) return 'error';
+  return 'done';
+}
+export function listActiveRuns() {
+  const out = [];
+  for (const run of runs.values()) {
+    if (run.ended) continue;
+    out.push({
+      id: run.id,
+      cid: (run.meta && run.meta.conv) || '',
+      mid: (run.meta && run.meta.msg) || '',
+      createdAt: run.createdAt || 0,
+    });
+  }
+  return out;
+}
 
-export function createRun(id, { session, onOrphan } = {}) {
+export function createRun(id, { session, onOrphan, meta } = {}) {
   const run = {
-    id, session, status: null, headers: null, lines: [], tail: '', ended: false, cancelled: false,
+    id, session, meta: meta || null, createdAt: Date.now(), status: null, headers: null, lines: [], tail: '', ended: false, cancelled: false,
     clients: new Set(), closeFns: [], detachTimer: null, keepTimer: null,
     get writableFinished() { return run.ended && !run.cancelled; },
     get destroyed() { return run.cancelled; },

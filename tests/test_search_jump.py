@@ -88,7 +88,10 @@ async def main():
         check('the Back chip sits in the top bar', await pg.evaluate("!!document.querySelector('#backChip').closest('.top')"))
         await pg.locator(f'#side .citem[data-conv="{other_id}"]').click()
         await soon(pg, "id => __digress.conv.id === id", other_id)
-        check('opening a conversation from the sidebar clears it (Back would be stale)', not await pg.locator('#backChip.show').count())
+        check('opening a conversation from the sidebar preserves Back history', await pg.locator('#backChip.show').count() == 1)
+        await pg.locator('#backGo').click()
+        await soon(pg, "id => __digress.conv.id === id", long_id)
+        check('clicking Back after a sidebar switch returns to the previous conversation', await pg.evaluate('__digress.conv.id') == long_id)
 
         # filter: shows once there's a document conversation
         check('no filter without documents', not await pg.locator('#cFilt.show').count())

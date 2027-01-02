@@ -125,6 +125,7 @@ async def main():
         chips1 = await pg.evaluate("[...document.querySelectorAll('#palScope button')].map(b=>b.dataset.pscope)")
         check('Cards chip appears in Cmd+K once cards exist', 'cards' in chips1, chips1)
 
+        await pg.locator('#palScopeBtn').click()
         await pg.locator('#palScope [data-pscope=cards]').click()
         await pg.locator('#palIn').fill('Little')
         await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
@@ -189,6 +190,7 @@ async def main():
         # Clicking a DUE card from Cmd+K jumps straight to Review tab on that card
         await pg.keyboard.press('Control+k')
         await pg.locator('#pal.show').wait_for()
+        await pg.locator('#palScopeBtn').click()
         await pg.locator('#palScope [data-pscope=cards]').click()
         await pg.locator('#palIn').fill('utilization')
         await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")
@@ -205,6 +207,7 @@ async def main():
         # Clicking an inbox card from Cmd+K opens Cards -> Inbox focused on k_inbox
         await pg.keyboard.press('Control+k')
         await pg.locator('#pal.show').wait_for()
+        await pg.locator('#palScopeBtn').click()
         await pg.locator('#palScope [data-pscope=cards]').click()
         await pg.locator('#palIn').fill('p99')
         await pg.wait_for_function("()=>document.querySelectorAll('#palRes .pr.pcard').length===1")

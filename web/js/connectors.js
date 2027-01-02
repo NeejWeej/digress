@@ -61,6 +61,7 @@ export function noLlm(why) {
     ready: async () => false,
     complete: async () => { throw { message: why }; },
     stop: async () => {},
+    runStatuses: async () => ({ statuses: {}, active: [] }),
   };
 }
 
@@ -807,6 +808,28 @@ export function serverLlm(info) {
       return { text: st.text, truncated: st.truncated, reason: st.reason, model: st.model, usage: st.usage, searches: st.searches, sources: st.sources };
     },
     stop: (run) => fetch('api/chat/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: run }) }).catch(() => {}),
+    async runStatuses(checks = [], opts = {}) {
+      const q = checks.slice(0, 40).map((c) => `${encodeURIComponent(c.cid)}:${encodeURIComponent(c.mid)}${c.run ? ':' + encodeURIComponent(c.run) : ''}`).join(',');
+      const u = q ? 'api/chat/runs?checks=' + q : 'api/chat/runs';
+      const ctrl = new AbortController();
+      const onExt = () => ctrl.abort();
+      if (opts.signal) {
+        if (opts.signal.aborted) { ctrl.abort(); }
+        else opts.signal.addEventListener('abort', onExt, { once: true });
+      }
+      const t = setTimeout(() => ctrl.abort(), opts.timeoutMs || 1800);
+      try {
+        const r = await fetch(u, { cache: 'no-store', signal: ctrl.signal });
+        if (!r.ok) return null;
+        const j = await r.json();
+        return j && typeof j === 'object' ? j : null;
+      } catch (e) {
+        return null;
+      } finally {
+        clearTimeout(t);
+        if (opts.signal) opts.signal.removeEventListener('abort', onExt);
+      }
+    },
   };
   return llm;
 }

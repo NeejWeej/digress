@@ -263,7 +263,7 @@ const {
   versionsOf, openVersions, useVersion, switchVersion, isDocMainAlt, threadModel, convHasMultiModels, turnNum, altKind, versionPills, redo, startMainOver, movedOn, joinable,
   versionAfter, versionWhere, replyMenuItems, openReplyMenu, closeReplyMenu, newFromDoc,
   startEdit, takeawayCuts, tkcutEl, goToTakeaway, goToTakeawaySource, bringBack,
-  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore,
+  crossPageText, createBranch, deleteBranch, openThread, closeThread, toggleSwap, markReplies, restoreUnread, noteUnread, syncUnreadStore, getUnreadSummary, getPendingRemoteRuns, applyRunStatuses,
   toggleCollapse, isFocused, toggleFocus, unfocus, revealPane, revealAnchor, syncVisibleSource, revealMsg,
 } = createGeneration();
 
@@ -463,7 +463,7 @@ const { openShareClip, closeShareClip } = createShareTarget();
 const {
   IDX, idxTouch, idxWrite, idxDelete, openPalette, closePalette, STOP,
   clearHit, BACK, FWD, markBack, renderBack, goBack, goForward, clearNavHistory,
-  recordVisit, getConvVisits, jumpToVisit,
+  recordVisit, getConvVisits, jumpToVisit, touchConvVisit, getConvVisitTs, getAllConvVisits,
   searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit,
 } = createSearch();
 
@@ -928,7 +928,10 @@ async function deleteConv(id){
 function setConv(c,o={}){
   CANVAS_MOD.closeExplorer();
   const prev=conv;
-  if(prev&&prev!==c){flushPaneSpots();flushDocSpot();flushWikiSpot()}   // the spots noted in the one being left: saved as its layout, before conv changes
+  if(prev&&prev!==c){
+    flushPaneSpots();flushDocSpot();flushWikiSpot();
+    if(!isBlank(prev))touchConvVisit(prev.id,Date.now()-1);
+  }   // the spots noted in the one being left: saved as its layout, before conv changes
   clearHere();closeCitePop();   // "You were here" belongs to this conversation's canvas visit
   for(const s of streaming.values()){s.detached=true;s.ctrl.abort()}streaming.clear();unread.clear();   // replies carry on on the server; back here, resumeRuns picks them up
   conv=c;
@@ -964,6 +967,7 @@ function setConv(c,o={}){
   applyConvLlm();showInUrl();resumeRuns();syncSkillT();
   restorePaneSpots(o.atTop);
   restoreUnread();
+  if(c&&!isBlank(c)&&(prev&&prev!==c||!getConvVisitTs(c.id)))touchConvVisit(c.id,Date.now());
 }
 // The address names the open conversation (#c=ID) once it's saved, so a window can be opened, reloaded or
 // bookmarked straight to it. replaceState: switching conversations doesn't add Back steps.
@@ -1569,7 +1573,7 @@ document.addEventListener('click',e=>{
   const rsb=e.target.closest('[data-restore]');if(rsb){e.stopPropagation();restoreConv(rsb.dataset.restore);return}
   const dn=e.target.closest('[data-delnow]');if(dn){e.stopPropagation();confirmDeleteConvNow(dn.dataset.delnow);return}
   const pc=e.target.closest('[data-pinconv]');if(pc){e.stopPropagation();const id=pc.dataset.pinconv;const m=convList.find(c=>c.id===id)||(conv.id===id?metaOf(conv):{});setConvFlag(id,{pinned:!m.pinned});return}
-  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}clearNavHistory();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
+  const pgh=e.target.closest('[data-pgrp-conv]');if(pgh){e.stopPropagation();const id=pgh.dataset.pgrpConv;if(e.ctrlKey||e.metaKey){openWindow(id);return}if(conv&&conv.id!==id)markBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
   const fc=e.target.closest('[data-folderconv]');if(fc){e.stopPropagation();openFolderMenu(fc,fc.dataset.folderconv);return}
   const fr=e.target.closest('[data-fren]');if(fr){e.stopPropagation();renameFolder(fr.closest('.fgrp'));return}
   const fch=e.target.closest('[data-fchat]');if(fch){e.stopPropagation();newChatIn(fch.closest('.fgrp').dataset.folder);return}
@@ -1598,7 +1602,7 @@ document.addEventListener('click',e=>{
   const kb=e.target.closest('[data-cardsconv]');if(kb){e.stopPropagation();const id=kb.dataset.cardsconv;(async()=>{if(!conv||conv.id!==id)await openConv(id);if(conv&&conv.id===id){if(innerWidth<760)$('#app').classList.remove('sideopen');openCards('conv')}})();return}
   const ci=e.target.closest('[data-conv]');if(ci&&ci.classList.contains('renaming'))return;
   if(ci&&(e.ctrlKey||e.metaKey)&&ci.matches('.citem')&&!e.target.closest('.acts')){openWindow(ci.dataset.conv);return}
-  if(ci){clearNavHistory();openConv(ci.dataset.conv);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
+  if(ci){const id=ci.dataset.conv;if(conv&&conv.id!==id)markBack();openConv(id);if(innerWidth<760)$('#app').classList.remove('sideopen');$('#app').classList.remove('zenside');return}
 });
 // ⌘/Ctrl-click or middle-click a conversation in the sidebar: open it in a new window (#c=ID)
 function openWindow(id){window.open(location.pathname+location.search+'#c='+encodeURIComponent(id),'_blank','noopener')}
@@ -2308,7 +2312,7 @@ Object.assign(app, {
   clearHit, docImgRef, regionRef,
   updateComposer, getBranchTarget, setBranchTarget, clearBranchTarget, clearActiveBranchTarget, renderBranchTarget, jumpToBranchTarget, branchKeyAction, submitAsBranch, renderComposerPaths, applyComposerPath, acceptFirstComposerPath, dismissPath, clearComposerPaths, hidePop, openDiagramPop, openImagePop, openDocImgPop, openDocShotPop,
   CW, STOP, applyPaneZoom, captureScrollSpot, restoreScrollSpot, brCount, updateBrPalFoot, syncBranchesBtn, keyLabel, goToMark, renameDocMark, removeDocMark, docMarkDisplay, markLabel, curPane, descendants, docInDock, flushNow,
-  hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack, goForward, clearNavHistory, recordVisit, getConvVisits, jumpToVisit, fitTop, setLastPane: (cid, tid) => { CANVAS_MOD.lastPane = { cid, tid }; },
+  hideTip, idxWrite, importDigress, isDigressFile, isFocused, leaveOk, markBack, goBack, goForward, clearNavHistory, recordVisit, getConvVisits, jumpToVisit, touchConvVisit, getConvVisitTs, getAllConvVisits, getUnreadSummary, getPendingRemoteRuns, applyRunStatuses, fitTop, setLastPane: (cid, tid) => { CANVAS_MOD.lastPane = { cid, tid }; },
   searchFolder, searchSources, searchAllForRefs, getIndexedDocPages, openFolderHit, openSide, closeSide, peekFolderRef, addFilesToFolder, folderPrompt,
   hydrateRefs, closeRefPop, renderPendingRefs, openRefPopFromButton,
   originRO, paneZoom, markJumping, jumpScrollTo, jumpScrollBy, rememberSpot, flushLiveSpots,

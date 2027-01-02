@@ -183,16 +183,14 @@ async def main():
             # Clear visits right after load so we test fresh-device fallback when multiple panes are open
             await pg.evaluate("localStorage.removeItem('digress:visits')")
 
-            # Open ⌘⇧K -> Timeline -> Visited: must NOT dump all open/collapsed panes
+            # Open ⌘⇧K -> Timeline: Visited sub-toggle moved to Cmd+K, and fresh load must NOT dump open/collapsed panes into digress:visits
             await pg.locator('#brBtn').click()
             await pg.locator('#brPal.show').wait_for()
             await pg.locator('#brPalFilt [data-brf="timeline"]').click()
             await frames(pg)
-            await pg.locator('#brPalTlSub [data-tlsub="visited"]').click()
-            await frames(pg)
-            vis_n = await pg.locator('#brPalList .tl-vrow').count()
-            check('Timeline Visited does not dump all open/collapsed panes on a fresh device',
-                  vis_n <= 1, f'vis_n={vis_n}')
+            vis_n = await pg.evaluate("() => (JSON.parse(localStorage.getItem('digress:visits') || '{}').c_alpha || []).length")
+            check('Fresh load does not dump open/collapsed panes into digress:visits and Timeline has no Visited sub-toggle',
+                  vis_n == 0 and await pg.locator('#brPalTlSub').count() == 0, f'vis_n={vis_n}')
 
             # Switch to Links tab inside #brPal
             await pg.locator('#brPalLkBtn').click()

@@ -17,6 +17,7 @@
 //   GET  /api/store/:coll              [{id, data}]          (coll: convs | index | cards | skills | prompts)
 //   GET|PUT|PATCH|DELETE /api/store/:coll/:id   (convs: PUT with x-base-rev -> 409 {current} / 410; GET ?rev -> {rev})
 //   GET /api/chat/run/:id?from=N       reattach to a reply (runs.mjs);  POST /api/chat/stop {chat}
+//   GET /api/chat/runs?checks=...      lightweight status of tracked runs + active server runs
 //   POST /api/chat/tool                {chat, id, parts|error}: the page's answer to a tool call it was sent ({tool})
 //   * /api/mcp/:token                  Claude Code calling those tools, for one reply (doctools.mjs)
 //   POST /api/fetch-doc                {url} -> a document from a link, fetched strictly (fetchdoc.mjs)
@@ -48,7 +49,7 @@ import * as antigravity from './antigravity.mjs';
 import { fetchDocument, WARNINGS } from './fetchdoc.mjs';
 import { fetchXThread } from './xclip.mjs';
 import { normalizeMessages, toAnthropic, toClaudeCodeBlocks, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, isImage, sourcesLine } from './content.mjs';
-import { createRun, getRun, DETACH_MS } from './runs.mjs';
+import { createRun, getRun, runState, listActiveRuns, DETACH_MS } from './runs.mjs';
 import { guideDocs } from './guide.mjs';
 import { libFile, libType } from './libs.mjs';
 import { openSession, deliverResult, handleMcp, toolsForAnthropic, resultForAnthropic, claudeCodeToolNames, pickTools, isSilentTool, ALL_TOOLS, MAX_TOOL_CALLS, MAX_CARD_CALLS, MAX_SUGGESTED_PATHS, MAX_WIKI_WRITES, MAX_TOOL_ROUNDS } from './doctools.mjs';
@@ -964,7 +965,7 @@ async function handleChat(req, res) {
   payload.sessionKey = (target && target.conv) || id; // stable per conversation, for providers that need a session header
   if (k === 'openai-compat') { const c = compatConfig(); payload.baseUrl = c.baseUrl; payload.keyless = c.keyless; }
   delete payload.tools; delete payload.chat; delete payload.save;
-  const run = createRun(id, { session: payload.session, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
+  const run = createRun(id, { session: payload.session, meta: target, onOrphan: target ? (r) => saveOrphan(target, id, r) : null });
   // Acknowledge the run immediately (200 NDJSON + heartbeat) so the client knows the prompt reached the server
   // and is running in the background even before the upstream provider answers.
   startStream(run);
@@ -1728,6 +1729,32 @@ async function fetchClaudeLimits() {
     return fail(res, 405, 'Method not allowed');
   }
   if (parts[1] === 'chat' && req.method === 'POST' && parts.length === 2) return handleChat(req, res);
+  if (parts[1] === 'chat' && parts[2] === 'runs' && req.method === 'GET' && parts.length === 3) {
+    const raw = (url.searchParams.get('checks') || '').trim();
+    const statuses = {};
+    const convCache = new Map();
+    if (raw) {
+      for (const tok of raw.split(',').slice(0, 40)) {
+        const segs = tok.split(':');
+        if (segs.length < 2) continue;
+        const [cid, mid, runId = ''] = segs;
+        if (!validId(cid) || !validId(mid)) continue;
+        const key = `${cid}:${mid}`;
+        const live = /^[a-f0-9]{32}$/.test(runId) ? getRun(runId) : null;
+        if (live) { statuses[key] = runState(live); continue; }
+        let doc = convCache.get(cid);
+        if (doc === undefined) { doc = readDoc('convs', cid); convCache.set(cid, doc); }
+        const m = doc && doc.msgs && doc.msgs[mid];
+        if (!m) statuses[key] = 'gone';
+        else if (!m.run && !m.pending) statuses[key] = m.error ? 'error' : 'done';
+        else {
+          const byMsgRun = typeof m.run === 'string' ? getRun(m.run) : null;
+          statuses[key] = byMsgRun ? runState(byMsgRun) : 'gone';
+        }
+      }
+    }
+    return send(res, 200, { statuses, active: listActiveRuns() });
+  }
   // a page coming back to a reply: the lines from `from` on, then the rest as it comes (runs.mjs)
   if (parts[1] === 'chat' && parts[2] === 'run' && req.method === 'GET' && parts.length === 4) {
     const run = getRun(parts[3]); if (!run) return fail(res, 404, 'That reply isn’t running here (it finished long ago, or the server restarted).');
